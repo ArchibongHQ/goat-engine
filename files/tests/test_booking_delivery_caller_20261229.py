@@ -132,6 +132,8 @@ def base_census(**overrides):
         "lease_expires_at": None,
         "stop_reason": None,
         "fixture_event_ids": ["sr:match:1", "sr:match:2"],
+        "enrichment_run_completed": True,
+        "gaps_named": True,
     }
     row.update(overrides)
     return row
@@ -224,62 +226,89 @@ class EnrichmentGateTest(TempDirCase):
         self.assertFalse(os.path.exists(
             os.path.join(run_dir, "delivery_receipts.json")))
 
-    def test_pending_or_answered_not_consumed_refuses(self):
+    def test_pending_and_consumed_zero_proceed_with_named_gaps(self):
         run_dir = self.ready_run(
             queried=10, answered=1, accepted=1, joined=1,
             consumed=0, unavailable=0, pending=9,
             reader_stamped=0)
-        minted = []
-        result = caller.book_board(
-            run_dir, board_date=DATE, generation_id=GEN,
-            native_entries=[entry("STATS_GOALS", [leg(1)])],
-            journal_path=os.path.join(run_dir, "journal.json"),
-            mint=lambda legs, cat: minted.append(cat) or {
-                "code": "NOPE12", "loadUrl": None},
-            reload=lambda code: {"legs": []})
-        self.assertFalse(result["ready"])
-        text = " ".join(result["reasons"]).lower()
-        self.assertIn("pending", text)
-        self.assertIn("consumed", text)
-        self.assertEqual(minted, [])
-        self.assertFalse(os.path.exists(
-            os.path.join(run_dir, "journal.json")))
-
-    def test_today_shape_56_answered_1318_pending_refuses(self):
-        run_dir = self.ready_run(
-            queried=1374, answered=56, accepted=56, joined=56,
-            consumed=56, unavailable=0, pending=1318,
-            reader_stamped=0)
         report = caller.enrichment_readiness(
-            run_dir, board_date=DATE, generation_id=GEN)
-        self.assertFalse(report["ready"])
-        text = " ".join(report["reasons"]).lower()
-        self.assertIn("1318", text)
-        self.assertIn("pending", text)
-        with self.assertRaises(caller.EnrichmentGateError):
-            caller.require_enrichment_ready(
-                run_dir, board_date=DATE, generation_id=GEN)
+            run_dir, board_date=DATE, generation_id=GEN,
+            acquired_event_ids=["sr:match:1", "sr:match:2"])
+        self.assertTrue(report["ready"], report["reasons"])
+        self.assertTrue(report["proceed_with_gaps"])
+        self.assertEqual(report["gaps"]["pending"], 9)
+        self.assertEqual(report["gaps"]["label"],
+                         "Not publicly available")
+        self.assertEqual(report["gaps"]["weight"], 0)
+        self.assertEqual(report["consumed_claim"], 0)
+        self.assertFalse(report["pending_zero_claim"])
 
-    def test_missing_reader_stamp_or_funnel_gap_refuses(self):
-        cases = [
+    def test_today_census_shape_proceeds_only_when_bound(self):
+        census = base_census(
+            queried=None, bundle_universe_fields=1255,
+            answered=65, accepted=65, joined=0, consumed=None,
+            owner_applied_joined_reader_stamp_consumed=0,
+            unavailable=None, unavailable_terminal_named_gap=495,
+            quarantined_excluded_named_gap=695, pending=0,
+            reader_stamped=0)
+        census.pop("queried"); census.pop("consumed")
+        census.pop("unavailable")
+        run_dir = self.temp_dir()
+        write_json(os.path.join(
+            run_dir, "aimode_enrichment_census.json"), census)
+        report = caller.enrichment_readiness(
+            run_dir, board_date=DATE, generation_id=GEN,
+            acquired_event_ids=["sr:match:1", "sr:match:2"])
+        self.assertTrue(report["ready"], report["reasons"])
+        self.assertEqual(report["gaps"]["total"], 1190)
+        self.assertEqual(report["consumed_claim"], 0)
+        # Same counts without generation/fixture binding refuse.
+        census.pop("generation_id"); census["fixture_event_ids"] = []
+        write_json(os.path.join(
+            run_dir, "aimode_enrichment_census.json"), census)
+        unbound = caller.enrichment_readiness(
+            run_dir, board_date=DATE, generation_id=GEN)
+        self.assertFalse(unbound["ready"])
+        self.assertIn("generation", " ".join(
+            unbound["reasons"]).lower())
+
+    def test_gap_shortfalls_proceed_impossible_or_unbound_refuse(self):
+        proceed = [
             ("reader_missing", base_census(reader_stamped=None)),
             ("reader_short", base_census(reader_stamped=2)),
-            ("accepted_gap", base_census(accepted=2)),
-            ("joined_gap", base_census(joined=2)),
-            ("answered_not_consumed",
+            ("joined_gap", base_census(joined=2, consumed=2,
+                                       reader_stamped=2)),
+            ("expired_gap", base_census(expired=1, unavailable=0)),
+            ("rejected_gap", base_census(rejected=1, unavailable=0)),
+        ]
+        for label, census in proceed:
+            with self.subTest(label=label):
+                if census.get("reader_stamped") is None:
+                    census.pop("reader_stamped", None)
+                run_dir = self.temp_dir()
+                write_json(os.path.join(
+                    run_dir, "aimode_enrichment_census.json"), census)
+                report = caller.enrichment_readiness(
+                    run_dir, board_date=DATE, generation_id=GEN)
+                self.assertTrue(report["ready"], (label,
+                                                  report["reasons"]))
+        refuse = [
+            ("accepted_unreconciled", base_census(accepted=2)),
+            ("answered_not_consumed_unreconciled",
              base_census(answered=3, consumed=2, unavailable=2)),
-            ("expired_query", base_census(expired=1, unavailable=0)),
-            ("rejected_answer", base_census(rejected=1)),
-            ("coverage_gap", base_census(unavailable=0)),
+            ("coverage_gap_unreconciled",
+             base_census(unavailable=0)),
+            ("unnamed_gaps", base_census(gaps_named=False)),
+            ("run_not_proven",
+             base_census(enrichment_run_completed=False)),
+            ("reader_overclaim", base_census(reader_stamped=4)),
             ("zero_queried",
              base_census(queried=0, answered=0, accepted=0,
                          joined=0, consumed=0, unavailable=0,
                          reader_stamped=0)),
         ]
-        for label, census in cases:
+        for label, census in refuse:
             with self.subTest(label=label):
-                if census.get("reader_stamped") is None:
-                    census.pop("reader_stamped", None)
                 run_dir = self.temp_dir()
                 write_json(os.path.join(
                     run_dir, "aimode_enrichment_census.json"), census)
@@ -1651,9 +1680,10 @@ class ManifestWiringTest(unittest.TestCase):
                     self.assertIn(top, names, name)
         joined = " ".join(manifest["notes"])
         self.assertIn("booking_delivery_caller.py", joined)
-        self.assertEqual(len(manifest["modules"]), 60)
-        self.assertEqual(len(manifest["import_closure"]), 383)
-        self.assertEqual(len(names), 443)
+        self.assertEqual(len(manifest["modules"]), 64)
+        # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
+        self.assertEqual(len(manifest["import_closure"]), 845)
+        self.assertEqual(len(names), 909)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

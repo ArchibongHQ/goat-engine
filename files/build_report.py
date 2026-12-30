@@ -1268,6 +1268,12 @@ _LEG_FIELDS = (
     "claimed_raw_edge_pts", "board_pick", "slip_leg",
     "alt_reason", "is_alt", "speculative",
     "speculative_labels", "corners_lambda",
+    "arbiter_final", "lower_bound_ev",
+    "signed_final_lottery_only",
+    "signed_final_lottery_only_analysed_lb_ev",
+    "signed_final_lottery_only_identity",
+    "signed_final_lottery_only_lb_basis",
+    "signed_final_lottery_only_p_push",
 )
 
 
@@ -3212,6 +3218,53 @@ def _report51_row_fullness(safe):
     honest_summaries = sum(
         1 for item in safe["leg_summaries"] if item)
     return (honest_legs, honest_summaries)
+
+
+def _featured12_report_safe(verdicts, regen_time=None):
+    """Featured 12 strict positive-EV view for the rendered report.
+
+    Additive beside the adopted 51 only: reads the same verdicts and
+    never edits, filters or replaces an adopted slip. The builder
+    rejects missing named sharp odds, missing de-vig lists, negative
+    EV, thin data, unsupported audits, banned markets and stale
+    kickoffs fail-closed, so an empty Featured 12 is lawful. Any
+    failure is isolated so the adopted 51 rows always render.
+    """
+    try:
+        return slip_builder._featured12_safe(
+            verdicts or [], regen_time=regen_time)
+    except Exception as exc:
+        return {"slips": [], "status": "UNAVAILABLE",
+                "error": type(exc).__name__}
+
+
+def featured12_section(verdicts=None, regen_time=None, board=None):
+    """Featured 12 HTML, rendered first in the codes section."""
+    if board is None:
+        board = _featured12_report_safe(verdicts, regen_time=regen_time)
+    try:
+        import featured12_builder as _featured12
+        return _featured12.render_featured12_html(board)
+    except Exception as exc:
+        return ('<section class="featured12"><h2>Featured 12</h2>'
+                '<p>Featured 12 unavailable this run (%s).</p>'
+                '</section>' % esc(type(exc).__name__))
+
+
+def codes_section_html(slips, codes, display=None, booked_names=None,
+                       verdicts=None, booked_entries=None,
+                       cancelled_codes=None, regen_time=None,
+                       featured12_board=None):
+    """Rendered codes body: Featured 12 first, then the adopted 51."""
+    if featured12_board is None:
+        featured12_board = _featured12_report_safe(
+            verdicts or [], regen_time=regen_time)
+    return (featured12_section(board=featured12_board)
+            + slip_table(
+                ensure_report51_slips(slips), codes, display,
+                booked_names=booked_names, verdicts=verdicts,
+                booked_entries=booked_entries,
+                cancelled_codes=cancelled_codes))
 
 
 def ensure_report51_slips(slips):
@@ -7175,12 +7228,13 @@ def main(argv=None):
                          "sharp tier is an enhancement, never a reason "
                          "to fail the morning.")
     args = ap.parse_args(argv)
-    # Hard gate first, Peter 29 Dec 2026 1:54am Nigerian
-    # time: no board without AI Mode enrichment for all
-    # acquired fixtures. Pending, captcha, malformed,
-    # expired or absent census returns exit 2 with blockers
-    # named and writes no report or slips. No degraded
-    # proceed and no partial fixture set.
+    # Gate first, Peter corrected rule 29 Dec 2026:
+    # enrichment runs for every acquired fixture, then
+    # analysis proceeds with gaps named Not publicly
+    # available at weight zero. Unavailable and
+    # quarantined never block. Only universe misalignment
+    # (absent census, identity or pack coverage mismatch)
+    # returns exit 2 and writes no report or slips.
     from aimode_enrichment_owner import hard_gate
     _gate = hard_gate(
         BASE, expected_board_date=args.date,
@@ -7190,6 +7244,10 @@ def main(argv=None):
               "board production: %s"
               % "; ".join(_gate["blockers"][:20]))
         return 2
+    if _gate.get("gaps"):
+        print("AI Mode gaps named, Not publicly available, "
+              "weight zero: %s"
+              % "; ".join(_gate["gaps"][:20]))
     if args.old_code and not args.revised:
         ap.error("--old-code only makes sense with --revised")
     if args.revised and args.slips_only:
@@ -7867,7 +7925,7 @@ load link. Empty and short slips keep their plain reason on the card.</p>
 <p class="lede">{esc(_support_composition_line(slips))}</p>
 <p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
 {_cancelled_codes_html(codes_raw, [early_codes])}
-{slip_table(ensure_report51_slips(slips), codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
+{codes_section_html(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper, regen_time=build_time)}
 </section>
 
 <section id="fixtures"><h2>Fixtures, {len(verdicts_sorted)} in kickoff order</h2>

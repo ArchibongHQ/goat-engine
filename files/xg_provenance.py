@@ -59,7 +59,7 @@ PROXY_XG_ENV_VAR = "GOAT_PROXY_XG"
 
 # Source names that publish measured (model) xG.
 _REAL_SOURCES = {
-    "fotmob", "footystats", "understat", "fbref", "fbref.com",
+    "fotmob", "footystats", "understat", "fbref", "fbref.com", "sofascore",
     "football-data", "football_data", "football-data.co.uk", "gismo",
     # Validated gap-fill measured expected goals (Peter 24 Dec 2026):
     # accepted data is used at full weight, no tag penalty downstream.
@@ -67,6 +67,11 @@ _REAL_SOURCES = {
 }
 # Source / kind spellings that mean a shots-derived estimate.
 _PROXY_SOURCES = {"proxy", "proxy_shots", "shots-proxy", "shots_proxy"}
+# Google AI Mode prose extraction is a low-confidence tier. It is
+# never measured xG and never equal to Understat/FotMob; it is
+# weighted like Oracle's non-model proxy tier (0.5 under reduce,
+# dropped under drop) while its source label stays google_ai.
+_LOW_CONFIDENCE_SOURCES = {"google_ai"}
 # Source / kind spellings that mean a copied or venue-mirrored value.
 _MIRRORED_SOURCES = {"mirrored", "mirror", "copied", "copy"}
 _KIND_ALIASES = {
@@ -111,9 +116,12 @@ def _kind_from_source(source):
     if source is None:
         return None
     key = str(source).strip().lower()
+    if key in _LOW_CONFIDENCE_SOURCES or key.startswith("google_ai"):
+        return PROXY
     if key in _REAL_SOURCES:
         return REAL
-    if key in _PROXY_SOURCES:
+    if key in _PROXY_SOURCES or key.startswith("proxy") \
+            or key.startswith("gismo-proxy"):
         return PROXY
     if key in _MIRRORED_SOURCES:
         return MIRRORED
@@ -149,13 +157,26 @@ def classify_xg(source=None, kind=None, mode=None):
 
     Returns {"kind", "weight", "source", "reason"}.
     """
+    source_key = str(source).strip().lower() if source is not None else ""
+    low_confidence = (source_key in _LOW_CONFIDENCE_SOURCES
+                      or source_key.startswith("google_ai"))
     resolved = _normalise_kind(kind)
-    if resolved is None:
+    if low_confidence:
+        # google_ai can never become measured real xG even if a
+        # caller hands kind="real"; keep the source label truthful.
+        resolved = PROXY
+    elif resolved is None:
         resolved = _kind_from_source(source)
     if resolved is None:
         resolved = NONE
     weight = weight_for_kind(resolved, mode)
-    if resolved == REAL:
+    if low_confidence:
+        weight = min(weight, 0.5)  # google_ai never full weight, any mode
+    measured = resolved == REAL and not low_confidence
+    if low_confidence:
+        reason = ("low-confidence AI xG (%s), never measured, "
+                  "down-weighted to %.2f" % (source or "google_ai", weight))
+    elif resolved == REAL:
         reason = "real xG (%s), full weight" % (source or "unspecified source")
     elif resolved == PROXY:
         reason = ("proxy xG (%s), down-weighted to %.2f"
@@ -164,10 +185,11 @@ def classify_xg(source=None, kind=None, mode=None):
         reason = ("mirrored/copied xG (%s), down-weighted to %.2f"
                   % (source or "unspecified source", weight))
     else:
-        reason = ("no usable xG provenance (source %r, kind %r) — dropped"
+        reason = ("no usable xG provenance (source %r, kind %r) - dropped"
                   % (source, kind))
     return {"kind": resolved, "weight": weight,
-            "source": source, "reason": reason}
+            "source": source, "reason": reason,
+            "measured": measured, "low_confidence": low_confidence}
 
 
 def classify_xg_pair(home, away, mode=None):
@@ -200,7 +222,10 @@ def classify_xg_pair(home, away, mode=None):
         reason = ("pair down-weighted to %.2f by the %s side (%s)"
                   % (weight, weaker, kind))
     return {"kind": kind, "weight": weight, "reason": reason,
-            "home": h, "away": a}
+            "home": h, "away": a,
+            "measured": bool(h.get("measured") and a.get("measured")),
+            "low_confidence": bool(h.get("low_confidence")
+                                   or a.get("low_confidence"))}
 
 
 def blend(rate, xg_val, weight):

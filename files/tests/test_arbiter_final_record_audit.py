@@ -187,11 +187,11 @@ class ArbiterFinalRecord(unittest.TestCase):
                              "chosen_engine": "oracle"},
                     arbiter_final=True, slip_eligible=True)
         below_floor = dict(base, lb_ev=-0.30)
-        # Test-change-reason: Peter 24 Dec 2026 discard
-        # authorisation. Below the former clean floor is a
-        # ranking penalty and a label, never a fence. The
-        # hard blocks below still fence.
-        self.assertTrue(bp.gate_pass(below_floor, NOW))
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. Below the clean floor is a fence on
+        # clean homes again, Lottery only subject to its
+        # fence. The hard blocks below still fence.
+        self.assertFalse(bp.gate_pass(below_floor, NOW))
         self.assertTrue(leg_parity.below_clean_floor(below_floor))
         not_supported = json.loads(json.dumps(base))
         not_supported["goal_verifier"]["evidence_audit"][

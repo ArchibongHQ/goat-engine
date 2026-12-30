@@ -46,6 +46,12 @@ from datetime import datetime, timedelta, timezone
 DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
 DECISION_WEIGHT = 0.05
 DECISION_SIGNAL_CAP = 0.15
+LAGOS = timezone(timedelta(hours=1))
+NOT_PUBLIC = "Not publicly available"
+
+
+class CensusError(ValueError):
+    """Raised when the consumption census does not reconcile."""
 DUPLICATE_SOURCES_MAX = 100
 DUPLICATE_SOURCE_MAX_CHARS = 200
 REFUSED_EVENT_ID_REASON = (
@@ -276,19 +282,7 @@ def _is_simulated(event):
     return "srl" in blob.split() or "simulated" in blob
 
 
-NOT_PUBLIC = "Not publicly available"
-
-
-class CensusError(ValueError):
-    """Raised when the consumption census does not reconcile."""
-
-
 def _is_synthetic(record, event):
-    """True when a row or fixture is labelled synthetic.
-
-    Synthetic rows are counted apart and never read as evidence,
-    so a labelled test payload cannot inflate consumption.
-    """
     for obj in (record or {}, event or {}):
         val = obj.get("synthetic")
         if val is True:
@@ -299,24 +293,79 @@ def _is_synthetic(record, event):
     return False
 
 
-def _value_problem(value):
-    """Name a value shape that carries no evidence, else None.
+def _parse_retrieved_at(value):
+    """Return WAT (+01:00) text from an offset-aware ISO timestamp.
 
-    Only empty shapes refuse. A decision value without a lean or
-    score still attaches, because recorded producer shapes such as
-    market fair probabilities carry context with a zero lean.
+    Decision rows are consumed into scoring, so a provenance clock
+    without an offset cannot be ordered against Lagos board dates
+    and refuses by name. Non-decision rows keep the bounded echo
+    contract already landed on main.
     """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("retrieved time missing or unparsed")
+    text = value.strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("retrieved time unparsed: %r" % value)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("retrieved time is naive, offset required")
+    return parsed.astimezone(LAGOS).isoformat()
+
+
+def _decision_shape_problem(value):
     if isinstance(value, bool):
         return "value shape refused: boolean is not a value"
     if isinstance(value, (int, float)):
         if not math.isfinite(float(value)):
             return "value shape refused: non-finite number"
         return None
-    if isinstance(value, str) and not value.strip():
-        return "value shape refused: blank text"
-    if isinstance(value, (dict, list)) and not value:
-        return "value shape refused: empty value"
-    return None
+    if isinstance(value, str):
+        if not value.strip():
+            return "value shape refused: blank text"
+        return None
+    if isinstance(value, dict):
+        if not value:
+            return "value shape refused: empty object"
+        has_score = "score" in value or "lean_score" in value
+        has_lean = any(k in value for k in ("lean", "direction"))
+        has_reference = any(k in value for k in ("fair_probs", "market"))
+        if not (has_score or has_lean or has_reference):
+            return "value shape refused: decision value has no lean or score"
+        for key in ("score", "lean_score"):
+            if key in value:
+                raw = value[key]
+                if isinstance(raw, bool) or not isinstance(
+                        raw, (int, float)) or not math.isfinite(float(raw)):
+                    return ("value shape refused: %s is not a finite number"
+                            % key)
+        for key in ("lean", "direction"):
+            if key in value and not isinstance(value[key], str):
+                return "value shape refused: %s is not text" % key
+        return None
+    return "value shape refused: unsupported type %s" % type(value).__name__
+
+
+def _value_problem(family_id, value):
+    if value is None:
+        return "value missing"
+    if REGISTRY.get(family_id, {}).get("group") in DECISION_GROUPS:
+        return _decision_shape_problem(value)
+    if isinstance(value, bool):
+        return "value shape refused: boolean is not a value"
+    if isinstance(value, (int, float)):
+        if not math.isfinite(float(value)):
+            return "value shape refused: non-finite number"
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            return "value shape refused: blank text"
+        return None
+    if isinstance(value, dict):
+        if not value:
+            return "value shape refused: empty object"
+        return None
+    return "value shape refused: unsupported type %s" % type(value).__name__
 
 
 def _validate_record(family_id, record, event):
@@ -333,13 +382,6 @@ def _validate_record(family_id, record, event):
     if _value_exceeds_bound(record.get("value")):
         return ("value exceeds the attachment bound, refused "
                 "rather than echoed unbounded")
-    shape = _value_problem(record.get("value"))
-    if shape:
-        return shape
-    if not record.get("retrieved_at"):
-        return "provenance missing retrieved time"
-    if not record.get("source"):
-        return "provenance missing source"
     if family_id == "gemini_odds_gap_fill":
         value = record.get("value")
         if isinstance(value, dict) and any(
@@ -349,7 +391,33 @@ def _validate_record(family_id, record, event):
             # booking uses exact SportyBet Nigeria offered legs only.
             return ("model price refused, a missing price stays "
                     "missing")
+    shape = _value_problem(family_id, record.get("value"))
+    if shape:
+        return shape
+    if not record.get("retrieved_at"):
+        return "provenance missing retrieved time"
+    if REGISTRY.get(family_id, {}).get("group") in DECISION_GROUPS:
+        try:
+            _parse_retrieved_at(record.get("retrieved_at"))
+        except ValueError as exc:
+            return str(exc)
+    if not record.get("source"):
+        return "provenance missing source"
     return None
+
+
+def _raw_lean(value):
+    if not isinstance(value, dict):
+        return 0.0
+    raw = value.get("score", value.get("lean_score"))
+    if raw is None:
+        lean = str(value.get("lean") or value.get("direction") or "").lower()
+        raw = 1.0 if lean in ("home", "over", "yes", "positive") else (
+            -1.0 if lean in ("away", "under", "no", "negative") else 0.0)
+    try:
+        return max(-1.0, min(1.0, float(raw)))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 _RSS_SLUG_SUFFIXES = (" fc", " cf", " sc", " afc", " ac", " u21",
@@ -708,29 +776,27 @@ def attach_restored_context(events, records_by_family=None,
     names every family as present with provenance or missing with
     the reason. No fixture is added and no selection is affected.
 
-    Presence is not consumption. A present record counts consumed
-    only when the decision signal read it, affected only when its
-    contribution was non-zero, and audit-only families stay unread
-    with consumed zero. Synthetic and simulated rows never count
-    as consumed or affected evidence. The producer and the
-    evaluator must be named and must differ, so a family cannot
-    grade its own arrival as consumption.
+    Consumption counts are separate from presence: a present record
+    is consumed only when the decision signal read it, affected only
+    when its contribution was non-zero, and audit-only rows stay
+    unread with consumed zero. Synthetic and simulated rows never
+    count as consumed or affected evidence.
     """
+    records_by_family = records_by_family or {}
     if not isinstance(producer, str) or not producer.strip():
         raise ValueError("producer must be named")
     if not isinstance(evaluator, str) or not evaluator.strip():
         raise ValueError("separate evaluator must be named")
     if producer.strip().casefold() == evaluator.strip().casefold():
         raise ValueError("producer and separate evaluator must differ")
-    records_by_family = records_by_family or {}
-    retrieved_at = retrieved_at or datetime.now(
-        timezone.utc).isoformat()
+    if retrieved_at is None:
+        retrieved_at = datetime.now(LAGOS).isoformat()
     retrieved_echo, retrieved_extra = _bounded_echo(
         retrieved_at, "retrieved_at", "retrieved_at")
     recorded_echo, recorded_extra = _bounded_echo(
         retrieved_at, "retrieved_at", "recorded_at")
     all_events = list(events)
-    simulated = [e for e in all_events if _is_simulated(e)]
+    simulated_events = [e for e in all_events if _is_simulated(e)]
     eligible = [e for e in all_events if not _is_simulated(e)]
     eligible_ids = {e.get("eventId") for e in eligible
                     if _lawful_event_id(e.get("eventId"))}
@@ -740,6 +806,9 @@ def attach_restored_context(events, records_by_family=None,
     refused = {}
     for family_id in REGISTRY:
         rows = records_by_family.get(family_id) or []
+        if not isinstance(rows, list):
+            raise ValueError("records for family %s are not a list"
+                             % family_id)
         by_id[family_id] = {}
         duplicates[family_id] = {}
         duplicate_counts[family_id] = {}
@@ -830,6 +899,13 @@ def attach_restored_context(events, records_by_family=None,
                         extra_total - len(extra)}
                 reasons[problem] = reasons.get(problem, 0) + 1
                 continue
+            if spec["group"] in DECISION_GROUPS:
+                # Validated decision rows carry offset-aware time and
+                # echo it in Lagos time; non-decision rows keep the
+                # bounded echo unchanged.
+                record_echo = _parse_retrieved_at(
+                    record.get("retrieved_at"))
+                record_extra = {}
             synthetic_row = _is_synthetic(record, event)
             if synthetic_row:
                 synthetic += 1
@@ -860,13 +936,11 @@ def attach_restored_context(events, records_by_family=None,
         missing = total - present - synthetic - failure
         family_counts[family_id] = {
             "present": present, "synthetic": synthetic,
-            "failure": failure, "missing": missing,
-            "eligible": total}
+            "failure": failure, "missing": missing, "eligible": total}
         coverage[family_id] = {
             "group": spec["group"], "data_type": spec["data_type"],
             "present": present, "synthetic": synthetic,
-            "failure": failure, "missing": missing,
-            "eligible": total,
+            "failure": failure, "missing": missing, "eligible": total,
             "share": round(present / total, 4) if total else None,
             "missing_reasons": reasons,
             "duplicate_records": sum(
@@ -879,40 +953,28 @@ def attach_restored_context(events, records_by_family=None,
             "consumer": spec["consumer"], "role": spec["role"],
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"]}
-    decision_rows = {}
+    consumed_counts = {f: 0 for f in REGISTRY}
+    affected_counts = {f: 0 for f in REGISTRY}
     for event in eligible:
         contributions = []
         total = 0.0
         block = event.get("restored_endpoint_context") or {}
         for family_id, spec in REGISTRY.items():
+            # Only decision makers are read into the signal. Audit
+            # and context families stay present but unread, so
+            # presence is never reported as consumption.
             if spec["role"] != "decision_maker":
                 continue
             row = block.get(family_id) or {}
             if row.get("status") != "present":
                 continue
-            value = row.get("value") if isinstance(
-                row.get("value"), dict) else {}
-            raw = value.get("score", value.get("lean_score"))
-            if raw is None:
-                lean = str(value.get("lean") or value.get(
-                    "direction") or "").lower()
-                raw = 1.0 if lean in ("home", "over", "yes",
-                                      "positive") else (
-                    -1.0 if lean in ("away", "under", "no",
-                                     "negative") else 0.0)
-            try:
-                raw = float(raw)
-            except (TypeError, ValueError):
-                raw = 0.0
-            if isinstance(value.get(
-                    "score", value.get("lean_score")), bool) or (
-                    not math.isfinite(raw)):
-                raw = 0.0
-            raw = max(-1.0, min(1.0, raw))
+            value = row.get("value")
+            raw = _raw_lean(value)
             contribution = round(spec["weight"] * raw, 4)
-            decision_rows.setdefault(family_id, []).append(
-                contribution)
-            total += contribution
+            consumed_counts[family_id] += 1
+            if contribution != 0.0:
+                total += contribution
+                affected_counts[family_id] += 1
             contributions.append({
                 "family": family_id, "raw_lean": raw,
                 "weight": spec["weight"],
@@ -924,36 +986,38 @@ def attach_restored_context(events, records_by_family=None,
         event["restored_decision_signal"] = {
             "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
             "contributions": contributions,
-            "rows_read": len(contributions),
+            "rows_read": sum(1 for c in contributions),
             "affects_selections": any(
                 c["contribution"] != 0.0 for c in contributions),
             "recorded_at": recorded_echo, **recorded_extra}
     ledger = []
+    census_consumed = census_affected = 0
     for family_id, spec in REGISTRY.items():
         counts = family_counts[family_id]
         if spec["role"] == "decision_maker":
-            rows = decision_rows.get(family_id, [])
-            consumed = len(rows)
-            affected = sum(1 for c in rows if c != 0.0)
+            consumed = consumed_counts[family_id]
+            affected = affected_counts[family_id]
+            unread = counts["present"] - consumed
         else:
             consumed = 0
             affected = 0
-        unread = counts["present"] - consumed
-        if (counts["present"] + counts["synthetic"] +
-                counts["failure"] + counts["missing"] !=
-                counts["eligible"]):
+            unread = counts["present"]
+        if counts["present"] + counts["synthetic"] + \
+                counts["failure"] + counts["missing"] != counts["eligible"]:
             raise CensusError(
                 "census does not reconcile for %s" % family_id)
-        if consumed + unread != counts["present"] or unread < 0:
+        if consumed + unread != counts["present"]:
             raise CensusError(
-                "consumed plus unread does not equal present "
-                "for %s" % family_id)
+                "consumed plus unread does not equal present for %s"
+                % family_id)
         if affected > consumed:
-            raise CensusError(
-                "affected exceeds consumed for %s" % family_id)
-        coverage[family_id].update({
-            "consumed": consumed, "affected": affected,
-            "unread": unread, "simulated": len(simulated)})
+            raise CensusError("affected exceeds consumed for %s"
+                              % family_id)
+        if spec["role"] != "decision_maker" and (consumed or affected):
+            raise CensusError("audit-only family %s counted as consumed"
+                              % family_id)
+        census_consumed += consumed
+        census_affected += affected
         ledger.append({
             "family": family_id, "group": spec["group"],
             "consumer": spec["consumer"], "role": spec["role"],
@@ -962,15 +1026,12 @@ def attach_restored_context(events, records_by_family=None,
             "failure": counts["failure"],
             "missing": counts["missing"],
             "eligible": counts["eligible"],
-            "consumed": consumed,
-            "affected": affected,
-            "unread": unread,
-            "simulated": len(simulated),
+            "consumed": consumed, "affected": affected,
+            "unread": unread, "simulated": len(simulated_events),
             "consumed_basis": (
                 "rows read into decision contributions"
                 if spec["role"] == "decision_maker"
-                else "audit-only family, no downstream read "
-                     "counted"),
+                else "audit-only family, no downstream read counted"),
             "honest_gap": None if counts["present"] else (
                 "no lawful record acquired yet, family reads "
                 "missing on every fixture"),
@@ -978,25 +1039,38 @@ def attach_restored_context(events, records_by_family=None,
             "weight": spec["weight"],
             "affects_selections": spec["affects_selections"],
             "recorded_at": recorded_echo, **recorded_extra})
-    totals = {key: sum(c[key] for c in family_counts.values())
-              for key in ("present", "synthetic", "failure",
-                          "missing")}
-    if sum(totals.values()) != len(eligible) * len(REGISTRY):
-        raise CensusError(
-            "census totals do not reconcile against eligible "
-            "fixtures")
     for event in all_events:
         if _is_simulated(event):
             event["restored_endpoint_context"] = {
                 "status": "excluded_simulated_fixture",
-                "reason": ("simulated fixtures never enter the "
-                           "board"),
+                "reason": "simulated fixtures never enter the board",
                 "display": NOT_PUBLIC}
             event.pop("restored_decision_signal", None)
+    total_present = sum(v["present"] for v in family_counts.values())
+    total_synthetic = sum(v["synthetic"] for v in family_counts.values())
+    total_failure = sum(v["failure"] for v in family_counts.values())
+    total_missing = sum(v["missing"] for v in family_counts.values())
+    expected_total = len(eligible) * len(REGISTRY)
+    if (total_present + total_synthetic + total_failure +
+            total_missing != expected_total):
+        raise CensusError(
+            "census totals do not reconcile against eligible fixtures")
     return {"coverage": coverage, "consumption_ledger": ledger,
             "eligible_fixtures": len(eligible),
+            "simulated_excluded": len(simulated_events),
             "families": len(REGISTRY),
-            "retrieved_at": retrieved_echo, **retrieved_extra}
+            "producer": producer.strip(),
+            "evaluator": evaluator.strip(),
+            "retrieved_at": retrieved_echo, **retrieved_extra,
+            "census": {
+                "present": total_present,
+                "synthetic": total_synthetic,
+                "failure": total_failure,
+                "missing": total_missing,
+                "consumed": census_consumed,
+                "affected": census_affected,
+                "expected_slots": expected_total,
+                "reconciles": True}}
 
 
 def _parse_instant(value):

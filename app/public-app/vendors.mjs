@@ -12,6 +12,7 @@ import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-servic
 
 export { validateVendorEnv };
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
+import { killSwitchPath, switchEngaged } from '../support/src/kill-switches.mjs';
 import {
   geminiChatGenerationConfig,
   geminiChatThinkingLevel, geminiFallbackEligible, geminiReceipt,
@@ -118,7 +119,7 @@ export function stripPersonalData(text = '') {
 // seam, production passes nothing.
 const VENDOR_TIMEOUT_MS = { default: 10000, cache: 5000, errors: 5000, storage: 15000, ai: 60000 };
 
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database, vendorTimeoutMs } = {}) {
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database, vendorTimeoutMs, killSwitchPath: killPath = undefined } = {}) {
   const budget = (kind) => (Number.isFinite(vendorTimeoutMs) && vendorTimeoutMs > 0
     ? vendorTimeoutMs : VENDOR_TIMEOUT_MS[kind] ?? VENDOR_TIMEOUT_MS.default);
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
@@ -158,6 +159,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
 
   return {
     outbox,
+    // True only when a database client was injected by the
+    // composition root. The settings route keys off this flag,
+    // never off mode strings or env names.
+    databaseConfigured: Boolean(database),
     status: () => vendorStatus(env),
     validation: () => validation,
 
@@ -472,6 +477,16 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
         const gated = gate('ai', { provider: null, reply: null }); if (gated) return gated;
+        // Provider kill switches, read fresh per call. Gemini
+        // stopped falls back stripped as today. DeepSeek stopped
+        // never receives a call. Both stopped makes no network call.
+        const ksPath = killPath === undefined ? killSwitchPath(env) : killPath;
+        const geminiStopped = switchEngaged(ksPath, 'provider:gemini');
+        const deepseekStopped = switchEngaged(ksPath, 'provider:deepseek');
+        if (geminiStopped && deepseekStopped) {
+          return { ok: false, mode: 'vendor-error', provider: null, model: null,
+            status: null, reply: null, error: 'providers_stopped' };
+        }
         if (typeof prompt !== 'string' || !prompt.trim())
           return invalid('ai', { provider: null, reply: null });
         const chatModel = resolveGeminiChatModel(env);
@@ -519,7 +534,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
               error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
           }
         };
-        if (env.GEMINI_HELPER_PATH || env.GEMINI_API_KEY) {
+        if (!geminiStopped && (env.GEMINI_HELPER_PATH || env.GEMINI_API_KEY)) {
           const first = await attemptGemini(chatModel);
           if (first.ok) return first;
           // A client error (400 key not valid, 401, 403) or an empty
@@ -542,14 +557,19 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
               return { ...second, fallback: true, fallbackFrom: chatModel,
                 fallbackReason, receipt };
             }
+            if (deepseekStopped)
+              return { ...second, fallback: true, fallbackFrom: chatModel,
+                fallbackReason, fallbackGate: 'deepseek_stopped' };
             if (!env.DEEPSEEK_API_KEY)
               return { ...second, fallback: true, fallbackFrom: chatModel,
                 fallbackReason, fallbackGate: 'deepseek_api_key_missing' };
+          } else if (deepseekStopped) {
+            return { ...first, fallbackGate: 'deepseek_stopped' };
           } else if (!env.DEEPSEEK_API_KEY) {
             return { ...first, fallbackGate: 'deepseek_api_key_missing' };
           }
         }
-        if (env.DEEPSEEK_API_KEY) {
+        if (!deepseekStopped && env.DEEPSEEK_API_KEY) {
           let data;
           try {
             data = await call('https://api.deepseek.com/chat/completions', {
@@ -567,6 +587,11 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           if (!reply) return { ok: false, mode: 'vendor-error', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: null, error: 'deepseek_empty_reply' };
           return { ok: true, mode: 'vendor', provider: 'deepseek',
             model: env.DEEPSEEK_MODEL || 'deepseek-chat', fallback: true, reply };
+        }
+        if ((geminiStopped || deepseekStopped)
+          && (env.GEMINI_HELPER_PATH || env.GEMINI_API_KEY || env.DEEPSEEK_API_KEY)) {
+          return { ok: false, mode: 'vendor-error', provider: null, model: null,
+            status: null, reply: null, error: 'providers_stopped' };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
         return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });

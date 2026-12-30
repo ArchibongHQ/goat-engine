@@ -8,8 +8,9 @@ writes it. They exist so regressions cannot reach the main branch quietly.
 - Nothing lands on the main branch except through a merged pull request.
 - A pull request merges only when the local gate passed on its exact
   head commit: `scripts/local-ci-gate.sh pr`, proof pasted into the
-  pull request. Hosted Actions minutes are exhausted, so hosted
-  workflows are manual only. Never merge on red, missing, or stale
+  pull request. The exact suite also runs hosted as four parallel
+  shards on standard runners for every pull request; the other
+  hosted workflows are manual only. Never merge on red, missing, or stale
   proof. Detail: docs/local-ci-gate.md.
 - The nightly of record is local at 03:17 WAT:
   `scripts/local-ci-gate.sh nightly`, full suite in both flag

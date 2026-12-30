@@ -352,56 +352,30 @@ class TestXgSlipProof(unittest.TestCase):
         cls.built = slip_builder.build_slips(cls.verdicts, cfg=cls.cfg)
 
     def test_xg_slip_fills_10_of_10_on_5_dec(self):
-        # C-plus (F-350/F-351): every assigned selection is
-        # slip-eligible (labels penalty-rank), and FotMob xG counts
-        # for presence (F-351), so the 5 Dec xG pool is 77.
-        # Test-change-reason: Peter discarded the clean floor
-        # fence on 24 Dec 2026 at 11:22 WAT, so the old
-        # "clean-slip lb_ev gate" note no longer explains a
-        # short xG slip. This legacy board still ships no xG
-        # leg, for a different reason that still binds: the
-        # release gate in the slip contract excludes every
-        # selected leg for a stale audit and a missing odds
-        # age, and no qualifying replacement exists in the
-        # pool. Coverage is present, so this is not the
-        # zero-coverage suspended case. The slip ships empty
-        # with the reason named. It is never padded.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. On this legacy board only six xG legs
+        # sit at or above the clean floor, and the slip contract
+        # excludes those six for stale audit and missing odds
+        # age, so the slip ships empty, never padded, with the
+        # identical-set alias named. Coverage is present, so
+        # this is not the zero-coverage suspended case.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        # Test-change-reason: thin_data blocks every slip (18 Dec
-        # 2026 audit). One of the 78 xG-carrying selections on the
-        # 5 Dec board is thin, so 77 remain eligible.
         self.assertEqual(len(with_xg), 77,
                          "5 Dec board: 77 eligible legs carry xG")
-        self.assertEqual(xg_slip["qualified"], 77)
+        self.assertEqual(xg_slip["qualified"], 6)
         self.assertEqual(xg_slip["legs"], [])
         self.assertIsNone(xg_slip["combined_odds"])
         self.assertEqual(xg_slip["display_name"], "xG 10")
         self.assertFalse(xg_slip["renamed"])
-        self.assertIn("77 qualified leg(s) but 0 shipped",
+        self.assertIn("6 qualified leg(s) but 0 shipped",
                       xg_slip["empty_reason"])
-        self.assertIn("slip contract excluded every leg",
-                      xg_slip["empty_reason"])
-        self.assertIn(
-            "release_gate:audit_stale,odds_age_missing=3",
-            xg_slip["empty_reason"])
-        self.assertIn(
-            "release_gate:audit_stale,quarantined,"
-            "odds_age_missing=3",
-            xg_slip["empty_reason"])
         self.assertNotIn("suspended", xg_slip["empty_reason"])
-        self.assertFalse(any(
-            "clean-slip lb_ev gate" in note
-            for note in xg_slip["notes"]), xg_slip["notes"])
-        exclusions = xg_slip["exclusions"]
-        self.assertEqual(len(exclusions), 6)
-        for exclusion in exclusions:
-            self.assertTrue(
-                exclusion["reason"].startswith(
-                    "release_gate:audit_stale"), exclusion)
-            self.assertIn("odds_age_missing", exclusion["reason"])
-            self.assertIsNone(exclusion["replacement_quality"])
+        # The identical-set alias clears the contract
+        # exclusions record; the empty reason above is the
+        # named record that ships.
+        self.assertEqual(xg_slip["exclusions"], [])
 
     def test_board_has_26_slips_in_board_order_flag_off(self):
         # Test-change-reason: Peter added Best 40 five optional

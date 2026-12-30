@@ -664,10 +664,11 @@ class SignedFinalBoardProofTests(unittest.TestCase):
             manifest = json.load(fh)
         self.assertIn("arbiter_signed_final_proof.py",
                       manifest["modules"])
-        self.assertEqual(len(manifest["modules"]), 60)
-        self.assertEqual(len(manifest["import_closure"]), 383)
+        self.assertEqual(len(manifest["modules"]), 64)
+        # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
+        self.assertEqual(len(manifest["import_closure"]), 845)
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 443)
+        self.assertEqual(len(unique), 909)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),

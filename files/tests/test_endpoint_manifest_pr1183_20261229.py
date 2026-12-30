@@ -66,10 +66,11 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertEqual(core.count(REASONS_NAME), 1)
         self.assertNotIn(REASONS_NAME, closure)
         self.assertTrue((FILES / REASONS_NAME).is_file())
-        self.assertEqual(len(core), 60)
-        self.assertEqual(len(closure), 383)
+        self.assertEqual(len(core), 64)
+        # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
+        self.assertEqual(len(closure), 845)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 443)
+        self.assertEqual(len(set(core + closure)), 909)
 
 
 if __name__ == "__main__":

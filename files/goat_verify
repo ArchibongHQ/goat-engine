@@ -60,6 +60,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -101,6 +102,36 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def _validate_withheld_run_dir(run_dir, date):
+    """Canonical run folder, or refuse before any withheld write.
+
+    Duplicated from the engine writer because this fallback must stay
+    safe when the engine writer is unavailable. The folder must exist
+    as a directory and the event paths must not be symbolic links.
+    """
+    if not isinstance(run_dir, (str, os.PathLike)):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    raw = os.fspath(run_dir)
+    if isinstance(raw, bytes) or not raw or "\x00" in raw:
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    resolved = os.path.realpath(raw)
+    if not os.path.isdir(resolved):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    name = "withheld_%s.json" % date
+    for candidate in (os.path.join(resolved, name),
+                      os.path.join(resolved, name + ".tmp")):
+        if os.path.islink(candidate):
+            raise ValueError(
+                "withheld run folder event path must not be a link")
+        if os.path.commonpath([resolved, candidate]) != resolved:
+            raise ValueError(
+                "withheld run folder event path escapes the folder")
+    return resolved
+
+
 def _inside(base, path):
     """True iff the resolved ``path`` is inside the resolved ``base``."""
     base = os.path.realpath(base)
@@ -114,10 +145,28 @@ def _write_json_in_run_dir(run_dir, name, obj):
     path = os.path.join(run_dir, name)
     if not _inside(run_dir, path):
         raise ValueError("refusing to write outside the run folder: %s" % path)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(obj, handle, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    # Unique exclusive temp: mkstemp creates a fresh inode with
+    # O_CREAT and O_EXCL, so a planted symlink or hardlink at a
+    # guessed temp name can never be the file written. O_NOFOLLOW
+    # alone stops symlink swap, not hardlink truncation of an
+    # outside inode (lane 4325 finding, 28 December 2026).
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path) or ".",
+        prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        try:
+            os.fchmod(fd, 0o644)
+        except (AttributeError, OSError):
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return path
 
 
@@ -340,20 +389,31 @@ class GoatVerify:
         """CLI-side withheld event (guardrail refusal only — the agent
         writes its own on every other WITHHELD path). Prefers C1's
         writer so the shape stays identical; local fallback otherwise."""
+        from datetime import date as _date
+        try:
+            _parsed = _date.fromisoformat(str(self.date))
+        except ValueError:
+            raise ValueError(
+                "withheld run_date must be a real YYYY-MM-DD date")
+        if _parsed.isoformat() != str(self.date):
+            raise ValueError(
+                "withheld run_date must be a real YYYY-MM-DD date")
+        run_dir = _validate_withheld_run_dir(self.effective_dir, self.date)
         try:
             sys.path.insert(0, self.args["verifier_dir"])
             from goat_verifier_withheld import write_withheld_event
             return write_withheld_event(
-                self.effective_dir, self.date, self.run_id, list(codes), "")
+                run_dir, self.date, self.run_id, list(codes), "")
         except Exception:
             event = {
-                "date": self.date, "run_id": self.run_id,
+                "date": self.date, "run_date": self.date,
+                "status": "withheld", "run_id": self.run_id,
                 "event_type": "WITHHELD", "failing_checks": list(codes),
                 "verdict_file": "", "timestamp_utc": now_iso(),
                 "fixed": False, "fix_attempts": [],
             }
             return _write_json_in_run_dir(
-                self.effective_dir, "withheld_%s.json" % self.date, event)
+                run_dir, "withheld_%s.json" % self.date, event)
 
     # -- correction note (fix loop cleared a WITHHELD) ------------------
     def write_correction_note(self, agent_log, verdict):

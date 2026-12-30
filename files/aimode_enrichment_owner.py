@@ -14,9 +14,11 @@ aimode_shard<N>_evidence.json in the run folder are merged by exact
 query when no evidence map is supplied.
 
 Outputs: aimode_enrichment_dispatch.json naming shards, pacing and
-stop reasons; aimode_enrichment_census.json with queried, answered,
-accepted, joined, consumed, rejected, pending and
-unavailable counts. Exit 0 only when the analysis gate is ready,
+stop reasons; aimode_enrichment_census.json in the bound shape
+the booking gate reads: board date, generation, fixture ids,
+enrichment run completion, disjoint partition buckets summing
+to queried, named gaps and reader-stamped proof. Exit 0 only
+when the analysis gate is ready,
 2 while dispatch or ingest is pending with tasks named, 3 when a
 live lease is held by another agent, 4 when an empty pack has no
 producer provenance proving empty, named in the census with no
@@ -31,15 +33,16 @@ census and dispatch. No Google answer is fabricated. Structured
 evidence already present is validated, applied and consumed.
 Analysis proceeds only when the gate is ready; otherwise the
 gate-only check withholds by name, never silent.
-Hard gate, Peter 29 Dec 2026 1:54am Nigerian time: no analysis
-and no board without AI Mode enrichment for all acquired
-fixtures. Every missing field is queried. Each task ends
-reader-stamp consumed, or unavailable named with verbatim
-evidence. Pending, captcha, malformed evidence, expired and
-absent census block by name. No degraded proceed and no
-partial fixture set. Structured present fields are named not
-queried in the census. The analysis entry and the board entry
-both enforce hard_gate before any output.
+Gate, Peter corrected rule 29 Dec 2026: enrichment runs for
+every acquired fixture, then analysis proceeds with whatever
+data was acquired and the gaps named Not publicly available
+at weight zero, never invented. Unavailable and quarantined
+fields never block. Pending, expired and uncovered required
+fields are named gaps. Nobody may claim pending zero or
+consumed where the census says otherwise. Only universe
+misalignment blocks: absent or malformed census, identity
+disagreement, or pack tiers not covering the gate universe.
+Structured present fields are named not queried.
 Captcha and usage limit stop a shard with pending named. HMAC
 signing stays a named limit until Peter decides; no secret is
 created on silence. Oracle code is never edited here.
@@ -76,10 +79,17 @@ DEFAULT_PACE_SECONDS = 5
 DETERMINISTIC_AGENT = "deterministic-driver"
 JOB_NAME = "aimode_owner_job.json"
 ANSWERS_NAME = "aimode_owner_answers.json"
-# Hard gate terminal states. Expired is not terminal here: an
-# expired task was never answered and never named unavailable
-# with verbatim evidence, so it blocks analysis and board.
+# Gate terminal states. Peter corrected rule, 29 Dec 2026:
+# enrichment runs for every acquired fixture, then analysis
+# proceeds with whatever data was acquired and the gaps
+# named. Unavailable and quarantined fields never block;
+# they print Not publicly available at weight zero and are
+# never invented. Only universe misalignment blocks: a
+# fixture enrichment never ran for, or pack tiers that do
+# not cover the gate universe.
 HARD_TERMINAL_STATES = frozenset({"consumed", "unavailable_named"})
+GAP_DISPLAY = "Not publicly available"
+GAP_WEIGHT = 0
 # Recorded counts echo in blocker text only inside this range.
 # Anything outside it, however large, reads not_count, so a
 # recorded value can never stretch a blocker without bound.
@@ -191,6 +201,147 @@ def _write_json(path, payload):
         except OSError:
             pass
         raise
+
+
+def board_manifest_generation(run_dir):
+    """Provisional board generation from the manifest, or None.
+
+    The board manifest is the one identity enrichment, analysis
+    and booking share. A caller inventing its own generation
+    wedges the gate, because manifest, caller and census must
+    all agree, so the owner entry adopts this value by default
+    and refuses a mismatched caller value before dispatch.
+    """
+    path = os.path.join(run_dir, "board_generation.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    value = doc.get("generation_id")
+    return value if isinstance(value, str) and value.strip() \
+        and value == value.strip() else None
+
+
+def rebind_to_board_generation(run_dir, board_date, now=None):
+    """Align a coherent enrichment set to the board generation.
+
+    Inputs: run folder and board date. The pack producer record,
+    owner job, bundle evidence shards, census and dispatch must
+    all carry one previous generation, the board manifest must
+    still be provisional for this date, no codes or booking may
+    exist, and no live lease may hold the job. Outputs: those
+    records restamped to the manifest generation, each naming
+    the previous generation as provenance, plus a rebind record.
+    Failure: any third generation or guard above raises
+    ValueError before any file is written, so a refusal leaves
+    the folder untouched. This producer replaces hand editing
+    identity fields when an acquisition agent invented its own
+    generation instead of adopting the board manifest identity.
+    """
+    now = time.time() if now is None else now
+    manifest_path = os.path.join(run_dir, "board_generation.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            "board generation manifest unreadable: %s" % error)
+    board_gen = board_manifest_generation(run_dir)
+    if not board_gen or manifest.get("run_date") != board_date:
+        raise ValueError(
+            "board generation manifest does not name board date "
+            "%s" % board_date)
+    if manifest.get("state") != "provisional":
+        raise ValueError(
+            "board generation already %s; refusing to rebind "
+            "enrichment into a promoted board"
+            % manifest.get("state"))
+    for name in ("codes.json", "booking_%s.json" % board_date,
+                 "booking_%s_journal.json" % board_date):
+        if os.path.exists(os.path.join(run_dir, name)):
+            raise ValueError(
+                "%s exists; refusing generation rebind after "
+                "booking" % name)
+    if _live_lease(run_dir, DETERMINISTIC_AGENT, now) is not None:
+        raise ValueError(
+            "live enrichment lease holds the job; refusing "
+            "generation rebind under another owner")
+    # Validate the whole set before writing any record, so a
+    # third generation cannot leave a half-rebound folder.
+    targets = []
+    pack_path = os.path.join(run_dir, "aimode_cloud_query_pack.json")
+    names = [JOB_NAME, CENSUS_NAME, DISPATCH_NAME]
+    names += sorted(
+        os.path.basename(path) for path in glob.glob(
+            os.path.join(run_dir, "aimode_bundle_evidence_shard*.json")))
+    previous = None
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+        if not isinstance(doc, dict):
+            raise ValueError("%s is not a record" % name)
+        gen = doc.get("generation_id")
+        if gen == board_gen:
+            continue
+        if not gen or (previous is not None and gen != previous):
+            raise ValueError(
+                "%s carries generation %r, not the one previous "
+                "generation %r; refusing rebind"
+                % (name, gen, previous))
+        if doc.get("board_date") not in (None, board_date):
+            raise ValueError(
+                "%s board date %r does not match %s"
+                % (name, doc.get("board_date"), board_date))
+        previous = gen
+        targets.append((name, path, doc))
+    if os.path.exists(pack_path):
+        with open(pack_path, encoding="utf-8") as handle:
+            pack = json.load(handle)
+        producer = pack.get("producer") if isinstance(
+            pack, dict) else None
+        gen = producer.get("generation") if isinstance(
+            producer, dict) else None
+        if gen != board_gen:
+            if not gen or (previous is not None
+                           and gen != previous):
+                raise ValueError(
+                    "pack producer generation %r is not the one "
+                    "previous generation %r; refusing rebind"
+                    % (gen, previous))
+            previous = gen
+            targets.append(
+                ("aimode_cloud_query_pack.json", pack_path, pack))
+    if previous is None:
+        return {"generation_id": board_gen,
+                "previous_generation_id": board_gen,
+                "rebound": []}
+    rebound = []
+    for name, path, doc in targets:
+        if name == "aimode_cloud_query_pack.json":
+            doc["producer"]["generation"] = board_gen
+            doc["producer"]["previous_generation_id"] = previous
+        else:
+            doc["generation_id"] = board_gen
+            doc["previous_generation_id"] = previous
+        doc["generation_rebind"] = (
+            "acquisition generation rebound to the provisional "
+            "board generation manifest by producer; evidence "
+            "unchanged")
+        _write_json(path, doc)
+        rebound.append(name)
+    record = {"board_date": board_date,
+              "generation_id": board_gen,
+              "previous_generation_id": previous,
+              "rebound": rebound, "rebound_at": now}
+    _write_json(os.path.join(
+        run_dir, "aimode_generation_rebind.json"), record)
+    return record
 
 
 def build_dispatch(tasks, board_date, generation_id, agent_id,
@@ -551,25 +702,110 @@ def _coverage_record(census, pack=None, tasks=None):
     return 0, None, empty_provenance
 
 
-def _census_view(census, refused, pack=None, tasks=None):
-    """Flatten owner census into the enrichment census states."""
-    funnel = census.get("funnel") or {}
-    by_state = census.get("by_state") or {}
+def _census_view(census, refused, pack=None, tasks=None,
+                 run_completed=False):
+    """Flatten owner census into the bound enrichment census.
+
+    Bound shape for the booking and delivery gate (Peter
+    29 Dec 2026 proceed-with-gaps): board date, generation and
+    every acquired fixture id bind the census, the partition
+    buckets accepted, unavailable, quarantined, pending,
+    expired and rejected are disjoint current states summing
+    to queried, and every gap bucket is named so it prints
+    Not publicly available at weight zero. Funnel milestones
+    ride separately under funnel and never inflate the
+    partition: a task answered but not yet accepted is
+    quarantined, refused unknown queries are named apart
+    because they were never in the queried universe, and
+    reader-stamped counts only consumed tasks carrying
+    accepted and joined milestones. run_completed is true
+    only for a claimed owner pass that reached census write;
+    duplicate, malformed and empty-pack refusals stay false
+    so the booking gate refuses them by name.
+    """
+    funnel = census.get("funnel")
+    if not isinstance(funnel, dict):
+        funnel = {}
+    by_state = census.get("by_state")
+    if not isinstance(by_state, dict):
+        by_state = {}
     fixture_count, coverage, empty_provenance = _coverage_record(
         census, pack=pack, tasks=tasks)
+
+    def state_count(name):
+        value = by_state.get(name, 0)
+        return value if _is_bounded_count(value) else 0
+
+    queried = census.get("total", 0)
+    if not _is_bounded_count(queried):
+        queried = 0
+    # Disjoint current-state partition of the queried universe.
+    accepted = (state_count("accepted") + state_count("joined")
+                + state_count("consumed"))
+    quarantined = state_count("answered")
+    pending = state_count("pending") + state_count("claimed")
+    unavailable = state_count("unavailable_named")
+    expired = state_count("expired")
+    partition = (accepted + unavailable + quarantined + pending
+                 + expired)
+    named_gap_count = queried - accepted
+    gaps_named = bool(run_completed and partition == queried
+                      and named_gap_count >= 0)
+    if not gaps_named:
+        named_gap_count = 0
+    fixture_event_ids = []
+    if isinstance(coverage, dict):
+        ids = coverage.get("event_ids")
+        if isinstance(ids, list):
+            fixture_event_ids = [value for value in ids
+                                 if isinstance(value, str)
+                                 and value.strip()]
+    if not fixture_event_ids and tasks:
+        fixture_event_ids = sorted({
+            str(task.get("event_id")) for task in tasks
+            if isinstance(task, dict) and task.get("event_id")})
+    reader_stamped = 0
+    for task in tasks or []:
+        if not isinstance(task, dict) \
+                or task.get("state") != "consumed":
+            continue
+        milestones = task.get("milestones")
+        seen = {row for row in milestones
+                if isinstance(row, str)} \
+            if isinstance(milestones, (list, tuple)) else set()
+        if {"accepted", "joined"} <= seen:
+            reader_stamped += 1
     return {
         "board_date": census.get("board_date"),
         "generation_id": census.get("generation_id"),
-        "queried": census.get("total", 0),
-        "answered": funnel.get("answered", 0),
-        "accepted": funnel.get("accepted", 0),
-        "joined": funnel.get("joined", 0),
-        "consumed": funnel.get("consumed", 0),
-        "rejected": len(refused or []),
-        "pending": by_state.get("pending", 0)
-        + by_state.get("claimed", 0),
-        "unavailable": by_state.get("unavailable_named", 0),
-        "expired": by_state.get("expired", 0),
+        "fixture_event_ids": fixture_event_ids,
+        "enrichment_run_completed": bool(run_completed),
+        "gaps_named": gaps_named,
+        "named_gap_count": named_gap_count,
+        "bound_shape": "booking-census-v1",
+        "queried": queried,
+        "bundle_universe_fields": queried,
+        # States that required verbatim evidence, derived from
+        # current state; funnel milestones stay under funnel.
+        "answered": (quarantined + accepted + unavailable),
+        "accepted": accepted,
+        "joined": state_count("joined")
+        + state_count("consumed"),
+        "consumed": state_count("consumed"),
+        "reader_stamped": reader_stamped,
+        "reader_consumed": reader_stamped,
+        "quarantined": quarantined,
+        "rejected": 0,
+        "refused_unknown_queries": len(refused or []),
+        "pending": pending,
+        # Hard-gate incomplete definition, kept apart from the
+        # partition pending bucket so neither double counts.
+        "pending_incomplete": pending + quarantined + accepted
+        - state_count("consumed"),
+        "by_state": dict(by_state),
+        "funnel": dict(funnel),
+        "unavailable": unavailable,
+        "expired": expired,
         "by_field": census.get("by_field") or {},
         "owner": census.get("owner"),
         "lease_expires_at": census.get("lease_expires_at"),
@@ -588,9 +824,10 @@ def _census_view(census, refused, pack=None, tasks=None):
         "acquired_fixture_count": fixture_count,
         "acquired_fixture_coverage": coverage,
         "empty_pack_provenance": empty_provenance,
-        "hard_gate_rule": "no analysis or board without AI "
-                          "Mode enrichment for all acquired "
-                          "fixtures; no degraded proceed",
+        "hard_gate_rule": "enrichment runs for every "
+                          "acquired fixture, then analysis "
+                          "proceeds with gaps named Not "
+                          "publicly available at weight zero",
     }
 
 
@@ -993,8 +1230,18 @@ def _expected_identity(run_dir, expected_board_date,
         folder = os.path.basename(os.path.normpath(str(run_dir)))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", folder):
             dates.append(("folder", folder))
-        for name in ("board_generation.json",
-                     "early_board_generation.json"):
+        # Main and early passes carry separate generations
+        # in one run folder. The census under judgement is
+        # the main board census, so the main manifest is the
+        # expected identity source. The early manifest only
+        # fills identity when no main manifest exists, and
+        # the two are never unioned (30 Dec 2026: unioning
+        # blocked every main gate beside an early pass).
+        manifest_names = ("board_generation.json",)
+        if not os.path.exists(os.path.join(
+                run_dir, "board_generation.json")):
+            manifest_names = ("early_board_generation.json",)
+        for name in manifest_names:
             path = os.path.join(run_dir, name)
             if not os.path.exists(path):
                 continue
@@ -1151,9 +1398,9 @@ def _required_universe_blockers(events, tasks, structured):
 
     The required field universe is independent of the pack:
     the canonical gap detector reads the current events
-    packet, and every gap must be covered by an owner task
-    or a structured present record. A field omitted
-    consistently from pack, job and census still blocks.
+    packet. A required field covered by no owner task and
+    no structured present record is a named gap under the
+    corrected rule, never a blocker and never invented.
     Side tasks also cover the same team in the same league
     and season on another fixture, because team queries are
     deduplicated across fixtures.
@@ -1163,7 +1410,7 @@ def _required_universe_blockers(events, tasks, structured):
         gaps = aimode_gapfill.detect_gaps(events)
     except Exception:
         return ["required_field_universe: canonical gap "
-                "detector unavailable count 1"]
+                "detector unavailable count 1"]  # named gap
     by_id = {}
     for event in events:
         if isinstance(event, dict):
@@ -1241,21 +1488,22 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     bounded label and count. Writes nothing.
     """
     if not run_dir:
-        return ["pack_provenance: run folder absent count 1"]
+        return ["pack_provenance: run folder absent count 1"], []
     path = os.path.join(run_dir, "aimode_cloud_query_pack.json")
     if not os.path.exists(path):
-        return ["pack_provenance: pack file absent count 1"]
+        return ["pack_provenance: pack file absent count 1"], []
     try:
         with open(path, encoding="utf-8") as handle:
             pack = json.load(handle)
     except (OSError, ValueError):
-        return ["pack_provenance: pack file malformed count 1"]
+        return ["pack_provenance: pack file malformed count 1"], []
     if not isinstance(pack, dict):
-        return ["pack_provenance: pack is not a record count 1"]
+        return ["pack_provenance: pack is not a record count 1"], []
     stamp = pack.get("producer")
     if not isinstance(stamp, dict):
-        return ["pack_provenance: producer stamp absent count 1"]
+        return ["pack_provenance: producer stamp absent count 1"], []
     blockers = []
+    pack_gaps = []
     if stamp.get("board_date") != census.get("board_date") \
             or stamp.get("generation") != census.get(
                 "generation_id"):
@@ -1289,7 +1537,7 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
         pack_tasks = tasks_from_tiers(pack)
     except (TypeError, ValueError, KeyError):
         return blockers + [
-            "pack_provenance: pack tasks malformed count 1"]
+            "pack_provenance: pack tasks malformed count 1"], []
     if stamp.get("task_count") != len(tasks) \
             or stamp.get("total_queries") != len(pack_tasks) \
             or len(pack_tasks) != len(tasks):
@@ -1326,7 +1574,7 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     if recorded_set != required \
             or not isinstance(coverage, dict) \
             or coverage.get("required_field_count") != len(required):
-        blockers.append(
+        pack_gaps.append(
             "pack_provenance: required fields differ "
             "recorded_count %d required_count %d"
             % (len(recorded_set) if recorded_set else 0,
@@ -1419,10 +1667,10 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
                 "events_packet: coverage identities differ "
                 "packet_count %d coverage_count %d"
                 % (len(packet_ids), len(coverage_ids)))
-        blockers.extend(_required_universe_blockers(
+        pack_gaps.extend(_required_universe_blockers(
             events, tasks,
             structured if isinstance(structured, list) else []))
-    return blockers
+    return blockers, pack_gaps
 
 
 def _coverage_blockers(census, job, tasks, run_dir=None):
@@ -1438,7 +1686,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     blockers = []
     if not isinstance(census, dict):
         return ["acquired_fixture_coverage: census absent, "
-                "no acquired fixture coverage recorded"]
+                "no acquired fixture coverage recorded"], []
     count = census.get("acquired_fixture_count")
     coverage = census.get("acquired_fixture_coverage")
     provenance = census.get("empty_pack_provenance")
@@ -1446,7 +1694,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     generation_id = census.get("generation_id")
     if not _is_bounded_count(count):
         return ["acquired_fixture_coverage: acquired fixture "
-                "count is not_count count 1"]
+                "count is not_count count 1"], []
     task_fixtures = {str(task.get("event_id")) for task in tasks
                      if task.get("event_id")}
     if len(task_fixtures) > count:
@@ -1480,8 +1728,9 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
                 blockers.append(
                     "acquired_fixture_coverage: coverage event "
                     "ids do not cover owner job fixtures")
-        blockers.extend(_pack_blockers(
-            run_dir, census, coverage, tasks, count))
+        pack_blockers, pack_gaps = _pack_blockers(
+            run_dir, census, coverage, tasks, count)
+        blockers.extend(pack_blockers)
         if not tasks:
             if not record_agrees(provenance, count) \
                     or provenance.get("proven_empty") is not True \
@@ -1491,7 +1740,7 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
                     "acquired_fixture_coverage: zero tasks with "
                     "positive fixtures needs named empty-pack "
                     "provenance proving no queries remaining")
-        return blockers
+        return blockers, pack_gaps
     # Zero acquired fixtures: opening removed lane 6035. The
     # pack producer refuses a zero fixture universe, and a
     # zero record beside a real events packet was the hole
@@ -1503,27 +1752,28 @@ def _coverage_blockers(census, job, tasks, run_dir=None):
     blockers.append(
         "acquired_fixture_coverage: zero acquired fixtures "
         "cannot open the gate count 1")
-    return blockers
+    return blockers, []
 
 def hard_gate(run_dir, expected_board_date=None,
               expected_generation_id=None):
-    """Hard AI Mode enrichment gate for analysis and board.
+    """AI Mode enrichment gate, Peter corrected rule.
 
-    Peter, 29 Dec 2026 1:54am Nigerian time: no analysis and
-    no board without AI Mode enrichment for all acquired
-    fixtures. Ready only when board date and generation are
-    present in the census and owner job and agree exactly,
-    positive acquired fixture coverage is recorded or a
-    named empty-pack provenance record proves zero acquired
-    fixtures, every task is reader-stamp consumed or
-    unavailable named with verbatim evidence, and no stop
-    reason stands.
-    Pending, claimed, answered, accepted, joined and expired
-    all block by fixture and field. Absent or malformed
-    census blocks. There is no degraded proceed and no
-    partial fixture set. Structured present fields stay
-    named not queried in the census and never block.
-    Returns ready, exit_code, blockers, census and
+    Peter, 29 Dec 2026: enrichment must run for every
+    acquired fixture, then analysis proceeds with whatever
+    data was acquired and the gaps named. Unavailable and
+    quarantined fields never block; they print Not
+    publicly available at weight zero, never invented.
+    Pending, claimed, answered, accepted, joined, expired
+    and uncovered required fields are named gaps, not
+    blockers. Nobody may claim pending zero or consumed
+    where the census says otherwise.
+    What still blocks is universe misalignment only:
+    absent or malformed census or owner job, board date or
+    generation disagreement, acquired fixture coverage
+    absent, pack tiers not covering the gate universe
+    (fixture identities, task identity, events packet),
+    or census counts disagreeing with the owner job.
+    Returns ready, exit_code, blockers, gaps, census and
     structured_present. Writes nothing.
     """
     blockers = []
@@ -1563,8 +1813,9 @@ def hard_gate(run_dir, expected_board_date=None,
         census, job, run_dir=run_dir,
         expected_board_date=expected_board_date,
         expected_generation_id=expected_generation_id))
-    blockers.extend(_coverage_blockers(
-        census, job, tasks, run_dir=run_dir))
+    coverage_blockers, gaps = _coverage_blockers(
+        census, job, tasks, run_dir=run_dir)
+    blockers.extend(coverage_blockers)
     # Blocker text is bounded labels and counts only. Recorded
     # event ids, reasons and values never echo, so a code-shaped
     # or secret-shaped recorded string cannot reach console or
@@ -1580,7 +1831,8 @@ def hard_gate(run_dir, expected_board_date=None,
         if state not in HARD_TERMINAL_STATES:
             state_label = state if state in (
                 "pending", "claimed", "answered", "accepted",
-                "joined", "expired") else "other_state"
+                "joined", "expired", "quarantined",
+                "unavailable") else "other_state"
             key = (state_label, field,
                    bool(task.get("reason")))
             incomplete[key] = incomplete.get(key, 0) + 1
@@ -1606,14 +1858,19 @@ def hard_gate(run_dir, expected_board_date=None,
                 proof_missing[key] = proof_missing.get(key, 0) + 1
     for (state_label, field, has_reason), amount in sorted(
             incomplete.items()):
-        blockers.append(
-            "enrichment_incomplete: state %s field %s "
+        if state_label == "other_state":
+            blockers.append(
+                "enrichment_state_misalignment: unknown task "
+                "state field %s count %d" % (field, amount))
+            continue
+        gaps.append(
+            "enrichment_gap: state %s field %s "
             "reason_recorded %s count %d"
             % (state_label, field,
                "yes" if has_reason else "no", amount))
     for (label, field), amount in sorted(proof_missing.items()):
-        blockers.append("%s: field %s count %d"
-                        % (label, field, amount))
+        gaps.append("%s: field %s count %d"
+                    % (label, field, amount))
     if census is not None:
         stop_reason = census.get("stop_reason")
         if stop_reason:
@@ -1625,7 +1882,7 @@ def hard_gate(run_dir, expected_board_date=None,
                     if stop_reason.startswith(prefix):
                         label = prefix
                         break
-            blockers.append(
+            gaps.append(
                 "enrichment_stop_reason: %s count 1" % label)
         counts = {
             "queried": len(tasks),
@@ -1636,13 +1893,28 @@ def hard_gate(run_dir, expected_board_date=None,
                 if t.get("state") == "unavailable_named"),
             "expired": sum(1 for t in tasks
                            if t.get("state") == "expired"),
+            # Mirror census writer: pending is pending plus
+            # claimed only; pending_incomplete adds answered,
+            # accepted and joined. Older census records without
+            # pending_incomplete recorded incomplete as pending.
             "pending": sum(
                 1 for t in tasks
-                if t.get("state") not in HARD_TERMINAL_STATES
-                and t.get("state") != "expired"),
+                if t.get("state") in ("pending", "claimed")),
+            "pending_incomplete": sum(
+                1 for t in tasks
+                if t.get("state") in ("pending", "claimed",
+                                      "answered", "accepted",
+                                      "joined")),
         }
         for key, expected in sorted(counts.items()):
             recorded = census.get(key)
+            if key == "pending_incomplete" \
+                    and "pending_incomplete" not in census:
+                # Older census records never recorded the
+                # incomplete bucket; pending above still binds,
+                # and answered or accepted work stays a named
+                # gap, never a census mismatch blocker.
+                continue
             if recorded != expected:
                 blockers.append(
                     "census_mismatch: %s recorded %s owner "
@@ -1663,14 +1935,23 @@ def hard_gate(run_dir, expected_board_date=None,
         census.get("board_date") if census else None,
         census.get("generation_id") if census else None) \
         if ready else None
+    gaps = [
+        gap if len(gap) <= MAX_BLOCKER_CHARS
+        else gap[:MAX_BLOCKER_CHARS - 9] + " count 1"
+        for gap in gaps]
     return {"ready": ready, "proof": proof,
             "exit_code": 0 if ready else 2,
             "blockers": blockers,
+            "gaps": gaps,
+            "gap_display": GAP_DISPLAY,
+            "gap_weight": GAP_WEIGHT,
             "census": census,
             "structured_present": structured,
-            "rule": "no analysis or board without AI Mode "
-                    "enrichment for all acquired fixtures; "
-                    "no degraded proceed"}
+            "rule": "enrichment runs for every acquired "
+                    "fixture, then analysis proceeds with "
+                    "gaps named Not publicly available at "
+                    "weight zero; unavailable and "
+                    "quarantined never block"}
 
 
 def require_hard_gate(run_dir, stage, expected_board_date=None,
@@ -1798,9 +2079,24 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
     census_input = dict(result["census"])
     census_input["bundle_problems"] = bundle_problems
     census_input["bundle_problems_by_event"] = by_event_problems
-    census = _census_view(census_input,
-                          result.get("refused_unknown_queries"),
-                          pack=pack)
+    # Saved job tasks prove reader-stamped consumption per task;
+    # an unreadable job leaves reader counts at zero, never
+    # inferred from funnel totals.
+    job_tasks = None
+    job_path = os.path.join(run_dir, JOB_NAME)
+    if os.path.exists(job_path):
+        try:
+            with open(job_path, encoding="utf-8") as handle:
+                record = json.load(handle)
+            if isinstance(record, dict) and isinstance(
+                    record.get("tasks"), list):
+                job_tasks = record["tasks"]
+        except (OSError, ValueError):
+            job_tasks = None
+    census = _census_view(
+        census_input, result.get("refused_unknown_queries"),
+        pack=pack, tasks=job_tasks,
+        run_completed=result.get("claimed") is True)
     if result.get("claimed") or result["exit_code"] != 3:
         _write_json(os.path.join(run_dir, CENSUS_NAME), census)
     dispatch_ready = False
@@ -1863,6 +2159,12 @@ def main(argv=None):
     parser.add_argument("--now", type=float)
     parser.add_argument("--shards", type=int, default=4)
     parser.add_argument(
+        "--rebind-to-board-generation", action="store_true",
+        help="producer rebind of a coherent enrichment set to "
+             "the provisional board generation manifest, with "
+             "previous generation provenance; no dispatch, "
+             "booking or delivery")
+    parser.add_argument(
         "--gate-only", action="store_true",
         help="hard gate check only: exit 0 ready, exit 2 "
              "blocked with every blocker named, writes nothing")
@@ -1872,14 +2174,48 @@ def main(argv=None):
             args.run_dir, expected_board_date=args.date,
             expected_generation_id=args.generation)
         if gate["ready"]:
-            print("hard AI Mode enrichment gate ready: every "
-                  "acquired fixture consumed or unavailable "
-                  "named with verbatim evidence")
+            print("AI Mode enrichment gate ready: enrichment "
+                  "ran for every acquired fixture, analysis "
+                  "proceeds with gaps named")
+            if gate.get("gaps"):
+                print("AI Mode gaps named, Not publicly "
+                      "available, weight zero: %s"
+                      % "; ".join(gate["gaps"][:20]))
         else:
             print("hard AI Mode enrichment gate blocks "
                   "analysis and board: %s"
                   % "; ".join(gate["blockers"][:20]))
         return gate["exit_code"]
+    if args.rebind_to_board_generation:
+        if not args.date:
+            parser.error("--date is required with "
+                         "--rebind-to-board-generation")
+        try:
+            record = rebind_to_board_generation(
+                args.run_dir, args.date, now=args.now)
+        except ValueError as error:
+            print("generation rebind refused: %s" % error)
+            return 2
+        print("generation rebound previous=%s board=%s files=%d"
+              % (record["previous_generation_id"],
+                 record["generation_id"],
+                 len(record["rebound"])))
+        return 0
+    # The board manifest identity is the default generation.
+    # A caller naming another generation is refused before any
+    # dispatch, because that set can never pass the gate; the
+    # rebind producer above is the named repair for a set an
+    # acquisition agent already stamped with its own value.
+    manifest_gen = board_manifest_generation(args.run_dir)
+    if not args.generation:
+        args.generation = manifest_gen
+    elif manifest_gen and args.generation != manifest_gen:
+        print("enrichment owner exit=2 caller generation %s "
+              "does not match board generation %s; adopt the "
+              "manifest generation or run "
+              "--rebind-to-board-generation"
+              % (args.generation, manifest_gen))
+        return 2
     for flag in ("date", "generation", "pack"):
         if not getattr(args, flag):
             parser.error("--%s is required without --gate-only"

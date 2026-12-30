@@ -23,12 +23,31 @@ const normalize = (line) => line
   .replace(/&#(x[0-9a-fA-F]+|[0-9]+);/g, (_, n) =>
     String.fromCodePoint(n[0] === 'x' ? parseInt(n.slice(1), 16) : Number(n)));
 
+// The two Oracle-native ladder category identifiers end in a
+// six-character suffix that matches the code shape. They are
+// published category names, not booking codes, and renaming them
+// would break category identity. The allowance is exact and
+// contextual: only the suffix of the full LADDER_ identifier with
+// non-identifier boundaries on both sides is allowed, so the same
+// token standing alone, prefixed, suffixed or wrapped in
+// underscores still fails.
+const CATEGORY_SUFFIX = new Set(['OVER15', 'OVER25']);
+const isCategorySuffix = (line, m) => {
+  if (!CATEGORY_SUFFIX.has(m[0])) return false;
+  const before = line.slice(0, m.index);
+  if (!before.endsWith('LADDER_')) return false;
+  const prefix = before.slice(0, -'LADDER_'.length);
+  if (prefix && /[A-Za-z0-9_]$/.test(prefix)) return false;
+  const after = line[m.index + m[0].length];
+  return after === undefined || !/[A-Za-z0-9_]/.test(after);
+};
+
 export function findBookingCodes(text) {
   const hits = [];
   text.split('\n').forEach((line, i) => {
     const clean = normalize(line);
     for (const m of clean.matchAll(CODE)) {
-      if (!ALLOWED.test(m[0])) hits.push({ line: i + 1 });
+      if (!ALLOWED.test(m[0]) && !isCategorySuffix(clean, m)) hits.push({ line: i + 1 });
     }
     for (const m of clean.matchAll(SPLIT)) {
       if (mixed(m[1]) && mixed(m[2]) && !ALLOWED.test(m[1] + m[2])) hits.push({ line: i + 1 });

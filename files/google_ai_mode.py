@@ -622,14 +622,20 @@ def _run_cmd(runner, cmd, timeout=90):
     return runner(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def _ensure_relay(runner=subprocess.run) -> dict:
+def _ensure_relay(runner=subprocess.run,
+                  relay_script: Path = ENSURE_RELAY_SCRIPT) -> dict:
     """Ensure the loopback relay is healthy, real HTTPS check inside
-    the helper script. Returns a plain status record, no secrets."""
-    if not ENSURE_RELAY_SCRIPT.exists():
+    the helper script. Returns a plain status record, no secrets.
+
+    The script path is injectable so tests prove the plumbing with a
+    fixture file instead of depending on this VM home layout, which
+    hosted CI does not have. Production keeps the VM default.
+    """
+    if not Path(relay_script).exists():
         return {"ok": False, "detail": "ensure-relay.sh missing at %s"
-                % ENSURE_RELAY_SCRIPT}
+                % relay_script}
     try:
-        proc = _run_cmd(runner, ["bash", str(ENSURE_RELAY_SCRIPT)],
+        proc = _run_cmd(runner, ["bash", str(relay_script)],
                         timeout=120)
     except Exception as exc:  # noqa: BLE001 - named, never hidden
         return {"ok": False, "detail": "%s: %s"
@@ -714,7 +720,10 @@ def _trust_egress_ca(runner=subprocess.run, ca_path: Path = EGRESS_CA_PATH,
             "nickname": nickname, "fingerprint_sha256": want}
 
 
-def vm_egress_preflight(env=None, runner=subprocess.run) -> dict:
+def vm_egress_preflight(env=None, runner=subprocess.run,
+                        relay_script: Path = ENSURE_RELAY_SCRIPT,
+                        ca_path: Path = EGRESS_CA_PATH,
+                        nssdb: Path = NSSDB_DIR) -> dict:
     """Route 1 egress plumbing around verbatim Oracle code.
 
     Ensures relay health, trusts the egress CA in the Chromium NSS
@@ -725,8 +734,8 @@ def vm_egress_preflight(env=None, runner=subprocess.run) -> dict:
     both pass, so a failed preflight never half-routes a query.
     """
     env = os.environ if env is None else env
-    relay = _ensure_relay(runner)
-    trust = _trust_egress_ca(runner)
+    relay = _ensure_relay(runner, relay_script=relay_script)
+    trust = _trust_egress_ca(runner, ca_path=ca_path, nssdb=nssdb)
     record = {"route": "env-proxy-relay-nss",
               "approved": "Peter 24 Dec 2026 12:59 WAT explicit VM "
                           "egress plumbing around verbatim Oracle "
@@ -8457,6 +8466,16 @@ def main(argv=None) -> int:
     ap.add_argument("--agent-nonce")
     ap.add_argument("--agent-task-ids", default="")
     args = ap.parse_args(argv)
+    # Single xG AI Mode owner in production: when the Oracle
+    # fallback chain owns live xG queries, this CLI refuses its
+    # own xG mode by name instead of issuing duplicate queries.
+    if args.mode == "xg" and os.environ.get(
+            "ORACLE_XG_AI_MODE_OWNER", "oracle_xg_fallback"
+            ).strip().lower() not in (
+            "oddgx", "oddgx_aimode_owner", "pack", "pack_producer"):
+        print("[google-ai-mode] refused: xG AI Mode queries owned "
+              "by oracle_xg_fallback (single owner)")
+        return 2
 
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)

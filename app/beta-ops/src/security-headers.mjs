@@ -1,17 +1,28 @@
-// Security response headers (Q56 local skeleton).
-// Every deploy must pass validateHeaders; a missing or weak header is a
-// failing test, not a comment. Present is not enough: each value must
-// meet the bar below, and bad input reports problems instead of
-// crashing or passing.
-export function securityHeaders({ nonce = "PLACEHOLDER_NONCE" } = {}) {
+// Security response headers (Q56). This file is the one source of
+// truth: the qqueue band module and the liveproof copy delegate here,
+// and the public app sends this set. Every deploy must pass
+// validateHeaders; a missing or weak header is a failing test, not a
+// comment. Present is not enough: each value must meet the bar below,
+// and bad input reports problems instead of crashing or passing.
+//
+// Caller options, both fail-closed: csp replaces the policy for a
+// caller with its own exact hosts (the public app Clerk widening),
+// and hsts false omits HSTS where TLS is not terminated yet (plain
+// HTTP localhost). A set built either way still owes validateHeaders
+// at deploy, where HSTS is required again.
+export function securityHeaders({ nonce = "PLACEHOLDER_NONCE", csp, hsts = true } = {}) {
   // The nonce lands inside a quoted CSP token and a response header.
   // Anything outside the base64-ish alphabet could break out of the
   // token, add directives, or split the header, so refuse it.
   if (typeof nonce !== "string" || !/^[A-Za-z0-9+/=_-]+$/.test(nonce)) {
     throw new Error("nonce must be a non-empty base64-style token");
   }
-  return {
-    "Content-Security-Policy": [
+  if (csp !== undefined
+    && (typeof csp !== "string" || !csp.trim() || /[\r\n]/.test(csp))) {
+    throw new Error("csp must be a non-empty single-line policy string");
+  }
+  const headers = {
+    "Content-Security-Policy": csp ?? [
       "default-src 'self'",
       `script-src 'self' 'nonce-${nonce}'`,
       "style-src 'self'",
@@ -23,12 +34,19 @@ export function securityHeaders({ nonce = "PLACEHOLDER_NONCE" } = {}) {
       "form-action 'self'",
     ].join("; "),
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
-    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   };
+  // Two years, the longest max-age any old copy sent. No preload
+  // token: that is a submission commitment, taken only when the
+  // domain and every subdomain are ready for it.
+  if (hsts) {
+    headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains";
+  }
+  return headers;
 }
 
 const REQUIRED = Object.keys(securityHeaders());
@@ -37,6 +55,7 @@ const REQUIRED = Object.keys(securityHeaders());
 // that is merely present must fail.
 const EXACT = {
   "x-content-type-options": ["X-Content-Type-Options", "nosniff"],
+  "x-frame-options": ["X-Frame-Options", "deny"],
   "referrer-policy": ["Referrer-Policy", "strict-origin-when-cross-origin"],
   "cross-origin-opener-policy": ["Cross-Origin-Opener-Policy", "same-origin"],
   "cross-origin-resource-policy": ["Cross-Origin-Resource-Policy", "same-origin"],

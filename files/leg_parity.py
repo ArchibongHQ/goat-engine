@@ -568,6 +568,15 @@ def ensure_lb_fields(leg, odds=None):
     turned negative (ranking and labels read ev_value)."""
     if odds is None and _num(leg.get("lb_ev")) is not None:
         return leg
+    if odds is None and _num(leg.get("lower_bound_ev")) \
+            is not None:
+        # Engine legs persist the same proof as lower_bound_ev,
+        # 30 Dec 2026. Mirror it to lb_ev and keep the basis
+        # and push snapshot atomic, instead of recomputing from
+        # a chance this leg may not carry and clearing a sound
+        # stamp to missing.
+        leg["lb_ev"] = float(leg["lower_bound_ev"])
+        return leg
     scored = compute_lb(leg, odds=odds)
     if not scored:
         # Failed reprice (no usable chance/price): clear the stale
@@ -597,6 +606,325 @@ def ensure_lb_fields(leg, odds=None):
         leg["ev_value"] = round(
             chance * 100.0 * price + _push_pct(leg) - 100.0, 1)
     return leg
+
+
+def stamp_lb_proof(leg):
+    """Stamp the atomic lower bound proof on one exact leg.
+
+    Producer proof stamp, 30 Dec 2026: Oracle chosen and engine
+    legs reached the arbiter record with no lb_ev, so every
+    Best 40 category emptied as lb_proof_missing. This is the
+    one producer stamp. It reads only this leg: its identity,
+    its probability (c_hat or confidence where the leg carries
+    no probability field), its odds, its fair implied chance
+    and its recorded push snapshot. Another leg number is
+    never borrowed, and point EV is never relabelled.
+
+    A complete recorded triple, one value in both spellings
+    with basis and push snapshot together, is kept as
+    recorded. Anything partial or inconsistent is recomputed
+    by compute_lb, the one lower bound definition, and both
+    spellings, lb_ev and lower_bound_ev, travel with lb_basis
+    and the push snapshot as one atomic stamp. Missing
+    identity, probability or odds fails closed: the whole
+    triple clears to None together, never a partial proof,
+    and lb_proof_fault names the missing input. Returns the
+    fault text, or None when the leg carries proof.
+    """
+    if not isinstance(leg, dict):
+        return "lb_proof_missing: leg record missing"
+    market = leg.get("market") or leg.get("market_name")
+    outcome = leg.get("outcome") or leg.get("selection_desc")
+    identity = "%s %s %s" % (
+        market, leg.get("specifier") or "", outcome)
+
+    def fail(reason):
+        fault = "lb_proof_missing: %s for exact leg %s" % (
+            reason, identity.strip())
+        for key in ("lb_ev", "lower_bound_ev", "lb_basis",
+                    "p_push", "p_push_pct", "lb_chance", "lb_sd",
+                    "lb_shrink_weight", "lb_rank_score"):
+            leg[key] = None
+        leg["lb_proof_fault"] = fault
+        return fault
+
+    if not (isinstance(market, str) and market.strip()
+            and isinstance(outcome, str) and outcome.strip()):
+        return fail("identity missing")
+    price = _num(leg.get("odds"))
+    if price is None or price <= 1.0:
+        return fail("odds missing or not above 1.0")
+    if leg.get("probability") is not None:
+        chance = _num(leg.get("probability"))
+        if chance is None or not 0.0 < chance <= 1.0:
+            return fail("probability missing or outside 0 to 1")
+    else:
+        chance = _pct(leg.get("c_hat"))
+        if chance is None:
+            chance = _pct(leg.get("confidence"))
+        if chance is None or not 0.0 < chance <= 1.0:
+            return fail("probability missing")
+    push = _push_frac(leg)
+    recorded = [_num(leg.get("lb_ev")),
+                _num(leg.get("lower_bound_ev"))]
+    recorded = [value for value in recorded if value is not None]
+    basis = leg.get("lb_basis")
+    if recorded and len(set(recorded)) == 1 \
+            and -1.0 <= recorded[0] <= price \
+            and isinstance(basis, str) and basis.strip() \
+            and push is not None and 0.0 <= push <= 1.0:
+        value = float(recorded[0])
+        leg["lb_ev"] = value
+        leg["lower_bound_ev"] = value
+        leg["lb_basis"] = basis.strip()
+        leg["p_push"] = float(push)
+        leg["p_push_pct"] = round(float(push) * 100.0, 4)
+        leg.pop("lb_proof_fault", None)
+        return None
+    probe = {"market": market, "c_hat": chance, "odds": price,
+             "p_push": push if push is not None else 0.0}
+    if _num(leg.get("implied_prob")) is not None:
+        probe["implied_prob"] = leg["implied_prob"]
+    if leg.get("xg_bucket") in XG_SD_MULT:
+        probe["xg_bucket"] = leg["xg_bucket"]
+    scored = compute_lb(probe)
+    if not scored:
+        return fail("probability or odds unpriceable")
+    snapshot = float(push) if push is not None else 0.0
+    leg["lb_ev"] = float(scored["lb_ev"])
+    leg["lower_bound_ev"] = float(scored["lb_ev"])
+    leg["lb_basis"] = scored["lb_basis"]
+    leg["p_push"] = snapshot
+    leg["p_push_pct"] = round(snapshot * 100.0, 4)
+    for key in ("lb_chance", "lb_sd", "lb_shrink_weight",
+                "lb_rank_score"):
+        leg[key] = scored[key]
+    leg.pop("lb_proof_fault", None)
+    return None
+def _real_number(value):
+    """A real recorded number, never a boolean or numeric text."""
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def signed_final_pick(row):
+    """The signed final pick bound to this exact row, or None.
+
+    The Arbiter stamp final pick counts only when its event,
+    canonical market, specifier and outcome match the row
+    itself. A copied stamp naming another leg, another line
+    or another fixture proves nothing and returns None.
+    """
+    if not isinstance(row, dict):
+        return None
+    arbiter = row.get("arbiter") \
+        if isinstance(row.get("arbiter"), dict) else {}
+    final = arbiter.get("final_pick") \
+        if isinstance(arbiter.get("final_pick"), dict) else None
+    if final is None:
+        return None
+    bound = dict(final)
+    if not bound.get("event_id") and not bound.get("eventId"):
+        bound["event_id"] = row.get("eventId") \
+            or row.get("event_id")
+    return final if _identity_matches(row, bound) else None
+
+
+def restamp_signed_final_claims(leg, final,
+                                fair_probability=None):
+    """Restamp one exact signed leg from the signed final odds.
+
+    One definition for the producer row, slip legs, parity
+    and the repository projection, so the surfaces cannot
+    split again. The St Johnstone against Hearts Lottery leg
+    carried odds 2.88 from another priced line beside the
+    signed final odds 2.94 on 30 December 2026, and the board
+    verifier withheld the board for the mismatch. When the
+    leg identity is the exact signed identity and its odds
+    differ from the signed final odds, the odds and every
+    odds-derived claim field move together: implied chance,
+    value and raw edges, expected value, printed expected
+    value and the lower-bound triple, all priced at the
+    signed odds from the leg probability claim. A missing
+    probability claim is filled from the signed final
+    probability. No priced line, best line or evaluated
+    family record is ever read here. A suppressed edge claim
+    stays suppressed and an unknown push split stays
+    unknown, so no claim is revived by a price move.
+
+    The de-vigged implied chance scales with the odds move,
+    preserving the margin share the exact leg already
+    carried, unless a fair probability bound to the signed
+    final is supplied and sits in the lawful band beside
+    the raw implied chance. Outside that band the plain
+    implied chance prices the leg, never an invented margin.
+
+    Idempotent: a leg already at the signed odds is returned
+    unchanged, gated probability claim and all, so applying
+    the restamp again changes nothing. Returns True only
+    when the leg was restamped.
+    """
+    if not isinstance(leg, dict) \
+            or not isinstance(final, dict):
+        return False
+    bound = dict(final)
+    if not bound.get("event_id") and not bound.get("eventId"):
+        bound["event_id"] = leg.get("eventId") \
+            or leg.get("event_id")
+    if not _identity_matches(leg, bound):
+        return False
+    odds = _real_number(final.get("odds"))
+    if odds is None or odds <= 1.0:
+        return False
+    old_odds = _real_number(leg.get("odds"))
+    if old_odds is not None and old_odds == odds:
+        return False
+    signed_probability = _real_number(final.get("probability"))
+    if signed_probability is not None and not (
+            0.0 < signed_probability < 1.0):
+        signed_probability = None
+    chance = _pct(leg.get("c_hat"))
+    if chance is None:
+        chance = _pct(leg.get("confidence"))
+    if chance is None:
+        chance = signed_probability
+    if chance is None or not 0.0 < chance < 1.0:
+        return False
+    probability_pct = round(chance * 100.0, 4)
+    raw = _pct(leg.get("raw_prob"))
+    raw_pct = round(raw * 100.0, 4) if raw is not None \
+        else probability_pct
+    raw_implied = 100.0 / odds
+    fair = _pct(fair_probability)
+    if fair is not None and 0.5 * raw_implied \
+            <= fair * 100.0 <= 1.02 * raw_implied:
+        implied = fair * 100.0
+    else:
+        old_implied = _pct(leg.get("implied_prob"))
+        old_implied_pct = old_implied * 100.0 \
+            if old_implied is not None else None
+        if old_odds is not None and old_odds > 1.0 \
+                and old_implied_pct is not None \
+                and 0.5 * (100.0 / old_odds) <= old_implied_pct \
+                <= 1.02 * (100.0 / old_odds):
+            implied = old_implied_pct * old_odds / odds
+        else:
+            implied = raw_implied
+    implied = round(min(99.9, implied), 4)
+    push_known = leg.get("push_split_known") is not False
+    push_pct = _push_pct(leg) if push_known else None
+    suppressed = bool(leg.get("edge_suppressed")) \
+        or not push_known
+    if not push_known:
+        leg["edge_suppressed"] = True
+        if not leg.get("edge_suppressed_reason"):
+            leg["edge_suppressed_reason"] = \
+                "push_split_unknown"
+    leg["odds"] = odds
+    leg["implied_prob"] = implied
+    leg["p_fair_live"] = round(implied / 100.0, 6)
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    if leg.get("p_model_pct") is not None:
+        leg["p_model_pct"] = probability_pct
+    leg["p_win_pct"] = probability_pct
+    if push_known:
+        # Fraction and percent spellings move together, so a
+        # reader of either one prices the same push. A Draw
+        # No Bet leg carrying only p_push, with no p_draw,
+        # restamps both from that one recorded chance.
+        leg["p_push"] = round(push_pct / 100.0, 6)
+        leg["p_push_pct"] = round(push_pct, 4)
+        leg["p_lose_pct"] = round(
+            100.0 - probability_pct - push_pct, 4)
+    else:
+        leg["p_push"] = None
+        leg["p_push_pct"] = None
+        leg["p_lose_pct"] = None
+    if suppressed:
+        if leg.get("lb_ev") is not None:
+            leg.setdefault("lb_ev_presuppression", leg["lb_ev"])
+        for field in ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value",
+                      "ev_printed_pts"):
+            leg[field] = None
+        leg["negative_ev"] = None
+    else:
+        ev = probability_pct * odds + push_pct - 100.0
+        leg["ev_value"] = round(ev, 4)
+        leg["ev_printed_pts"] = round(ev, 1)
+        leg["negative_ev"] = bool(ev < 0)
+        leg["value_edge"] = round(
+            probability_pct + 0.5 * push_pct - implied, 4)
+        leg["raw_edge"] = round(raw_pct - implied, 4)
+        leg["claimed_raw_edge_pts"] = leg["raw_edge"]
+        leg["edge_live_pts"] = leg["raw_edge"]
+    scored = compute_lb(leg, odds=odds)
+    if scored:
+        for key, value in scored.items():
+            leg[key] = value
+        leg["live_rank_score"] = scored.get("lb_rank_score")
+    else:
+        for key in ("lb_chance", "lb_sd", "lb_shrink_weight",
+                    "lb_basis", "lb_rank_score",
+                    "live_rank_score"):
+            leg[key] = None
+    if suppressed:
+        leg["lb_ev"] = None
+        leg["lower_bound_ev"] = None
+    else:
+        leg["lower_bound_ev"] = leg.get("lb_ev")
+    if leg.get("dc_basis") is not None:
+        # The printed basis carries an expected value claim,
+        # so it moves with the signed price or it describes
+        # a superseded price.
+        if suppressed:
+            leg["dc_basis"] = (
+                "edge suppressed (%s): no EV or edge claim "
+                "is printed for this pick"
+                % (leg.get("edge_suppressed_reason")
+                   or "edge_suppressed"))
+        else:
+            leg["dc_basis"] = (
+                "unconditional EV: P(win)=%.1f%% "
+                "P(push)=%.1f%% P(lose)=%.1f%% "
+                "confidence=%.1f%% EV=%+.1f pts"
+                % (probability_pct, push_pct,
+                   leg["p_lose_pct"], probability_pct,
+                   leg["ev_value"]))
+    for field in ("odds_age_hours", "odds_retrieved_at",
+                  "odds_snapshot_id", "odds_source"):
+        if final.get(field) is not None:
+            leg[field] = final[field]
+    for nested_key in ("slip_leg", "board_pick"):
+        nested = leg.get(nested_key)
+        if isinstance(nested, dict) \
+                and _identity_matches(
+                    dict(nested,
+                         event_id=leg.get("eventId")
+                         or leg.get("event_id")), bound):
+            nested["odds"] = odds
+    if isinstance(leg.get("odds_binding"), dict):
+        leg["odds_binding"] = {
+            "source": "arbiter_signed_final",
+            "odds": odds,
+            "implied_prob": implied,
+            "odds_age_hours": leg.get("odds_age_hours"),
+            "odds_retrieved_at": leg.get("odds_retrieved_at"),
+            "odds_snapshot_id": leg.get("odds_snapshot_id"),
+            "audited_odds": leg.get("audited_odds"),
+        }
+    leg["signed_final_odds_restamped"] = {
+        "source": "arbiter_signed_final",
+        "previous_odds": old_odds,
+        "odds": odds,
+        "probability": signed_probability,
+    }
+    return True
 
 
 def evidence_verdict_of(leg, verdict=None):
@@ -668,12 +996,18 @@ def is_verdict_leg(leg, verdict):
 
 
 def _push_pct(leg):
-    market=str(leg.get("market") or "").lower()
-    if "double chance" in market: return 0.0
-    raw=leg.get("p_draw") if ("draw no bet" in market or "dnb" in market) else leg.get("p_push")
-    n=_num(raw)
-    if n is None: return 0.0
-    return n if n>1 else n*100
+    """Recorded push chance in percent, zero when unrecorded.
+
+    The one push definition is _push_frac, in percent here:
+    Double Chance has no push, Draw No Bet reads p_draw and
+    falls back to p_push then p_push_pct, and every other
+    market reads p_push then p_push_pct. Reading p_draw
+    alone priced a Draw No Bet leg carrying only p_push at
+    a push of zero while the lower bound priced its real
+    refund chance, splitting the two claims on one leg.
+    """
+    push = _push_frac(leg)
+    return 0.0 if push is None else push * 100.0
 
 def stamp_parity(leg, verdict, bound_odds=None):
     """Stamp calibration + lb fields and the parity record on a leg.
@@ -724,7 +1058,32 @@ def stamp_parity(leg, verdict, bound_odds=None):
     # and reviewer limits below do not weaken.
     exact_signed = exact_signed_leg(leg, verdict)
     signed_odds = _num(verdict.get("odds")) if exact_signed else None
-    if signed_odds is not None:
+    restamped_from_final = False
+    if exact_signed:
+        # The signed final odds bind the exact leg itself,
+        # beside the verdict row. A row priced from another
+        # line at 2.88 never covers the signed final at 2.94
+        # (St Johnstone against Hearts, 30 December 2026):
+        # restamp the leg claim fields from the signed final
+        # and never copy the stale row claim fields over it.
+        final = signed_final_pick(verdict)
+        final_odds = _real_number(final.get("odds")) \
+            if final else None
+        if final_odds is not None and final_odds > 1.0 \
+                and final_odds != signed_odds:
+            restamp_signed_final_claims(leg, final)
+            # The final binds beside the row whether this
+            # call moved the leg or it already stood at the
+            # signed price: stale row claim fields never
+            # copy over an exact leg at the signed odds.
+            restamped_from_final = True
+            signed_odds = final_odds
+            analysed_odds = signed_odds
+            price = signed_odds
+            c_hat = _num(leg.get("c_hat"))
+            if c_hat is None:
+                c_hat = _num(leg.get("confidence"))
+    if signed_odds is not None and not restamped_from_final:
         analysed_odds = signed_odds
         price = signed_odds
         leg["odds"] = signed_odds
@@ -734,6 +1093,9 @@ def stamp_parity(leg, verdict, bound_odds=None):
                        "odds_snapshot_id"):
             if verdict.get(_field) is not None:
                 leg[_field] = verdict[_field]
+    elif signed_odds is not None:
+        analysed_odds = signed_odds
+        price = signed_odds
     if c_hat is not None and price:
         _ev=_num(leg.get("ev_value"))
         _conf_pct=c_hat*100 if c_hat<=1 else c_hat
@@ -892,6 +1254,12 @@ def push_corrected_lb_ev(leg):
     44 of 125 selections, the push-corrected floor admits 78."""
     lb_ev = _num((leg or {}).get("lb_ev"))
     if lb_ev is None:
+        # Engine legs persist the same value as lower_bound_ev.
+        # Reading only lb_ev made every generic Best 40 leg read
+        # missing and refuse clean admission under the 29 Dec
+        # 2026 floor, however sound its recorded value.
+        lb_ev = _num((leg or {}).get("lower_bound_ev"))
+    if lb_ev is None:
         return None
     if (leg or {}).get("lb_basis") == LB_BASIS:
         return lb_ev  # push already in the stamp (issue 454)
@@ -901,17 +1269,20 @@ def push_corrected_lb_ev(leg):
 
 def below_clean_floor(leg):
     """True when push-corrected lb_ev is below minus 21.8 percent
-    or missing. Information for ranking and labelling only."""
+    or missing. Clean categories refuse such a leg; Lottery and
+    the already-booked Overnight record keep it labelled and
+    penalty-ranked (Peter, 29 Dec 2026)."""
     lb_pc = push_corrected_lb_ev(leg)
     return lb_pc is None or lb_pc < CLEAN_LB_FLOOR
 
 
 def clean_floor_penalty_pts(leg):
-    """Ranking penalty points for a leg below the former floor.
+    """Ranking penalty points for a leg below the clean floor.
 
-    Peter authorised discarding the clean floor as a fence on
-    24 Dec 2026. The penalty is one point for each percentage
-    point of lower-bound expected value below minus 21.8
+    The penalty ranks Lottery and already-booked Overnight legs,
+    the only slips that may carry a below-floor leg. It is one
+    point for each percentage point of lower-bound expected
+    value below minus 21.8
     percent, capped at fifty points. A missing lower-bound
     value carries a fixed twenty five points, because the leg
     is unproven on this measure but proof fences elsewhere
@@ -924,15 +1295,108 @@ def clean_floor_penalty_pts(leg):
     return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
 
 
-def clean_lb_ok(category, leg):
-    """Always True since Peter discarded the clean floor as a
-    fence on 24 Dec 2026. Below minus 21.8 percent is a ranking
-    penalty and a printed label through below_clean_floor and
-    clean_floor_penalty_pts. The Lottery sanity fence, the
-    NOT_SUPPORTED bar, thin data, coherence and the direction
-    bans are separate fences and still bind in
-    slip_admission_ok."""
+def signed_final_lottery_only(leg, verdict=None):
+    """True for an exact Arbiter signed final below the clean
+    floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below
+    clean floor goes Lottery only, labelled". Such a final
+    reaches the Lottery ticket as itself even when it fails
+    the ordinary Lottery fence on odds band, confidence,
+    Lottery lower-bound floor or thin data. It never sits on
+    a clean slip and is never dropped for those fence values.
+    Identity is the exact signed leg definition, so a copied
+    stamp on a different market, outcome or line gains
+    nothing. Banned direction, kickoff, market gone,
+    coherence, audit and contract fences still refuse by
+    their own names in their own homes."""
+    if not exact_signed_leg(leg, verdict):
+        return False
+    if (leg or {}).get("signed_final_lottery_only") is True:
+        stamped = (leg or {}).get(
+            "signed_final_lottery_only_identity")
+        if not isinstance(stamped, (list, tuple)) or \
+                tuple(stamped) != signed_leg_identity(leg):
+            return False
+    if below_clean_floor(leg):
+        return True
+    # Bound-price reprice must not switch the exception off:
+    # favourable drift raising lb_ev above the floor at
+    # booking still books the signed final on Lottery,
+    # labelled. The stamp binds the analysed lb_ev that was
+    # below the floor; exact identity above stops a copied
+    # stamp on another leg switching it on.
+    analysed = _num((leg or {}).get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    stamped_identity = (leg or {}).get(
+        "signed_final_lottery_only_identity")
+    # The stamp is atomic: analysed push-corrected lb_ev,
+    # its basis and push snapshot, and the exact signed
+    # identity travel together. A copied stamp on another
+    # identity, or a legacy stamp with no identity, fails
+    # closed on the drift path.
+    return bool((leg or {}).get("signed_final_lottery_only")
+                is True and analysed is not None
+                and analysed < CLEAN_LB_FLOOR
+                and isinstance(stamped_identity, (list, tuple))
+                and tuple(stamped_identity)
+                == signed_leg_identity(leg))
+
+
+def stamp_signed_final_lottery_only(leg, verdict=None):
+    """Stamp the Lottery-only label fields on a signed final
+    below the clean floor. Returns True when stamped."""
+    if not isinstance(leg, dict):
+        return False
+    if not signed_final_lottery_only(leg, verdict):
+        # Legacy stamp repair: a pre-identity stamp on an
+        # exact signed final currently below floor may be
+        # rebound to this identity. Drift path stays closed.
+        if not (leg.get("signed_final_lottery_only") is True
+                and exact_signed_leg(leg, verdict)
+                and below_clean_floor(leg)):
+            return False
+    # Point EV is never lb_ev: analysed stays None when the
+    # lower bound is missing, so the drift path fails closed
+    # while the Lottery-only label still prints.
+    identity = list(signed_leg_identity(leg))
+    prior = _num(leg.get(
+        "signed_final_lottery_only_analysed_lb_ev"))
+    if leg.get("signed_final_lottery_only") is True and \
+            leg.get("signed_final_lottery_only_identity") == \
+            identity and prior is not None:
+        # Restamp after favourable drift preserves the
+        # analysed snapshot; overwriting it would switch
+        # the Lottery exception off on its own label refresh.
+        leg["below_clean_floor"] = True
+        leg["clean_floor_penalty_pts"] = \
+            clean_floor_penalty_pts(leg)
+        return True
+    analysed = push_corrected_lb_ev(leg)
+    leg["signed_final_lottery_only"] = True
+    leg["signed_final_lottery_only_analysed_lb_ev"] = analysed
+    leg["signed_final_lottery_only_identity"] = identity
+    leg["signed_final_lottery_only_lb_basis"] = leg.get(
+        "lb_basis")
+    leg["signed_final_lottery_only_p_push"] = _push_frac(leg)
+    leg["below_clean_floor"] = True
+    leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
     return True
+
+
+def clean_lb_ok(category, leg):
+    """True when a leg may sit on this category under the clean
+    floor (Peter, 29 Dec 2026): clean slips admit lower-bound
+    expected value down to minus 21.8 percent inclusive; below
+    that, or with the value missing, the leg routes to Lottery
+    only, subject to the Lottery fence. The already-booked
+    Overnight record keeps its label-only exception because it
+    cannot be unbooked. Label and penalty still print through
+    below_clean_floor and clean_floor_penalty_pts wherever a
+    below-floor leg lawfully ships."""
+    if overnight_record_exempt(category, leg):
+        return True
+    if _cat(category) in LOTTERY_CATEGORIES:
+        return True
+    return not below_clean_floor(leg)
 
 
 LOTTERY_ODDS_MIN = 1.10
@@ -984,13 +1448,19 @@ def story_aligned(leg):
             str(sp.get("outcome") or "").strip().lower()
 
 
-def lottery_fence(leg, odds=None):
+def lottery_fence(leg, odds=None, verdict=None):
     """(ok, reasons) for the Lottery sanity fence at one price.
 
     odds defaults to the leg's analysed odds; at booking the
     bound price is judged, with lb_ev already repriced at that
     price by the caller. Missing odds, confidence, story or
-    lb_ev fails closed: the fence admits only proven legs."""
+    lb_ev fails closed: the fence admits only proven legs.
+    One exception, Peter 30 Dec 2026: an exact Arbiter signed
+    final below the clean floor goes Lottery only, labelled,
+    so this fence never drops it for odds band, confidence,
+    Lottery lower-bound floor or thin data."""
+    if signed_final_lottery_only(leg, verdict):
+        return True, []
     reasons = []
     price = _num(odds) if odds is not None else _num(
         (leg or {}).get("odds"))
@@ -1145,10 +1615,10 @@ def slip_admission_ok(category, leg, odds=None):
         return False
     if _cat(category) in LOTTERY_CATEGORIES:
         return lottery_fence(leg, odds=odds)[0]
-    # Peter, 24 Dec 2026: the clean floor is ranking penalty
-    # and label information, never an admission fence, on fresh
-    # Overnight and every other category alike.
-    return True
+    # Peter, 29 Dec 2026: below minus 21.8 percent routes to
+    # Lottery only. Fresh Overnight is a clean category here;
+    # only the already-booked record above is exempt.
+    return clean_lb_ok(category, leg)
 
 
 def admission_reasons(category, leg, odds=None):
@@ -1162,8 +1632,35 @@ def admission_reasons(category, leg, odds=None):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
         reasons.extend(lottery_fence(leg, odds=odds)[1])
-    # Below the former clean floor is labelled and penalty
-    # ranked, never an admission reason (Peter, 24 Dec 2026).
+    elif not clean_lb_ok(category, leg):
+        # Named so drop records say where the leg may go instead
+        # of silently vanishing from the clean pool.
+        reasons.append("below_clean_floor_lottery_only")
+    return reasons
+
+
+def proof_admission_reasons(category, leg, odds=None):
+    """Admission reasons with missing proof named as proof.
+
+    A leg removed because its lower bound value or its
+    de-vigged implied probability never arrived is not a
+    lawful fence removal, 30 Dec 2026: the Best 40 pools
+    emptied that way while the shortfall read as a lawful
+    short slip. The fence verdict is unchanged; only the
+    named reason separates missing proof, a defect, from a
+    truly below floor or truly quarantined leg."""
+    reasons = admission_reasons(category, leg, odds=odds)
+    if push_corrected_lb_ev(leg) is None:
+        reasons = ["lb_proof_missing" if reason ==
+                   "below_clean_floor_lottery_only" else reason
+                   for reason in reasons]
+        if "lb_proof_missing" not in reasons and \
+                _cat(category) not in LOTTERY_CATEGORIES:
+            reasons.append("lb_proof_missing")
+    if coherence_unproven(leg):
+        reasons = ["implied_proof_missing" if reason ==
+                   "coherence_quarantine" else reason
+                   for reason in reasons]
     return reasons
 
 
@@ -1241,6 +1738,9 @@ def bound_admission_reason(category, leg, bound_odds):
         return None
     if slip_admission_ok(category, probe, odds=analysed):
         return None
+    if "below_clean_floor_lottery_only" in admission_reasons(
+            category, probe, odds=analysed):
+        return "below_clean_floor_lottery_only"
     return "slip_admission_bound"
 
 
@@ -1447,8 +1947,10 @@ def apply_clean_lb_filter(category, legs):
     the clean floor stay under the face label. The already-booked
     Overnight record is untouched."""
     legs = list(legs or [])
-    if _cat(category) == "overnight":
-        return legs, [], lottery_label(category, legs)
+    # No blanket Overnight pass: slip_admission_ok exempts only
+    # the already-booked record leg by leg, and a fresh Overnight
+    # leg below the floor routes to Lottery only like any clean
+    # category (Peter, 29 Dec 2026).
     kept = [l for l in legs if slip_admission_ok(category, l)]
     removed = [l for l in legs
                if not slip_admission_ok(category, l)]

@@ -342,6 +342,16 @@
       "owner": "delivery owner",
       "dated": "2026-12-14",
       "review_by": "2026-12-21"
+    },
+    {
+      "id": "bundle-publish",
+      "stage": "D. Report & delivery",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "FAIL/WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded",
+      "owner": "delivery owner",
+      "dated": "2026-12-30",
+      "review_by": "2027-01-06"
     }
   ],
   "current_fails_2026_12_14": [

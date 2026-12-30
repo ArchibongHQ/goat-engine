@@ -649,7 +649,7 @@ def _early_ef(selected="draw_no_bet"):
 def _early_verdict(eid, home, away, league="Division Profesional"):
     return {
         "eventId": eid, "home": home, "away": away, "league": league,
-        "kickoff_wat": "2026-12-08 00:30", "verdict": "SELECTION",
+        "kickoff_wat": "2027-12-08 00:30", "verdict": "SELECTION",
         "market": "Draw No Bet", "outcome": "Home", "odds": 1.85,
         "confidence": 68.0, "implied_prob": 61.9, "value_edge": 6.1,
         "edge_basis": "implied",
@@ -670,7 +670,7 @@ def _early_verdict(eid, home, away, league="Division Profesional"):
 def _early_event(eid, home, away):
     return {"eventId": eid, "home": home, "away": away,
             "league": "Division Profesional",
-            "kickoff_wat": "2026-12-08 00:30",
+            "kickoff_wat": "2027-12-08 00:30",
             "odds": {"markets": [
                 {"id": "20", "name": "Draw No Bet", "status": 0,
                  "outcomes": {"Home": 1.85, "Away": 3.00}}]}}

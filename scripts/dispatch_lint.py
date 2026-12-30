@@ -30,10 +30,9 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-head 9a8b8d41, registry hash beginning ad905679 and checker hash
-beginning 8ce02598, until the S1 merge record and a later re-pin slot
-name a new pair. A different production registry is stale and
-refuses. A checker hash beginning 18aba4ac or f4413348 is superseded
+combined registry branch restack/pr1203-registry-combine-20261230, registry hash beginning 3715ab36 and checker hash
+beginning 649a716d, Peter D34 Option A approval 30 Dec 2026 20:45 WAT and D35 built quotas and D36 engineering proof row. A different production registry is stale and
+refuses. A checker hash beginning 18aba4ac, f4413348, bedea786, 23cefd3f or 741097de is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
 verbatim hash for a partial row, and null for an unknown row. An
@@ -139,13 +138,14 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED_REGISTRY_LINT = os.path.join(_REPO_ROOT, "scripts", "brief_lint.py")
 PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
-# S1 pair reviewed at head 9a8b8d41. The S7 slot after the S1 merge
-# re-pins these constants to the merged pair in the merge record.
+# Pair re-pinned 30 Dec 2026 for Peter D32 approval and the
+# main signed final row renumbered D33 on restack.
 PINNED_REGISTRY_SHA256 = (
-    "ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd73868cada3b65f")
+    "3715ab3667a84ed44412eaa03efd529b79eefc7c74052a31ba5d358f31e08aab")
 PINNED_REGISTRY_CHECKER_SHA256 = (
-    "8ce02598784056996ffe038ff384cd28cb08ba1ad7083ac101ccdeb384319366")
-SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348")
+    "649a716d816e35bec9ed32098b7b6da7e5ec4df9a1049a1a80faa0755f19e87a")
+SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786",
+                               "23cefd3f", "741097de")
 # Backwards-compatible names for importers; values are the pinned paths.
 DEFAULT_REGISTRY_LINT = PINNED_REGISTRY_LINT
 DEFAULT_REGISTRY_JSON = PINNED_REGISTRY_JSON

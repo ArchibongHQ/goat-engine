@@ -229,7 +229,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # fixture writes every governing record passing on this
         # board, then the slips pin is recomputed over the
         # generation stamped slips file the booker will read.
-        write_passing_gate_composition(self.tmp)
+        write_passing_gate_composition(self.tmp, booking_artefacts=False)
         with open(os.path.join(self.tmp, "slips.json"), "rb") as f:
             self.slips_md5 = hashlib.md5(f.read()).hexdigest()
 
@@ -367,24 +367,20 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # fill the coverage ticket and it journals under its
         # display name like every booked slip.
         self.assertIn("Lottery ticket", journal["slips"])
-        # Test-change-reason: the allocation fix merged after
-        # this expectation was written (f49dab2c, 23 Dec 2026,
-        # stop allocation inflating and bypassing slips) moved
-        # this frozen thin board, and Peter discarded the
-        # overlap fence on 24 Dec 2026. Bold 20 now holds the
-        # same single leg as Steady 5, so exact duplicate
-        # dedup empties Bold 20 and mints no second code for
-        # the identical leg set. Steady 5 books that leg under
-        # its achieved odds name, below half its target and
-        # renamed, never suppressed and never padded. Banker
-        # Treble ships honestly empty. A booked core slip
-        # still journals under its display name, which is the
-        # spelling proof, and an empty core slip still
-        # journals nothing.
-        self.assertTrue(any(
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. On this frozen thin board the clean
+        # floor empties Steady 5 and Banker Treble, so they
+        # journal nothing and mint no code. Bold 10, Bold 20,
+        # Long 100+ and Single Pick hold lawful legs and
+        # journal under display names, which is the spelling
+        # proof. Thin ships short or empty, never padded.
+        self.assertFalse(any(
             name.startswith("Steady 5")
             for name in journal["slips"]), journal["slips"].keys())
-        self.assertNotIn("Bold 20", journal["slips"])
+        self.assertIn("Bold 20", journal["slips"])
+        self.assertIn("Bold 10", journal["slips"])
+        self.assertIn("Long 100+", journal["slips"])
+        self.assertIn("Single Pick", journal["slips"])
         self.assertNotIn("Banker Treble", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
@@ -575,7 +571,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             slips_md5 = _matching_slips_md5(
                 tmp, {"verdicts": self._verdicts()}, cfg, REGEN_TIME,
                 events=self._events())
-            write_passing_gate_composition(tmp)
+            write_passing_gate_composition(tmp, booking_artefacts=False)
             with open(os.path.join(tmp, "slips.json"), "rb") as f:
                 slips_md5 = hashlib.md5(f.read()).hexdigest()
             journal = os.path.join(tmp, "journal.json")

@@ -328,6 +328,10 @@ export function wallHealth(service, canaryRecords = [],
   { now = Date.now(), staleAfterMs = 24 * 3600e3 } = {}) {
   const latest = new Map();
   for (const r of Array.isArray(canaryRecords) ? canaryRecords : []) {
+    // A fake or unproven record never counts as a check. Only a
+    // live record, or a legacy record with no source, can move
+    // health off unknown.
+    if (r?.source && r.source !== 'live') continue;
     const at = Date.parse(r?.at ?? '');
     if (!r?.direction || !Number.isFinite(at) || at > now + 60e3) continue;
     if (!latest.has(r.direction) || at > latest.get(r.direction).atMs) {

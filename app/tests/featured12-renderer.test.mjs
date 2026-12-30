@@ -1,0 +1,496 @@
+// Featured 12 renderer tests. The served featured surface is
+// rebuilt from an allowlist: forged codes and links are stripped,
+// Feeling Lucky stays WhatsApp only with no code or legs, free
+// trial gets no featured codes or legs, and the subscriber files
+// render featured before adopted 51. No merge, deploy or payment.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  boardForTier, cleanFeatured12,
+} from '../public-app/board-feed.mjs';
+import { parseFeaturedRenderer } from
+  '../public-app/prepared-heads-featured-caller.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const raw = {
+  slips: [
+    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+      sportybet_link: 'https://evil.example/ABC123',
+      combined_odds: 1.9, presentation_html: '<script>x</script>',
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+        specifier: '1.5', bookie_odds: 1.9 }] },
+    { key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
+      legs: [{ fixture: 'C v D', market: 'BTTS', outcome: 'Yes',
+        bookie_odds: 1.8 }] },
+    { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
+      booking_code: 'TEST01',
+      legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }] },
+    { key: 'not_a_featured_key', status: 'BOOKED',
+      booking_code: 'TEST06', legs: [] },
+  ],
+  rejected_audit_log: [{ detail: 'must not serve' }], // rule-map: D36 effect=gate
+};
+
+test('featured surface is allowlisted and link rebuilt', () => {
+  const featured = cleanFeatured12(raw);
+  assert.equal(featured.slips.length, 12);
+  const single = featured.slips[0];
+  assert.equal(single.code, 'ABC123');
+  assert.match(single.loadUrl, /sportybet\.com\/ng\/\?shareCode=ABC123/);
+  assert.equal(single.legs.length, 1);
+  assert.equal(JSON.stringify(featured).includes('evil.example'), false);
+  assert.equal(JSON.stringify(featured).includes('script'), false);
+  assert.equal(JSON.stringify(featured).includes('must not serve'), false);
+  assert.equal(JSON.stringify(featured).includes('TEST06'), false);
+  const double = featured.slips.find((x) => x.key === 'double_pick');
+  assert.equal(double.code, null);
+  assert.equal(double.loadUrl, null);
+  assert.equal(double.status, 'EMPTY');
+  assert.deepEqual(double.legs, []);
+  assert.match(double.shortfallReason, /code was invalid/);
+  const lucky = featured.slips.at(-1);
+  assert.equal(lucky.status, 'whatsapp_only');
+  assert.equal(lucky.code, null);
+  assert.deepEqual(lucky.legs, []);
+});
+
+test('paid tier serves featured, free trial serves none', () => {
+  const board = { status: 'published', date: '2026-12-29',
+    source: 'test', slips: [], fixtures: [], featured12: raw,
+    counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+  const paid = boardForTier(board, 'jjc');
+  assert.equal(paid.featured12.slips[0].code, 'ABC123');
+  const free = boardForTier(board, 'free-trial');
+  assert.equal(free.featured12.reason, 'free_trial_summary');
+  assert.ok(free.featured12.slips.every(
+    (x) => x.code === null && x.legs.length === 0));
+});
+
+test('subscriber files render featured before adopted 51', () => {
+  const html = readFileSync(
+    join(HERE, '../public-app/index.html'), 'utf8');
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  assert.ok(html.indexOf('id="featured12"') >= 0); // rule-map: D36 effect=cap
+  assert.ok(html.indexOf('id="featured12"')
+    < html.indexOf('id="boardSlips"'));
+  assert.match(js, /function featured12Cards/);
+  assert.match(js, /featured12Cards\(b\.featured12\)/);
+  assert.match(js, /feeling_lucky_whatsapp/);
+});
+
+test('empty, unavailable and invalid-code rows serve no legs', () => {
+  const leg = { fixture: 'A v B', market: 'Over', outcome: 'Yes',
+    bookie_odds: 1.9 };
+  const featured = cleanFeatured12({ slips: [
+    { key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
+      shortfall_reason: 'No strict value today', legs: [leg] },
+    { key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
+      combined_odds: 1.8, legs: [leg] },
+    { key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
+      shortfall_reason: 'Not publicly available', legs: [leg] },
+    { key: 'consensus_8', status: 'SHORT_SHIPPED',
+      booking_code: 'ABC123', combined_odds: 2.4,
+      shortfall_reason: 'Only 3 strict legs', legs: [leg] },
+  ] });
+  const byKey = Object.fromEntries(
+    featured.slips.map((x) => [x.key, x]));
+  for (const key of ['single_pick', 'double_pick', 'steady_5']) {
+    assert.deepEqual(byKey[key].legs, [], key);
+    assert.equal(byKey[key].legsCount, 0, key);
+    assert.equal(byKey[key].combinedOdds, null, key);
+    assert.equal(byKey[key].code, null, key);
+  }
+  assert.equal(byKey.single_pick.status, 'EMPTY');
+  assert.equal(byKey.single_pick.shortfallReason,
+    'No strict value today');
+  assert.equal(byKey.double_pick.status, 'EMPTY');
+  assert.match(byKey.double_pick.shortfallReason, /code was invalid/);
+  assert.equal(byKey.steady_5.status, 'UNAVAILABLE');
+  assert.equal(byKey.consensus_8.status, 'SHORT_SHIPPED');
+  assert.equal(byKey.consensus_8.legs.length, 1);
+  assert.equal(byKey.consensus_8.combinedOdds, 2.4);
+});
+
+test('shortfall reason survives the paid boardForTier re-clean', () => {
+  const board = { status: 'published', date: '2026-12-29',
+    source: 'test', slips: [], fixtures: [],
+    counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
+    featured12: cleanFeatured12({ slips: [
+      { key: 'single_pick', status: 'EMPTY',
+        shortfall_reason: 'No strict value today', legs: [] },
+      { key: 'consensus_8', status: 'SHORT_SHIPPED',
+        booking_code: 'ABC123', combined_odds: 2.4,
+        shortfall_reason: 'Only 3 strict legs',
+        legs: [{ fixture: 'A v B', market: 'Over',
+          outcome: 'Yes', bookie_odds: 1.9 }] },
+    ] }) };
+  const paid = boardForTier(board, 'jjc');
+  const byKey = Object.fromEntries(
+    paid.featured12.slips.map((x) => [x.key, x]));
+  assert.equal(byKey.single_pick.shortfallReason,
+    'No strict value today');
+  assert.equal(byKey.consensus_8.shortfallReason,
+    'Only 3 strict legs');
+  assert.equal(byKey.consensus_8.code, 'ABC123');
+  assert.equal(byKey.consensus_8.legs.length, 1);
+});
+
+test('featured proof needs the renderer call shape, not a string', () => {
+  assert.equal(parseFeaturedRenderer(
+    "const x = 'featured12 featuredSlips';"), false);
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f) { return ""; }'), false);
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  assert.equal(parseFeaturedRenderer(js), true);
+});
+
+// The exact call shape as dead text earns nothing, wherever the
+// dead text sits: string, template or regex literal, or a line
+// or block comment. Only the same shape as live code counts.
+test('dead call shape earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `const dead = "${shape}";`), false, 'string literal');
+  assert.equal(parseFeaturedRenderer(
+    'const dead = `' + shape + '`;'), false, 'template literal');
+  assert.equal(parseFeaturedRenderer(
+    `const dead = /${shape}/;`), false, 'regex literal');
+  assert.equal(parseFeaturedRenderer(
+    shape.split('; ').map((line) => `// ${line}`).join('\n')),
+  false, 'line comments');
+  assert.equal(parseFeaturedRenderer(
+    `/* ${shape} */`), false, 'block comment');
+  // A live definition beside a dead assignment, and a dead
+  // definition beside live assignments, both still fail.
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f){return "";}\n'
+    + `const dead = "${shape}";`), false, 'dead assignment');
+  assert.equal(parseFeaturedRenderer(
+    `const dead = "function featured12Cards(f){}";\n`
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';"),
+  false, 'dead definition');
+  // The same shape as live code is the positive control.
+  assert.equal(parseFeaturedRenderer(
+    'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';"), true, 'live code');
+});
+
+// A regex literal in statement position after a block close or a
+// control head close is still dead text: the slash opens a regex,
+// not division, so its contents earn nothing. Division after a
+// value parenthesis, bracket or object brace stays division and
+// must not mask the live shape beside it.
+test('statement-position regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `function f(){} /${shape}/.test(x);`),
+  false, 'regex after function block close');
+  assert.equal(parseFeaturedRenderer(
+    `if (x) /${shape}/.test(x);`),
+  false, 'regex as if statement body');
+  assert.equal(parseFeaturedRenderer(
+    `while (x) /${shape}/.test(x);`),
+  false, 'regex as while statement body');
+  assert.equal(parseFeaturedRenderer(
+    `{ } /${shape}/.test(x);`),
+  false, 'regex after bare block close');
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `const y = (a + b) / 2;\n${live}`), true, 'paren division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = arr[0] / 2;\n${live}`), true, 'bracket division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = ({ a: 4 }).a / 2;\n${live}`), true, 'object division');
+});
+
+// A regex after an expression keyword is still dead text. The
+// slash after throw, instanceof or extends opens a regex, never
+// division, so the exact call shape inside it earns nothing.
+// Export default is module syntax; the served app.js is a classic
+// script, so the real parser gate refuses it closed. // rule-map: D36 effect=gate
+test('keyword-position regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `throw /${shape}/;`), false, 'regex after throw');
+  assert.equal(parseFeaturedRenderer(
+    `export default /${shape}/;`), false, 'regex after export default');
+  assert.equal(parseFeaturedRenderer(
+    `const y = x instanceof /${shape}/;`),
+  false, 'regex after instanceof');
+  assert.equal(parseFeaturedRenderer(
+    `class A extends /${shape}/ {}`), false, 'regex after extends');
+  assert.equal(parseFeaturedRenderer(
+    `async function f() { await /${shape}/.test(x); }`),
+  false, 'regex after await');
+  assert.equal(parseFeaturedRenderer(
+    `for (const x of /${shape}/.source) {}`),
+  false, 'regex after for-of');
+});
+
+// A division slash must not pair with a later real regex opener
+// and leak that regex body as live code. Each shape below divides
+// by two, then carries the exact call shape inside a spaced regex
+// literal. Every one earns nothing.
+test('division pairing leaks no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const dead = `/ ${shape}/.test(x);`;
+  const cases = [
+    [`x++ / 2; ${dead}`, 'postfix increment division'],
+    [`x-- / 2; ${dead}`, 'postfix decrement division'],
+    [`const y = a ? 1 : { a: 4 } / 2; ${dead}`,
+      'object after ternary colon division'],
+    [`const y = { a: { b: 4 } } / 2; ${dead}`,
+      'nested object colon division'],
+    [`const y = a > { a: 4 } / 2; ${dead}`,
+      'object after greater-than division'],
+    [`const y = [...{ a: 4 } / 2]; ${dead}`,
+      'object after spread division'],
+    [`const y = function () {} / 2; ${dead}`,
+      'function expression division'],
+    [`const y = (() => {}) / 2; ${dead}`,
+      'arrow block division'],
+    [`const y = class {} / 2; ${dead}`,
+      'class expression division'],
+    [`try { throw { a: 4 } / 2; } catch { ${dead} }`,
+      'throw object division'],
+    [`export default { a: 4 } / 2; ${dead}`,
+      'export default object division'],
+    [`var await = 4; await / 2; ${dead}`,
+      'await identifier division'],
+    [`var of = 4; of / 2; ${dead}`, 'of identifier division'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Division beside the live shape still proves true, so the
+  // tokenizer is not simply refusing every slash.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `x++ / 2;\n${live}`), true, 'live after postfix division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = { a: { b: 4 } } / 2;\n${live}`),
+  true, 'live after object division');
+  assert.equal(parseFeaturedRenderer(
+    `const y = class {} / 2;\n${live}`),
+  true, 'live after class expression division');
+});
+
+// Class bodies carry declaration and expression brace kinds. The
+// member context must read both, or an async or generator method
+// and a static block lose their keyword context: await and yield
+// read as plain identifiers, the slash reads as division, and the
+// regex body leaks as live code. Each shape below carries the
+// exact call shape inside such a regex and earns nothing.
+test('class-context regex earns no featured renderer proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const cases = [
+    [`class A { async m() { await /${shape}/.test(x); } }`,
+      'regex after await in async class method'],
+    [`class A { *m() { yield /${shape}/.test(x); } }`,
+      'regex after yield in generator class method'],
+    [`class A { static { await /${shape}/.test(x); } }`,
+      'regex after await in static block'],
+    [`class A { static async m() { await /${shape}/.test(x); } }`,
+      'regex after await in static async class method'],
+    [`class A { async *m() { yield /${shape}/.test(x); } }`,
+      'regex after yield in async generator class method'],
+    [`const A = class { async m() { await /${shape}/.test(x); } };`,
+      'regex after await in class expression method'],
+    [`class A { n() {} async m() { await /${shape}/.test(x); } }`,
+      'regex after await in second class method'],
+    [`class A { x = 1; async m() { await /${shape}/.test(x); } }`,
+      'regex after await in method after field'],
+    [`switch (x) { case 1: /${shape}/.test(x); }`,
+      'regex in switch case body'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Division inside a class beside the live shape still proves
+  // true, so class context is not simply refusing every slash.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  assert.equal(parseFeaturedRenderer(
+    `class A { async m() { const y = x / 2; } }\n${live}`),
+  true, 'live after class method division');
+  assert.equal(parseFeaturedRenderer(
+    `class A { static { const y = x / 2; } }\n${live}`),
+  true, 'live after static block division');
+});
+
+// A class field needs no semicolon before the next member when
+// a line terminator separates them. Member-key expectation must
+// be restored at that boundary, or the next async or generator
+// method reads as a plain call and block, await or yield reads
+// as a plain identifier, and the regex after it leaks. Each
+// shape below carries the exact call shape inside such a regex
+// after a no-semicolon field and earns nothing.
+test('no-semicolon class field leaks no featured proof', () => {
+  const shape = "function featured12Cards(f){} "
+    + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+    + "$('boardSlips').innerHTML='';";
+  const asyncMethod = `async m() { await /${shape}/.test(x); }`;
+  const cases = [
+    [`class A { x = 1\n ${asyncMethod} }`,
+      'async method after field initializer'],
+    [`class A { x\n ${asyncMethod} }`,
+      'async method after bare field'],
+    [`class A { x\n *m() { yield /${shape}/.test(x); } }`,
+      'generator method after bare field'],
+    [`class A { x = 1\n static ${asyncMethod} }`,
+      'static async method after field initializer'],
+    [`class A { x = 1\n async *m() { yield /${shape}/.test(x); } }`,
+      'async generator after field initializer'],
+    [`class A { 'x' = 1\n ${asyncMethod} }`,
+      'async method after string field'],
+    [`class A { ['x'] = 1\n ${asyncMethod} }`,
+      'async method after computed field'],
+    [`class A { #x = 1\n ${asyncMethod} }`,
+      'async method after private field'],
+    [`class A { x = f(1)\n ${asyncMethod} }`,
+      'async method after call initializer'],
+    [`class A { x = {}\n ${asyncMethod} }`,
+      'async method after object initializer'],
+    [`class A { x = () => 1\n ${asyncMethod} }`, // rule-map: D36 effect=cap
+      'async method after arrow initializer'],
+    [`class A { x = async () => await y\n ${asyncMethod} }`,
+      'async method after async arrow initializer'],
+    ['class A { x = `t`\n ' + asyncMethod + ' }',
+      'async method after template initializer'],
+    [`class A { x = 1\n y = 2\n ${asyncMethod} }`,
+      'async method after chained fields'],
+    [`class A { x\n async ['m']() { await /${shape}/.test(x); } }`,
+      'computed async method after bare field'],
+    [`class A { x = 1\n async #m() { await /${shape}/.test(x); } }`,
+      'private async method after field initializer'],
+    [`class A { x = 1\n async 'm'() { await /${shape}/.test(x); } }`,
+      'string async method after field initializer'],
+    [`class A { accessor x = 1\n ${asyncMethod} }`,
+      'async method after accessor field'],
+    [`class A { static x = 1\n ${asyncMethod} }`,
+      'async method after static field'],
+  ];
+  for (const [code, label] of cases) {
+    assert.equal(parseFeaturedRenderer(code), false, label);
+  }
+  // Multi-line initializer continuations beside the live shape
+  // still prove true: restoration must not refuse lawful code
+  // or mask the division inside the following method.
+  const live = 'function featured12Cards(f){return "";}\n'
+    + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+    + "$('boardSlips').innerHTML='';";
+  const continuations = [
+    'class A { x = a\n .b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n instanceof B\n async m() { const y = x / 2; } }',
+    'class A { x = a +\n b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n [b]\n async m() { const y = x / 2; } }',
+    'class A { x = a\n (b)\n async m() { const y = x / 2; } }',
+    'class A { x = a\n * b\n async m() { const y = x / 2; } }',
+    'class A { x = a\n / b\n async m() { const y = x / 2; } }',
+    'class A { x = () => a\n instanceof B\n'
+      + ' async m() { const y = x / 2; } }',
+    'class A { x = 1\n async m() { const y = x / 2; } }',
+  ];
+  for (const code of continuations) {
+    assert.equal(parseFeaturedRenderer(`${code}\n${live}`), true, code);
+  }
+});
+
+// Fresh-review neighbours of the no-semicolon field boundary: a
+// field initializer ending in a value parenthesis (call,
+// grouping, optional call, arrow-body call) still ends the
+// field, a U+2028 or U+2029 inside a block comment still
+// separates field from member, and in or instanceof after a
+// bare field is the next member name, not a continuation.
+test('paren field, comment terminator, keyword name leak nothing',
+  () => {
+    const shape = "function featured12Cards(f){} "
+      + "$('featured12').innerHTML=featured12Cards(b.featured12); "
+      + "$('boardSlips').innerHTML='';";
+    const asyncMethod = `async m() { await /${shape}/.test(x); }`;
+    const asyncGen = `async *m() { yield /${shape}/.test(x); }`;
+    const staticBlock = `static { await /${shape}/.test(x); }`;
+    const cases = [
+      [`class A { x = f(1)\n ${asyncGen} }`,
+        'async generator after call initializer'],
+      [`class A { x = f(1)\n ${staticBlock} }`,
+        'static block after call initializer'],
+      [`class A { x = (1 + 2)\n ${asyncMethod} }`,
+        'async method after grouping initializer'],
+      [`class A { x = f?.(1)\n ${asyncMethod} }`,
+        'async method after optional call initializer'],
+      [`class A { x = a.b(1)\n ${asyncMethod} }`,
+        'async method after member call initializer'],
+      [`class A { x = new F(1)\n ${asyncMethod} }`,
+        'async method after new initializer'],
+      [`class A { x = (() => 1)()\n ${asyncMethod} }`, // rule-map: D36 effect=cap
+        'async method after IIFE initializer'],
+      [`class A { x = () => f(1)\n ${asyncMethod} }`,
+        'async method after arrow-body call initializer'],
+      [`class A { x = async () => f(1)\n ${asyncGen} }`,
+        'async generator after async arrow call initializer'],
+      [`class A { x = 1 /*\u2028*/ ${asyncMethod} }`,
+        'async method after U+2028 in block comment'],
+      [`class A { x = 1 /*\u2029*/ ${asyncMethod} }`,
+        'async method after U+2029 in block comment'],
+      [`class A { x /*\u2028*/ ${asyncMethod} }`,
+        'async method after bare field and comment terminator'],
+      [`class A { x\n async in() { await /${shape}/.test(x); } }`,
+        'async method named in after bare field'],
+      [`class A { x\n async instanceof() {`
+        + ` await /${shape}/.test(x); } }`,
+        'async method named instanceof after bare field'],
+      [`class A { x\n *in() { yield /${shape}/.test(x); } }`,
+        'generator method named in after bare field'],
+      [`class A { x\n async *instanceof() {`
+        + ` yield /${shape}/.test(x); } }`,
+        'async generator named instanceof after bare field'],
+    ];
+    for (const [code, label] of cases) {
+      assert.equal(parseFeaturedRenderer(code), false, label);
+    }
+    // Live controls: continuations after a call initializer and
+    // after an open initializer still prove true, and control
+    // and parameter parens keep their bodies readable beside
+    // the live shape, so restoration refuses no lawful code.
+    const live = 'function featured12Cards(f){return "";}\n'
+      + "$('featured12').innerHTML=featured12Cards(b.featured12);\n"
+      + "$('boardSlips').innerHTML='';";
+    const controls = [
+      'class A { x = f(1)\n .b\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n instanceof B\n'
+        + ' async m() { const y = x / 2; } }',
+      'class A { x = f\n (1)\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n [b]\n async m() { const y = x / 2; } }',
+      'class A { x = a\n in b\n async m() { const y = x / 2; } }',
+      'class A { x = f(1)\n async m() { const y = x / 2; } }',
+      'class A { async m(a) { if (a) { const y = x / 2; } } }',
+      'function g(a) { while (a) { const y = x / 2; break; } }',
+      'class A { x = 1 /* note */\n async m() {'
+        + ' const y = x / 2; } }',
+    ];
+    for (const code of controls) {
+      assert.equal(parseFeaturedRenderer(`${code}\n${live}`),
+        true, code);
+    }
+  });

@@ -19,6 +19,7 @@ import { createFanOutJobs, wallHealth, PROVEN_WORDING } from '../conversion/src/
 import { trackSlip } from './live-tracking.mjs';
 import { createTrackingAlerts } from './tracking-alerts.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
+import { runBookmakerCanary } from './canary-runner.mjs';
 
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
@@ -164,7 +165,7 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
 
 export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null, trackingSender = null, supportWindowHours = null }) {
   const trackingAlerts = createTrackingAlerts({ db, now, provider: liveScoreProvider, sender: trackingSender });
-  for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions']) {
+  for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions', 'canaryRecords']) {
     db.data[key] = db.data[key] || [];
   }
   const audit = (action, detail) => db.audit(action, detail, now());
@@ -237,6 +238,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // Founding: first 50 paid users. Assignment is idempotent and the
   // price lock is a snapshot of the decided prices at assignment, so
   // a later price rise cannot move a founding member.
+  // Pure read for read-only surfaces: foundingFor assigns the badge
+  // for a paid caller under the cap, so a GET must never call it.
+  const isFounding = (userId) => db.data.founding.some((x) => x.userId === userId);
   function foundingFor(userId) {
     const existing = db.data.founding.find((x) => x.userId === userId);
     if (existing) return { founding: true, ...existing };
@@ -765,8 +769,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     'identity_unbound'];
   const LEG_HASH_LIMITS = ['leg_hash_unproven_stripped_slip',
     'registry_leg_hash_absent'];
+  const REFUSAL_STATUSES = [...IDENTITY_STATUSES,
+    'identity_mismatch', 'malformed'];
   const identityRefusal = (reason, boardDate = null, status = null) =>
-    ({ ok: false, recorded: false, status, reason, boardDate,
+    ({ ok: false, recorded: false,
+      status: REFUSAL_STATUSES.includes(status) ? status : null,
+      reason, boardDate,
       mismatch: reason === 'board_identity_mismatch' });
   const tupleLegHash = (tuples) => {
     if (!Array.isArray(tuples) || !tuples.length || tuples.length > 50) {
@@ -1242,7 +1250,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       db.save();
       return { ok: true, giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, friend, referrer };
     },
-    foundingFor,
+    foundingFor, isFounding,
     cancelInfo() {
       return { ok: true, selfServeCancel: false, route: 'support-chat',
         reasons: CANCEL_REASONS, creditReasons: CREDIT_REASONS,
@@ -1337,16 +1345,38 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         licensedFeed: false, scores: [], fetchedAt: null, staleAfterSeconds: 180,
         label: 'Live scores come from AI search, not a licensed feed. No scores are shown until a search result carries a source and a seen-at time. Stale scores are labelled stale.' };
     },
-    // Promise 24: wall health from canary records only. None run
-    // locally, so every direction reads unknown, never healthy.
+    // Promise 24: wall health from the last canary record per
+    // direction only. No record reads not checked yet, never a
+    // healthy invented from config or a local stub.
     bookmakerCoverage() { return bookmakerCoverage(mappingTable); },
     bookmakersPage() { return bookmakersPage(mappingTable); },
     bookmakerWall() {
-      const wall = wallHealth(wallService, [], { now: now() });
-      return { ok: true, ...wall,
+      const records = Array.isArray(db.data.canaryRecords)
+        ? db.data.canaryRecords : [];
+      const wall = wallHealth(wallService, records, { now: now() });
+      const directions = wall.directions.map((d) => ({ ...d,
+        healthLabel: d.lastCanaryAt
+          ? `${d.health} (last checked ${d.lastCanaryAt})`
+          : 'not checked yet' }));
+      const checked = directions.filter((d) => d.lastCanaryAt).length;
+      return { ok: true, ...wall, directions,
+        counts: { directions: directions.length, checked,
+          notCheckedYet: directions.length - checked,
+          healthy: directions.filter((d) => d.health === 'healthy').length },
         bookmakers: [...FANOUT_TARGETS],
         refused: ['Betway'], source: 'SportyBet',
-        label: `Proven wording: ${PROVEN_WORDING}. Health is unknown until a canary runs against a live route.` };
+        label: `Proven wording: ${PROVEN_WORDING}. Health comes only from the last canary per direction. Directions with no canary are not checked yet.` };
+    },
+    // FK canary runner: checks every wall direction through the
+    // injected adapter and persists direction, status, time and
+    // source only. Internal only, no route exposes it. This
+    // slice wires a fake adapter in tests, so records read fake
+    // and the wall stays not checked yet. A live adapter is a
+    // later gated step.
+    async runBookmakerCanary(adapter, { timeoutMs } = {}) {
+      const directions = wallService.bookmakerWall().directions
+        .map((d) => d.direction);
+      return runBookmakerCanary({ db, adapter, directions, now, timeoutMs });
     },
     // Promise 7 tracking: no provider wired means unavailable, legs
     // unknown, nothing invented.

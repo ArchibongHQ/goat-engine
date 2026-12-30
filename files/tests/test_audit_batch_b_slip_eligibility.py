@@ -210,14 +210,10 @@ class TestDataRichRoute(unittest.TestCase):
         self.assertIn("negative", entry["exclusion_reason"])
 
     def test_both_negative_lb_data_rich_gets_reason_not_seat(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence. A both-negative
-        # data-rich leg (lb_ev and point EV) may now seat
-        # through the route, stamped below_clean_floor with its
-        # ranking penalty, and the slip face and route entry
-        # label it with the literal words cautious value margin below. The
-        # negative value-edge route bar is separate and stays
-        # judged by its own test.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. A both-negative data-rich leg below
+        # the clean floor routes to Lottery only; it never
+        # seats on banker_treble through the route.
         cfg = slip_builder.load_config(CONFIG)
         vs = [mk(i, edge=10.0, conf=60.0) for i in range(1, 46)]
         rich = mk(60, edge=1.0, conf=90.0, data=90,
@@ -226,31 +222,16 @@ class TestDataRichRoute(unittest.TestCase):
         built, rep = self._built(vs, cfg)
         dlegs = {leg["eventId"]: leg
                  for leg in built["banker_treble"]["legs"]}
-        self.assertIn(rich["eventId"], dlegs)
-        shipped = dlegs[rich["eventId"]]
-        self.assertTrue(shipped["below_clean_floor"])
-        self.assertGreater(shipped["clean_floor_penalty_pts"], 0)
-        self.assertTrue(any(
-            "cautious value margin below" in note
-            for note in built["banker_treble"]["notes"]))
+        self.assertNotIn(rich["eventId"], dlegs)
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
-        self.assertEqual(entry["routed_to"], "banker_treble")
-        self.assertTrue(entry["below_clean_floor"])
-        self.assertGreater(entry["clean_floor_penalty_pts"], 0)
+        self.assertNotEqual(entry["routed_to"], "banker_treble")
 
     def test_missing_lb_data_rich_gets_reason_not_seat(self):
-        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
-        # discarded the clean floor as a fence, missing lb_ev
-        # included. The missing-lb leg may seat through the
-        # route, stamped below_clean_floor with the missing
-        # ranking penalty, and the slip face labels it with
-        # the literal words cautious value margin below. The missing value
-        # is labelled missing on this surface, never computed
-        # away after the builder ran. Direct route call:
-        # through build_slips_v2 the builder stamps a computed
-        # lb_ev onto its leg copies first, which is builder
-        # behaviour, not the route surface under test.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard, missing lb_ev included. A missing
+        # value refuses clean admission by name, so the route
+        # never seats the leg on banker_treble.
         cfg = slip_builder.load_config(CONFIG)
         rich = mk(23, edge=1.0, conf=90.0, data=90)
         rich.pop("lb_ev", None)
@@ -264,18 +245,9 @@ class TestDataRichRoute(unittest.TestCase):
                 built, [rich], cfg, eligible=[rich])
         dlegs = {leg["eventId"]: leg
                  for leg in built["banker_treble"]["legs"]}
-        self.assertIn(rich["eventId"], dlegs)
-        shipped = dlegs[rich["eventId"]]
-        self.assertIsNone(shipped.get("lb_ev"))
-        self.assertTrue(shipped["below_clean_floor"])
-        self.assertEqual(shipped["clean_floor_penalty_pts"], 25.0)
-        self.assertTrue(any(
-            "cautious value margin below" in note
-            for note in built["banker_treble"]["notes"]))
-        self.assertEqual(entries[0]["routed_to"], "banker_treble")
-        self.assertTrue(entries[0]["below_clean_floor"])
-        self.assertEqual(entries[0]["clean_floor_penalty_pts"],
-                         25.0)
+        self.assertNotIn(rich["eventId"], dlegs)
+        self.assertNotEqual(entries[0]["routed_to"],
+                            "banker_treble")
 
     def test_hard_flagged_data_rich_gets_written_reason(self):
         cfg = slip_builder.load_config(CONFIG)

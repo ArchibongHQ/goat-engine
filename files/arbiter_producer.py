@@ -56,8 +56,8 @@ board is verified before booking, and any failure withholds
 loudly with the fix named.
 For a selection, the headline equals the Arbiter final and any
 written divergence is named. Eligibility is derived in one place
-only where the board left it undecided or the Arbiter chose a
-different leg, and every row carries a booking trace. The whole
+for selection and No bet rows alike, a No bet row deriving not
+eligible, and every row carries a booking trace. The whole
 board verifier then withholds a collapsed or contradictory board
 before booking.
 """
@@ -80,6 +80,7 @@ import board_generation
 import arbiter_judge
 import arbiter_live
 import claimed_probability
+import leg_parity
 import arbiter_producers
 from market_register import is_simulated_fixture
 
@@ -1367,9 +1368,51 @@ def _enrich_card(card, row, event, pick, now_ts):
             score = row.get("combined_score")
             if isinstance(score, (int, float)):
                 core["slip_score"] = score
-        if not isinstance(core.get("lower_bound_ev"), (int, float)):
-            if isinstance(row.get("lb_ev"), (int, float)):
-                core["lower_bound_ev"] = row["lb_ev"]
+        leg = card.get("leg") or {}
+        def _norm(value):
+            return " ".join(str(value or "").split()).lower()
+        def _spec(value):
+            text = str(value or "").strip().lower()
+            return text.rsplit("=", 1)[1].strip() if "=" in text else text
+        card_id = (_norm(leg.get("market_name") or leg.get("market")),
+                   _spec(leg.get("specifier")),
+                   _norm(leg.get("outcome")))
+        if row.get("market") and row.get("outcome"):
+            row_id = (_norm(row.get("market")),
+                      _spec(row.get("specifier")),
+                      _norm(row.get("outcome")))
+        else:
+            book = row.get("bookAs") if isinstance(
+                row.get("bookAs"), dict) else {}
+            row_id = (_norm(book.get("market_name")),
+                      _spec(book.get("specifier")),
+                      _norm(book.get("selection_desc")))
+        same_leg = bool(card_id[0] and card_id[2]
+                        and card_id == row_id)
+        pivoted = bool(leg.get("pivoted") or core.get("pivot_record")
+                       or card.get("pivot_from"))
+        def _num(value):
+            return (isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and value == value
+                    and abs(float(value)) != float("inf"))
+        if pivoted or not same_leg:
+            # The whole atomic triple clears together. The
+            # Arbiter live stamp recomputes it from the exact
+            # card leg probability and odds, never this row.
+            for _key in ("lower_bound_ev", "lb_ev", "lb_basis",
+                         "p_push", "p_push_pct", "lb_chance",
+                         "lb_sd", "lb_shrink_weight",
+                         "lb_rank_score"):
+                core[_key] = None
+        elif not _num(core.get("lower_bound_ev")) and _num(
+                row.get("lb_ev")):
+            basis = row.get("lb_basis")
+            push = row.get("p_push")
+            core["lower_bound_ev"] = row["lb_ev"]
+            core["lb_ev"] = row["lb_ev"]
+            core["lb_basis"] = basis if isinstance(basis, str) else None
+            core["p_push"] = push if _num(push) else None
     else:
         # Oracle story codes (RESULT_HANDICAP, TEAM_GOALS) are not
         # canonical market families. Stamping one as market_family
@@ -2202,6 +2245,16 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    else:
+        # Promotion requires booking_allowed exactly True, so a
+        # verified board stamps it explicitly. Judge authority
+        # and held mode below can still force it back off.
+        result["booking_allowed"] = True
+        result["withheld"] = False
+    # Judge booking authority is enforced, not merely carried:
+    # a proof spin checker forces booking off and withheld on
+    # the result and board verification before promotion.
+    arbiter_judge.enforce_booking_authority(result, checker)
     if held:
         # Held stamps last, over every earlier field: no
         # verification pass inside held mode may turn booking
@@ -2242,11 +2295,15 @@ def _headline_divergence(row, final, board_is_selection=True):
 def _stamp_eligibility(row, now, preserve_board_stamp=False):
     """Eligibility stamped in one place, board gates preserved.
 
-    A No bet row is never slip eligible. A stale eligible stamp
-    on a No bet row is cleared to false. A false or undecided
-    No bet stamp is preserved exactly as the board gates left
-    it, and the booking trace names the No bet reason, so an
-    undecided stamp can never be read as eligible.
+    A No bet row is never slip eligible, so its stamp is
+    derived false here for every No bet row alike, whatever
+    stale, missing or undecided stamp it arrived with and
+    whether or not a reason or a final pick stands on it.
+    Jordan against Lebanon reached the board verifier on
+    30 December 2026 as a No bet row with an undecided stamp
+    the verifier rightly refused as unstamped, withholding
+    the board. The booking trace still names the No bet
+    reason beside the decided false stamp.
 
     A selection whose board stamp was decided for the exact
     leg that stands keeps that stamp. Every other selection
@@ -2263,29 +2320,9 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     never overwrites this board stamp.
     """
     if row.get("verdict") != "SELECTION":
-        if row.get("no_bet_reason_code") in (
-                "kicked_off", "buffer", "no_markets", "srl",
-                "data_void"):
-            # A hard No bet can never enter a slip, so the stamp
-            # is decided false, never undecided. A kicked-off
-            # fixture restored after the Arbiter pass carries no
-            # final pick, and the board verifier rightly refused
-            # its undecided stamp as unstamped on 24 December
-            # 2026, withholding a board whose only fault was
-            # this stamp.
-            row["slip_eligible"] = False
-        elif row.get("slip_eligible") is True:
-            row["slip_eligible"] = False
-        elif "slip_eligible" not in row:
-            # Stamp the explicit undecided gate state. A
-            # missing key read as unstamped on 24 December
-            # 2026, although the No bet reason and the Arbiter
-            # final stood on the row. The explicit value can
-            # never be read as eligible.
-            row["slip_eligible"] = None
+        row["slip_eligible"] = False
         if isinstance(row.get("arbiter"), dict):
-            row["arbiter"]["slip_eligible"] = row.get(
-                "slip_eligible")
+            row["arbiter"]["slip_eligible"] = False
         return False
     if preserve_board_stamp and isinstance(
             row.get("slip_eligible"), bool):
@@ -2565,19 +2602,43 @@ def refresh_bound_audits(rows, now=None, ruling=None):
     return out, report
 
 
+def _stamp_engine_leg_proof(engine_legs):
+    """Atomic lower bound proof on each persisted engine leg.
+
+    Promotion proof stamp, 30 Dec 2026: a stale or replayed
+    Arbiter record can carry engine legs with no lb_ev, the
+    exact 30 Dec shape, and promotion copying them unchanged
+    emptied Best 40 as lb_proof_missing. Each leg stamps
+    from its own identity, probability and odds only. The
+    other engine leg number is never borrowed, and a leg
+    missing probability or odds fails closed with
+    lb_proof_fault named on that leg.
+    """
+    if isinstance(engine_legs, dict):
+        for name in ("goat", "oracle"):
+            leg = engine_legs.get(name)
+            if isinstance(leg, dict):
+                leg_parity.stamp_lb_proof(leg)
+    return engine_legs
+
+
 def apply_to_verdicts(result, rows, now=None):
     """Apply Arbiter finals to verdict rows as one final record.
 
     The Arbiter stamp always records the choice between the
     GOAT pick and the Oracle pick, with the record eligibility
     under its own name. The board verdict keeps its own gates.
-    A No bet verdict stays No bet with its reason, its gate
-    labels and its eligibility stamp exactly as written, and
-    the Arbiter final is kept in the stamp for the record and
-    for scoring. It never enters the slip pool.
+    A No bet verdict stays No bet with its reason and its
+    gate labels as written, its eligibility stamp derived
+    not eligible in the one stamping place below, and the
+    Arbiter final kept in the stamp for the record and for
+    scoring. It never enters the slip pool.
 
     A selection where the Arbiter chose the board leg itself
-    keeps every board field decided for that exact leg. A
+    keeps the board fields decided for that exact leg, with
+    its odds and odds-derived claim fields restamped from
+    the signed final odds when the row price came from
+    another priced line. A
     selection where the Arbiter chose a different leg takes
     the final market, outcome, family, thin truth and audit
     stamp, carries the regate label plus every violation
@@ -2679,6 +2740,13 @@ def apply_to_verdicts(result, rows, now=None):
                 has_final = False
         if has_final:
             final = fixture["final_pick"]
+            # Promotion stamps proof before any slip build
+            # reads these verdicts: the signed final and both
+            # engine legs carry the atomic triple from their
+            # own exact leg, even when the record arrived
+            # stale with no lb_ev, as on 30 Dec 2026.
+            leg_parity.stamp_lb_proof(final)
+            _stamp_engine_leg_proof(fixture.get("engine_legs"))
             record = fixture["record"]
             chosen_card = (fixture["goat_card"]
                            if final["chosen_engine"] == "goat"
@@ -2827,16 +2895,42 @@ def apply_to_verdicts(result, rows, now=None):
                 preserve_stamp = same_leg
                 if same_leg:
                     # The Arbiter chose the board selection
-                    # itself. Every board field was decided
-                    # for this exact leg, so keep the row as
-                    # written. The de-vigged implied chance,
-                    # the push aware value, the thin data
-                    # flag, the gate labels, and the slip
-                    # eligibility must never be recomputed
-                    # from the Arbiter card, whose coverage
-                    # and audit fields answer a different
-                    # question. Only fields the board left
-                    # blank are filled from the final record.
+                    # itself. The thin data flag, the gate
+                    # labels and the slip eligibility were
+                    # decided for this exact leg and must
+                    # never be recomputed from the Arbiter
+                    # card, whose coverage and audit fields
+                    # answer a different question. The odds
+                    # are the signed final odds, though: a
+                    # row priced from another priced line at
+                    # 2.88 beside the signed final at 2.94
+                    # shipped the Lottery leg at the wrong
+                    # price on 30 December 2026 (St Johnstone
+                    # against Hearts) and the verifier
+                    # withheld the board. Restamp the odds
+                    # and every odds-derived claim field from
+                    # the signed final in the one shared
+                    # definition, never from a priced line,
+                    # then restamp the edge gate labels the
+                    # repriced values prove. At the signed
+                    # odds already, the row stands unchanged.
+                    try:
+                        _restamped = leg_parity.\
+                            restamp_signed_final_claims(
+                                new, final,
+                                fair_probability=(
+                                    chosen_card.get("core")
+                                    or {}).get(
+                                        "fair_probability"))
+                    except Exception:
+                        _restamped = False
+                    if _restamped:
+                        try:
+                            import board_gate
+                            board_gate.\
+                                restamp_edge_gate_labels([new])
+                        except Exception:
+                            pass
                     if not isinstance(new.get("thin_data"), bool):
                         new["thin_data"] = bool(
                             final.get("thin_data"))
@@ -2845,10 +2939,22 @@ def apply_to_verdicts(result, rows, now=None):
                             "thin" if new.get("thin_data")
                             else "full")
                     if not isinstance(new.get("lb_ev"),
-                                      (int, float)) and isinstance(
-                            final.get("lower_bound_ev"),
-                            (int, float)):
+                                      (int, float)) \
+                            and not new.get("edge_suppressed") \
+                            and isinstance(
+                                final.get("lower_bound_ev"),
+                                (int, float)):
+                        # Same exact leg, so the whole atomic
+                        # triple fills together, both
+                        # spellings with basis and push
+                        # snapshot, never the value alone.
                         new["lb_ev"] = final["lower_bound_ev"]
+                        new["lower_bound_ev"] = \
+                            final["lower_bound_ev"]
+                        new["lb_basis"] = final.get("lb_basis")
+                        new["p_push"] = final.get("p_push")
+                        new["p_push_pct"] = final.get(
+                            "p_push_pct")
                 else:
                     different_leg_ids.add(str(row.get("eventId")))
                     new["market"] = final["market"]
@@ -3063,19 +3169,21 @@ def apply_to_verdicts(result, rows, now=None):
                             100.0 - probability - push_pct, 4)
                     new["p_conditional_win_pct"] = probability
                     # Lower bound proof recomputed by the one
-                    # lower bound definition. The final lower
-                    # bound stamp is the point value fraction
-                    # on Oracle cards, and stamping it as
-                    # lb_ev beside a cleared lb_chance failed
-                    # slip proof on twenty one shipped legs.
+                    # lower bound definition on this row, whose
+                    # probability and odds now name the chosen
+                    # leg. Stamping a value beside a cleared
+                    # lb_chance failed slip proof on twenty
+                    # one shipped legs.
                     try:
-                        import leg_parity
                         scored = leg_parity.compute_lb(new)
                     except Exception:
                         scored = {}
                     for key, value in scored.items():
                         new[key] = value
                     if scored:
+                        # Both spellings, one stamp, with the
+                        # push snapshot already on the row.
+                        new["lower_bound_ev"] = scored["lb_ev"]
                         new["live_rank_score"] = scored.get(
                             "lb_rank_score")
                     new["thin_data"] = bool(final.get("thin_data"))
@@ -3250,9 +3358,10 @@ def apply_to_verdicts(result, rows, now=None):
                 new["no_bet_reason_code"] = None
             else:
                 # A No bet verdict keeps its verdict, its
-                # empty market fields, its reason, its gate
-                # labels, and its slip eligibility exactly as
-                # written. Only the Arbiter stamp above, the
+                # empty market fields, its reason and its gate
+                # labels as written; its slip eligibility is
+                # derived not eligible in the one stamping
+                # place below. Only the Arbiter stamp above, the
                 # recorded final headline fields naming the
                 # board row itself, and thin fields the board
                 # left blank are added, for the record and
@@ -3632,7 +3741,12 @@ def _repository_leg_projection(leg, finals_by_id=None):
     whenever the leg identity equals an exact signed final.
     Alternative leg proof and lawful labels ride along, as
     before, so the verifier projection cannot disagree with
-    the canonical slips document.
+    the canonical slips document. The signed final odds bind
+    beside the row: an exact row priced from another priced
+    line at 2.88 projects at the signed final odds 2.94 with
+    its claim fields restamped in the one shared definition,
+    never at the stale row price (St Johnstone against
+    Hearts, 30 December 2026).
     """
     leg = leg if isinstance(leg, dict) else {}
     final = (finals_by_id or {}).get(str(leg.get("eventId") or ""))
@@ -3644,7 +3758,16 @@ def _repository_leg_projection(leg, finals_by_id=None):
         == str(leg.get("specifier") or "").strip()
         and str(final.get("outcome") or "").strip()
         == str(leg.get("outcome") or "").strip())
-    source = final if exact else leg
+    source = copy.deepcopy(final) if exact else leg
+    restamped = False
+    if exact:
+        try:
+            signed = leg_parity.signed_final_pick(source)
+            if signed is not None:
+                restamped = leg_parity.\
+                    restamp_signed_final_claims(source, signed)
+        except Exception:
+            restamped = False
     audit = ((source.get("goal_verifier") or {})
              .get("evidence_audit") or {})
     return {
@@ -3664,14 +3787,21 @@ def _repository_leg_projection(leg, finals_by_id=None):
             audit.get("audited_odds")
             if isinstance(audit, dict) else None),
         "odds_binding": copy.deepcopy(
-            leg.get("odds_binding") or (
+            ({"source": "arbiter_signed_final",
+              "odds": source.get("odds"),
+              "implied_prob": source.get("implied_prob"),
+              "odds_snapshot_id":
+                  source.get("odds_snapshot_id")}
+             if restamped else leg.get("odds_binding")) or (
                 {"source": "refreshed_signed_verdict_row",
                  "odds": source.get("odds"),
                  "odds_snapshot_id":
                      source.get("odds_snapshot_id")}
                 if exact else None)),
         "thin_data": bool(leg.get("thin_data")),
-        "confidence": leg.get("confidence"),
+        "confidence": (source.get("confidence")
+                       if restamped
+                       else leg.get("confidence")),
         "is_alt": leg.get("is_alt"),
         "alt_reason": leg.get("alt_reason"),
         "board_pick": leg.get("board_pick"),
@@ -3699,6 +3829,33 @@ def repository_slips(result, applied, now, run_dir=None,
     finals = [copy.deepcopy(row) for row in applied
               if isinstance(row.get("arbiter"), dict)
               and row.get("verdict") == "SELECTION"]
+    # Promotion into the slip pool stamps engine legs onto
+    # the verdicts before the slip build, 30 Dec 2026. The
+    # Best 40 pool reads engine legs only from the verdict
+    # Arbiter stamp, so a row reaching here without them
+    # built slips with the pool absent while the Arbiter
+    # record held the legs. Stamp the exact fixture legs
+    # from the result, with atomic lower bound proof from
+    # each leg alone, before the builder runs. A fixture
+    # with no engine legs in the result stamps nothing and
+    # the builder names the absent pool, never a guess.
+    _fixtures_by_id = {
+        str(fixture.get("event_id")): fixture
+        for fixture in (result or {}).get("fixtures") or []
+        if isinstance(fixture, dict)}
+    for row in finals:
+        stamp = row.get("arbiter") or {}
+        if not isinstance(stamp.get("engine_legs"), dict):
+            fixture = _fixtures_by_id.get(
+                str(row.get("eventId") or row.get("event_id")))
+            if fixture is not None and isinstance(
+                    fixture.get("engine_legs"), dict):
+                stamp["engine_legs"] = copy.deepcopy(
+                    fixture["engine_legs"])
+        _stamp_engine_leg_proof(stamp.get("engine_legs"))
+        if isinstance(stamp.get("final_pick"), dict):
+            leg_parity.stamp_lb_proof(stamp["final_pick"])
+        row["arbiter"] = stamp
     try:
         import slip_builder
         cfg = slip_builder.load_config()
@@ -3755,6 +3912,28 @@ def repository_slips(result, applied, now, run_dir=None,
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
+        # Identical-set alias marks must survive projection:
+        # the verifier judges actual code claims from these
+        # categories, and an alias dropped here reads as a
+        # second identical code claim under another name.
+        for field in ("alias_of", "canonical_category",
+                      "alias_categories", "alias_disclosure",
+                      "code_claim", "shared_identical_leg_set",
+                      "duplicate_of"):
+            if info.get(field) is not None:
+                categories[name][field] = info.get(field)
+        if info.get("aliased_legs"):
+            categories[name]["aliased_legs"] = [
+                {"leg": _repository_leg_projection(
+                    row.get("leg") or {}, finals_by_id),
+                 "alias_of": row.get("alias_of"),
+                 "canonical_category": row.get(
+                     "canonical_category"),
+                 "code_claim": row.get("code_claim"),
+                 "alias_disclosure": row.get(
+                     "alias_disclosure")}
+                for row in info.get("aliased_legs") or []
+                if isinstance(row, dict)]
     built_record = {"source": "repository_slip_builder",
                     "pool": "arbiter_final_picks_only",
                     "status": "built",
@@ -3792,6 +3971,12 @@ def _build_parser():
     parser.add_argument(
         "--judge-gemini-connector", default=None,
         help="registered connector name for Gemini testing; this is "
+             "configuration, never a credential value")
+    parser.add_argument(
+        "--judge-gemini-fallback-connector", default=None,
+        help="second registered connector name for Gemini "
+             "testing, used only on credential, quota, "
+             "provider, network or timeout faults; "
              "configuration, never a credential value")
     parser.add_argument("--judge-gemini-model", default=None)
     parser.add_argument(
@@ -3843,6 +4028,8 @@ def _judge_environ_from_args(args, environ=None):
     pairs = (
         ("judge_route", "GOAT_JUDGE_ROUTE"),
         ("judge_gemini_connector", "GOAT_JUDGE_GEMINI_CONNECTOR"),
+        ("judge_gemini_fallback_connector",
+         "GOAT_JUDGE_GEMINI_FALLBACK_CONNECTOR"),
         ("judge_gemini_model", "GOAT_JUDGE_GEMINI_MODEL"),
         ("judge_gemini_thinking_level",
          "GOAT_JUDGE_GEMINI_THINKING_LEVEL"),
@@ -3861,6 +4048,24 @@ def _judge_environ_from_args(args, environ=None):
         elif value:
             judge_environ[env_name] = value
     return judge_environ
+
+
+def promotion_allowed(result, slips_built):
+    """Whether a built board may promote as bookable.
+
+    Promotion needs zero producer faults, built slips, and
+    booking_allowed exactly True. A judge proof spin result
+    carries booking_allowed False and withheld True after
+    enforce_booking_authority in build, so it can never
+    promote as a bookable board however clean the rest is.
+    """
+    if not isinstance(result, dict):
+        return False
+    summary = result.get("summary") or {}
+    return summary.get("producer_faults") == 0 \
+        and bool(slips_built) \
+        and result.get("booking_allowed") is True \
+        and result.get("withheld") is not True
 
 
 def main(argv=None):
@@ -3925,8 +4130,7 @@ def main(argv=None):
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))
-    will_promote = result["summary"]["producer_faults"] == 0 \
-        and slips_built
+    will_promote = promotion_allowed(result, slips_built)
     run_date = os.path.basename(os.path.abspath(args.run_dir))
     previous_generation = None
     generation_conflict = None

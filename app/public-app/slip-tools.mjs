@@ -5,6 +5,7 @@
 // allowlist, so account data cannot ride inside free text.
 import { normalizeShareCard } from './share-card.mjs';
 import { BOOKMAKER_WALL } from '../board-product/src/index.js';
+import { stateCopy, codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
 
 export const MERGE_MAX_SLIPS = 5;
 export const MERGE_MAX_LEGS = 50;
@@ -116,7 +117,7 @@ export function splitSlip(input = {}) {
 // CP-03 view and CP-06 odds comparison, on the same supplied-leg
 // footing as merge and split. A code cannot be resolved here yet,
 // so the user supplies the legs and the result says so plainly.
-const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled'];
+const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled', 'void'];
 const VIEW_LEG_FIELDS = ['game', 'market', 'selection', 'odds', 'kickoff',
   'status', 'confidencePct'];
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -136,6 +137,59 @@ const chancePct = (legs) => Math.round(
   legs.reduce((p, l) => p * (l.confidencePct / 100), 1) * 100 * 10000) / 10000;
 const fmtPct = (n) => (n < 0.01 ? '<0.01' : String(round2(n)));
 
+// Shared trimmer for every shipped slip shape: supplied legs carry
+// game, board and strategy legs carry home, away and pick. One maths
+// path, same thresholds. A leg with no valid confidence or odds
+// means no number and no warning, never a guess from the odds.
+export function slipTrimmer(legsIn) {
+  const legs = Array.isArray(legsIn) ? legsIn : [];
+  const usable = legs.length > 0 && legs.every((l) => l
+    && typeof l.confidencePct === 'number'
+    && Number.isFinite(l.confidencePct)
+    && l.confidencePct > 0 && l.confidencePct <= 100
+    && typeof l.odds === 'number' && Number.isFinite(l.odds) && l.odds > 1);
+  const name = (l) => String(l.game
+    || [l.home, l.away].filter(Boolean).join(' v ') || 'Leg')
+    .replace(/[\u2014\u2013]/g, '-');
+  const fullSlipWinChancePct = usable ? chancePct(legs) : null;
+  const weakestLegs = usable
+    ? [...legs].sort((a, b) => a.confidencePct - b.confidencePct)
+      .slice(0, 3)
+      .map((l) => ({ game: name(l), market: l.market ?? l.pick ?? null,
+        selection: l.selection ?? l.outcome ?? null, odds: l.odds,
+        confidencePct: l.confidencePct }))
+    : [];
+  const suggested = usable && legs.length >= TRIM_MIN_LEGS
+    && fullSlipWinChancePct < TRIM_MAX_CHANCE_PCT;
+  let trimmed = null;
+  if (suggested) {
+    const keep = Math.ceil(legs.length / 2);
+    const strongest = new Set([...legs]
+      .sort((a, b) => b.confidencePct - a.confidencePct).slice(0, keep));
+    const kept = legs.filter((l) => strongest.has(l));
+    trimmed = { legs: kept, legCount: kept.length,
+      totalOdds: totalOdds(kept),
+      fullSlipWinChancePct: chancePct(kept) };
+  }
+  const note = suggested
+    ? 'Trimmed version keeps the strongest half of the legs. '
+      + 'It is a shorter slip, not a safe slip. No code is minted here.'
+    : 'No trim suggested for this slip.';
+  const warning = suggested
+    ? `Warning: this slip is long and fragile. ${legs.length} legs `
+      + `at ${fmtPct(fullSlipWinChancePct)}% full slip win chance means `
+      + 'one miss cuts the whole slip. Weakest legs: '
+      + weakestLegs.map((l) =>
+        `${l.game} (${fmtPct(l.confidencePct)}% confidence)`).join(', ')
+      + `. Trimmed slip: ${trimmed.legCount} legs, full slip win chance `
+      + `${fmtPct(trimmed.fullSlipWinChancePct)}% beside the original `
+      + `${fmtPct(fullSlipWinChancePct)}%, total odds `
+      + `${trimmed.totalOdds.toFixed(2)}. ${note} ${CHANCE_LABEL}`
+    : null;
+  return { suggested, fullSlipWinChancePct, weakestLegs, trimmed,
+    note, warning, chanceLabel: CHANCE_LABEL };
+}
+
 // One supplied slip with optional kick off and status per leg. The
 // share card allowlist still cleans game, market, selection and
 // odds; kick off must parse as a date and status must be a known
@@ -145,8 +199,24 @@ function cleanViewSlip(slip) {
   if (!slip || typeof slip !== 'object' || Array.isArray(slip)) {
     return { ok: false, reason: 'slip_required' };
   }
-  if (Object.keys(slip).some((k) => !['code', 'bookmaker', 'legs'].includes(k))) {
+  if (Object.keys(slip).some((k) => !['code', 'bookmaker', 'legs', 'referenceId', 'codeIssuedAt'].includes(k))) {
     return { ok: false, reason: 'unknown_slip_fields' };
+  }
+  let referenceId = null;
+  if (slip.referenceId !== undefined && slip.referenceId !== null && slip.referenceId !== '') {
+    if (typeof slip.referenceId !== 'string'
+      || !/^[A-Za-z0-9-]{3,32}$/.test(slip.referenceId.trim())) {
+      return { ok: false, reason: 'reference_invalid' };
+    }
+    referenceId = slip.referenceId.trim();
+  }
+  let codeIssuedAt = null;
+  if (slip.codeIssuedAt !== undefined && slip.codeIssuedAt !== null && slip.codeIssuedAt !== '') {
+    const when = new Date(slip.codeIssuedAt);
+    if (typeof slip.codeIssuedAt !== 'string' || Number.isNaN(when.getTime())) {
+      return { ok: false, reason: 'code_issued_at_invalid' };
+    }
+    codeIssuedAt = when.toISOString();
   }
   const legsIn = Array.isArray(slip.legs) ? slip.legs : [];
   const extras = [];
@@ -186,7 +256,7 @@ function cleanViewSlip(slip) {
       ({ game, market, selection, odds })) });
   if (!r.ok) return r;
   const legs = r.card.legs.map((leg, i) => ({ ...leg, ...extras[i] }));
-  return { ok: true, code: r.card.code, bookmaker: r.card.bookmaker, legs };
+  return { ok: true, code: r.card.code, bookmaker: r.card.bookmaker, legs, referenceId, codeIssuedAt };
 }
 
 const kickoffLine = (leg) => {
@@ -199,6 +269,24 @@ const kickoffLine = (leg) => {
   return `Kick off ${when} WAT. Status: ${leg.status}.`;
 };
 
+// Q92: one catalogue state as subscriber copy. Unknown states fail
+// closed to a plain message with the same reference slot and next
+// action shape, never a blank and never a thrown page.
+export function renderStateNotice(key, reference = null, extra = {}) {
+  let copy;
+  try {
+    copy = stateCopy(key, reference);
+  } catch {
+    copy = { title: 'Something needs attention.',
+      next: 'Refresh to see the current board. If this stays, quote your reference ID for help.',
+      reference: reference ?? null, footer: reference ? `Reference: ${reference}` : '' };
+  }
+  return { state: key, title: copy.title, next: copy.next,
+    reference: copy.reference ?? null,
+    footer: copy.footer || 'Reference: not supplied yet.',
+    ...extra };
+}
+
 export function viewSlip(input = {}) {
   const slip = cleanViewSlip(input);
   if (!slip.ok) return slip;
@@ -208,36 +296,24 @@ export function viewSlip(input = {}) {
     : 'No booking code supplied';
   // BG-02: chance only when every leg carries confidence.
   const hasChance = slip.legs.every((l) => l.confidencePct !== null);
-  const fullSlipWinChancePct = hasChance ? chancePct(slip.legs) : null;
-  const weakestLegs = hasChance
-    ? [...slip.legs].sort((a, b) => a.confidencePct - b.confidencePct)
-      .slice(0, 3)
-      .map((l) => ({ game: l.game, market: l.market,
-        selection: l.selection, odds: l.odds,
-        confidencePct: l.confidencePct }))
-    : [];
-  const suggested = hasChance && slip.legs.length >= TRIM_MIN_LEGS
-    && fullSlipWinChancePct < TRIM_MAX_CHANCE_PCT;
-  let trimmed = null;
-  if (suggested) {
-    const keep = Math.ceil(slip.legs.length / 2);
-    const strongest = new Set([...slip.legs]
-      .sort((a, b) => b.confidencePct - a.confidencePct).slice(0, keep));
-    const legs = slip.legs.filter((l) => strongest.has(l));
-    trimmed = { legs, legCount: legs.length, totalOdds: totalOdds(legs),
-      fullSlipWinChancePct: chancePct(legs) };
+  const trimmer = slipTrimmer(slip.legs);
+  const { fullSlipWinChancePct, weakestLegs, suggested, trimmed } = trimmer;
+  const stateNotices = slip.legs.flatMap((l) => {
+    const state = l.status === 'postponed' ? 'postponed'
+      : ['void', 'cancelled'].includes(l.status) ? 'void_leg' : null;
+    return state ? [renderStateNotice(state, slip.referenceId, { game: l.game })] : [];
+  });
+  if (slip.code && slip.codeIssuedAt
+    && codeFreshness(Date.parse(slip.codeIssuedAt), Date.now()).expired) {
+    stateNotices.push(renderStateNotice('code_expired', slip.referenceId));
   }
-  const trimmer = { suggested, weakestLegs, trimmed,
-    note: suggested
-      ? 'Trimmed version keeps the strongest half of the legs. '
-        + 'It is a shorter slip, not a safe slip. No code is minted here.'
-      : 'No trim suggested for this slip.' };
   const lines = [codeLine,
     ...slip.legs.flatMap((l, i) => [`${i + 1}. ${l.game}`,
       `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`
         + (l.confidencePct !== null
           ? ` (${fmtPct(l.confidencePct)}% confidence)` : ''),
       kickoffLine(l)]),
+    ...stateNotices.map((n) => `${n.title}${n.game ? ` (${n.game})` : ''} ${n.next} ${n.footer}`),
     `Total odds ${total.toFixed(2)}`,
     hasChance
       ? `Full slip win chance: ${fmtPct(fullSlipWinChancePct)}%. ${CHANCE_LABEL}`
@@ -256,7 +332,7 @@ export function viewSlip(input = {}) {
     ] : [])];
   return { ok: true, code: slip.code, bookmaker: slip.bookmaker,
     legs: slip.legs, legCount: slip.legs.length, totalOdds: total,
-    fullSlipWinChancePct, chanceLabel: CHANCE_LABEL, trimmer,
+    fullSlipWinChancePct, chanceLabel: CHANCE_LABEL, trimmer, stateNotices,
     lines, label: LABEL };
 }
 

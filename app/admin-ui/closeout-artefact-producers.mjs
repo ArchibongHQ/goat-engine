@@ -1,0 +1,374 @@
+// Closeout artefact producers for the owner closeout route.
+// Purpose: write the three artefacts the registered loaders read
+// (chats-bundle.json, mobile-motion-proof.json and
+// booking-receipts.json) into the board run folder, deriving each
+// one only from observed artefacts: the loaded board, a device
+// capture record, and booking reload records cross-checked against
+// the board codes. A producer that cannot bind its artefact refuses
+// by name, and the write step clears any stale artefact of that
+// name so the route keeps naming it missing with ready false and
+// spend false. Nothing here books, mints, sends, deploys or runs a
+// browser. The owner closeout route production caller calls
+// these producers at closeout time.
+import { randomUUID } from 'node:crypto';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CLOSEOUT_ARTEFACT_FILES } from './closeout-artefact-loaders.mjs';
+import {
+  produceMobileMotionProof,
+} from '../public-app/mobile-motion-proof-producer.mjs';
+
+// Producer identities stamped on the artefacts, so the operator
+// binding recorded for the closeout can name these producers as
+// the source instead of echoing an artefact field.
+export const CHATS_BUNDLE_SOURCE_ID = 'closeout-chats-bundle-producer';
+export const BOOKING_RECEIPTS_SOURCE_ID = 'closeout-booking-receipts-producer';
+
+// The one booking code grammar, shared with the board surface:
+// exactly six uppercase alphanumeric characters. A row carrying
+// anything else as a code is a board defect, never a receipt.
+const BOOKING_CODE = /^[A-Z0-9]{6}$/;
+
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const arr = (v) => (Array.isArray(v) ? v : []);
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
+const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const refuse = (reason) => ({ ok: false, reason, artefact: null });
+
+// Results the producers in this module actually minted, each
+// bound to its artefact kind. The write step accepts only these
+// objects under their own kind, so a hand-made result carrying
+// invented numbers under a producer source name can never reach
+// the run folder, and a minted chats bundle passed as booking
+// receipts refuses instead of being misfiled. Minted artefacts
+// are frozen so a caller cannot edit one between producing and
+// writing.
+const mintedKinds = new WeakMap();
+function accept(kind, artefact) {
+  const freeze = (value) => {
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) freeze(child);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  const result = Object.freeze({
+    ok: true, reason: null, artefact: freeze(artefact),
+  });
+  mintedKinds.set(result, kind);
+  return result;
+}
+
+// Board identity every producer binds to. Inputs: the loaded board
+// from board-feed. Output: date and generation, or null when the
+// board is unpublished or carries no generation, because an
+// unbound artefact must never be written.
+function boardIdentity(board) {
+  const b = obj(board);
+  if (!b || b.status !== 'published') return null;
+  const date = nonEmpty(b.date) ? b.date : null;
+  const generation = b.generation_id ?? b.generationId;
+  if (!date || !nonEmpty(generation)) return null;
+  return { date, generation_id: generation };
+}
+
+// Derive the chats bundle from the loaded board. Every selection
+// fixture must be carried whole: fixture name, pick text, finite
+// odds above 1, a probability in the range above 0 to 100, and a
+// lower-bound value coherent with that probability and those odds
+// (never below losing the stake, never above the point value the
+// probability and odds imply, allowing rounding). A selection that
+// cannot be carried whole refuses the bundle by name instead of
+// being silently dropped, and impossible numbers never enter the
+// bundle as grounded truth. A malformed fixture row, or a
+// decision outside the recorded selection and no_bet pair,
+// refuses by name instead of being skipped, so a corrupted board
+// cannot earn a partial bundle. A board with no selection
+// refuses instead of writing an empty bundle.
+export function produceChatsBundle(board) {
+  const identity = boardIdentity(board);
+  if (!identity) return refuse('chats_bundle_board_unbound');
+  if (!Array.isArray(board.fixtures)) {
+    return refuse('chats_bundle_fixture_malformed');
+  }
+  const picks = [];
+  for (const fixture of board.fixtures) {
+    const f = obj(fixture);
+    if (!f || (f.decision !== 'selection' && f.decision !== 'no_bet')) {
+      return refuse('chats_bundle_fixture_malformed');
+    }
+    if (f.decision === 'no_bet') continue;
+    const odds = finite(f.odds);
+    const probability = finite(f.confidencePct);
+    const ev = finite(f.lbEv);
+    const coherent = odds !== null && odds > 1 // rule-map: D36 effect=cap
+      && probability !== null && probability > 0 && probability <= 100 // rule-map: D36 effect=cap
+      && ev !== null && ev >= -1
+      && ev <= (probability / 100) * odds - 1 + 0.01;
+    if (!nonEmpty(f.home) || !nonEmpty(f.away) || !nonEmpty(f.pick)
+      || !coherent) {
+      return refuse('chats_bundle_pick_unbound');
+    }
+    picks.push({
+      fixture: `${f.home.trim()} vs ${f.away.trim()}`,
+      pick: f.pick.trim(),
+      odds,
+      probability,
+      ev,
+    });
+  }
+  if (picks.length === 0) return refuse('chats_bundle_no_usable_picks');
+  return accept('chatsBundle', {
+    date: identity.date,
+    generation_id: identity.generation_id,
+    source_id: CHATS_BUNDLE_SOURCE_ID,
+    picks,
+  });
+}
+
+// Derive the mobile motion proof artefact from a device capture
+// record. All binding and derivation stay in the mobile producer;
+// this wrapper only carries its verdict, so a refused capture can
+// never reach the run folder.
+export function produceMobileProofArtefact(capture, options = {}) {
+  const produced = produceMobileMotionProof(capture, options);
+  if (!produced.ok) return refuse(produced.reason);
+  return accept('mobileProof', produced.artefact);
+}
+
+// The booked population, defined in one place: every category the
+// board booked, from the served slips and the adopted 51 surface
+// by category, plus the featured 12 slips by key under a
+// featured12 prefix so a featured row can never collide with an
+// adopted category of the same name. Reload records for featured
+// rows must use that prefixed name. All three surfaces must be
+// supplied as lists, featured either as a list or as a record
+// carrying a slips list, because completeness over only the
+// surfaces a caller happened to supply is not completeness over
+// the board. An absent, null or non-list surface refuses by
+// name. A named row with no code stays out only on a recognised
+// empty status, and an unnamed row stays out only when it
+// carries an explicit empty status and no code. An empty-status
+// row carrying legs refuses, named or unnamed, because legs
+// with no code are a selection the receipts set would silently
+// omit. Anything else malformed refuses by name instead of
+// being skipped: a non-record row, a row with neither category
+// or key nor an explicit empty status, a booked or unrecognised
+// status with no code, a non-list legs field, a code outside
+// the booking grammar, a code with no category, or one category
+// with two different codes. Identical sets aliasing one code
+// are lawful: the population groups categories by code, one
+// receipt per code naming every category it serves. Output: a
+// map from code to its categories in board order, or a refusal
+// reason string.
+// Recognised codeless row statuses across the three surfaces:
+// served slips and the adopted 51 surface print empty, short or
+// alias, locked, benchmark, print-only, shadow, retired,
+// unknown and not-live rows with no code by design, and the
+// featured surface prints EMPTY, UNAVAILABLE and the WhatsApp
+// only row. Anything outside this vocabulary with no code is
+// unrecognised and refuses, so a status this producer does not
+// understand can never be silently treated as an empty row.
+const EMPTY_ROW_STATUSES = new Set([
+  'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
+  'shadow-stripped', 'retired-stripped', 'unknown-stripped',
+  'not-live', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+]);
+// The explicit-empty subset: the only statuses an unnamed row may
+// carry and stay out, because an unnamed row has no category
+// identity and a non-empty status on it is a malformed board row,
+// not a placeholder. Named rows may stay out on the wider set.
+const EXPLICIT_EMPTY_STATUSES = new Set([
+  'empty', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+]);
+function bookedPopulation(board) {
+  const featured = board?.featured12;
+  const featuredRows = Array.isArray(featured)
+    ? featured : obj(featured)?.slips;
+  const containers = [board?.slips, board?.board51, featuredRows];
+  if (!containers.every((container) => Array.isArray(container))) {
+    return 'booking_receipts_board_surface_missing';
+  }
+  const rows = [
+    ...containers[0].map((row) => {
+      const r = obj(row);
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
+    }),
+    ...containers[1].map((row) => {
+      const r = obj(row);
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
+    }),
+    ...containers[2].map((row) => {
+      const r = obj(row);
+      const key = r?.key ?? r?.category;
+      return [
+        nonEmpty(key) ? `featured12:${key}` : key,
+        r?.code, r?.status, r !== null, r?.legs,
+      ];
+    }),
+  ];
+  const byCategory = new Map();
+  for (const [category, code, status, isRecord, legs] of rows) {
+    const codeless = code === null || code === undefined || code === '';
+    if (!isRecord) return 'booking_receipts_board_row_malformed';
+    // Legs ride as a list on the featured surface and as a
+    // bounded count on the served and adopted surfaces. Either
+    // shape above zero is leg-bearing. Any other present shape
+    // is malformed rather than read as no legs.
+    if (legs !== undefined && legs !== null && !Array.isArray(legs)
+      && !(typeof legs === 'number' && Number.isFinite(legs)
+        && legs >= 0)) {
+      return 'booking_receipts_board_row_malformed';
+    }
+    const legBearing = (Array.isArray(legs) && legs.length > 0) // rule-map: D36 effect=cap
+      || (typeof legs === 'number' && legs > 0); // rule-map: D36 effect=cap
+    if (!nonEmpty(category)) {
+      if (codeless && EXPLICIT_EMPTY_STATUSES.has(status)
+        && !legBearing) {
+        continue;
+      }
+      return codeless
+        ? 'booking_receipts_board_row_malformed'
+        : 'booking_receipts_board_row_unbound';
+    }
+    if (codeless) {
+      const explicitEmpty = EXPLICIT_EMPTY_STATUSES.has(status);
+      if (!EMPTY_ROW_STATUSES.has(status)
+        || (explicitEmpty && legBearing)) {
+        return 'booking_receipts_board_row_malformed';
+      }
+      continue;
+    }
+    if (typeof code !== 'string' || !BOOKING_CODE.test(code)) {
+      return 'booking_receipts_board_code_invalid';
+    }
+    if (byCategory.has(category) && byCategory.get(category) !== code) {
+      return 'booking_receipts_board_code_conflict';
+    }
+    byCategory.set(category, code);
+  }
+  const byCode = new Map();
+  for (const [category, code] of byCategory) {
+    if (!byCode.has(code)) byCode.set(code, []);
+    byCode.get(code).push(category);
+  }
+  return byCode;
+}
+
+// Derive booking receipts from reload records, cross-checked
+// against the loaded board. Completeness is proven, not assumed:
+// every booked code in the population must carry at least one
+// exact reload record naming one of its categories, the exact
+// code and the board generation, so a partial set can never earn
+// pipeline proof while other booked categories were never
+// reload-verified. Records naming a category or code outside the
+// population, a wrong generation, a non-exact reload or a
+// duplicate category refuse the whole artefact, never a partial
+// receipt set. One receipt is emitted per booked code, naming
+// every category that code serves, because identical sets alias
+// one code. Every receipt carries its own generation_id, because
+// the loader drops envelope stamps. No booked code at all refuses:
+// an empty receipts file must not be written as if booking had
+// happened.
+export function produceBookingReceipts(board, reloadRecords) {
+  const identity = boardIdentity(board);
+  if (!identity) return refuse('booking_receipts_board_unbound');
+  const population = bookedPopulation(board);
+  if (typeof population === 'string') return refuse(population);
+  if (population.size === 0) return refuse('booking_receipts_no_booked_codes');
+  const records = arr(reloadRecords);
+  if (records.length === 0) return refuse('booking_receipts_none_recorded');
+  const categoryCode = new Map();
+  for (const [code, categories] of population) {
+    for (const category of categories) categoryCode.set(category, code);
+  }
+  const seenCategories = new Set();
+  const verifiedCodes = new Set();
+  for (const record of records) {
+    const r = obj(record);
+    const generation = r?.generation_id ?? r?.generationId;
+    const reloadExact = r?.booking_reload_exact ?? r?.reload_exact;
+    if (!r || !nonEmpty(r.category) || !nonEmpty(r.code)
+      || seenCategories.has(r.category)
+      || categoryCode.get(r.category) !== r.code
+      || generation !== identity.generation_id
+      || reloadExact !== true) {
+      return refuse('booking_receipts_record_unbound');
+    }
+    seenCategories.add(r.category);
+    verifiedCodes.add(r.code);
+  }
+  if (verifiedCodes.size !== population.size) {
+    return refuse('booking_receipts_incomplete');
+  }
+  const receipts = [...population].map(([code, categories]) => ({
+    category: categories[0],
+    categories: [...categories],
+    code,
+    generation_id: identity.generation_id,
+    booking_reload_exact: true,
+  }));
+  return accept('bookingReceipts', {
+    board_date: identity.date,
+    generation_id: identity.generation_id,
+    source_id: BOOKING_RECEIPTS_SOURCE_ID,
+    receipts,
+  });
+}
+
+// Write one artefact atomically: an exclusively created temporary
+// file in the same folder plus rename, so a loader never reads a
+// half-written artefact and a pre-planted path is never followed.
+// Inputs: the run folder, the artefact file name and the artefact
+// object. Output: the written path. Throws on a missing folder or
+// a non-object artefact; callers name that failure, never repair.
+function writeArtefact(dir, file, artefact) {
+  if (!nonEmpty(dir) || !obj(artefact)) {
+    throw new Error('closeout_artefact_write_unbound');
+  }
+  const path = join(dir, file);
+  const temporary = `${path}.tmp-${randomUUID()}`;
+  try {
+    writeFileSync(
+      temporary, `${JSON.stringify(artefact, null, 2)}\n`, { flag: 'wx' });
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+  return path;
+}
+
+// Write every accepted producer result into the run folder under
+// the exact loader file names. Inputs: the run folder and producer
+// results keyed chatsBundle, mobileProof and bookingReceipts.
+// Only results minted by the producers above, under their own
+// kind, are written. A refused, absent, hand-made or wrong-kind
+// result writes nothing, is named in the output, and clears any
+// stale artefact of that name already in the folder, so an
+// earlier run file can never bind to a board that no longer
+// produces it and a miswired caller cannot misfile an artefact
+// under another name. A partial closeout stays honest about
+// what is missing.
+export function writeCloseoutArtefacts(dir, results = {}) {
+  if (!nonEmpty(dir)) throw new Error('closeout_artefact_write_unbound');
+  const written = {};
+  const refused = {};
+  for (const key of Object.keys(CLOSEOUT_ARTEFACT_FILES)) {
+    const file = CLOSEOUT_ARTEFACT_FILES[key];
+    const result = obj(results[key]);
+    const mintedKind = result ? mintedKinds.get(result) : undefined;
+    if (!result || result.ok !== true || !obj(result.artefact)
+      || mintedKind !== key) {
+      rmSync(join(dir, file), { force: true });
+      refused[key] = mintedKind && mintedKind !== key
+        ? 'producer_result_kind_mismatch'
+        : result && result.ok === true
+          ? 'producer_result_unminted'
+          : nonEmpty(result?.reason) ? result.reason : 'producer_not_run';
+      continue;
+    }
+    written[key] = writeArtefact(dir, file, result.artefact);
+  }
+  return { written, refused };
+}

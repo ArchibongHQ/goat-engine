@@ -8,6 +8,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import arbiter_judge as judge
 import arbiter_producer as producer
 import arbiter_producers
 import oracle_adapter
@@ -15,7 +16,7 @@ import oracle_adapter
 WAT = timezone(timedelta(hours=1))
 
 
-def build(tmp):
+def build(tmp, checker=None):
     # Imported Oracle returns its own honest no pick here. The
     # real imported run through this seam is proven in
     # test_arbiter_oracle_contract.
@@ -31,7 +32,7 @@ def build(tmp):
     with mock.patch.object(
             arbiter_producers.oracle_adapter, "run_oracle_many",
             return_value=oracle_no_pick):
-        return producer.build(tmp)
+        return producer.build(tmp, checker=checker)
 
 
 def row(event="sr:1", verdict="NO_BET"):
@@ -121,13 +122,22 @@ class Producer(unittest.TestCase):
         self.assertIs(applied[0]["slip_eligible"], True)
         self.assertEqual(applied[0]["gate_labels"], ["clean"])
         self.assertIs(applied[0]["arbiter"]["record_slip_eligible"], False)
-        # The board row for the same exact leg is preserved whole.
-        # The Arbiter card thin flag, raw implied chance, and raw
-        # value must never overwrite the board fields.
+        # The board row for the same exact leg keeps its thin
+        # flag and gate labels; the Arbiter card thin flag must
+        # never overwrite them. The odds are the signed final
+        # odds, though, and the implied chance and value
+        # restamp from that price: preserving the row price
+        # shipped a Lottery leg at 2.88 beside the signed
+        # final at 2.94 on 30 Dec 2026 (St Johnstone against
+        # Hearts) and withheld the board.
         self.assertIs(applied[0]["thin_data"], False)
-        self.assertEqual(applied[0]["implied_prob"], 64.0)
-        self.assertEqual(applied[0]["ev_value"], -2.0)
-        self.assertEqual(applied[0]["odds"], 1.40)
+        self.assertAlmostEqual(
+            applied[0]["implied_prob"], 64.0 * 1.40 / 1.42,
+            places=4)
+        self.assertAlmostEqual(
+            applied[0]["ev_value"], 72.0 * 1.42 - 100.0,
+            places=4)
+        self.assertEqual(applied[0]["odds"], 1.42)
 
     def test_no_bet_keeps_reason_and_eligibility(self):
         r = row()
@@ -143,7 +153,12 @@ class Producer(unittest.TestCase):
         self.assertEqual(applied[0]["verdict"], "NO_BET")
         self.assertEqual(applied[0]["no_bet_reason_code"], "nonsenior_thin")
         self.assertEqual(applied[0]["no_bet_reason"], "thin youth fixture")
-        self.assertIsNone(applied[0]["slip_eligible"])
+        # Eligibility derives in one place for selection and
+        # No bet rows alike: a No bet row stamps not eligible,
+        # never undecided. The undecided stamp read as
+        # unstamped to the board verifier on Jordan against
+        # Lebanon, 30 Dec 2026, and withheld the board.
+        self.assertIs(applied[0]["slip_eligible"], False)
         self.assertEqual(applied[0]["gate_labels"], ["data_thin"])
         self.assertTrue(applied[0]["arbiter"]["chosen_engine"])
 
@@ -177,6 +192,40 @@ class Producer(unittest.TestCase):
                          oracle["rationale"].lower())
         self.assertEqual(
             result["oracle_contract"]["copied_producer_cards"], 0)
+
+    def test_proof_spin_checker_build_never_promotes(self):
+        # Regression: booking off was once only a flag on the
+        # checker that the producer never read, so a proof spin
+        # verdict could promote as bookable. Through the real
+        # producer build path the result must end booking off
+        # and withheld, and the promotion decision main uses
+        # must refuse even with zero faults and built slips.
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump({"verdicts": [row()]}, fh)
+            checker = judge._proof_spin_checker(
+                lambda packet, feedback=None, route=None: {
+                    "verdict": "A_stands"},
+                environ={judge.PROOF_SPIN_STATE_ENV: os.path.join(
+                    tmp, "proof_spin.json")})
+            result, _rows, _selected = build(tmp, checker=checker)
+        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["withheld"], True)
+        self.assertIs(
+            result["board_verification"]["booking_allowed"],
+            False)
+        self.assertEqual(
+            result["judge_booking_authority"]["authority_scope"],
+            "proof_spin_only")
+        result["summary"]["producer_faults"] = 0
+        self.assertFalse(
+            producer.promotion_allowed(result, slips_built=True))
+        clean = {"summary": {"producer_faults": 0},
+                 "booking_allowed": True, "withheld": False}
+        self.assertTrue(
+            producer.promotion_allowed(clean, slips_built=True))
+        self.assertFalse(
+            producer.promotion_allowed(clean, slips_built=False))
 
 
 if __name__ == "__main__":

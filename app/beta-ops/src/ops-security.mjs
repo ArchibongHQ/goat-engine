@@ -10,6 +10,11 @@ import { join } from 'node:path';
 import { validateHeaders } from './security-headers.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+// Evaluator inputs are evidence, not hints: only real numbers count, so
+// NaN, strings and impossible counts fail closed instead of reading ok.
+const isCount = (v) => Number.isInteger(v) && v >= 0;
+const isMeasure = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const asObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
 // --- Adapter config: missing fails safe to local placeholder (F) ---
 export const VENDOR_ENV = {
@@ -210,9 +215,14 @@ export function backupRestoreDrill({ sourcePath, workDir, key }) {
   const verified = restored.ok && existsSync(restoredPath) && readFileSync(restoredPath).equals(readFileSync(sourcePath));
   return { ok: verified, checksumMatch: restored.checksumMatch, sha256: digest, backupPath, restoredPath, rtoMs, rtoScope: 'local synthetic restore to disk, not a real R2 or database restore', drilledAt: new Date().toISOString() };
 }
-export function backupFreshness({ lastBackupAt, now = new Date(), maxAgeHours = 25 } = {}) {
+export function backupFreshness(input = {}) {
+  const { lastBackupAt, now = new Date(), maxAgeHours = 25 } = asObject(input);
   const ageHours = (new Date(now) - new Date(lastBackupAt)) / 36e5;
-  if (!Number.isFinite(ageHours)) return { ageHours: null, alert: true }; // bad date fails closed
+  // Bad date, a future backup or an unreadable bar all alert: none of
+  // them proves a fresh backup exists.
+  if (!Number.isFinite(ageHours) || ageHours < 0 || !isMeasure(maxAgeHours) || maxAgeHours === 0) {
+    return { ageHours: Number.isFinite(ageHours) ? ageHours : null, alert: true };
+  }
   return { ageHours, alert: ageHours > maxAgeHours };
 }
 
@@ -260,8 +270,13 @@ export function secretScan(text = '') {
 // file hash matches the pin and the entry has not expired, so any edit to
 // an allowlisted file re-triggers scanning and review.
 export function allowlistEntryValid(entry, text, now = new Date()) {
-  if (!entry?.sha256 || !entry?.expires || !entry?.owner) return false;
-  if (new Date(now) > new Date(`${entry.expires}T23:59:59Z`)) return false;
+  if (!/^[0-9a-f]{64}$/.test(entry?.sha256 ?? '')) return false;
+  if (typeof entry?.owner !== 'string' || entry.owner.trim() === '') return false;
+  // A garbage expiry must not read as never expiring.
+  const expires = new Date(`${entry?.expires}T23:59:59Z`);
+  const at = new Date(now);
+  if (!Number.isFinite(expires.getTime()) || !Number.isFinite(at.getTime())) return false;
+  if (at > expires) return false;
   return sha256(String(text)) === entry.sha256;
 }
 // Scope honesty: this checks import specifiers in one source text, in
@@ -391,25 +406,39 @@ export const METRIC_DEFINITIONS = [
   { name: 'cost_per_active_user_minor', sql: 'select sum(cost_minor) / nullif(count(distinct user_id),0) from vendor_costs', owner: 'ops' },
   { name: 'webhook_to_activation_p95_s', sql: 'select percentile_cont(0.95) within group (order by extract(epoch from activated_at - webhook_at)) from entitlements', owner: 'billing' },
 ];
-export function sloEvaluate({ boardOnTimeDays = 0, totalDays = 0, webhookP95Sec = null } = {}) {
-  const rate = totalDays ? boardOnTimeDays / totalDays : 0;
+export function sloEvaluate(input = {}) {
+  const { boardOnTimeDays = 0, totalDays = 0, webhookP95Sec = null } = asObject(input);
+  const countsOk = isCount(boardOnTimeDays) && isCount(totalDays)
+    && totalDays > 0 && boardOnTimeDays <= totalDays;
+  const rate = countsOk ? boardOnTimeDays / totalDays : 0;
+  const p95 = isMeasure(webhookP95Sec) ? webhookP95Sec : null;
   return {
-    board: { target: 0.99, rate, ok: rate >= 0.99 },
-    webhookActivation: { targetSec: 60, p95Sec: webhookP95Sec, ok: webhookP95Sec !== null && webhookP95Sec <= 60 },
-    wording: webhookP95Sec === null ? 'activation time not yet measured' : `activation p95 ${webhookP95Sec}s measured`,
+    board: { target: 0.99, rate, ok: countsOk && rate >= 0.99 },
+    webhookActivation: { targetSec: 60, p95Sec: p95, ok: p95 !== null && p95 <= 60 },
+    wording: p95 === null ? 'activation time not yet measured' : `activation p95 ${p95}s measured`,
   };
 }
-export function doraMetrics({ deploys = 0, days = 28, leadTimeHours = [], changeFailures = 0, restoreHours = [] } = {}) {
-  const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+export function doraMetrics(input = {}) {
+  const { deploys, days, leadTimeHours = [], changeFailures, restoreHours = [] } = asObject(input);
+  // Absence or garbage is not a measurement: the line reads null, which
+  // callers print as not measured, never as a rate.
+  const avg = (xs) => (Array.isArray(xs) && xs.length && xs.every(isMeasure)
+    ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const windowOk = isCount(deploys) && isMeasure(days) && days > 0;
   return {
-    deployFrequencyPerWeek: days > 0 ? deploys / (days / 7) : null,
+    deployFrequencyPerWeek: windowOk ? deploys / (days / 7) : null,
     leadTimeHoursAvg: avg(leadTimeHours),
-    changeFailureRate: deploys > 0 ? changeFailures / deploys : null,
+    changeFailureRate: isCount(deploys) && deploys > 0 && isCount(changeFailures) && changeFailures <= deploys
+      ? changeFailures / deploys : null,
     restoreHoursAvg: avg(restoreHours),
   };
 }
-export function costCapCheck({ vendor, spentMinor = 0, capMinor } = {}) {
-  if (!Number.isFinite(capMinor) || capMinor <= 0) return { vendor, alert: true, blocked: true, reason: 'no cap set' };
+export function costCapCheck(input = {}) {
+  const { vendor, spentMinor, capMinor } = asObject(input);
+  // Unreadable spend blocks like a missing cap: the cap is the real stop.
+  if (!isMeasure(spentMinor) || !isMeasure(capMinor) || capMinor === 0) {
+    return { vendor, ratio: null, alert: true, blocked: true, reason: 'spend or cap unreadable' };
+  }
   const ratio = spentMinor / capMinor;
   return { vendor, ratio, alert: ratio >= 0.8, blocked: ratio >= 1 };
 }
@@ -426,9 +455,13 @@ export const LICENCE_REGISTER = [
   { source: 'DeepSeek fallback', terms: 'no personal data sent, redacted prompts only', risk: 'data residency, no personal data sent' },
   { source: 'Bookmaker logos', terms: 'nominative use only', risk: 'trademark, operator carries the risk' },
 ];
-export function rotationDue({ name, lastRotated, now = new Date(), maxAgeDays = 90 } = {}) {
+export function rotationDue(input = {}) {
+  const { name, lastRotated, now = new Date(), maxAgeDays = 90 } = asObject(input);
   const ageDays = (new Date(now) - new Date(lastRotated)) / 864e5;
-  if (!Number.isFinite(ageDays)) return { name, ageDays: null, due: true }; // bad date fails closed
+  // Bad date, a future rotation or an unreadable bar all read as due.
+  if (!Number.isFinite(ageDays) || ageDays < 0 || !isMeasure(maxAgeDays) || maxAgeDays === 0) {
+    return { name, ageDays: Number.isFinite(ageDays) ? Math.floor(ageDays) : null, due: true };
+  }
   return { name, ageDays: Math.floor(ageDays), due: ageDays > maxAgeDays };
 }
 export const VENDOR_EXIT = [
@@ -447,8 +480,12 @@ export function alertRoute(severity) {
   // Unknown severity pages: a paging shape must fail loud, never digest.
   return { sev1: 'page', sev2: 'message', sev3: 'digest' }[severity] || 'page';
 }
-export function canaryCheck({ goldenSlipOk, testPaymentOk } = {}) {
-  return { ok: Boolean(goldenSlipOk && testPaymentOk), goldenSlipOk: Boolean(goldenSlipOk), testPaymentOk: Boolean(testPaymentOk) };
+export function canaryCheck(input = {}) {
+  const { goldenSlipOk, testPaymentOk } = asObject(input);
+  // Only a true boolean is canary evidence; "false" is truthy.
+  const golden = goldenSlipOk === true;
+  const payment = testPaymentOk === true;
+  return { ok: golden && payment, goldenSlipOk: golden, testPaymentOk: payment };
 }
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 export function isPinnedDigest(d) {

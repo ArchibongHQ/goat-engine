@@ -1,0 +1,9 @@
+{
+  "name": "@oracle/cli",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/cli.ts",
+  "types": "src/cli.ts",
+  "description": "Plumbing only workspace declaration for verbatim Oracle tree; source unmodified."
+}

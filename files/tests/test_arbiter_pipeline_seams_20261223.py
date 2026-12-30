@@ -89,6 +89,7 @@ class EarlyPromotionNames(unittest.TestCase):
             "odds": 1.40, "confidence": 72.0,
             "slip_eligible": True, "gate_labels": ["clean"],
             "thin_data": False, "implied_prob": 64.0,
+            "odds_age_hours": 0.1,
             "ev_value": -2.0, "data_score_published": 65,
             "story_pick": {"family": "totals",
                            "market": "Over/Under",

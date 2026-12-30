@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { runProof, LIVE_ADMIN_PORT } from '../scripts/proof-off-port.mjs';
 
 const run = promisify(execFile);
@@ -27,7 +28,7 @@ test('off-port proof: anon 401s, hash-only login, milestones and heartbeat tick'
 
 test('off-port proof CLI exits 0 and prints the same proof as JSON', async () => {
   const { stdout } = await run(process.execPath,
-    [new URL('../scripts/proof-off-port.mjs', import.meta.url).pathname],
+    [fileURLToPath(new URL('../scripts/proof-off-port.mjs', import.meta.url))],
     { timeout: 30000 });
   const proof = JSON.parse(stdout);
   assert.equal(proof.ok, true);

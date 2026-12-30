@@ -277,3 +277,219 @@ test('owner assigns and revokes admin access with expiry', () => {
   assert.equal(revokePermission({ actorRole: 'admin',
     grant: assigned.grant, now }).error, 'owner_assignment_only');
 });
+
+test('unwired Slack route reads not delivered with dead letter state', async () => {
+  const router = createNotificationRouter({ now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board' });
+  assert.equal(result.delivered, false);
+  assert.equal(result.state, 'dead_letter');
+  assert.deepEqual(result.deadLetterReasons, ['channel_not_wired']);
+});
+
+test('unwired escalation dead letters and does not claim delivery', async () => {
+  let at = Date.parse('2026-12-21T10:00:00Z');
+  const router = createNotificationRouter({ now: () => at });
+  const first = await router.route({ severity: 'board_blocking', source: 'board' });
+  const before = router.state().deadLetters.length;
+  at += 16 * 60000;
+  const result = await router.escalateOverdue();
+  assert.equal(result.delivered, false);
+  assert.deepEqual(result.escalated, []);
+  assert.deepEqual(result.deadLettered, [first.alert.id]);
+  assert.equal(router.state().deadLetters.length, before + 1);
+  assert.equal(router.state().deadLetters.at(-1).reason, 'channel_not_wired');
+});
+
+test('quiet held degraded alert does not escalate by sound at night', async () => {
+  let at = Date.parse('2026-12-21T22:30:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const held = await router.route({ severity: 'degraded_quality', source: 'vendor',
+    section: 'vendors', soundUsers: [{ id: 'u1', role: 'owner' }] });
+  assert.equal(held.delivered, false);
+  assert.equal(held.state, 'quiet_hours_held');
+  at += 121 * 60000;
+  const result = await router.escalateOverdue();
+  assert.deepEqual(result.escalated, []);
+  assert.deepEqual(result.held, [held.alert.id]);
+  assert.equal(calls.length, 0);
+});
+
+test('distinct incidents from one source both alert', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const a = await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-1', stateChange: 'opened' });
+  const b = await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'board', incidentId: 'inc-2', stateChange: 'opened' });
+  assert.equal(a.deduplicated, false);
+  assert.equal(b.deduplicated, false);
+  assert.notEqual(a.alert.id, b.alert.id);
+  assert.equal(calls.length, 2);
+});
+
+test('repeat opened event deduplicates with count and last seen rising', async () => {
+  let at = Date.parse('2026-12-21T10:00:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => at });
+  const first = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  at += 60000;
+  const again = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(again.deduplicated, true);
+  assert.equal(again.alert.occurrences, 2);
+  assert.equal(again.alert.lastSeenAt, '2026-12-21T10:01:00.000Z');
+  assert.equal(first.alert.incidentId, 'inc-1');
+  assert.equal(calls.length, 1);
+  const worsened = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'worsened' });
+  assert.equal(worsened.deduplicated, false);
+  assert.equal(calls.length, 2);
+});
+
+test('resolved after delivered opening sends once', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  const resolved = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(resolved.delivered, true);
+  const again = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'resolved' });
+  assert.equal(again.deduplicated, true);
+  assert.equal(calls.length, 2);
+});
+
+test('resolved with no opening sends nothing and records why', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-missing', stateChange: 'resolved' });
+  assert.equal(result.delivered, false);
+  assert.equal(result.state, 'suppressed_no_opening');
+  assert.equal(calls.length, 0);
+  assert.equal(router.state().suppressedEvents.length, 1);
+  assert.equal(router.state().suppressedEvents[0].reason,
+    'no_delivered_or_dead_lettered_opening');
+  const noIdentity = await router.route({ severity: 'board_blocking',
+    source: 'board', stateChange: 'healed' });
+  assert.equal(noIdentity.state, 'suppressed_no_opening');
+  assert.equal(calls.length, 0);
+});
+
+test('healed after dead lettered opening routes by name', async () => {
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const opened = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'opened' });
+  assert.equal(opened.state, 'dead_letter');
+  const healed = await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'healed' });
+  assert.equal(healed.state, 'dead_letter');
+  assert.deepEqual(healed.deadLetterReasons, ['channel_not_wired']);
+});
+
+test('invalid incident identity and state change refuse by name', async () => {
+  const router = createNotificationRouter({
+    now: () => Date.parse('2026-12-21T10:00:00Z') });
+  assert.equal((await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'bad id with spaces', stateChange: 'opened' })).error,
+  'invalid_incident_identity');
+  assert.equal((await router.route({ severity: 'board_blocking', source: 'board',
+    incidentId: 'inc-1', stateChange: 'exploded' })).error,
+  'unknown_state_change');
+});
+
+test('route Slack payload carries section, stage, state change, severity word, WAT time, count and deep link without hostile text', async () => {
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => Date.parse('2026-12-21T10:00:00Z') });
+  const result = await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'account', stage: 'release-gate', incidentId: 'inc-payload-1',
+    stateChange: 'opened', title: 'Subscriber jdoe slip ABC123 Over 2.5',
+    detail: 'private-secret-detail' });
+  assert.equal(result.delivered, true);
+  assert.equal(calls.length, 1);
+  const payload = calls[0].call.payload;
+  assert.equal(payload.section, 'users');
+  assert.equal(payload.stage, 'release-gate');
+  assert.equal(payload.stateChange, 'opened');
+  assert.equal(payload.severity, 'board_blocking');
+  assert.equal(payload.severityLabel, 'Board blocking');
+  assert.equal(payload.title, 'Board blocking alert');
+  assert.equal(payload.atWat, '2026-12-21T11:00:00+01:00');
+  assert.equal(payload.occurrences, 1);
+  assert.equal(payload.deepLink, '/#notifications/alert-1');
+  assert.equal(payload.deepLink.includes('?'), false);
+  const text = JSON.stringify(payload);
+  for (const banned of ['jdoe', 'ABC123', 'Over 2.5', 'private-secret-detail',
+    'subscriberId', 'slipCode', '"pick"', '"code"', '"identity"']) {
+    assert.equal(text.includes(banned), false, banned);
+  }
+});
+
+test('Slack action payload strips secret shaped keys and hostile title from a hand built alert', async () => {
+  const mod = await import('../notification-rbac.mjs');
+  assert.equal(typeof mod.slackPayload, 'function');
+  const payload = mod.slackPayload({ id: 'alert-9', severity: 'degraded_quality',
+    title: 'Hostile caller title', detail: 'Hostile detail',
+    at: '2026-12-21T10:00:00.000Z', section: 'operations', stage: 'board',
+    stateChange: 'opening??', occurrences: 3, subscriberId: 'secret-user',
+    slipCode: 'ABC123', pick: 'Over 2.5', secretToken: 'leak',
+    webhookUrl: 'https://example.invalid/hook', credentialRef: 'vault:x' });
+  assert.equal(payload.title, 'Degraded quality alert');
+  assert.equal(payload.severityLabel, 'Degraded quality');
+  assert.equal(payload.occurrences, 3);
+  assert.equal(payload.atWat, '2026-12-21T11:00:00+01:00');
+  const text = JSON.stringify(payload);
+  for (const banned of ['Hostile caller title', 'Hostile detail', 'secret-user',
+    'ABC123', 'Over 2.5', 'leak', 'example.invalid', 'vault:x',
+    'subscriberId', 'slipCode', 'secretToken', 'webhookUrl', 'credentialRef']) {
+    assert.equal(text.includes(banned), false, banned);
+  }
+  assert.equal(payload.stateChange, null); // whitelisted, never caller prose
+});
+
+test('escalation payload also carries actionable fields and sanitised stage', async () => {
+  let clock = Date.parse('2026-12-21T10:00:00Z');
+  const calls = [];
+  const router = createNotificationRouter({ registry: wiredRegistry(),
+    tools: fakeTools(calls), now: () => clock });
+  await router.route({ severity: 'board_blocking', source: 'board',
+    section: 'operations', stage: ' Release Gate / 7 ', incidentId: 'inc-esc-1',
+    title: 'ignored title' });
+  clock += 16 * 60000;
+  const escalated = await router.escalateOverdue();
+  assert.deepEqual(escalated.escalated, ['alert-1']);
+  const payload = calls[1].call.payload;
+  assert.equal(payload.stage, 'release-gate-7');
+  assert.equal(payload.section, 'operations');
+  assert.equal(payload.stateChange, 'opened');
+  assert.equal(payload.occurrences, 1);
+  assert.equal(payload.severityLabel, 'Board blocking');
+  assert.match(payload.deepLink, /^\/#notifications\/alert-1$/);
+});
+
+test('Slack payload whitelists severity, state change, alert id and count', async () => {
+  const mod = await import('../notification-rbac.mjs');
+  const payload = mod.slackPayload({ id: 'alert-1/../../secret-user',
+    severity: 'hostile severity text', at: '2026-12-21T10:00:00.000Z',
+    section: 'operations', stage: 'board', stateChange: 'opened by jdoe',
+    occurrences: -5 });
+  assert.equal(payload.severity, null);
+  assert.equal(payload.stateChange, null);
+  assert.equal(payload.alertId, null);
+  assert.equal(payload.deepLink, '/#notifications');
+  assert.equal(payload.occurrences, 1);
+  const text = JSON.stringify(payload);
+  for (const banned of ['secret-user', 'hostile', 'jdoe']) {
+    assert.equal(text.includes(banned), false, banned);
+  }
+});

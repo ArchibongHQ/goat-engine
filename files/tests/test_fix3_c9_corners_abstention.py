@@ -369,12 +369,11 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
     def test_corners_10_takes_the_four_eligible_legs(self):
         # All 7 proof corners legs are eligible under Phase 5
         # eligibility; Corners 10 fills ranked by calibrated edge.
-        # Test-change-reason: Peter discarded the clean floor
-        # fence on 24 Dec 2026 at 11:22 WAT. The leg
-        # sr:match:72514030 stamps lb_ev -0.2189, just below
-        # the former -0.218 floor, so it now qualifies with a
-        # below-floor label and a small ranking penalty. It
-        # ranks last. It is not Lottery-only any more.
+        # Test-change-reason: Peter 29 Dec 2026 superseded the
+        # 24 Dec discard. The leg sr:match:72514030 stamps
+        # lb_ev -0.2189, just below the -0.218 floor, so it
+        # routes to Lottery only and never qualifies for the
+        # clean Corners 10. Six legs qualify.
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
@@ -389,20 +388,16 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
                 self.assertEqual(len(eligible), 7)
                 legs, qualified, shortfall, _notes = \
                     slip_builder._build_top_n(cat, eligible, cfg)
-                self.assertEqual(qualified, 7)
-                self.assertEqual(len(legs), 7)
+                self.assertEqual(qualified, 6)
+                self.assertEqual(len(legs), 6)
                 self.assertTrue(all(l["market_family"] == "corners"
                                     for l in legs))
                 self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
-                below = legs[-1]
-                self.assertEqual(below["eventId"], "sr:match:72514030")
-                self.assertAlmostEqual(below["lb_ev"], -0.2189,
-                                       places=4)
-                self.assertTrue(below["below_clean_floor"])
-                self.assertAlmostEqual(
-                    below["clean_floor_penalty_pts"], 0.09, places=4)
+                self.assertNotIn(
+                    "sr:match:72514030",
+                    [l["eventId"] for l in legs])
                 self.assertTrue(all(
-                    not leg["below_clean_floor"] for leg in legs[:-1]))
+                    not leg["below_clean_floor"] for leg in legs))
 
 
 if __name__ == "__main__":

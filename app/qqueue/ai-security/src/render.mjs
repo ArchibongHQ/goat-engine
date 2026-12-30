@@ -23,8 +23,11 @@ export function renderSafeMarkdown(text, { allowedHosts = [] } = {}) {
     const safe = sanitizeUrl(url.replace(/&amp;/g, "&"), allowedHosts);
     return safe ? `<a href="${escapeHtml(safe)}" rel="noopener noreferrer nofollow" target="_blank">${label}</a>` : label;
   });
+  // Browsers treat a backslash like a slash in addresses, so a
+  // slash-backslash target resolves protocol-relative to an
+  // outside host. Refuse any relative target with a backslash.
   html = html.replace(/\[([^\]]{1,120})\]\((\/[^\s)]*)\)/g, (m, label, url) =>
-    url.startsWith("//") ? label : `<a href="${url}">${label}</a>`);
+    url.startsWith("//") || url.includes("\\") ? label : `<a href="${url}">${label}</a>`);
   // Any remaining markdown link is non-https: keep the label, drop the target.
   html = html.replace(/\[([^\]]{1,120})\]\([^\s)]+\)/g, "$1");
   html = html.replace(/\*\*([^*]{1,200})\*\*/g, "<strong>$1</strong>");

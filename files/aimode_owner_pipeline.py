@@ -228,7 +228,7 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                     lease_seconds=300, max_batches=None, job=None,
                     max_attempts=3, sleeper=None,
                     missing_reason="shard_dropped_or_empty",
-                    count_queries=True):
+                    count_queries=True, one_attempt_per_task=False):
     """Claim the daily job and drive paced batches through shards.
 
     A live lease held by another agent returns claimed false with the
@@ -255,7 +255,13 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
     task records the same verbatim answer. Unique queries sent
     count into the saved job efficiency totals unless
     count_queries is False, for evidence ingest that spends no
-    new cloud queries.
+    new cloud queries. one_attempt_per_task is the ingest route:
+    each pending task is attempted at most once in this call, so
+    tasks with no gathered evidence return to pending and wait
+    for the next call instead of being reclaimed at the front of
+    the queue while later evidence tasks are never reached.
+    Live shard driving leaves it off, so a dropped query can
+    still reach its retry cap inside one call.
     """
     if max_attempts is not None and max_attempts < 1:
         raise ValueError("max_attempts must be at least 1 or None")
@@ -308,6 +314,7 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
     queries_sent = 0
     stopped_reason = None
     waited_until = None
+    attempted_task_ids = set()
     while max_batches is None or batches < max_batches:
         # Refresh the lease each round. A pace wait longer than the
         # lease, or a takeover during the wait, must not crash the
@@ -316,11 +323,17 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
         if not refresh["claimed"]:
             stopped_reason = "lease_lost"
             break
-        batch_info = job.next_batch(agent_id, read_clock())
+        batch_info = job.next_batch(
+            agent_id, read_clock(),
+            exclude_task_ids=(attempted_task_ids
+                              if one_attempt_per_task else None))
         batch = batch_info["tasks"]
         if not batch:
-            pending = any(t["state"] == "pending"
-                          for t in job.tasks.values())
+            pending = any(
+                t["state"] == "pending"
+                and not (one_attempt_per_task
+                         and t["task_id"] in attempted_task_ids)
+                for t in job.tasks.values())
             next_allowed = batch_info.get("next_allowed_at")
             if pending and next_allowed is not None \
                     and read_clock() < next_allowed \
@@ -332,6 +345,7 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
                 continue
             break
         batches += 1
+        attempted_task_ids.update(t["task_id"] for t in batch)
         # Dedupe exact: send each exact query once, fan the verbatim
         # answer out to every task sharing it. A query answered in
         # an earlier batch of this call is never sent again.
@@ -393,6 +407,8 @@ def run_owner_stage(tiers, board_date, generation_id, agent_id,
             job.stop_shard(agent_id, stopped_reason, read_clock())
             break
         if not any(t["state"] == "pending"
+                   and not (one_attempt_per_task
+                            and t["task_id"] in attempted_task_ids)
                    for t in job.tasks.values()):
             break
         if max_batches is not None and batches >= max_batches:

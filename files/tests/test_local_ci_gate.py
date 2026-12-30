@@ -1,8 +1,10 @@
-"""Local-only CI gate (16 Dec 2026): GitHub Actions quota exhausted.
+"""Local CI gate (16 Dec 2026) plus hosted sharded suite (30 Dec 2026).
 
-Hosted workflows must be manual-only so they burn no minutes, and a
-local gate script must run weaken-scan, writing-scan and the suites,
-recording proof bound to the exact head commit.
+The exact suite runs on hosted standard runners as four matrix
+shards on every pull request, while the other hosted workflows stay
+manual-only. The local gate script still runs weaken-scan,
+writing-scan and the suites, recording proof bound to the exact
+head commit.
 """
 import glob
 import hashlib
@@ -27,12 +29,20 @@ class LocalCiGateTests(unittest.TestCase):
             self.assertIn(token, script)
 
     def test_hosted_workflows_are_manual_only(self):
+        # ci.yml is the one hosted exception since 30 Dec 2026: the
+        # exact suite sharded across four standard runners on pull
+        # requests. Every other hosted workflow stays manual-only,
+        # and no workflow triggers on push or schedule.
         for name in ("qa.yml", "ci.yml", "app-ci.yml", "qa-nightly.yml"):
             text = read(os.path.join(".github", "workflows", name))
             self.assertIn("workflow_dispatch", text, name)
             self.assertNotIn("\n  push:", text, name)
-            self.assertNotIn("\n  pull_request:", text, name)
             self.assertNotIn("schedule:", text, name)
+            if name == "ci.yml":
+                self.assertIn("\n  pull_request:", text, name)
+                self.assertIn("shard: [0, 1, 2, 3]", text, name)
+            else:
+                self.assertNotIn("\n  pull_request:", text, name)
 
     def test_workflow_run_scalars_are_valid_yaml(self):
         # Regression (B45): an unquoted run scalar holding ": " made
@@ -98,8 +108,8 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
     mismatch fails the gate closed by name, never passes silently.
     """
 
-    PIN = ("ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd"
-           "73868cada3b65f")
+    PIN = ("3715ab3667a84ed44412eaa03efd529b79eefc7c74052a31ba5d358f31e0"
+           "8aab")
 
     def caller_lines(self):
         # rule-map: D23 effect=gate

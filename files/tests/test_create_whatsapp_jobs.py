@@ -303,6 +303,47 @@ class TimingGuard(JobsCase):
             self.assertIn(f"all_fixtures_withheld_{DATE}.txt", body)
             self.assertIn("send the withheld notice at once", body)
 
+    def test_board_body_carries_exact_guard_clause(self):
+        # FA (19 Dec 2026): the generated body itself must carry
+        # the exact clause the 06:05 enforcement job prepends, so
+        # the race window cannot leave a dated job unguarded.
+        board, _fx = self._bodies()
+        clause = (
+            "Timing guard: do not send a missing or not shipped "
+            "line before 07:05 WAT. If the board is not shipped "
+            f"at 06:10 WAT and no withheld file for {DATE} exists, "
+            "wait and recheck the run folder and ledger every 5 "
+            "minutes until the board ships or 07:05 WAT, "
+            "whichever comes first. Send the board once when it "
+            "ships. Send the one missing line only at or after "
+            "07:05 WAT, or at once if a withheld file exists. "
+            "Record which path was taken and the send time in "
+            "WAT in the ledger.")
+        self.assertTrue(board.startswith(clause), board[:400])
+        job = open(os.path.join(
+            self.crons, f"goat-board-whatsapp-{DATE}"
+            "__runonce@2026-12-10T06:10:00.md"),
+            encoding="utf-8").read()
+        self.assertIn(clause, job)
+
+    def test_fixtures_body_carries_exact_guard_clause(self):
+        _board, fx = self._bodies()
+        clause = (
+            "Timing guard: do not send a missing line before "
+            "07:30 WAT. If the all-fixtures artifact is not "
+            "shipped at 07:15 WAT and no withheld file exists, "
+            "wait and recheck every 5 minutes until it ships or "
+            "07:30 WAT. Send it once when it ships. Send the "
+            "one missing line only at or after 07:30 WAT, or "
+            "at once if a withheld file exists. Record the "
+            "path and send time in WAT.")
+        self.assertTrue(fx.startswith(clause), fx[:400])
+        job = open(os.path.join(
+            self.crons, f"goat-all-fixtures-whatsapp-{DATE}"
+            "__runonce@2026-12-10T07:15:00.md"),
+            encoding="utf-8").read()
+        self.assertIn(clause, job)
+
     def test_feeling_lucky_body_has_no_timing_guard(self):
         body = cw.build_feeling_lucky_body(self.run, DATE)
         self.assertNotIn("Timing guard", body)

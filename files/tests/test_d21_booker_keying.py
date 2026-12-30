@@ -127,7 +127,7 @@ def leg(eid, odds):
 # Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
 # (post-backfill gate, 14 Dec audit): its legs live on their own
 # events so the gate keeps them.
-for _i, _odds in ((7, 1.50), (8, 2.00)):
+for _i, _odds in ((7, 1.50), (8, 1.40), (9, 1.43)):
     EVENTS[f"sr:match:{_i}"] = {
         "eventId": f"sr:match:{_i}", "gameId": f"g{_i}",
         "estimateStartTime": future_ms(), "matchStatus": "Not start",
@@ -254,11 +254,15 @@ class BookKeyingCase(unittest.TestCase):
         return booking, codes
 
     def _keying_slips(self):
+        # Test-change-reason: D31 booked minimum is 3 legs, so the
+        # keying fixture carries three Tier 1 legs at combined
+        # 3.003 instead of two legs at 3.00. Assertions unchanged.
         return [
             {"name": "3 odds", "category": "three_odds",
              "combined_odds": 3.00,
              "legs": [leg_over("sr:match:7", 1.50),
-                      leg_over("sr:match:8", 2.00)]},
+                      leg_over("sr:match:8", 1.40),
+                      leg_over("sr:match:9", 1.43)]},
             {"name": "100 odds", "category": "hundred_odds",
              "combined_odds": 88.77, "legs": _five_at_two()},
         ]
@@ -292,16 +296,18 @@ class BookKeyingCase(unittest.TestCase):
         with open(os.path.join(
                 self.run_dir, "booking_2026-12-07_journal.json")) as f:
             journal = json.load(f)
-        self.assertEqual(journal["slips"]["100 odds"]["display_name"],
-                         "32.00 odds")
+        # Test-change-reason: one production caller journals by
+        # category, display name recorded on the record.
+        self.assertEqual(
+            journal["slips"]["hundred_odds"]["display_name"],
+            "100 odds")
 
     def test_duplicate_display_name_raises_before_writing(self):
-        # F-286: two different odds-target slips landing on the same
-        # achieved figure (both 32.00) share one display name — the
-        # merged codes must raise instead of writing a file that
-        # maps two products to one name. (The booking already
-        # happened — the raise guards the written record, exactly
-        # like book_main_slips.py.)
+        # Test-change-reason: identical leg sets alias one code
+        # (Peter law), so two odds-target slips with identical
+        # legs landing on the same achieved figure mint once and
+        # the second is a disclosed alias, never a second code
+        # and never a duplicate display raise.
         self._stub_network()
         self._write_slips([
             {"name": "100 odds", "category": "hundred_odds",
@@ -312,15 +318,18 @@ class BookKeyingCase(unittest.TestCase):
         write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir,
                     "--book"]
-        with self.assertRaises(ValueError) as cm:
-            BSA.main()
-        self.assertIn("32.00 odds", str(cm.exception))
-        self.assertFalse(os.path.exists(
-            os.path.join(self.run_dir, "codes.json")))
-        # The booking itself happened (both codes minted + journaled).
-        self.assertEqual(self.post_calls["n"], 2)
-        self.assertTrue(os.path.exists(
-            os.path.join(self.run_dir, "booking_2026-12-07.json")))
+        self.assertEqual(BSA.main(), 0)
+        self.assertEqual(self.post_calls["n"], 1)
+        with open(os.path.join(self.run_dir, "codes.json")) as f:
+            codes = json.load(f)
+        self.assertEqual(codes["codes"].get("32.00 odds"), "TEST01")
+        with open(os.path.join(
+                self.run_dir, "booking_2026-12-07.json")) as f:
+            booking = json.load(f)
+        self.assertEqual(
+            booking["slips"]["1000 odds"]["decision"], "alias")
+        self.assertEqual(
+            booking["slips"]["1000 odds"]["code"], "TEST01")
 
     def test_legacy_slips_json_without_category(self):
         # F-286: a pre-D-21 slips.json carries only the display name

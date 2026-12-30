@@ -8,6 +8,8 @@
 // cap and which strategies unlock. Entitlement decides the tier,
 // never the request body.
 
+import { slipTrimmer } from './slip-tools.mjs';
+
 export const STRATEGIES = Object.freeze([
   { id: 'story-first', name: 'Story-first market', risk: 'balanced', description: 'Strongest board story first, ranked by lower-bound value then confidence.' },
   { id: 'short-clean', name: 'Short clean slip', risk: 'low', description: 'Positive lower-bound value legs only. Ships short rather than padded.' },
@@ -79,9 +81,14 @@ export function buildSlip({ board, strategy, risk, legs, targetOdds = null }) {
   for (const f of pool) {
     if (chosen.length >= legs) break;
     if (targetOdds !== null && chosen.length > 0 && combined >= targetOdds) break;
+    // Board prices are the bundle prices at the source book, captured
+    // when the bundle was generated. No generated time, no price claim.
     chosen.push({
       eventId: f.eventId, home: f.home, away: f.away, league: f.league,
       kickoffWat: f.kickoffWat, pick: f.pick, odds: f.odds,
+      market: f.market || null, selection: f.selection || null,
+      bookmaker: 'SportyBet', source: 'bundle',
+      capturedAt: board?.generatedAt || null,
       confidencePct: f.confidencePct, lbEv: f.lbEv, rationale: f.rationale,
     });
     combined *= f.odds;
@@ -96,6 +103,7 @@ export function buildSlip({ board, strategy, risk, legs, targetOdds = null }) {
     targetOdds,
     targetMet: targetOdds === null ? null : chosen.length > 0 && combined >= targetOdds,
     shortfall: Math.max(0, legs - chosen.length),
+    trimmer: slipTrimmer(chosen),
     note: chosen.length < legs
       ? 'Built short from today board picks. Empty places are never padded.'
       : 'Built from today board picks only.',
@@ -109,8 +117,12 @@ export function createStrategyBuilder({ db, payments, now = () => Date.now(), lo
   const ledger = () => { db.data.researchLedger = db.data.researchLedger || []; return db.data.researchLedger; };
   const tierOf = (userId) => payments.entitlementFor(userId)?.tier || 'free-trial';
   function balance(userId) {
-    const tier = tierOf(userId);
-    const variant = TIER_RESEARCH[tier] || TIER_RESEARCH['free-trial'];
+    const rawTier = tierOf(userId);
+    // Own-property lookup: an unknown tier such as constructor
+    // must fall to Free Trial, never read the prototype chain.
+    const tier = Object.hasOwn(TIER_RESEARCH, rawTier)
+      ? rawTier : 'free-trial';
+    const variant = TIER_RESEARCH[tier];
     const day = lagosDayKey(now());
     const used = ledger().filter((r) => r.userId === userId && r.day === day)
       .reduce((a, r) => a + r.units, 0);

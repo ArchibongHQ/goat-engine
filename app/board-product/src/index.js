@@ -137,7 +137,7 @@ function snapRow(entry) {
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
-function resolveDef(entry) {
+export function resolveDef(entry) {
   const snap = snapRow(entry);
   const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
@@ -477,6 +477,36 @@ export function boundOdds(value) {
   return Number.isFinite(value) && value > 0
     && value <= MAX_SERVED_ODDS ? value : null;
 }
+
+// Bounded trimmer passthrough: served allowlist must not
+// drop the trimmer warning, but raw trimmer never rides through.
+// Numbers bounded, text through boundLabel, legs capped.
+function cleanTrimmer(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
+  const pct = (v) => Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+  const leg = (l) => l && typeof l === 'object' ? {
+    game: boundLabel(readField(l, 'game'), null),
+    market: boundLabel(readField(l, 'market'), null),
+    selection: boundLabel(readField(l, 'selection'), null),
+    odds: boundOdds(readField(l, 'odds')),
+    confidencePct: pct(readField(l, 'confidencePct')),
+  } : null;
+  const weakest = Array.isArray(readField(t, 'weakestLegs'))
+    ? readField(t, 'weakestLegs').slice(0, 3).map(leg).filter(Boolean) : [];
+  const tr = readField(t, 'trimmed');
+  return {
+    suggested: readField(t, 'suggested') === true,
+    fullSlipWinChancePct: pct(readField(t, 'fullSlipWinChancePct')),
+    weakestLegs: weakest,
+    trimmed: tr && typeof tr === 'object' ? {
+      legCount: boundLegs(readField(tr, 'legCount')),
+      totalOdds: boundOdds(readField(tr, 'totalOdds')),
+      fullSlipWinChancePct: pct(readField(tr, 'fullSlipWinChancePct')),
+    } : null,
+    note: boundLabel(readField(t, 'note'), null),
+    warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
+  };
+}
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const code = validBookingCode(rawCode);
@@ -506,6 +536,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     lottery: cat === 'lottery_ticket',
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
+    trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code
@@ -635,14 +666,30 @@ const boundDate = (value) => typeof value === 'string'
 // this one helper instead of a local free text bound.
 // Lane 4946: the admin board runs path shares it too.
 export const boundTimestamp = (value) => {
+  // Strict calendar timestamp with an explicit zone. Impossible
+  // dates, missing zones and out of range offsets stay absent.
   if (typeof value !== 'string' || value.length > 64) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/
     .exec(value);
   if (!m) return null;
-  const [, , mo, d, h, mi, s] = m;
-  return +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31
-    && +h <= 23 && +mi <= 59 && (s === undefined || +s <= 60)
-    ? value : null;
+  const [year, mo, d, h, mi] = m.slice(1, 6).map(Number);
+  const sec = m[6] === undefined ? 0 : Number(m[6]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
+  if (m[8] !== 'Z') {
+    const sign = m[8][0] === '-' ? -1 : 1;
+    const offHour = Number(m[8].slice(1, 3));
+    const offMinute = Number(m[8].slice(4, 6));
+    const maxOffHour = sign < 0 ? 12 : 14;
+    if (offHour > maxOffHour || offMinute > 59
+      || (offHour === maxOffHour && offMinute !== 0)) return null;
+  }
+  const written = new Date(0);
+  written.setUTCFullYear(year, mo - 1, d);
+  written.setUTCHours(h, mi, sec, 0);
+  return written.getUTCFullYear() === year
+    && written.getUTCMonth() === mo - 1 && written.getUTCDate() === d
+    && written.getUTCHours() === h && written.getUTCMinutes() === mi
+    && written.getUTCSeconds() === sec ? value : null;
 };
 // Lane 4958: exported so the admin board runs incident id
 // shares this one id shape instead of a local free text bound.
@@ -654,6 +701,120 @@ const boundStrings = (value, max = 20) => Array.isArray(value)
   ? snapshotRows(value, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
 const boundIds = (value) => Array.isArray(value)
   ? snapshotRows(value, 2000).map(boundId).filter(Boolean) : null;
+
+// Featured 12 served surface, shared by the board feed and the
+// signed bundle allowlist so the two can never drift. Purpose:
+// carry the strict featured view beside adopted 51, rebuilt from
+// an allowlist so a hand-made board cannot smuggle codes, links,
+// audit logs or presentation HTML to subscribers or into a signed
+// payload. Feeling Lucky stays WhatsApp only: its row is named
+// with no code and no legs. Codes ride only when shape valid on
+// a booked or short-shipped slip, legs and combined odds ride
+// only with that code, and the SportyBet link is rebuilt from
+// the code, never trusted from the row.
+export const FEATURED12_DEFS = Object.freeze([
+  ['single_pick', 'Single Pick (Anchor)'],
+  ['singles_basket', 'Singles Basket'],
+  ['3_odds', '3 Odds (Priority)'],
+  ['double_pick', 'Double Pick'],
+  ['steady_5', 'Steady 5'],
+  ['consensus_8', 'Consensus 8'],
+  ['value_six', 'Value Six (EV+)'],
+  ['goal_rush', 'Goal Rush'],
+  ['xg_edge_6', 'xG Edge 6'],
+  ['halves_tempo_6', 'Halves & Tempo 6'],
+  ['lottery_ticket', 'Lottery Ticket (Priority)'],
+  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+].map((row) => Object.freeze(row)));
+const FEATURED_STATUSES = new Set(
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
+  const t = typeof value === 'string'
+    ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
+  return t ? boundText(t, max) : null;
+};
+function cleanFeaturedLeg(leg) {
+  const fixture = boundFeaturedText(readField(leg, 'fixture'));
+  const market = boundFeaturedText(readField(leg, 'market'));
+  const outcome = boundFeaturedText(
+    readField(leg, 'outcome') ?? readField(leg, 'selection'));
+  const odds = boundNum(readField(leg, 'bookie_odds')
+    ?? readField(leg, 'odds'));
+  if (!fixture || !market || !(odds > 1)) return null;
+  const specifier = readField(leg, 'specifier');
+  return { fixture, market, outcome,
+    specifier: boundFeaturedText(
+      specifier == null ? null : String(specifier), 32),
+    odds };
+}
+export function cleanFeatured12(raw) {
+  const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw : {};
+  const byKey = new Map();
+  for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
+    const key = readField(slip, 'key') ?? readField(slip, 'category');
+    if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
+  }
+  const slips = FEATURED12_DEFS.map(([key, name]) => {
+    const slip = byKey.get(key) || {};
+    if (key === 'feeling_lucky_whatsapp') {
+      return { key, name, status: 'whatsapp_only', code: null,
+        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
+        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+    }
+    const statusRaw = readField(slip, 'status');
+    const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const rawCode = readField(slip, 'booking_code')
+      ?? readField(slip, 'code');
+    const code = claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED'
+      ? validBookingCode(rawCode) : null;
+    // Legs and combined odds are a pick only when the slip booked
+    // with a valid code. An empty, unavailable or refused-code row
+    // serves no legs, so subscribers never see selections with no
+    // code to load, and a refused code downgrades the status with
+    // the same invalid-code label the adopted surface uses.
+    const status = code ? claimed : claimed === 'UNAVAILABLE'
+      ? 'UNAVAILABLE' : 'EMPTY';
+    const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const shortfallReason = !code && rawCode
+      && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+      ? INVALID_CODE_LABEL
+      : boundFeaturedText(readField(slip, 'shortfall_reason')
+        ?? readField(slip, 'shortfall')
+        ?? readField(slip, 'shortfallReason'), 240);
+    return { key, name, status, code,
+      loadUrl: sportyBetLoadUrl(code), legs,
+      legsCount: legs.length,
+      combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
+        ?? readField(slip, 'combinedOdds')) : null,
+      shortfallReason };
+  });
+  const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
+  return { status: booked ? 'published' : 'empty', slips,
+    note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
+}
+// One canonical featured copy for every surface. Inputs may
+// carry featured 12 at the payload top level, inside the codes
+// document or inside the verdicts document; precedence is that
+// order, and an empty container never shadows a booked copy in a
+// later place. The sanitised payload keeps only the top level
+// copy, so no two surfaces can serve different featured codes
+// from the same payload.
+export function canonicalFeatured12(...raws) {
+  const cleaned = raws.filter((r) => r !== undefined) // rule-map: D36 effect=filter
+    .map((r) => cleanFeatured12(r));
+  return cleaned.find((x) => x.slips.some((s) => s.code))
+    ?? cleaned[0] ?? cleanFeatured12(null);
+}
+export const emptyFeatured12 = (reason) => ({
+  status: 'empty', reason,
+  slips: cleanFeatured12(null).slips.map((x) => ({
+    ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
+    combinedOdds: null,
+    status: x.key === 'feeling_lucky_whatsapp'
+      ? 'whatsapp_only' : 'EMPTY' })),
+  note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
 // Lane 4877: own keys read with an early stop, never a full
 // Object.keys enumeration sliced after the fact. Excess keys
 // are named by the caller, never a silent shrink of the
@@ -708,7 +869,7 @@ export function cleanEarlyReport(report) {
 }
 function cleanLegTuples(legs) {
   if (!Array.isArray(legs)) return null;
-  return snapshotRows(legs, 60).map((leg) => {
+  return snapshotRows(legs, 50).map((leg) => {
     const specifier = readField(leg, 'specifier');
     return {
       eventId: boundId(readField(leg, 'eventId')
@@ -719,6 +880,11 @@ function cleanLegTuples(legs) {
         : boundText(specifier, 60),
       outcome: boundText(readField(leg, 'outcome')
         ?? readField(leg, 'selection'), 120),
+      confidencePct: (() => {
+        const value = readField(leg, 'confidencePct');
+        return Number.isFinite(value) && value > 1 && value <= 100
+          ? value : null;
+      })(),
     };
   });
 }
@@ -746,7 +912,15 @@ function cleanCodesDoc(doc) {
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     const row = cleanServedRow(slip, { category: def[0], name: def[1] });
-    const tuples = cleanLegTuples(readField(slip, 'legs'));
+    // Per-slip mint stamp survives the signed bundle allowlist so
+    // the feed can derive codeIssuedAt from it. Bounded timestamp
+    // only; absent or hostile stays absent.
+    const booked = row.code
+      && (!codes[def[0]] || row.code === codes[def[0]])
+      ? boundTimestamp(readField(slip, 'booked_at_utc')) : null;
+    if (booked) row.booked_at_utc = booked;
+    const tuples = cleanLegTuples(readField(slip, 'legs'))
+      ?? cleanLegTuples(readField(slip, 'leg_detail'));
     slips.push(tuples ? { ...row, legs: tuples } : row);
   }
   const out = { date: boundDate(readField(doc, 'date')), codes, slips };
@@ -759,6 +933,8 @@ function cleanCodesDoc(doc) {
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
   if (readField(doc, 'synthetic') === true) out.synthetic = true;
+  // Featured 12 is canonicalised once at the payload top level
+  // by sanitizeBoardPayload; nested copies never ride along.
   return out;
 }
 function cleanVerdictsDoc(doc) {
@@ -831,6 +1007,25 @@ export function sanitizeBoardPayload(payload) {
   if (hasField(payload, 'codes')) out.codes = cleanCodesDoc(readField(payload, 'codes'));
   if (hasField(payload, 'verdicts')) {
     out.verdicts = cleanVerdictsDoc(readField(payload, 'verdicts'));
+  }
+  // Featured 12 rides in the signed envelope contract at the
+  // top level only, rebuilt through the same allowlist as the
+  // served surface. Copies inside the codes or verdicts
+  // documents are folded into that one canonical copy by the
+  // shared precedence, never kept beside it, so surfaces cannot
+  // disagree. Feeling Lucky stays codeless.
+  const featuredRaws = [
+    hasField(payload, 'featured12')
+      ? readField(payload, 'featured12') : undefined,
+    hasField(readField(payload, 'codes'), 'featured12')
+      ? readField(readField(payload, 'codes'), 'featured12')
+      : undefined,
+    hasField(readField(payload, 'verdicts'), 'featured12')
+      ? readField(readField(payload, 'verdicts'), 'featured12')
+      : undefined,
+  ];
+  if (featuredRaws.some((r) => r !== undefined)) {
+    out.featured12 = canonicalFeatured12(...featuredRaws);
   }
   const seen = new Set();
   const categories = [];
@@ -1020,7 +1215,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   return BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
-      combinedOdds: null, lottery: def.category === 'lottery_ticket' };
+      combinedOdds: null, lottery: def.category === 'lottery_ticket', trimmer: null };
     if (tier === 'free-trial' && def.category !== 'three_odds') {
       return { ...base, status: 'locked',
         label: 'Locked on Free Trial. Paid plans see the board rows.' };
@@ -1058,6 +1253,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
           combinedOdds: boundOdds(odds),
+          trimmer: cleanTrimmer(readField(source, 'trimmer')),
           label: boundLabel(readField(source, 'label'),
             def.category === 'lottery_ticket'
               ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.') };
@@ -1092,16 +1288,68 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export const fingerprint = (payload) =>
   createHash('sha256').update(canonicalJson(payload)).digest('hex');
 
+const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+// Strict time parse: garbage must reject, never pass as NaN comparisons.
+const parseTime = (v, field) => {
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  if (Number.isNaN(ms)) throw new Error(`${field} is not a valid time`);
+  return ms;
+};
+function checkRow(c) {
+  if (c.status === 'booked') {
+    if (!isText(c.code)) throw new Error(`booked category ${c.name} has empty code`);
+    if (!Number.isInteger(c.legs) || c.legs < 1)
+      throw new Error(`booked category ${c.name} has no legs`);
+  } else if (c.status === 'empty') {
+    if (c.code !== null || c.legs !== 0)
+      throw new Error(`empty category ${c.name} must carry code null and legs 0`);
+  } else {
+    throw new Error(`category ${c.name} has unknown status ${c.status}`);
+  }
+}
 function validatePayload(p) {
-  if (!p?.date || !Array.isArray(p.categories)) throw new Error('bundle payload needs date and categories');
-  for (const s of p.selections ?? []) if (!s.rationale?.trim()) throw new Error('selection missing rationale');
-  for (const c of p.categories) if (c.status === 'booked' && !c.code) throw new Error(`booked category ${c.name} has empty code`);
+  if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.date ?? '')
+      || Number.isNaN(Date.parse(p.date))
+      || new Date(p.date).toISOString().slice(0, 10) !== p.date)
+    throw new Error('bundle payload needs a real YYYY-MM-DD date');
+  if (!Array.isArray(p.categories)) throw new Error('bundle payload needs categories');
+  if (!Array.isArray(p.selections)) throw new Error('bundle payload needs selections array');
+  for (const s of p.selections)
+    if (!isText(s?.rationale)) throw new Error('selection missing rationale');
+  const ids = p.categories.map((c) => c.category);
+  const approved = CATEGORY_DEFS.map((c) => c.category);
+  if (ids.length !== approved.length
+      || approved.some((id) => ids.filter((x) => x === id).length !== 1))
+    throw new Error('bundle payload must carry the approved 13 categories, each once');
+  for (const c of p.categories) checkRow(c);
+  if (p.earlyOvernight) checkRow(p.earlyOvernight);
+  if (p.feelingLucky?.code != null && !isText(p.feelingLucky.code))
+    throw new Error('feeling lucky code is empty');
 }
 
-export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt }) {
+export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt, now }) {
+  // Refuse a raw booked row with a missing or whitespace code by name
+  // before sanitising can turn it into an empty row and hide the fault.
+  const rawRows = [
+    ...(Array.isArray(payload?.categories) ? payload.categories : []),
+    ...(payload?.earlyOvernight ? [payload.earlyOvernight] : []),
+  ];
+  for (const c of rawRows) {
+    if (c?.status === 'booked' && !isText(c.code))
+      throw new Error(`booked category ${c?.name} has empty code`);
+  }
   payload = sanitizeBoardPayload(payload);
   validatePayload(payload);
   if (!Number.isInteger(sequence) || sequence < 1) throw new Error('sequence must be a positive integer');
+  if (!isText(keyId)) throw new Error('keyId required');
+  const issuedMs = parseTime(issuedAt, 'issuedAt');
+  const expiresMs = parseTime(expiresAt, 'expiresAt');
+  if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+  // Expired-at-sign is enforced when the caller supplies sign time.
+  // The publish gate always does. Direct test signers with fixture
+  // dates omit it, so frozen tests stay date independent.
+  if (now !== undefined && expiresMs <= parseTime(now, 'now'))
+    throw new Error('bundle already expired at sign time');
   const envelope = { keyId, sequence, issuedAt, expiresAt, fingerprint: fingerprint(payload), payload: structuredClone(payload) };
   envelope.signature = sign(null, Buffer.from(canonicalJson(envelope)), privateKeyPem).toString('base64');
   envelope.algorithm = 'Ed25519';
@@ -1115,13 +1363,18 @@ export function createBundleConsumer({ keyring }) {
   return {
     get lastSequence() { return lastSequence; },
     consume(envelope, { now = new Date().toISOString() } = {}) {
-      const nowMs = Date.parse(now);
+      const nowMs = parseTime(now, 'now');
       if (!envelope?.payload || !envelope.signature) throw new Error('missing envelope/signature');
       if (envelope.algorithm !== 'Ed25519') throw new Error('unsupported signature algorithm');
-      if (Date.parse(envelope.expiresAt) <= nowMs) throw new Error('bundle expired');
+      const issuedMs = parseTime(envelope.issuedAt, 'issuedAt');
+      const expiresMs = parseTime(envelope.expiresAt, 'expiresAt');
+      if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+      if (issuedMs > nowMs + 5 * 60e3) throw new Error('bundle issued in the future');
+      if (expiresMs <= nowMs) throw new Error('bundle expired');
       const key = keyring.find((k) => k.keyId === envelope.keyId);
       if (!key) throw new Error(`unknown key ${envelope.keyId}`);
-      if (nowMs < Date.parse(key.notBefore) || nowMs > Date.parse(key.notAfter))
+      if (nowMs < parseTime(key.notBefore, 'key notBefore')
+          || nowMs > parseTime(key.notAfter, 'key notAfter'))
         throw new Error(`key ${key.keyId} outside its validity window`);
       if (!Number.isInteger(envelope.sequence) || envelope.sequence <= lastSequence)
         throw new Error(`replay or out-of-order sequence ${envelope.sequence}`);
@@ -1173,6 +1426,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           ? 'Your one Free Trial code has already been shown. It is not shown again.'
           : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
       freeTrialRevealState: revealed ? 'revealed' : freeTrialRevealState || 'empty-today',
+      featured12: emptyFeatured12('free_trial_summary'),
       board51: dashboard51Surface(board,
         { tier: 'free-trial', freeTrialSlip: revealed }),
       slips: revealed ? [{ category: 'three_odds',
@@ -1193,6 +1447,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
     ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
+    featured12: clean.featured12 ?? cleanFeatured12(null),
     board51: dashboard51Surface(clean, { tier }),
     slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,
@@ -1228,6 +1483,7 @@ export function dashboardView(board, tier, { now, history = [], freeTrialSlip = 
   const rm = tierReadModel(board, tier, { now, freeTrialSlip, freeTrialRevealState });
   return {
     today: { date: rm.date, freshness: rm.freshness, pick: rm.pick ?? null, categories: rm.categories ?? [] },
+    featured12: rm.featured12,
     board51: rm.board51 ?? [],
     slips: rm.slips,
     feelingLucky: rm.feelingLucky ?? null,

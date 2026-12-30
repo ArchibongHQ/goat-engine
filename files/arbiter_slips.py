@@ -189,9 +189,11 @@ def _clean_floor_penalty(pick, cfg=None):
         value = cfg.get("clean_floor_lower_bound_ev")
         if isinstance(value, (int, float)):
             floor = float(value)
-    ev = pick.get("lower_bound_ev")
-    if ev is None:
-        ev = pick.get("lb_ev")
+    # Push-corrected lb_ev on its recorded basis, one
+    # definition in leg_parity. Point EV never stands in:
+    # a missing lower bound fails closed at 25 points.
+    import leg_parity
+    ev = leg_parity.push_corrected_lb_ev(pick)
     if ev is None:
         return 25.0
     return min(50.0, max(0.0, (floor - float(ev)) * 100.0))
@@ -208,6 +210,8 @@ def _stamp_clean_floor(leg, cfg=None):
     penalty = _clean_floor_penalty(leg, cfg)
     leg["below_clean_floor"] = penalty > 0
     leg["clean_floor_penalty_pts"] = round(penalty, 4)
+    import leg_parity
+    leg_parity.stamp_signed_final_lottery_only(leg)
     return leg
 
 
@@ -293,14 +297,45 @@ def build_slips(final_picks, cfg=None, engine_legs=None):
             _parity = None
         if _parity is not None:
             def admit(category, leg):
+                # The probe carries the whole proof, 30 Dec
+                # 2026: exact identity, probability, odds and
+                # source beside confidence and implied percent.
+                # Admission reads the market name for the Draw
+                # No Bet and Double Chance push rules and the
+                # identity and source for signed final scope;
+                # a probe without them refused lawful legs and
+                # could not name missing proof.
                 probe = {
+                    "event_id": leg.get("event_id"),
+                    "eventId": leg.get("event_id"),
+                    "market": leg.get("market"),
+                    "specifier": leg.get("specifier") or "",
+                    "outcome": leg.get("outcome"),
+                    "market_id": leg.get("market_id"),
+                    "probability": leg.get("probability"),
+                    "odds": leg.get("odds"),
+                    "engine": leg.get("engine"),
+                    "source": leg.get("source"),
                     "confidence": round(
                         float(leg["probability"]) * 100.0, 4)}
                 if isinstance(leg.get("implied_prob"),
                               (int, float)):
                     probe["implied_prob"] = round(
                         float(leg["implied_prob"]) * 100.0, 4)
-                return _parity.slip_admission_ok(category, probe)
+                # The probe must carry lower bound ev for the
+                # 29 Dec 2026 clean floor; without it every
+                # clean leg read missing and refused.
+                for _key in ("lb_ev", "lower_bound_ev",
+                             "lb_basis", "p_push", "p_push_pct",
+                             "p_draw"):
+                    if leg.get(_key) is not None:
+                        probe[_key] = leg[_key]
+                allowed = _parity.slip_admission_ok(
+                    category, probe)
+                reasons = [] if allowed else \
+                    _parity.proof_admission_reasons(
+                        category, probe)
+                return allowed, reasons
         best40_rows = best40_builder.build_best40(
             engine_legs, final_picks, admit=admit)
     for definition in sorted(definitions(cfg), key=allocation_rank):

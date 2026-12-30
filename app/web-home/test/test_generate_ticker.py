@@ -53,13 +53,23 @@ class TestHitRate(unittest.TestCase):
 
 class TestBuild(unittest.TestCase):
     def test_lead_chip_and_label_travel_together(self):
-        ticker = build_ticker(scores(), "2026-12-15")
+        ticker = build_ticker(scores(), "2026-12-15", today="2026-12-16")
         self.assertEqual(ticker["lead_text"],
                          "Yesterday's hits 2 \u00b7 15 Dec 2026 \u00b7 66.7%")
         self.assertEqual(ticker["chip_mobile_text"],
                          "Hits 2 \u00b7 15 Dec \u00b7 66.7%")
         self.assertIn("15 December 2026, 2 hits, 66.7 percent",
                       ticker["aria_label"])
+
+    def test_stale_snapshot_does_not_say_yesterday(self):
+        # 15 Dec read on 26 Dec is a dated snapshot, not yesterday.
+        ticker = build_ticker(scores(), "2026-12-15", today="2026-12-26")
+        self.assertEqual(ticker["lead_text"],
+                         "Scored hits 2 \u00b7 15 Dec 2026 \u00b7 66.7%")
+        self.assertNotIn("Yesterday", ticker["aria_label"])
+        self.assertNotIn("Yesterday", ticker["markup"])
+        fresh = build_ticker(scores(), "2026-12-15", today="2026-12-16")
+        self.assertIn("Yesterday's hits 2", fresh["lead_text"])
 
     def test_odds_print_two_decimals(self):
         ticker = build_ticker(scores(), "2026-12-15")
@@ -191,7 +201,8 @@ class TestCli(unittest.TestCase):
 class TestReal15Dec(unittest.TestCase):
     def test_36_real_hits_70_point_6(self):
         data = json.loads(RAW_15DEC.read_text(encoding="utf-8"))
-        ticker = build_ticker(copy.deepcopy(data), "2026-12-15")
+        ticker = build_ticker(copy.deepcopy(data), "2026-12-15",
+                              today="2026-12-16")
         self.assertEqual(ticker["win_count"], 36)
         self.assertEqual(ticker["rendered_count"], 36)
         self.assertEqual(ticker["loss_count"], 15)

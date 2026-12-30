@@ -87,6 +87,7 @@ export const MUTATIONS = [
   // refused upstream and audited as harm.reverse_denied.
   { id: 'harm.self-exclusion-reverse', method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', auditAction: 'harm.self_exclusion_reverse', status: 'ready' },
   { id: 'announcement.publish', method: 'POST', path: '/api/announcements', minRole: 'admin', auditAction: 'announcement.publish', status: 'ready' },
+  { id: 'announcement.expire', method: 'POST', path: '/api/announcements/:id/expire', minRole: 'admin', auditAction: 'announcement.expire', status: 'ready' },
   { id: 'milestone.create', method: 'POST', path: '/api/milestones', minRole: 'operator', auditAction: 'milestone.create', status: 'ready' },
   { id: 'milestone.update', method: 'POST', path: '/api/milestones/:id', minRole: 'operator', auditAction: 'milestone.update', status: 'ready' },
   { id: 'costs.feed', method: 'POST', path: '/api/costs/feed', minRole: 'admin', auditAction: 'costs.feed_ingest', status: 'ready' },
@@ -118,6 +119,10 @@ export const MUTATIONS = [
   { id: 'agents.auto-repair-detect', method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', auditAction: 'auto_repair.detected', status: 'ready' },
   { id: 'agents.auto-repair-execute', method: 'POST', path: '/api/agents/auto-repair/execute', minRole: 'operator', auditAction: 'agents.auto_repair_executed', status: 'ready' },
   { id: 'agents.auto-repair-escalate', method: 'POST', path: '/api/agents/auto-repair/escalate', minRole: 'operator', auditAction: 'auto_repair.escalated', status: 'ready' },
+  // Prepared-heads closeout proof: owner only, freshly stepped up,
+  // spend never allowed from the route. Inventory row keeps the
+  // guard matrix covering every admin POST route exactly once.
+  { id: 'operations.prepared-heads-closeout', method: 'POST', path: '/api/operations/prepared-heads/closeout', minRole: 'owner', auditAction: 'operations.prepared_heads_closeout', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));

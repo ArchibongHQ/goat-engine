@@ -7,6 +7,7 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { createPremiumBenefits } from './premium-benefits.mjs';
 
 export const VENDOR_SLOTS = Object.freeze({
   auth: ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET'],
@@ -134,7 +135,7 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
   telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], identityTombstones: [],
   recoveryRequests: [], usage: [], codeHubEntries: [],
   challengeEntries: [], codedDayRegistry: [], freeTrialClaims: [],
-  freeTrialClaimIntents: [] });
+  freeTrialClaimIntents: [], premiumBenefits: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -148,8 +149,9 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Unknown keys survive, so a backup from a newer build still restores.
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
-  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
+  'bankrollEntries', 'canaryRecords', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
 const corruptDb = (detail) => {
@@ -262,10 +264,40 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     }
     data.challengeEntries = [...byId.values()];
   };
+  // Admin-owned collections (cost feed, vendor call records) live in
+  // the same shared file. A save from stale public app memory must
+  // never clobber them: disk fills an empty memory copy, and when
+  // both hold rows the newer updated stamp wins.
+  const mergeAdminCollections = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')); } catch { return; }
+    if (!disk || typeof disk !== 'object' || Array.isArray(disk)) return;
+    for (const name of ['costFeed', 'vendorCalls']) {
+      const diskRows = disk[name];
+      if (!Array.isArray(diskRows)) continue;
+      const memRows = Array.isArray(data[name]) ? data[name] : [];
+      if (memRows.length === 0 && diskRows.length > 0) {
+        data[name] = diskRows;
+        const stamp = disk[`${name}UpdatedAt`];
+        if (stamp !== undefined) data[`${name}UpdatedAt`] = stamp;
+        continue;
+      }
+      if (memRows.length > 0 && diskRows.length > 0) {
+        const at = String(data[`${name}UpdatedAt`] || '');
+        const bt = String(disk[`${name}UpdatedAt`] || '');
+        if (bt > at) {
+          data[name] = diskRows;
+          data[`${name}UpdatedAt`] = disk[`${name}UpdatedAt`];
+        }
+      }
+    }
+  };
   // Returns true once the rename has landed. A failure after that
   // point is an unknown commit outcome, never a clean rollback.
   const saveInternal = (onRenamed = null) => {
     if (!path) return false;
+    mergeAdminCollections();
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
@@ -281,8 +313,21 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     } finally { closeSync(fd); }
     renameSync(tmp, path);
     if (onRenamed) onRenamed();
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    // Directory fsync is best effort: Windows returns EPERM or EINVAL
+    // for a directory handle. The file data was already fsynced and
+    // the rename landed, so only unsupported-platform errors are
+    // ignored; every other error still surfaces.
+    let dirFd;
+    try {
+      dirFd = openSync(dirname(path), 'r');
+      fsyncSync(dirFd);
+    } catch (error) {
+      const unsupported = process.platform === 'win32'
+        && ['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code);
+      if (!unsupported) throw error;
+    } finally {
+      if (dirFd !== undefined) closeSync(dirFd);
+    }
     return true;
   };
   const save = () => { saveInternal(); };
@@ -598,10 +643,20 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
   db.data.dsrRequests = db.data.dsrRequests || [];
   db.data.exclusionHashes = db.data.exclusionHashes || [];
   const failures = new Map(); // email -> { count, lockedUntil }
-  const issue = (user) => {
+  // MFA state from a verified Clerk exchange, strict shape only:
+  // verified exactly true with a finite age at least 0, anything
+  // else reads false with a null age. Recorded on the session row
+  // so a later second factor check has evidence to read. No route
+  // reads it yet, so behaviour is unchanged.
+  const mfaRecord = (meta) => meta?.mfaVerified === true
+    && Number.isFinite(meta.mfaAgeMin) && meta.mfaAgeMin >= 0
+    ? { mfaVerified: true, mfaAgeMin: meta.mfaAgeMin }
+    : { mfaVerified: false, mfaAgeMin: null };
+  const issue = (user, mfaMeta) => {
     const token = randomBytes(32).toString('hex');
     const t = now();
-    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs });
+    const mfa = mfaMeta === undefined ? {} : { ...mfaRecord(mfaMeta), mfaRecordedAt: t };
+    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs, ...mfa });
     db.save();
     return token;
   };
@@ -653,7 +708,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     // from the signed payment webhook, Free Trial from the trial
     // start the server runs after this returns. No password is ever
     // stored for a Clerk user, and no email is trusted from claims.
-    provisionClerk(principal, { ageDeclared18, legalVersion } = {}) {
+    provisionClerk(principal, { ageDeclared18, legalVersion } = {}, mfaMeta = null) {
+      // mfaMeta is a separate argument from the client body on
+      // purpose: only the server exchange route may pass the
+      // verifier result fields, a body field can never forge them.
       if (!principal?.id || typeof principal.id !== 'string')
         return { ok: false, reason: 'missing_subject' };
       let user = db.data.users.find((u) => u.clerkId === principal.id);
@@ -675,13 +733,13 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
         db.data.users.push(user);
         db.audit('auth.clerk_provisioned', { userId: user.id }, now());
         return { ok: true, provisioned: true, trialAlreadyUsed: Boolean(tomb?.trialUsed),
-          user: publicUser(user), token: issue(user) };
+          user: publicUser(user), token: issue(user, mfaMeta) };
       }
       if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
       user.roles = roles;
       user.clerkTier = principal.tier || null;
       db.audit('auth.clerk_login', { userId: user.id }, now());
-      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user) };
+      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user, mfaMeta) };
     },
     acceptLegal(userId, legalVersion) {
       const user = db.data.users.find((u) => u.id === userId);
@@ -743,6 +801,14 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     userByTelegramId(telegramId) {
       const user = db.data.users.find((u) => u.telegramId && u.telegramId === String(telegramId));
       return user && !user.paused && !user.excluded ? publicUser(user) : null;
+    },
+    // Internal only: maps a session user to the Clerk subject for
+    // the Neon users.clerk_id lookup. Never added to publicUser,
+    // never serialised in a response, log or error.
+    identityFor(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return null;
+      return { clerkId: user.clerkId || null, email: user.email ?? null };
     },
     verify(token) {
       if (!token) return null;
@@ -861,15 +927,21 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       const raw = JSON.stringify({ id: `evt_${randomBytes(6).toString('hex')}`, type: 'charge.success', status: 'success', reference, amountMinor: checkout.amountMinor, currency: checkout.currency, occurredAt: now() });
       return this.handleWebhook(raw, sign(raw));
     },
+    // Premium benefits consume the same persisted entitlement.
+    premiumBenefits: createPremiumBenefits({ db, now }),
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
       if (!e) return null;
+      // Frozen means paused: no tier, board or benefit access until
+      // the freeze window ends. Expiry already moved by those days.
+      if (this.premiumBenefits.isFrozen(userId)) return null;
       if (now() < e.expiresAt) return e;
-      // Grace: tier holds 7 days past expiry (the dunning window in
-      // money-data), flagged so callers can warn. Past grace the
-      // entitlement is gone and callers downgrade to free trial.
-      const graceEndsAt = e.expiresAt + 7 * 24 * 3600e3;
-      return now() < graceEndsAt ? { ...e, grace: true, graceEndsAt } : null;
+      // One grace authority: the tier policy. Premium holds 2 days
+      // past expiry (website benefits govern); other tiers hold none.
+      // Past grace the entitlement is gone and callers downgrade.
+      const state = this.premiumBenefits.entitlementState(userId);
+      return state.status === 'grace'
+        ? { ...e, grace: true, graceEndsAt: state.graceEndsAt } : null;
     },
   };
 }

@@ -10,6 +10,8 @@ import {
   getTierPolicy,
   normalizeTier,
   supportDeadline,
+  graceEndsAtMs,
+  freezeDecision,
 } from './index.js';
 
 const T0 = 1_700_000_000_000;
@@ -61,6 +63,8 @@ test('normalizeTier accepts display names, case, separators, diacritics', () => 
   assert.equal(normalizeTier('Òdógwú'), 'odogwu');
   assert.equal(getTierPolicy('Odogwu').displayName, 'Òdógwú');
   assert.throws(() => normalizeTier('platinum'), RangeError);
+  // Inherited Object property names are not tiers.
+  assert.throws(() => normalizeTier('constructor'), RangeError);
   assert.throws(() => normalizeTier(''), TypeError);
   assert.throws(() => normalizeTier(null), TypeError);
   assert.throws(() => canPerform('jjc', 'teleport'), RangeError);
@@ -72,8 +76,8 @@ test('support windows are separate from chat delay', () => {
   assert.equal(free.responseByMs, null);
 
   const jjc = supportDeadline({ tier: 'jjc', receivedAtMs: T0 });
-  assert.equal(jjc.acknowledgementAtMs, T0);
-  assert.equal(jjc.responseByMs, T0 + 24 * 60 * 60 * 1_000);
+  assert.equal(jjc.acknowledgementAtMs, null); // website benefits govern: JJC no support
+  assert.equal(jjc.responseByMs, null);
 
   const obong = supportDeadline({ tier: 'obong-owo', receivedAtMs: T0 });
   assert.equal(obong.acknowledgementAtMs, T0);
@@ -293,4 +297,17 @@ test('injected billing checker replaces the stub', () => {
   assert.equal(result.status, 'rejected');
   assert.equal(result.reason, 'card_declined');
   assert.equal(queue.pendingCount(), 0);
+});
+
+test('website Premium benefits: grace, freeze, merch, ads, Team Special', () => {
+  assert.deepEqual(TIERS.odogwu.benefits, {graceDays:2,freezeMaxDays:30,freeMerch:true,adsRemoved:true,teamSpecial:true}); // rule-map: D35 effect=quota
+  for (const id of ['free-trial','jjc','obong-owo']) assert.equal(TIERS[id].benefits.teamSpecial, false);
+  assert.equal(graceEndsAtMs({tier:'odogwu',expiresAtMs:T0}), T0 + 2*86400e3);
+  assert.equal(graceEndsAtMs({tier:'jjc',expiresAtMs:T0}), T0);
+  assert.equal(freezeDecision({tier:'odogwu',requestedDays:30}).allowed, true);
+  assert.equal(freezeDecision({tier:'odogwu',requestedDays:31}).allowed, false);
+  assert.equal(freezeDecision({tier:'obong-owo',requestedDays:1}).allowed, false);
+  // Grace honoured by billing gate: expired 1 day ago still allowed on Premium.
+  assert.equal(checkBillingBeforeLlm({tier:'odogwu',subscription:active('odogwu',{expiresAtMs:T0-86400e3}),nowMs:T0}).allowed, true);
+  assert.equal(checkBillingBeforeLlm({tier:'odogwu',subscription:active('odogwu',{expiresAtMs:T0-3*86400e3}),nowMs:T0}).allowed, false);
 });

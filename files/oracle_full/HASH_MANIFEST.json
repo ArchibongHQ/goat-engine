@@ -1,0 +1,2460 @@
+{
+ "source": "HP Oracle Agent",
+ "count": 409,
+ "files": [
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\research\\src\\googleAiMode.ts",
+   "path": "packages/research/src/googleAiMode.ts",
+   "bytes": 6574,
+   "sha256": "06e12622ba9da42376d429dc8c1677a26d0daf01d83e8b99c20653264ff1c32e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\fixtureWorkbook.ts",
+   "path": "packages/runtime/src/fixtureWorkbook.ts",
+   "bytes": 73391,
+   "sha256": "7186d30234e035f4826c5bd494dd82be4d154087fb191ae3da144759aa54d843"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\fixtures.ts",
+   "path": "packages/runtime/src/fixtures.ts",
+   "bytes": 54484,
+   "sha256": "39921c53b6a4318c99b08e90cacdc3762e9cce097b4bb462f83ba380b25e444d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\oddsProviders.ts",
+   "path": "packages/runtime/src/oddsProviders.ts",
+   "bytes": 37593,
+   "sha256": "a5409b536c24baa61e06c47337bc750bc0e0c87fceb2302ef2dff0b7d25a2e4a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\resolveFixtures.ts",
+   "path": "packages/runtime/src/resolveFixtures.ts",
+   "bytes": 29842,
+   "sha256": "c11bfa753227b6a3eb9b3b860f0a5076e2321aa261e1b501ac663c2567d9da13"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\selectFixtures.ts",
+   "path": "packages/runtime/src/selectFixtures.ts",
+   "bytes": 74998,
+   "sha256": "ca76efa96fc5556b9d9020271463ed9a293aac877c3846d70b17bcaab0707318"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\sidecarOdds.ts",
+   "path": "packages/runtime/src/sidecarOdds.ts",
+   "bytes": 7186,
+   "sha256": "143ec23eec3263fd845bd04c445a7b55f47d35277a62f4f1440f7659fe456e15"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\sportyBetStats.ts",
+   "path": "packages/runtime/src/sportyBetStats.ts",
+   "bytes": 49292,
+   "sha256": "6a3814021156ed318dc7de3f1f91bc76ff6174b920cfe4a7461eb7b308fd6445"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_fixture_feed.py",
+   "path": "tools/build_fixture_feed.py",
+   "bytes": 13878,
+   "sha256": "5a036e5d313504ab96abd123190a6da8fb3fe9d116367dfe91459c84ad16dd5a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\enrich_news.py",
+   "path": "tools/enrich_news.py",
+   "bytes": 44840,
+   "sha256": "6dff9ed347a771ace12c9230a869f260214854aae6d580ff75f047b61785272e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_clubelo.py",
+   "path": "tools/fetch_clubelo.py",
+   "bytes": 5598,
+   "sha256": "f16ce51450f73031c99e1d53e8b0fb03d5f0ddb486668c79fea380a4fd016a0d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_injuries.py",
+   "path": "tools/fetch_injuries.py",
+   "bytes": 2959,
+   "sha256": "88e41307340d589f60aa40c1f4ad092a37416fa7c101e1094523d2ca4ea3c974"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_lineups.py",
+   "path": "tools/fetch_lineups.py",
+   "bytes": 11743,
+   "sha256": "afc71e6086c9e2ba199a04f9623341ff369e56545bd1c693390f58a954cf995e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_live_injuries.py",
+   "path": "tools/fetch_live_injuries.py",
+   "bytes": 14943,
+   "sha256": "722c28ba751e3b20b77389f4811368291949d158c4e1c5dbc4ba2ad1d01adb5d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_match_stats.py",
+   "path": "tools/fetch_match_stats.py",
+   "bytes": 6133,
+   "sha256": "abd8b645f9e59bb522b3fb67f4250a1d416524351381221d918f32bd194d0064"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_odds_timeseries.py",
+   "path": "tools/fetch_odds_timeseries.py",
+   "bytes": 25384,
+   "sha256": "f810160a639ffc7edc8e0612d707aadc2e7dfe9e5f0e617f242b68ccecf84105"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_player_shots.py",
+   "path": "tools/fetch_player_shots.py",
+   "bytes": 7603,
+   "sha256": "611b4b8f427f280de82127ed06a9f92a5c08c605799fd3e9aec49f0b5da8fc90"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_ppda.py",
+   "path": "tools/fetch_ppda.py",
+   "bytes": 8057,
+   "sha256": "83f9ce8ec0a46ddfb4208296d5e14b17e6cc2b4cf32e54257ecf976cff71a000"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_referee_assignments.py",
+   "path": "tools/fetch_referee_assignments.py",
+   "bytes": 14766,
+   "sha256": "8179f5c895c6f2a372ff274d9b56a1118c5b601e64ee274a22a232eaca91b7e6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_results.py",
+   "path": "tools/fetch_results.py",
+   "bytes": 37853,
+   "sha256": "85c7685929de43557ee8ad4eaa133b049469aed4bd725589110b676ae9c1d7b3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_reverse_lm.py",
+   "path": "tools/fetch_reverse_lm.py",
+   "bytes": 6927,
+   "sha256": "159e53b95c158fc6403df94213b06733b61c10d115c4e65c344af75196c49731"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_sharp_odds.py",
+   "path": "tools/fetch_sharp_odds.py",
+   "bytes": 13348,
+   "sha256": "5c7418ec421cd7fed330eb2d2ff4d27ae4f86bbeabffb85a2e80868fefa5c98a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_spi.py",
+   "path": "tools/fetch_spi.py",
+   "bytes": 12198,
+   "sha256": "126f1bef6ce4563edcaeb6909687f65cd83a73da3d99377de70abe1f2f029d8d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_squad_availability.py",
+   "path": "tools/fetch_squad_availability.py",
+   "bytes": 16187,
+   "sha256": "2abc841e636dc0d79be1a3064009ffaf036c0f35dbaa550446be01f40eee93ae"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_transfermarkt.py",
+   "path": "tools/fetch_transfermarkt.py",
+   "bytes": 14919,
+   "sha256": "94406310b9694d7156abf5eac4de2c7fdbba95238bb4086a463e0fe3ab1a4b6d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fetch_travel.py",
+   "path": "tools/fetch_travel.py",
+   "bytes": 3061,
+   "sha256": "2c28e0ac58a9ba69abcc9cb62371c9c27bec64e428de370056045c0f73b96cc3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fixture_intel\\__main__.py",
+   "path": "tools/fixture_intel/__main__.py",
+   "bytes": 2257,
+   "sha256": "a9be45437cbd7e99281e176424b6363cebb21445d8640579aa9519eaadb2c59a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fixture_intel\\agent.py",
+   "path": "tools/fixture_intel/agent.py",
+   "bytes": 12832,
+   "sha256": "617aa699575d72f15678b36e086c9e6072accb20eb196e5de8431f0ef0557027"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fixture_intel\\matrix.py",
+   "path": "tools/fixture_intel/matrix.py",
+   "bytes": 11701,
+   "sha256": "5388d8ee346e73c03583a54ec8d51fd9b677788229c49cdfb93821b032d46e43"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fixture_intel\\merge.py",
+   "path": "tools/fixture_intel/merge.py",
+   "bytes": 5756,
+   "sha256": "3ecfe2287138117616abbc8aa8d4dd1a9741064a5180bf37fcddbd16156e7e4c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\gapfill_daily.py",
+   "path": "tools/gapfill_daily.py",
+   "bytes": 22567,
+   "sha256": "b5e578238be10206bef4caf2dd6ac77137215e096d7fbd31e460ebdd697099d8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\kaggle_fetch.py",
+   "path": "tools/kaggle_fetch.py",
+   "bytes": 23497,
+   "sha256": "aaf8da09779db92c7af06fd5fa37e69e9009836728995c4c92462661a6779948"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\refresher_odds_delta.py",
+   "path": "tools/refresher_odds_delta.py",
+   "bytes": 11342,
+   "sha256": "adb1818ef5e85255cbf35c9cad5fd96a025a9910f54a83d22154e853a02bc1dd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\remerge_sidecar_gaps.py",
+   "path": "tools/remerge_sidecar_gaps.py",
+   "bytes": 12847,
+   "sha256": "66ae12fa28357820fcc95f7b1bed63ad9e6aef85ad0efc4da8401a4fafe7230f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\reparse_golden_sidecar.py",
+   "path": "tools/reparse_golden_sidecar.py",
+   "bytes": 3817,
+   "sha256": "630cf29a9b1b64787ef09dcea5b9a7ec4ae27523bc00d56d7dbd3fba292a344a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\scrape_match_results.py",
+   "path": "tools/scrape_match_results.py",
+   "bytes": 25577,
+   "sha256": "0db6a5b83cb923026c5c6c1442c98049bb1b17e82ea84bc85a37f3afe8c3dc49"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\scrape_transfermarkt_live.py",
+   "path": "tools/scrape_transfermarkt_live.py",
+   "bytes": 8717,
+   "sha256": "7302a702ffb8738ca672fb43b474a91c6374da0ea9d205841e7e7ed2d27b404c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_gate_fixture.py",
+   "path": "tools/ste_gate_fixture.py",
+   "bytes": 6525,
+   "sha256": "feff0761649ace3c8b7c54508ec1ec670128154a95a571f95882e68e5ea1adae"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\booking\\src\\index.ts",
+   "path": "apps/booking/src/index.ts",
+   "bytes": 25078,
+   "sha256": "1307cca62a910a78cef6b622425b955efb7405deaabdb45270e5fbab3b541ee1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\booking\\src\\loadCode.ts",
+   "path": "apps/booking/src/loadCode.ts",
+   "bytes": 11933,
+   "sha256": "b8ec89c957179adb388090064131fad78d3976e68474b1eddda386829593396c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\booking\\src\\marketMap.ts",
+   "path": "apps/booking/src/marketMap.ts",
+   "bytes": 65573,
+   "sha256": "e385947e1f5db2a700b6190d0abdcec20b1f7d94ccd717ac3bddf6b9915cd1e6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\booking\\src\\page.ts",
+   "path": "apps/booking/src/page.ts",
+   "bytes": 10491,
+   "sha256": "84bf84226025cd28157cce0b131a5d5c65fe0cb00f7f0deb21368c1549e7db57"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\booking\\src\\resolveSelection.ts",
+   "path": "apps/booking/src/resolveSelection.ts",
+   "bytes": 45376,
+   "sha256": "a35d6830ea2a59965c7a52e8156eeca6db0819d50a988e4ac9bb3ad88efb51fb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\bot\\src\\index.ts",
+   "path": "apps/bot/src/index.ts",
+   "bytes": 82135,
+   "sha256": "96eea8fa3721f384593067d7b676ce836223d6985a1dee9633d695099a2c7ef1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\bot\\src\\pollHealth.ts",
+   "path": "apps/bot/src/pollHealth.ts",
+   "bytes": 11866,
+   "sha256": "be0a75bb745c91bf10397b07ad974ea923e33ab64f77deab037ed07e87d0e8ca"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\cli\\src\\cli.ts",
+   "path": "apps/cli/src/cli.ts",
+   "bytes": 10656,
+   "sha256": "ddc646a10a5e03388f0db37e036cb0c4d4a126ff338beb5957ee0418cd686dc9"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\cli\\src\\engine-bridge.ts",
+   "path": "apps/cli/src/engine-bridge.ts",
+   "bytes": 2454,
+   "sha256": "fe92ae2af3bbe57ec63e63f30b6559fc9c6433391e9ead777221463c646d159e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\web\\src\\page.ts",
+   "path": "apps/web/src/page.ts",
+   "bytes": 17841,
+   "sha256": "ee7c7591d4aef61d8f24a43ecd8835b671bb76caefab00019124ff446c8f8b42"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\web\\src\\server.ts",
+   "path": "apps/web/src/server.ts",
+   "bytes": 14905,
+   "sha256": "f9c8927deb24a1d1d7dfbfe7897c82f49b5e7741b76dc4ffa3b616997a046858"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\batch\\index.ts",
+   "path": "packages/engine/src/batch/index.ts",
+   "bytes": 89475,
+   "sha256": "b3e2e43e133d67d968f80d308a82f6002f9b76dfc77a5ee6093ddf57a2e37762"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\batch\\marketExecutorConcurrency.ts",
+   "path": "packages/engine/src/batch/marketExecutorConcurrency.ts",
+   "bytes": 957,
+   "sha256": "0738c5eb7d89bb4dd3f645e90fc05862ec262183df76841989e1749e9515bc27"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\batch\\pool.ts",
+   "path": "packages/engine/src/batch/pool.ts",
+   "bytes": 2530,
+   "sha256": "a63c8f482064ee6e1439f7a6c07e638a1713a01898a38d09b45aab36ad7e60e1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\calibration\\index.ts",
+   "path": "packages/engine/src/calibration/index.ts",
+   "bytes": 63171,
+   "sha256": "5e44c370a308474b3e978af60c034d2bf8322f789fd4ead514fd86d35b230928"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\core\\devig.ts",
+   "path": "packages/engine/src/core/devig.ts",
+   "bytes": 9098,
+   "sha256": "66cf07d43e053bd4b97581eeb2959ee18c937884b0a6336d4d0b6be577f479bb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\core\\grid.ts",
+   "path": "packages/engine/src/core/grid.ts",
+   "bytes": 8917,
+   "sha256": "a0d13081384d7a888e132e0d91f5357861b695ebc5b478f34e527bcb0a44c5b8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\core\\index.ts",
+   "path": "packages/engine/src/core/index.ts",
+   "bytes": 675,
+   "sha256": "4df62114141a7796c40eee303673e6f6a8aa1fcfe512313b02be9020e1228d09"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\decision\\index.ts",
+   "path": "packages/engine/src/decision/index.ts",
+   "bytes": 46359,
+   "sha256": "cda7d4ffcc264b98adb2a65745b55ae5259c73d9adab762b9ea03905622b1e03"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\decision\\marketExecutor.ts",
+   "path": "packages/engine/src/decision/marketExecutor.ts",
+   "bytes": 11830,
+   "sha256": "f06654b3c6b472591dcb6a05c476d65bc4a32c6eea9a7cae10253e201a61b18e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\errors.ts",
+   "path": "packages/engine/src/errors.ts",
+   "bytes": 2504,
+   "sha256": "eb65735a6847d9f15a0911ba3435885b8412100671c468995ec896ee21a25f31"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\execution\\index.ts",
+   "path": "packages/engine/src/execution/index.ts",
+   "bytes": 85235,
+   "sha256": "9068b09309f6d0cecbaf00dfb14771ea4064f1492efffc94bf625b4a4ebef74a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\execution\\ranking.ts",
+   "path": "packages/engine/src/execution/ranking.ts",
+   "bytes": 777,
+   "sha256": "63f74e3bd5e43fa7fefcb4ef51fad2078b78170db6ab6e852de80b6f0dac70bb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\gbm\\index.ts",
+   "path": "packages/engine/src/gbm/index.ts",
+   "bytes": 9976,
+   "sha256": "73b55dca44219bd0b093a20838eb357568d3e1ba5f636fae15937a6adb1d34f9"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\goalsV3\\analyzeFixture.ts",
+   "path": "packages/engine/src/goalsV3/analyzeFixture.ts",
+   "bytes": 14136,
+   "sha256": "a763f67ba5f38343ca0ff0a23344f6f0965c55635020c66f77afa4663feac739"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\goalsV3\\edgeGate.ts",
+   "path": "packages/engine/src/goalsV3/edgeGate.ts",
+   "bytes": 6203,
+   "sha256": "8e5fb1b2223d54b75c42124bbf558cd0bb77c2cafbd53d03610e87b050cf16b0"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\goalsV3\\lambda.ts",
+   "path": "packages/engine/src/goalsV3/lambda.ts",
+   "bytes": 23750,
+   "sha256": "f42d00bd334f64ea999bff906d703295f3e78fd35bee56fdc6c72f7e99c86396"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\goalsV3\\matchShape.ts",
+   "path": "packages/engine/src/goalsV3/matchShape.ts",
+   "bytes": 3956,
+   "sha256": "0ce46730f8a4d9f8e6e6128bed06cd62bbbbe1eaa32c6e7031aad7e5938b30aa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\index.ts",
+   "path": "packages/engine/src/index.ts",
+   "bytes": 23627,
+   "sha256": "df55a5b31368ebd8042510d2334dc2e727e3a4f7082dd1ac8065c0b3600bae35"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\markets\\catalog.generated.ts",
+   "path": "packages/engine/src/markets/catalog.generated.ts",
+   "bytes": 884820,
+   "sha256": "7c7695c0aa41526a5535c02a2606d7ee51465c419a4eeed8880c78ff0b5221b4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\markets\\devig.ts",
+   "path": "packages/engine/src/markets/devig.ts",
+   "bytes": 2883,
+   "sha256": "be07fa576cf0e427085eba6ab1abb7422b1d93643d1c256bd2cd41b936ab868b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\markets\\index.ts",
+   "path": "packages/engine/src/markets/index.ts",
+   "bytes": 8081,
+   "sha256": "6faeea30e66279612300ec4e306e313050c6c23bdf22f0fb2efa98ee6961d605"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\analyzeFixtureMarkets.ts",
+   "path": "packages/engine/src/marketsV3/analyzeFixtureMarkets.ts",
+   "bytes": 48456,
+   "sha256": "3df685f8abf38a2b5532b12208f8bfc10ef7ddf40af38a7c57b95914dfc20759"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\classes.ts",
+   "path": "packages/engine/src/marketsV3/classes.ts",
+   "bytes": 1801,
+   "sha256": "0192b98ef6edde2051fde4059616354b7d5eee00e343bd358f856490b8d7f3d8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\dataConsumption.ts",
+   "path": "packages/engine/src/marketsV3/dataConsumption.ts",
+   "bytes": 38840,
+   "sha256": "811c3e936a06c0b11d74f96dfac9205bbee454b16d6cff874a9d004d3482c8a1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\descParse.ts",
+   "path": "packages/engine/src/marketsV3/descParse.ts",
+   "bytes": 3407,
+   "sha256": "d38a0d15b2698475892bb95b44f373c44de49d502224a7cb17e3366ddd4cd687"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\doctrineLayer.ts",
+   "path": "packages/engine/src/marketsV3/doctrineLayer.ts",
+   "bytes": 12848,
+   "sha256": "86569ffb8f5ef2c0f00e9835f1ca72a4788482474d652ee96c4c6a39a067d183"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\cards.ts",
+   "path": "packages/engine/src/marketsV3/engines/cards.ts",
+   "bytes": 12235,
+   "sha256": "cb73af0796893f8ccb1e1350c2adb4b8b2be973174cda05a11f78d36dc8b8ba3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\corners.ts",
+   "path": "packages/engine/src/marketsV3/engines/corners.ts",
+   "bytes": 13183,
+   "sha256": "6f2d8504685e065b911e0245460d244895acfab63c7376c6bfaa092591591626"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\exotics.ts",
+   "path": "packages/engine/src/marketsV3/engines/exotics.ts",
+   "bytes": 7260,
+   "sha256": "50bd76525445e4997c694af06b7b8be2885932e0de828aaa7077d749def39423"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\half.ts",
+   "path": "packages/engine/src/marketsV3/engines/half.ts",
+   "bytes": 7435,
+   "sha256": "01aa525387ec6ed3bb20e81cfa26ae69ce84da88b391c02c741eb265614942d5"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\result.ts",
+   "path": "packages/engine/src/marketsV3/engines/result.ts",
+   "bytes": 6476,
+   "sha256": "776d88dd017d35ca9b09e45ab514a2ffd9232bb330ac408c43b37c8cb3590ef4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\shape.ts",
+   "path": "packages/engine/src/marketsV3/engines/shape.ts",
+   "bytes": 5236,
+   "sha256": "2111e40c059a0e8ee7558ff683197a29709cea1394100d03684d365d052b9e84"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engines\\shots.ts",
+   "path": "packages/engine/src/marketsV3/engines/shots.ts",
+   "bytes": 2111,
+   "sha256": "719c0fc6a91ed601a0999f1e2a4cf95c29b36c60140f89ed64c18c0c0f1478bd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\episode2Laws.ts",
+   "path": "packages/engine/src/marketsV3/episode2Laws.ts",
+   "bytes": 3540,
+   "sha256": "1f39bc0a0c6c54e017a6de7dd72bb3820bd844416c4cee246e98b424ae412b07"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\familyLadder.ts",
+   "path": "packages/engine/src/marketsV3/familyLadder.ts",
+   "bytes": 13401,
+   "sha256": "1f927c4d7c13c17d8f0c5bb32207ca2d43f0834b814f35d412b88284ab0c8f3c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\feedDictionary.ts",
+   "path": "packages/engine/src/marketsV3/feedDictionary.ts",
+   "bytes": 18002,
+   "sha256": "5e5f91bb0885fcbfef9852efcceb0a6c1be1ab0265dbbbb4496d29d4d51c5575"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\finishingRegression.ts",
+   "path": "packages/engine/src/marketsV3/finishingRegression.ts",
+   "bytes": 4529,
+   "sha256": "98b3b2106395786c8432cb94106dc012d5019a41122ba9bb4f799f444ce79d70"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\grid.ts",
+   "path": "packages/engine/src/marketsV3/grid.ts",
+   "bytes": 3158,
+   "sha256": "7a6c7baae9018c4a3c8d0f109064702541ac0ecf2373a05558042b287c2dff66"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\lambdaFallback.ts",
+   "path": "packages/engine/src/marketsV3/lambdaFallback.ts",
+   "bytes": 11116,
+   "sha256": "e39a5cc20bbc4924e6e871ab2fd4498edbab6bf74f8d45087b5f901663aaa272"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\manualMethodLayer.ts",
+   "path": "packages/engine/src/marketsV3/manualMethodLayer.ts",
+   "bytes": 6492,
+   "sha256": "39c572e21f49c912c1dd5b6e2de3e38f5c489d6c578e33b8858d951a65d6628a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\marketTally.ts",
+   "path": "packages/engine/src/marketsV3/marketTally.ts",
+   "bytes": 43861,
+   "sha256": "6542545d6d59e8ae122fe908735f1e02fcbdc945665e240c6017c490c68eed5a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\marketTypes.ts",
+   "path": "packages/engine/src/marketsV3/marketTypes.ts",
+   "bytes": 57555,
+   "sha256": "9ed50ddd048b9581d0195f8fdd5cf886a305da9ff92ba6c3cd4083c6cebe8f6d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\matchPlausibility.ts",
+   "path": "packages/engine/src/marketsV3/matchPlausibility.ts",
+   "bytes": 36169,
+   "sha256": "9f355c29e34b551fb027f38f364d6a26f3d29c079281047507da476ee85f51ad"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\nullMap.ts",
+   "path": "packages/engine/src/marketsV3/nullMap.ts",
+   "bytes": 19895,
+   "sha256": "1c2ff8c87ff5c900ac50bbe383cb3faf1d6bcc20d0ae9ea192fc3bf684d7f114"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\oracleBetMarketEngine.ts",
+   "path": "packages/engine/src/marketsV3/oracleBetMarketEngine.ts",
+   "bytes": 563668,
+   "sha256": "35e1e25fbfbb0b5efc39c33de93b8413498dd8e79977a5b35150c18c0c26403f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\outputs.ts",
+   "path": "packages/engine/src/marketsV3/outputs.ts",
+   "bytes": 15794,
+   "sha256": "28049990deaa236715f08a69ca30fb717c90467247d2511182d46778dfbb8c5c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\ownerOverrides.ts",
+   "path": "packages/engine/src/marketsV3/ownerOverrides.ts",
+   "bytes": 5330,
+   "sha256": "8b8433064fe561a1d35bd855329ceb5f03cacfb01de62c6addbeb5475fee179c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\patterns.ts",
+   "path": "packages/engine/src/marketsV3/patterns.ts",
+   "bytes": 37352,
+   "sha256": "c64df6ccbb625d3fa83c64740685bc2d43814321d78d14b6c1e76a284a96283d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\priceIntegrity.ts",
+   "path": "packages/engine/src/marketsV3/priceIntegrity.ts",
+   "bytes": 23301,
+   "sha256": "a75fc50a84e1d182dd90bf0cc2d5a61d4ea5c98a3156a065632222f72db77f5b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\protocolConstants.ts",
+   "path": "packages/engine/src/marketsV3/protocolConstants.ts",
+   "bytes": 11765,
+   "sha256": "7561323a5e01c5cb1dc23d5b3a828dce17917f04e0a0f0dec0a3a6c1e192c467"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\protocolGates.ts",
+   "path": "packages/engine/src/marketsV3/protocolGates.ts",
+   "bytes": 13290,
+   "sha256": "77d86dba8dfff6cb5bd3f26c1f47ed9f9088635f0a2434f27251ee4908a9efb3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\refereeCardsShadow.ts",
+   "path": "packages/engine/src/marketsV3/refereeCardsShadow.ts",
+   "bytes": 5433,
+   "sha256": "cda3ff750a78bb6c52eae9bf4809f7c44ca97bca648e4df5be5a680fc664732b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\sanity.ts",
+   "path": "packages/engine/src/marketsV3/sanity.ts",
+   "bytes": 8347,
+   "sha256": "170cb7eb61586c295ff4e1333f0f60d680e810170d01ba0b852e0b37745f2181"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\selectionPolicyV2.ts",
+   "path": "packages/engine/src/marketsV3/selectionPolicyV2.ts",
+   "bytes": 11592,
+   "sha256": "8d4342cb703821ad25f00b23619e4e5f47bbc50cb3a4c3139714c4f25676319f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\selectionV3.ts",
+   "path": "packages/engine/src/marketsV3/selectionV3.ts",
+   "bytes": 47025,
+   "sha256": "a2dd75b20b8a444c0dcad415acc5e5bf4a9b861888081c509956b8e0de46aa38"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\skewShrink.ts",
+   "path": "packages/engine/src/marketsV3/skewShrink.ts",
+   "bytes": 7331,
+   "sha256": "e31ecc24e399503cb9b168dd3b6870c12b959f91c94ee6b0a22f589c6b59001e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\split.ts",
+   "path": "packages/engine/src/marketsV3/split.ts",
+   "bytes": 2661,
+   "sha256": "2c6368f667e3f95eef4425b4817efb73ea15f815c69e653e5936c93c0d4bcf31"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\statsConsumption.ts",
+   "path": "packages/engine/src/marketsV3/statsConsumption.ts",
+   "bytes": 5248,
+   "sha256": "d99d66ebcb8562d55398b37f865c1cf0edce7d31ff5e75d512095fb1cab24c9b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\strongBar.ts",
+   "path": "packages/engine/src/marketsV3/strongBar.ts",
+   "bytes": 2140,
+   "sha256": "856728ac93b73e41a9e100dcfb1cbedaddcdf48b5cad547aacf13625f79a8fb3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\math\\index.ts",
+   "path": "packages/engine/src/math/index.ts",
+   "bytes": 69464,
+   "sha256": "60c2a052fdbeba815f28d96c73f288446952ee9a31f8c70a5bd83225931deca1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\rag\\index.ts",
+   "path": "packages/engine/src/rag/index.ts",
+   "bytes": 16451,
+   "sha256": "a3824b2977118249799161c1872f03f1f9826516815cb6f3cd1c537a683bbb29"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\ratings\\index.ts",
+   "path": "packages/engine/src/ratings/index.ts",
+   "bytes": 6647,
+   "sha256": "7c420bc2bdc5ff6f754941fa8117dd268ee78c5ce009a2f0f73c73f86e713a64"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\safety\\index.ts",
+   "path": "packages/engine/src/safety/index.ts",
+   "bytes": 67823,
+   "sha256": "7409507b10a984813f974b1baa87a8da341ec6973ed12babc8594ac69854d70b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\safety\\pipeline.ts",
+   "path": "packages/engine/src/safety/pipeline.ts",
+   "bytes": 15105,
+   "sha256": "bbe36ca9c4275f227aca41a89ff57843f5c03087ff8ff75d77e5371130699902"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\swarm\\index.ts",
+   "path": "packages/engine/src/swarm/index.ts",
+   "bytes": 7787,
+   "sha256": "f20e665027da64fc95053d2306ac33fa6e0bfcf35903f84301b57ab70a26015e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\backoff.ts",
+   "path": "packages/llm/src/backoff.ts",
+   "bytes": 3647,
+   "sha256": "7c4056f273548fab3b2b9bbb7658f75d16788d6ea47954409788a2da6104386e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callBriefing.ts",
+   "path": "packages/llm/src/callBriefing.ts",
+   "bytes": 11337,
+   "sha256": "53851926620c68ea7181e4914a07fb64bf0031723f9cd08cbaad9d63aeda6711"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callClaude.ts",
+   "path": "packages/llm/src/callClaude.ts",
+   "bytes": 1322,
+   "sha256": "7b85b03c7e4f191d8314d7fce96767351b8905d450b4db22d63d4a9bcbf2ad91"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callClaudeCode.ts",
+   "path": "packages/llm/src/callClaudeCode.ts",
+   "bytes": 15229,
+   "sha256": "f75a35fcb2024addb09bb754efcebf44a03d0511d88a941b00072b4e1c7a9297"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callKimi.ts",
+   "path": "packages/llm/src/callKimi.ts",
+   "bytes": 6730,
+   "sha256": "e504c0045d7adebd0e5dcf3b979e8f062b7e36c22d7411c668083fba3a398f49"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callNewsIntel.ts",
+   "path": "packages/llm/src/callNewsIntel.ts",
+   "bytes": 16419,
+   "sha256": "75e6a33f8270755498b006b823f008e93270c41a25216ae708b2b62bd92b367e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callOpenRouter.ts",
+   "path": "packages/llm/src/callOpenRouter.ts",
+   "bytes": 6624,
+   "sha256": "a396195d28720f3fd37351a679ae244cc30db109e473820611b88fc7cda60353"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callPostmortem.ts",
+   "path": "packages/llm/src/callPostmortem.ts",
+   "bytes": 2389,
+   "sha256": "c0d2d65eda2c5f443db90147a039fd312c6df1d9bf72fb3a1f37f702739c05b4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callRedTeam.ts",
+   "path": "packages/llm/src/callRedTeam.ts",
+   "bytes": 2886,
+   "sha256": "6f6d5ca948c4aa341d8ca5dadd6154a1c82714efcd01de8200c6d2b1abeed502"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callRegimeHint.ts",
+   "path": "packages/llm/src/callRegimeHint.ts",
+   "bytes": 4342,
+   "sha256": "0fdc24f3a60bbbca600364a3f90441b98170e7a8c9481be5bfc4d60d7f886d85"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\callVerification.ts",
+   "path": "packages/llm/src/callVerification.ts",
+   "bytes": 8348,
+   "sha256": "384fd70628a0e2abb5f694fbf426ad2c95f95497b76ea0cf9059e0e9f37102a6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\cascade.ts",
+   "path": "packages/llm/src/cascade.ts",
+   "bytes": 10344,
+   "sha256": "9b85a4e40021f4e00a41da12b43b2a8b6e5ba01fffcb479329d3408b009aa338"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\embed.ts",
+   "path": "packages/llm/src/embed.ts",
+   "bytes": 1318,
+   "sha256": "61801933af0b68744d059328401c51413e67313e03605bd94fb650ae7a1e9405"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\index.ts",
+   "path": "packages/llm/src/index.ts",
+   "bytes": 2290,
+   "sha256": "c6f3ac08d1d74e01dfe4db3b3851a4f938dc17772b89825fa54a69ff664e3714"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\llm\\src\\routeBatch.ts",
+   "path": "packages/llm/src/routeBatch.ts",
+   "bytes": 1888,
+   "sha256": "cbdc46d1a94ff70ea5097f9ee77a7c42da7d6aabe26b489f540a4c5a1c2072e1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\deliveryLedger.ts",
+   "path": "packages/notify/src/deliveryLedger.ts",
+   "bytes": 7270,
+   "sha256": "f64d058afc5bcf060c8e4daa9b06485c2a9faadd74a45445d2427258ee2a7539"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\email.ts",
+   "path": "packages/notify/src/email.ts",
+   "bytes": 1387,
+   "sha256": "581d7b3029870d61d390d783bf8d0640510d6075c957a140bf6ee2eb7032952a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\index.ts",
+   "path": "packages/notify/src/index.ts",
+   "bytes": 3546,
+   "sha256": "a92db9db3038e122824e45fe6249969ec4db8af1551dad9a9511e9c1445ced02"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\openclaw.ts",
+   "path": "packages/notify/src/openclaw.ts",
+   "bytes": 2351,
+   "sha256": "08fa3a324ad844cb0f511de17dc19b31b8168cea0a1c390a7496d926574baac8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\slack.ts",
+   "path": "packages/notify/src/slack.ts",
+   "bytes": 801,
+   "sha256": "583fc9858ba3001ca14c65e874ba1b6b4fe57d385274fa4d965372865f56d259"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\notify\\src\\telegram.ts",
+   "path": "packages/notify/src/telegram.ts",
+   "bytes": 12608,
+   "sha256": "f9fbf969a2e67fb7860fdab538e88771ee4bfb3d4c18e93af20fba34a0d73e5c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\research\\src\\index.ts",
+   "path": "packages/research/src/index.ts",
+   "bytes": 117,
+   "sha256": "5e14344fc44d523fd9b9d680754a0a79e724830f936696c738d033cf650cf75b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\analyze.ts",
+   "path": "packages/runtime/src/analyze.ts",
+   "bytes": 26957,
+   "sha256": "51db0db0343b9399dec1db89a0ba40553598d84ccc1ec3c4db619fcd1e7ba628"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\artifactRetention.ts",
+   "path": "packages/runtime/src/artifactRetention.ts",
+   "bytes": 5127,
+   "sha256": "302dce79212b706e6633997c38a1d324caf65417574398e78707f9e00c269dab"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\calibrationAutoTighten.ts",
+   "path": "packages/runtime/src/calibrationAutoTighten.ts",
+   "bytes": 13771,
+   "sha256": "246a7738fb40b65550fd62077cdd45376edab8527c60ef6459d36906090d4edf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\calibrationFeed.ts",
+   "path": "packages/runtime/src/calibrationFeed.ts",
+   "bytes": 22732,
+   "sha256": "aedcc69d7b1e654f3b26787e13c31f9dcc565683d24a2a56f0df916bd5722201"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\calibrationPanel.ts",
+   "path": "packages/runtime/src/calibrationPanel.ts",
+   "bytes": 15062,
+   "sha256": "246b4f16cb09a5220e47b3e350f17de5276807530b3263e83839884c52e06d8b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\clineAgent.ts",
+   "path": "packages/runtime/src/clineAgent.ts",
+   "bytes": 2053,
+   "sha256": "ec0d5daac732ad6b370a2dbecc853ccdacff25af71c64e7b5e15d7df7eaea4aa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\clvLedger.ts",
+   "path": "packages/runtime/src/clvLedger.ts",
+   "bytes": 14625,
+   "sha256": "95b3758a78ced0762df4d0fe50fd593de10c8ad6fdf875bef46527f0e3916bcd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\commentBarOrchestrator.ts",
+   "path": "packages/runtime/src/commentBarOrchestrator.ts",
+   "bytes": 7889,
+   "sha256": "5c08212f1974e5203adbb68b4172a5779d21708e0e4c2fb099b63a8c043e6c0f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\confidenceGrade.ts",
+   "path": "packages/runtime/src/confidenceGrade.ts",
+   "bytes": 5551,
+   "sha256": "1980e0d61e5f78b378265db90c7aef0e6d492f04a5ddc6e4d56da6a2ab9a1993"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\dailyStore.ts",
+   "path": "packages/runtime/src/dailyStore.ts",
+   "bytes": 11537,
+   "sha256": "a05606338153f4eb94796ca0b71dcd9ef619e999dc5cba74fa1405cffeef4446"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\deliveryCaption.ts",
+   "path": "packages/runtime/src/deliveryCaption.ts",
+   "bytes": 21250,
+   "sha256": "20c6f6d542def08e91c5ab14ff3222fcee27ccd69a645fdb4d86a922a920d580"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\directiveGuard.ts",
+   "path": "packages/runtime/src/directiveGuard.ts",
+   "bytes": 9846,
+   "sha256": "6c30cfaa0a327173173ea47530c7bca0723282c5b22b7e619cbff2bbeea9db2b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\displayCandidates.ts",
+   "path": "packages/runtime/src/displayCandidates.ts",
+   "bytes": 1976,
+   "sha256": "4bdaf0c3ab34e33770938358898b8be1544078eca39765fcabf94321b14e8272"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\dnbDetector.ts",
+   "path": "packages/runtime/src/dnbDetector.ts",
+   "bytes": 6153,
+   "sha256": "b18fbeea27e2d2f88d93122b49bedbc6cc14d6e5f8d1cd72de6bcac4dc8a402b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\dualKey.ts",
+   "path": "packages/runtime/src/dualKey.ts",
+   "bytes": 24615,
+   "sha256": "9021a3c00e92390e3c6211ae3fd717e4c6a8963d6ebd80721eaf91c76f62d622"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\engineDisplaySlate.ts",
+   "path": "packages/runtime/src/engineDisplaySlate.ts",
+   "bytes": 2805,
+   "sha256": "ea2f80a887ef00c06901dd4fe5e267320fd3a53c6de334ead3198a63dcd59c2c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\engineSeam.ts",
+   "path": "packages/runtime/src/engineSeam.ts",
+   "bytes": 19091,
+   "sha256": "3d5ca3f0156b7dbf09c6363f718c53b81af995be4c1931f4c202e7abc2ad0663"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\engineSlate.ts",
+   "path": "packages/runtime/src/engineSlate.ts",
+   "bytes": 59981,
+   "sha256": "aa493b9098cf032d43c8bc55d14d97fe3e8851ef805c68a6aca1deecab17766b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\env.ts",
+   "path": "packages/runtime/src/env.ts",
+   "bytes": 31131,
+   "sha256": "187a36d7e8b326265c401301bb7b12c3cf97b1842c6e3018c1c29d7add377324"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\feedIntegrity.ts",
+   "path": "packages/runtime/src/feedIntegrity.ts",
+   "bytes": 11715,
+   "sha256": "0d60aa6abf59b37e500964e7c68d55575894289b8d73aa69eeabcfc69064694f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsArtifact.ts",
+   "path": "packages/runtime/src/goalsArtifact.ts",
+   "bytes": 2898,
+   "sha256": "b9e1680376f690e2d31b721c9ee56d4fbd824e6f6add13736f6fe0ff765dac8d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsFunnel.ts",
+   "path": "packages/runtime/src/goalsFunnel.ts",
+   "bytes": 5987,
+   "sha256": "226b3a548b44197e1583f239beb0ff7859c827c5c386d52ff52df114f55a2e33"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsPreFilter.ts",
+   "path": "packages/runtime/src/goalsPreFilter.ts",
+   "bytes": 11816,
+   "sha256": "5cde4791fc16fd485ddd97af128f63098bb5953eb1117b5a754547c61d570cfa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsScreen.ts",
+   "path": "packages/runtime/src/goalsScreen.ts",
+   "bytes": 8407,
+   "sha256": "f1b76be7dab8fad9fc9a3b529d2699bfa95296e072314bdfc5e216e78aaa7a54"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsV3\\completeness.ts",
+   "path": "packages/runtime/src/goalsV3/completeness.ts",
+   "bytes": 9091,
+   "sha256": "00ba2487cc4f43ecc3721188514c125759650bad0e3cedc79aa07abf8811b2b5"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsV3\\crossBatchVeto.ts",
+   "path": "packages/runtime/src/goalsV3/crossBatchVeto.ts",
+   "bytes": 5373,
+   "sha256": "e4a7a941d578e9bf3c767d78fa3a17a2d97372e3a105faf17aa986190474545e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsV3\\eligibility.ts",
+   "path": "packages/runtime/src/goalsV3/eligibility.ts",
+   "bytes": 10447,
+   "sha256": "81a4dc61450607ecb28afb79ba111d8e53d1f419b03fbd1bc0ed2f59ad63e00a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsV3\\predictability.ts",
+   "path": "packages/runtime/src/goalsV3/predictability.ts",
+   "bytes": 3130,
+   "sha256": "99bc7436eeb46788a844c3cea9f6a0dbe36f399582d307aef7c1b284738d02d1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsV3\\slateArbiter.ts",
+   "path": "packages/runtime/src/goalsV3/slateArbiter.ts",
+   "bytes": 8506,
+   "sha256": "10d1963843aed75b66f7cc5543fb94ab95248c3d6c829e20c027a55803b99dad"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goalsWorkbook.ts",
+   "path": "packages/runtime/src/goalsWorkbook.ts",
+   "bytes": 15131,
+   "sha256": "453660f908b1f9daf653669fce2e1bb55d5d8ffa6845e4bc2e3212023741d1b8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\goldenReplay.ts",
+   "path": "packages/runtime/src/goldenReplay.ts",
+   "bytes": 6343,
+   "sha256": "393e3797dcc2cf8c6400986c9c8e2115c9a4315108aa11fe9b86427fe7db7217"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\governance.ts",
+   "path": "packages/runtime/src/governance.ts",
+   "bytes": 9771,
+   "sha256": "c3faf5fd781ce0705232be23fd0b94e05509f3a728cb14fe2a497b190e9894f2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\guardrails.ts",
+   "path": "packages/runtime/src/guardrails.ts",
+   "bytes": 6792,
+   "sha256": "440845addf7d166f225849758085031fbb48c385a842034adb40432667634642"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\h2h.ts",
+   "path": "packages/runtime/src/h2h.ts",
+   "bytes": 13711,
+   "sha256": "1f2c01b38fad40fb2bf1963c9403665f9351ab13c38d25edfb6da21e62de8fe3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\hardware.ts",
+   "path": "packages/runtime/src/hardware.ts",
+   "bytes": 1739,
+   "sha256": "196da47e0f27790bc39eb71cec5f6d600ec76b1efd57d47b3c581bc8860d7ff1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\index.ts",
+   "path": "packages/runtime/src/index.ts",
+   "bytes": 16938,
+   "sha256": "5403a2fbe1e5c3596bd50297fa9dbfc554247b97d9da0c68c88a3be1b58e149a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\inputHealthMeta.ts",
+   "path": "packages/runtime/src/inputHealthMeta.ts",
+   "bytes": 1759,
+   "sha256": "7cefcf7ea7c12361fadb8d87077179fdc893550c5f400d468e7efcf8c9146837"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\kickoffGate.ts",
+   "path": "packages/runtime/src/kickoffGate.ts",
+   "bytes": 1850,
+   "sha256": "a1509af1b3f37e3c57d35af301230d42fa8a83f12557714bff9455c98a324923"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\leagueComparisonAverages.ts",
+   "path": "packages/runtime/src/leagueComparisonAverages.ts",
+   "bytes": 7425,
+   "sha256": "2ed4038552fa664c53e725fce5b55ca887ab9585c6ca2232bd544aaeb8c7982f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\learningLoop.ts",
+   "path": "packages/runtime/src/learningLoop.ts",
+   "bytes": 6628,
+   "sha256": "2c846146984bdb03d92dadd6806e338d774aac7c3ffe1a13aa76177a6cf5fbaf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\lineups.ts",
+   "path": "packages/runtime/src/lineups.ts",
+   "bytes": 5290,
+   "sha256": "868716b29a9a951b6f767d6cd5b2e6c20d7f9467343aa966828b35ae8069b11b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketSelector.ts",
+   "path": "packages/runtime/src/marketSelector.ts",
+   "bytes": 5474,
+   "sha256": "e0bbb58e43c796277c8daa3c2aad9fcf717438272fcf165891731f13b7699a0e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketsV3\\completenessInputs.ts",
+   "path": "packages/runtime/src/marketsV3/completenessInputs.ts",
+   "bytes": 5431,
+   "sha256": "02d35325e742c1c04a8277498b06452d43491891c66b5ae0d68ff2a44118df3b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketsV3\\goalsCrossCheck.ts",
+   "path": "packages/runtime/src/marketsV3/goalsCrossCheck.ts",
+   "bytes": 6497,
+   "sha256": "2e99565bfc350b2d1eace09e8d3c353d5f702bb334ba73a6d93ab469f86857d6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketsV3\\pipeline.ts",
+   "path": "packages/runtime/src/marketsV3/pipeline.ts",
+   "bytes": 11169,
+   "sha256": "f07fa43ddcdbbc6e637bb73bcf85cf056c63f0b3b8a9a53f914a2380e8baab74"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketsV3\\slateGate.ts",
+   "path": "packages/runtime/src/marketsV3/slateGate.ts",
+   "bytes": 13961,
+   "sha256": "8109ae26e31efefcd51d8cbf80f58bf7509754c46b06ba010a9626510cd34657"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\marketsV3\\slateOutputs.ts",
+   "path": "packages/runtime/src/marketsV3/slateOutputs.ts",
+   "bytes": 19065,
+   "sha256": "61b42d0988a26b7188bfcbe2b08a58f94d0614290631a85f3cb31df9cad0ad37"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\newsIntel.ts",
+   "path": "packages/runtime/src/newsIntel.ts",
+   "bytes": 25459,
+   "sha256": "3e09c1a1acef51094fe8930808fa88a0ec92f7023ff3beb7597c36fb14ee8df6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\newsRelevance.ts",
+   "path": "packages/runtime/src/newsRelevance.ts",
+   "bytes": 5031,
+   "sha256": "5b1ac93f57c5dbc5591a5217afd81d9064f512579a42e1ccb2984672508114dc"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\newsV2.ts",
+   "path": "packages/runtime/src/newsV2.ts",
+   "bytes": 5095,
+   "sha256": "4def8a8e628d8ee53a986eb49712f73f448f36405dec1654aab47c0785723257"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\oracleBetMarketSlate.ts",
+   "path": "packages/runtime/src/oracleBetMarketSlate.ts",
+   "bytes": 26687,
+   "sha256": "9c3e9bb32d505ef808b0f874f6c51b4727c89efa6605682c6bce3c82ee67b5fd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\pipelineAlerts.ts",
+   "path": "packages/runtime/src/pipelineAlerts.ts",
+   "bytes": 15053,
+   "sha256": "2b387769c1745e3bde11b69a3e7f03dcb2d2d2c3622672fcff5692fdd877c9bf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\punt.ts",
+   "path": "packages/runtime/src/punt.ts",
+   "bytes": 20039,
+   "sha256": "529ca422e7818d813af410878f4b0045a798f63f22627cdaab00d64dd36540ba"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\puntState.ts",
+   "path": "packages/runtime/src/puntState.ts",
+   "bytes": 4268,
+   "sha256": "7cd9cf1ad0beafb5d23cc69cc1695a9ecef004019d11d875ca54b89c9bfc4227"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\recodes.ts",
+   "path": "packages/runtime/src/recodes.ts",
+   "bytes": 15918,
+   "sha256": "48d3f47a38efa9e066712952a1d7e410e3cf4d6580e0ca87e8669276e12ba968"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\reprice.ts",
+   "path": "packages/runtime/src/reprice.ts",
+   "bytes": 95106,
+   "sha256": "8d57c8545e87a28a85656ead7869fdf925b23a6d4f951fdf660372658307c232"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\runPunt.ts",
+   "path": "packages/runtime/src/runPunt.ts",
+   "bytes": 12431,
+   "sha256": "3ec15df9c4855521fcab0cb71685b6937474c481631d7fcddb018be2fb4e97cc"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\selectGoals.ts",
+   "path": "packages/runtime/src/selectGoals.ts",
+   "bytes": 32333,
+   "sha256": "60bad5e0d438cd84fdadb2fe16d926a9b21d8b97cef0157c8388d8f3ef81f50c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\sfptChat.ts",
+   "path": "packages/runtime/src/sfptChat.ts",
+   "bytes": 38843,
+   "sha256": "89746b3d2c9165d990ee562109b9e02312127657cf2f54b3ab74e159b4fbe197"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\shadowDiff.ts",
+   "path": "packages/runtime/src/shadowDiff.ts",
+   "bytes": 10606,
+   "sha256": "7c067c258bedf1998dd172c421ba2d11bcf723cc94078da1c4a0fd12e67d2646"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\sharpFeed.ts",
+   "path": "packages/runtime/src/sharpFeed.ts",
+   "bytes": 11867,
+   "sha256": "a2170ed668fbf433930ff326fec466a056ecf914eaaf0717f7e390212e1af7c6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\shippedSlate.ts",
+   "path": "packages/runtime/src/shippedSlate.ts",
+   "bytes": 10685,
+   "sha256": "ba57d69daa6c4d679966d573fb964e381100524f6aa557e0f0e8837f2215b869"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\slateFileGuard.ts",
+   "path": "packages/runtime/src/slateFileGuard.ts",
+   "bytes": 8957,
+   "sha256": "3952da02faf40ca7eab131e09b02da56aa243a165396e904239400dca9b53911"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\slateKeyMap.ts",
+   "path": "packages/runtime/src/slateKeyMap.ts",
+   "bytes": 3808,
+   "sha256": "e4c3d581b12315391d6e886dc4650dd5af86af8ae097fe63f62b23789b6edf60"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\slateSettlementBridge.ts",
+   "path": "packages/runtime/src/slateSettlementBridge.ts",
+   "bytes": 11218,
+   "sha256": "f81d83d32f345773463020aa5c79dc0f93e24afd00c86116c6b6bce3e3db9a9f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\slipPolicy.ts",
+   "path": "packages/runtime/src/slipPolicy.ts",
+   "bytes": 70432,
+   "sha256": "89945b60bd3c47e63db03b4ade317ae4fa8c4765231c8eef7162a491f5f325ad"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\srlPatterns.ts",
+   "path": "packages/runtime/src/srlPatterns.ts",
+   "bytes": 3448,
+   "sha256": "4b5cd75ae2f109140b890c04921b508b66005674d6304dec84348a1b9d543123"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\teamNames.ts",
+   "path": "packages/runtime/src/teamNames.ts",
+   "bytes": 2670,
+   "sha256": "312c1687aaa3b646382f42a4cb0fcba565696b5398132a9f9ec7a01d84589d40"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\DuckDbAdapter.ts",
+   "path": "packages/storage/src/DuckDbAdapter.ts",
+   "bytes": 2347,
+   "sha256": "2f49ea590916bf0f9af6d2885abebe108228f96d605d9cad22ce7625d42d8b14"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\GBrainAdapter.ts",
+   "path": "packages/storage/src/GBrainAdapter.ts",
+   "bytes": 5674,
+   "sha256": "6ca2e3b5ee1742eb86f6e83d3066ddc2fe47cbc9d65ba18b1ede09b04fdd9a17"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\MemoryAdapter.ts",
+   "path": "packages/storage/src/MemoryAdapter.ts",
+   "bytes": 2451,
+   "sha256": "d0744d7628be0f279afd0d9f863d61d9b66fb942ed34158ee5319e3d08301b26"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\SqlAdapter.ts",
+   "path": "packages/storage/src/SqlAdapter.ts",
+   "bytes": 3314,
+   "sha256": "c90cb69e5b4b2d4dd231bb6a41b93da2e2a1829fa1015d5e48eea4e743c2168b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\StoragePort.ts",
+   "path": "packages/storage/src/StoragePort.ts",
+   "bytes": 760,
+   "sha256": "62de9a479e288ddc3b778f3e075ddd5ba1d22f4762321f747387a52768cf8802"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\duckdb.ts",
+   "path": "packages/storage/src/duckdb.ts",
+   "bytes": 2919,
+   "sha256": "63f6db18e0026bafd1cfec9feebd771697d3b9d7c5e22bbbec2527e8c5bde0f0"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\index.ts",
+   "path": "packages/storage/src/index.ts",
+   "bytes": 519,
+   "sha256": "d0829820bfdc05404229d94a4356489a4086560086ad02455a1ea0bbdb2eebb6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\keyLock.ts",
+   "path": "packages/storage/src/keyLock.ts",
+   "bytes": 1543,
+   "sha256": "78db1517b18e997e52670179a46180ea459dd07fa9d847b229469e8574a22445"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\storage\\src\\keys.ts",
+   "path": "packages/storage/src/keys.ts",
+   "bytes": 1099,
+   "sha256": "d613cd45406254709a168ba69bf82ee7d883aee0fcbf5e38a81b026b56ec4b7f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\_tmp_probe_eps.py",
+   "path": "tools/_tmp_probe_eps.py",
+   "bytes": 442,
+   "sha256": "6872b6013792bf8b15f8c1efac46ee9b34e915dba43bebd0b2f7b85cefe21b52"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\agreement_compare.py",
+   "path": "tools/agreement_compare.py",
+   "bytes": 10416,
+   "sha256": "8e27762faa707d352a097804b2f679b0231280dfa115e48af3f227e320497fdd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\audit_endpoint_coverage.py",
+   "path": "tools/audit_endpoint_coverage.py",
+   "bytes": 8281,
+   "sha256": "0ec0ff18f2238aff055b0b8aeff94a729390e3a64aee250f96926dfe7e1688dd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\backfill_oracle.py",
+   "path": "tools/backfill_oracle.py",
+   "bytes": 29834,
+   "sha256": "a3ffbbcc6e3ce9276de0c73250092aaf000eab3724d6c1921425ec0a0c690b5a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\backfill_ratings.py",
+   "path": "tools/backfill_ratings.py",
+   "bytes": 12704,
+   "sha256": "2f5af83ff58dd3741ee944a815164fd69ff19540743e725d5f746a7ce600bc3c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_dead_type_dispositions.py",
+   "path": "tools/build_dead_type_dispositions.py",
+   "bytes": 10548,
+   "sha256": "524fbd863c81d1483901eaf2109baadc9d806ee53a059dd1edf8a5ac26ae0b7f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_market_catalog.py",
+   "path": "tools/build_market_catalog.py",
+   "bytes": 18066,
+   "sha256": "03a60022bfcf11bed0670708a9ed46fb2c4f0f7064cad0ff6d5e31c3ad9cab6d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_market_census.py",
+   "path": "tools/build_market_census.py",
+   "bytes": 50925,
+   "sha256": "caaf52cc9ae38a8e0a0162cf1084eaca487778f28b9f9489b816759586cf9dd6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_ste_inventory.py",
+   "path": "tools/build_ste_inventory.py",
+   "bytes": 28068,
+   "sha256": "657ab0290b657553a3c08b064aa38f38be8ed5948d0bf933dc4ad4843ac3a8d1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\build_ste_wordlists.py",
+   "path": "tools/build_ste_wordlists.py",
+   "bytes": 3458,
+   "sha256": "b663ac3871ec813158cfa919ae0996884011dd947f8290a61c6d10a22fcb9056"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\calibrate_strong_bar.py",
+   "path": "tools/calibrate_strong_bar.py",
+   "bytes": 2764,
+   "sha256": "b575274aae38c94b773210c803d051c93b7b983126da2d68cc5e99a0900a8dc2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ci_runner_health.py",
+   "path": "tools/ci_runner_health.py",
+   "bytes": 32196,
+   "sha256": "dce6e668749186d44fd2895e66d091252f87a5db4104786eb99e8da71d9db82d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ci_wait_for_engine.py",
+   "path": "tools/ci_wait_for_engine.py",
+   "bytes": 3626,
+   "sha256": "c353a2da1500f319a45d486c56503c7dc5cc014a39042b8a92b6fd2f84e562de"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\compute_calibration.py",
+   "path": "tools/compute_calibration.py",
+   "bytes": 8286,
+   "sha256": "3e0dc186e7a7ee5408318ed84f48e0b902b11b4f6913f551e3aeb1f1356ff55d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\compute_league_comparison_averages.py",
+   "path": "tools/compute_league_comparison_averages.py",
+   "bytes": 10804,
+   "sha256": "da8ed2fba58e25eb61e4989a4047f373030f7ee20eb92b11773d6f59ca8ed5ae"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\conftest.py",
+   "path": "tools/conftest.py",
+   "bytes": 1041,
+   "sha256": "19610b5571e53f7568110fee258a1c4439a51f7249673e62aa938382986ef5ec"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\data_effect_table.py",
+   "path": "tools/data_effect_table.py",
+   "bytes": 7075,
+   "sha256": "2502fa65430e37d37b22e1c6292918d88fc21496348827b1d7efcc6de2a7cdb8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\endpoint_matrix.py",
+   "path": "tools/endpoint_matrix.py",
+   "bytes": 20209,
+   "sha256": "5b8223610e9d28979669038dc4844b05ec0fb47807ba5c8846dd38aef30d0ec8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\field_coverage.py",
+   "path": "tools/field_coverage.py",
+   "bytes": 6713,
+   "sha256": "4ea7f46b7267cc5acef4b1c293fe575fe23afb3fc1879da8f24d972497a033c7"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fit_rho_byleague.py",
+   "path": "tools/fit_rho_byleague.py",
+   "bytes": 20011,
+   "sha256": "09081234af647bb02380ff6f90edc30957126dec6721d531080224e1a2d02d2c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\gap_manifest_watch.py",
+   "path": "tools/gap_manifest_watch.py",
+   "bytes": 5756,
+   "sha256": "16e8b0406406be730418c54fb2f87da7ff13037d3a4bd200db8f21c19e4b19fe"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\gbm_residual.py",
+   "path": "tools/gbm_residual.py",
+   "bytes": 74196,
+   "sha256": "813419c00027d049a3f531fa80b7889e7ed44fbfcfeb02d2942be89849d5ad25"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\goals_engine\\oracle_goals_flags.py",
+   "path": "tools/goals_engine/oracle_goals_flags.py",
+   "bytes": 7721,
+   "sha256": "cc7b3a2a5c954df174c50d93435bf3c7e72216250ca5883d30c07bf4acf0be87"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\goals_engine\\oracle_goals_postmortem.py",
+   "path": "tools/goals_engine/oracle_goals_postmortem.py",
+   "bytes": 10451,
+   "sha256": "b4f96a87fe965af5811e575c1b8297518373ea9b92d461bf993ef0c693dab8a3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\goals_engine\\oracle_goals_thresholds.py",
+   "path": "tools/goals_engine/oracle_goals_thresholds.py",
+   "bytes": 5472,
+   "sha256": "4470d129d8bf19053b754cf5ab142380b8ec10cb58a0e4f4f750f6178ff19603"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\hfpts_reference\\sfpt_reference.py",
+   "path": "tools/hfpts_reference/sfpt_reference.py",
+   "bytes": 53656,
+   "sha256": "afaccd1654525805e630f7803b61638323956d036eb106655cfa5738a344d62c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\llm_fallback.py",
+   "path": "tools/llm_fallback.py",
+   "bytes": 10842,
+   "sha256": "814d339d4dc979e4cdf0af220fd2cc2b1b4fc4cecd3a5e83ae59dbe5d5552f7d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\__main__.py",
+   "path": "tools/oracle_engine/__main__.py",
+   "bytes": 801,
+   "sha256": "3583f96f2ab6eb27acabf001588500020b244172029e8a682bfb4d9f13343370"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\analyst.py",
+   "path": "tools/oracle_engine/analyst.py",
+   "bytes": 64236,
+   "sha256": "a1e4b43b4c11f62cc70eee23999e23e0fa51304adbf5fac6945e3910fe3e030d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\anchor.py",
+   "path": "tools/oracle_engine/anchor.py",
+   "bytes": 8881,
+   "sha256": "1b2452b6c650e964e9b0ec2ed74d04a0eb863d81fa94187aff7666b1ab7bb0bd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\audit.py",
+   "path": "tools/oracle_engine/audit.py",
+   "bytes": 24890,
+   "sha256": "7a4a8933dbc1331ce7e47b36a1b4a111a3fc4b97a4baa02567b3220680bed170"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\backtest.py",
+   "path": "tools/oracle_engine/backtest.py",
+   "bytes": 46750,
+   "sha256": "afdfa69ef97ec03ca1d3cb9bbebd2745588fa7f25f5feac73de44f8c7299be79"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\calibrate.py",
+   "path": "tools/oracle_engine/calibrate.py",
+   "bytes": 33751,
+   "sha256": "fc34c00bd8d4596d7dcd6b78fd14b981f802024240b570df972ec15a95cd8707"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\candidates.py",
+   "path": "tools/oracle_engine/candidates.py",
+   "bytes": 54732,
+   "sha256": "86b6d87d85a2569f5723e954cd524d875504e994a5c6a16495ebd11fd28b09fc"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\claims.py",
+   "path": "tools/oracle_engine/claims.py",
+   "bytes": 25102,
+   "sha256": "18c3cb1f157f691db86cc68737a9bc85436ee3af8b3688f905e4c163786ddae0"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\contract.py",
+   "path": "tools/oracle_engine/contract.py",
+   "bytes": 5016,
+   "sha256": "b4180bacf852d007953172df4e26f2cbf675ae16f79b7d728c53edbf11b5f7c5"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\core.py",
+   "path": "tools/oracle_engine/core.py",
+   "bytes": 39626,
+   "sha256": "d6347c42c4802428ea214e74373ecbf8dd81d03319c1594c186020c43619d9d2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\corners_slip.py",
+   "path": "tools/oracle_engine/corners_slip.py",
+   "bytes": 25165,
+   "sha256": "f537f16b2095df1132e6490de5bac4cdca3a5aebb6217ed817d281b0bd5bd966"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\count_slip.py",
+   "path": "tools/oracle_engine/count_slip.py",
+   "bytes": 34873,
+   "sha256": "d3781194653b210b6437b1c36c85cbee15c8215596253e908e589627378120fa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\data_quality.py",
+   "path": "tools/oracle_engine/data_quality.py",
+   "bytes": 16762,
+   "sha256": "94c3c6e3f8334038f3a5bd7a93b55465728768f9db36eb350ad1463af035cdd1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\directive.py",
+   "path": "tools/oracle_engine/directive.py",
+   "bytes": 13575,
+   "sha256": "ad3ea779275ece70f3ead4fe5ed47c6589ba683b7b985dd0818d99f9a389ac43"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\directive_audit.py",
+   "path": "tools/oracle_engine/directive_audit.py",
+   "bytes": 46745,
+   "sha256": "78df8205bf5e7d5be4e7f12041018f7e6a250df73c118c389e81cf9e99373aa5"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\directive_model.py",
+   "path": "tools/oracle_engine/directive_model.py",
+   "bytes": 34425,
+   "sha256": "169f7b5af9f40e0450b2dd4f1ae61df8952f4ecca9a596fdbec8893a11937684"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\directive_select.py",
+   "path": "tools/oracle_engine/directive_select.py",
+   "bytes": 173596,
+   "sha256": "f7d957d7c81144c43a961cfb4d226ec5d55ad13f75572a58d069f07c9740313f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\directive_slips.py",
+   "path": "tools/oracle_engine/directive_slips.py",
+   "bytes": 40387,
+   "sha256": "3d76115ced10210c3b00f8d2b8f909f851b2b30fb3ec2afb0a08d3dd5a992075"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\ev_gate_flip.py",
+   "path": "tools/oracle_engine/ev_gate_flip.py",
+   "bytes": 8367,
+   "sha256": "3d50e089a10aa2ac4caa138863e8bbd7953909b73bbdce551bcc269da3903c65"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\evidence.py",
+   "path": "tools/oracle_engine/evidence.py",
+   "bytes": 22292,
+   "sha256": "7b45775141fc38a51b7767e7c7d5886dd1cc7f1792e609ca5940078ee09dc4ce"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\gates_policy.py",
+   "path": "tools/oracle_engine/gates_policy.py",
+   "bytes": 30339,
+   "sha256": "599be14d1c4aaa0e9a3cf0c74c38b02df102a789505e811556b2583f1f3bce11"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\gates_protocol.py",
+   "path": "tools/oracle_engine/gates_protocol.py",
+   "bytes": 35473,
+   "sha256": "914eb055424211ac0fef0ac1cf4d7ad2ed424c274780a0c2c0e9603543a2e0e1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\golden.py",
+   "path": "tools/oracle_engine/golden.py",
+   "bytes": 2747,
+   "sha256": "81e36be92d3b7841183ac944a1bef97eea29f70cc6662da1453959db752b958b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\intel_alignment.py",
+   "path": "tools/oracle_engine/intel_alignment.py",
+   "bytes": 47062,
+   "sha256": "9d76386a8473bec92e73126351aac0fc838e736923f33329eabb231dad17eba8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\intel_contract.py",
+   "path": "tools/oracle_engine/intel_contract.py",
+   "bytes": 20668,
+   "sha256": "2cbf538b01d6159783f168ae8a13c3cf2888249897762f0aa5f34845dab70da9"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\manual_method_layer.py",
+   "path": "tools/oracle_engine/manual_method_layer.py",
+   "bytes": 10035,
+   "sha256": "5c91abca7094b5a37ebdfc4fcab95edc560df0df35f5b4d5d51645de34495114"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\market_ladder.py",
+   "path": "tools/oracle_engine/market_ladder.py",
+   "bytes": 20715,
+   "sha256": "1f6be87f8af3e4cbb9de624600c3c08024506deb0547dcbbd2a3a991c26839c2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\market_map.py",
+   "path": "tools/oracle_engine/market_map.py",
+   "bytes": 33562,
+   "sha256": "3e83cb344b250b6e38a48dc225dc53c2551f1bff0387e50c104b6fd051321ce2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\market_promotion.py",
+   "path": "tools/oracle_engine/market_promotion.py",
+   "bytes": 3681,
+   "sha256": "4d374848bcbc166e8a65627ab18d0e32f318d85336639e836724c8f56d5e218b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\market_scorer.py",
+   "path": "tools/oracle_engine/market_scorer.py",
+   "bytes": 68963,
+   "sha256": "31118df1e7e5bad36f16aff4acac4db2f0ac0478560cdecfafb858d46f72914d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\market_sop.py",
+   "path": "tools/oracle_engine/market_sop.py",
+   "bytes": 35185,
+   "sha256": "02d5003cd9537672fd031d8f0988649cc8dde4a24e94ab02b718a104fe968676"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\measure_intel_shadow.py",
+   "path": "tools/oracle_engine/measure_intel_shadow.py",
+   "bytes": 22495,
+   "sha256": "30e8f8ab6430d23e70de5ff49bdb9942c3447f8312a6109f08f41f00642e7483"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\method_params.py",
+   "path": "tools/oracle_engine/method_params.py",
+   "bytes": 11478,
+   "sha256": "842913b9151011ff386885735752113bf66a23d305a08ec3b60af401bcd7f81a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_hygiene.py",
+   "path": "tools/oracle_engine/oracle_indep_hygiene.py",
+   "bytes": 6565,
+   "sha256": "377ea7a3d6c35446c32ef3b1a0301569bf83615405ca1a5dfc8b2139906e23f0"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_markets.py",
+   "path": "tools/oracle_engine/oracle_indep_markets.py",
+   "bytes": 26587,
+   "sha256": "929f6be0a4bfe191e20013e89b3fb2e8894fb5b10d46b9eb757835c056ccfffb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_model.py",
+   "path": "tools/oracle_engine/oracle_indep_model.py",
+   "bytes": 52757,
+   "sha256": "8eb00eeca36dd152e94a01d4eace02cd203d30dd8f2bcba8037c80b15417eefa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_run.py",
+   "path": "tools/oracle_engine/oracle_indep_run.py",
+   "bytes": 87710,
+   "sha256": "3a280c8f9c189817d29026e8cdfbdc01dca7d275432b0215d5ea6a7d33d8c65c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_selftest.py",
+   "path": "tools/oracle_engine/oracle_indep_selftest.py",
+   "bytes": 2791,
+   "sha256": "99cbf85fd210b420ef0ec7469f1b9072a738b20ec7587f430f78f2226d0d2641"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\oracle_indep_signals.py",
+   "path": "tools/oracle_engine/oracle_indep_signals.py",
+   "bytes": 31468,
+   "sha256": "94bffb734bc7954d75a30c4850970f873debc38d6c73f8128fdac2afba156f2b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\pivot.py",
+   "path": "tools/oracle_engine/pivot.py",
+   "bytes": 21378,
+   "sha256": "3496133aaffb4eac477bda72a0c7d4b2089b2c29c769fb14bcf4d6b85b30ada7"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\port_reachability.py",
+   "path": "tools/oracle_engine/port_reachability.py",
+   "bytes": 2112,
+   "sha256": "e0c596e93ab12ceadb5256c351d6c0a19823489be26874fac1a57109a2fdf491"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\rank_market.py",
+   "path": "tools/oracle_engine/rank_market.py",
+   "bytes": 8964,
+   "sha256": "c11ef0e96c0efb9e22564fffcee7476b2449fbf2eede4654c67de2ed7bb31819"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\ratings.py",
+   "path": "tools/oracle_engine/ratings.py",
+   "bytes": 10807,
+   "sha256": "2c8e5d255120027377fc45a716080ce3d6d067908b700151e6042871632b4786"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\recommendations.py",
+   "path": "tools/oracle_engine/recommendations.py",
+   "bytes": 18122,
+   "sha256": "73e63dbeb20ac3b88a3775fc92767b44f7f1bee863633bf4fc86fc11a00c2cf3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\run.py",
+   "path": "tools/oracle_engine/run.py",
+   "bytes": 70797,
+   "sha256": "0cc8fd1fe9baed4fdee64e866b028de3a9f3b7431875b75696bc76931d7aebb8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\selection.py",
+   "path": "tools/oracle_engine/selection.py",
+   "bytes": 28232,
+   "sha256": "aa7ffdea2540c4aaebefcb115c7a3506a236e42263e51c96f997c8d575e76e2e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\selection_score.py",
+   "path": "tools/oracle_engine/selection_score.py",
+   "bytes": 21532,
+   "sha256": "2ec6aed3188351516b0934e6824d47735c7d58961e37f29be8fef7d767b782c6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\shadow_fields.py",
+   "path": "tools/oracle_engine/shadow_fields.py",
+   "bytes": 8953,
+   "sha256": "08ddcf8a602f7623666e51e166d3496972bac050c96903c24586e2c0ae6b5ccf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\signal_families.py",
+   "path": "tools/oracle_engine/signal_families.py",
+   "bytes": 60480,
+   "sha256": "97284ba44e28df8189f29f9eaeeed07f4bd60be58e747dcd548a189ca81ea45a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\slate_calibration.py",
+   "path": "tools/oracle_engine/slate_calibration.py",
+   "bytes": 13852,
+   "sha256": "0176935e495cc10a4e2dbee04ff331654ef3c79c213fcb9496fa0932f4f7652b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\snapshot_ts_slate.py",
+   "path": "tools/oracle_engine/snapshot_ts_slate.py",
+   "bytes": 3754,
+   "sha256": "be375a013d8053985542eab0c70c58b51ba6930b46311e8e13b4ff1ad78091d9"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\source_families.py",
+   "path": "tools/oracle_engine/source_families.py",
+   "bytes": 51376,
+   "sha256": "52e588c516662b090bfe6da43887e62cc9784e5d0aa51a77620df412cdf10fbc"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\specials.py",
+   "path": "tools/oracle_engine/specials.py",
+   "bytes": 5931,
+   "sha256": "37160974891cb282104b1eef2e0fd6309abff6066ebf4dda25e61fcd42f636be"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\staking.py",
+   "path": "tools/oracle_engine/staking.py",
+   "bytes": 8832,
+   "sha256": "0f6d270bfa4cbe8d13ce4f3706449e982d7f79c5f871f60e24302422e69fbdff"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\under_audit.py",
+   "path": "tools/oracle_engine/under_audit.py",
+   "bytes": 15328,
+   "sha256": "107513d9ee10c5e3d9334cda70a05397436c1ed7b8878c84c58c4dbd24ac7561"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\__main__.py",
+   "path": "tools/oracle_verify/__main__.py",
+   "bytes": 2493,
+   "sha256": "259e1522fbac5657f719ac52a8e8d509f6160d97127ab474a2f202fa5f5461d0"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\checks.py",
+   "path": "tools/oracle_verify/checks.py",
+   "bytes": 81949,
+   "sha256": "1d8a9ffaf22dfd65e06c1b2b18ca469b09db5708a34c625995eaba98b0b75f7a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\checks18.py",
+   "path": "tools/oracle_verify/checks18.py",
+   "bytes": 13586,
+   "sha256": "d0afe64b13955f5fc24e69238c66822820017a317e872e7bcff933871c16c416"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\checks20.py",
+   "path": "tools/oracle_verify/checks20.py",
+   "bytes": 9995,
+   "sha256": "a1f81b48f3cf99ae24ebc0802e29db1d3c82d08759dbc118e74864e4ace9da22"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\checks7.py",
+   "path": "tools/oracle_verify/checks7.py",
+   "bytes": 23285,
+   "sha256": "560ab5d9a5a98323fc7b37a2b579286c2a58b7e102cd01472941c951750f0c80"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\conftest.py",
+   "path": "tools/oracle_verify/conftest.py",
+   "bytes": 4832,
+   "sha256": "017ab2a9db3a6baac1b3d690e23f35a75a51d1c49ec06600ac5ad47e2619bc0c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\data.py",
+   "path": "tools/oracle_verify/data.py",
+   "bytes": 12989,
+   "sha256": "827cfa47bdde99fca5365818ac8d01ee6a4ff6e1115f67f7cd8d7bb3d375b2f4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\ev_gate_flip.py",
+   "path": "tools/oracle_verify/ev_gate_flip.py",
+   "bytes": 4649,
+   "sha256": "60a732f9ba9ec8abe70240f68a1b8ffb160e074d7a515e5b1ed9998b64ebc40b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\market_promotion.py",
+   "path": "tools/oracle_verify/market_promotion.py",
+   "bytes": 2477,
+   "sha256": "b3bf4addd93398adf5ce677d92b29bd651a4a5b35f57216ac676cd3083943460"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\method.py",
+   "path": "tools/oracle_verify/method.py",
+   "bytes": 167068,
+   "sha256": "edb338c7f5c811fd59cd8dd72871c879cec59e159ed268ffa2dd5b4f1669a044"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\ratings_check.py",
+   "path": "tools/oracle_verify/ratings_check.py",
+   "bytes": 9402,
+   "sha256": "eb64a6a9d7f6ee52ca388b6df3e8f085a2fefec7202d6aa33a10e7caaae7e00b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\selection_score.py",
+   "path": "tools/oracle_verify/selection_score.py",
+   "bytes": 15383,
+   "sha256": "345e82c75e665e0de5b87fe994472f2cc3b20adfcd21cf6e1350cb4c52ff2cdd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\slip_promotion.py",
+   "path": "tools/oracle_verify/slip_promotion.py",
+   "bytes": 2620,
+   "sha256": "2f854e1aefe957d46f4d63c7053139dbb77aa3e17c0941b0256cbee8f1d87c4a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\slips18.py",
+   "path": "tools/oracle_verify/slips18.py",
+   "bytes": 32251,
+   "sha256": "5310f96129ecc7cf85417f87ce9364437c5168f2b646966099c9c0c7b338e90f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\slips20.py",
+   "path": "tools/oracle_verify/slips20.py",
+   "bytes": 18921,
+   "sha256": "b94ba1ff502f19f030ff56fabccb36be34b8d07628fdca65203b02552ab80eec"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\slips7.py",
+   "path": "tools/oracle_verify/slips7.py",
+   "bytes": 23428,
+   "sha256": "fd6ec1d61902260489db8b07dfeed886266dd481e30120e48b2d62df9f34d66b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\sop.py",
+   "path": "tools/oracle_verify/sop.py",
+   "bytes": 27634,
+   "sha256": "f99ba610c51c0556ee2c3b1adda15fa30500c8b7d58cd35b88764071a144ebf4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\specials.py",
+   "path": "tools/oracle_verify/specials.py",
+   "bytes": 3831,
+   "sha256": "73930e296d371b27337c131cd089d6cdfc0aa439f0e2e6e3502f931ee945b218"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_verify\\stakes.py",
+   "path": "tools/oracle_verify/stakes.py",
+   "bytes": 2864,
+   "sha256": "bb78cd0161b87bb2526c3851dcb21d3fa3ce83c60f325fa1a2575c0fd5080d9f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\prior_features.py",
+   "path": "tools/prior_features.py",
+   "bytes": 18039,
+   "sha256": "62def67cd646722dcc1c1786382951f8a6bb29e4adae92b171426e1a2280662a"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\prior_features_wf.py",
+   "path": "tools/prior_features_wf.py",
+   "bytes": 16838,
+   "sha256": "28d4808b2ba7d1e1d8e6e37f780ab39f3a1dc7fdd906428018cc33e0bf916756"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\reconcile_sources.py",
+   "path": "tools/reconcile_sources.py",
+   "bytes": 10260,
+   "sha256": "1eb1e3eae9cd058133dec2780e2482668b865a35015d92c87e283aa62a4bac9c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\reliability_curves.py",
+   "path": "tools/reliability_curves.py",
+   "bytes": 19690,
+   "sha256": "a84b926ef2a8ed24e6cd7db9f5b9c8ea15d3e8ef661232b9ed5fb13c51f18e0e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\replay_board.py",
+   "path": "tools/replay_board.py",
+   "bytes": 9199,
+   "sha256": "f4056d3ef1ae2961d8f5b470202969156c1450e20f18f0b402fee7eb778450c6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\replay_crown.py",
+   "path": "tools/replay_crown.py",
+   "bytes": 4928,
+   "sha256": "eda0ab5e048528a533e4c63fbcd1871300cd2842462c7ff40fe5af244f658dca"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\replay_stats_v1.py",
+   "path": "tools/replay_stats_v1.py",
+   "bytes": 23381,
+   "sha256": "cda8ec18a26e98288ea03eb3972776544323c4574416ad928ab40b119369150c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\seed_calibration_ledger.py",
+   "path": "tools/seed_calibration_ledger.py",
+   "bytes": 6585,
+   "sha256": "2402d63078d5d515808a1c94f955cd75c0dbbfdd7ae63775fb3e4354dccd480f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settle_daily.py",
+   "path": "tools/settle_daily.py",
+   "bytes": 75457,
+   "sha256": "86cc1c2f63bca693a6082895002cd1d0d9c237e42134486bc3176c78b17c7c55"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\auto_gates.py",
+   "path": "tools/settlement/auto_gates.py",
+   "bytes": 8275,
+   "sha256": "028800475a7fd3f860f18b4e98621fa08233a37e412a3d5927cc9ea08abe7039"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\backfill_staging.py",
+   "path": "tools/settlement/backfill_staging.py",
+   "bytes": 6805,
+   "sha256": "2f1ac8723dac2a7d67321a3bfbec859f153f8b6c9952b3d276560d6c754b5910"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\conftest.py",
+   "path": "tools/settlement/conftest.py",
+   "bytes": 3797,
+   "sha256": "db8e7cd6cad5d1f1c27cff4d0fb3297a87a297d8abf1a42ff425468073c6304f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\directive.py",
+   "path": "tools/settlement/directive.py",
+   "bytes": 37952,
+   "sha256": "234f012e0a2dd32ae78d3203ee293ddef67145b1a6740867584708a17aad80fb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\families.py",
+   "path": "tools/settlement/families.py",
+   "bytes": 8542,
+   "sha256": "03e0c84b55df7f73301aaa96e9ed900af6e0e3f68457cfa957e7bc93a9bef042"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\fit_method_state.py",
+   "path": "tools/settlement/fit_method_state.py",
+   "bytes": 19380,
+   "sha256": "582b797ae1d3da73dcb5e207e07710b759d0a40cf840b95909abbc0f6cf95127"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\gate_flip_backtest.py",
+   "path": "tools/settlement/gate_flip_backtest.py",
+   "bytes": 9671,
+   "sha256": "d192760b1452ccb1a92c3f4350f246ab845e9c87c1c0b0bc6b0f414bcadc839e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\ledger.py",
+   "path": "tools/settlement/ledger.py",
+   "bytes": 23166,
+   "sha256": "ee156701a4656a65129e94351dacba837f6ce1ea4c35782c2b4f7c1f3c75b93b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\selection_backtest.py",
+   "path": "tools/settlement/selection_backtest.py",
+   "bytes": 15976,
+   "sha256": "89bd17a0896d70e5a86cc89dc1b1fa3d41ecf5ce42024044ce946b7f36a28ae4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\settlement.py",
+   "path": "tools/settlement/settlement.py",
+   "bytes": 11938,
+   "sha256": "997d961c7b5b66d177b5e34c640678bd6e1180242fe65e2c1e7f96829406ed92"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\settlement\\sharp_baseline.py",
+   "path": "tools/settlement/sharp_baseline.py",
+   "bytes": 26716,
+   "sha256": "2c69373a5e890866ae640b825ce474285b0a75bf18bce8155c5fafee36b4aebe"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\skillopt.py",
+   "path": "tools/skillopt.py",
+   "bytes": 21714,
+   "sha256": "e7b53f0c8d021b418cd7dc2ca1455468900605e40c3be0fb85391ed7e24a02df"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\staking\\plan.py",
+   "path": "tools/staking/plan.py",
+   "bytes": 14973,
+   "sha256": "511d719dad474f1a9bac8d51355eef169cd0b20b2a26eb3eff35c6563f86b6d3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\stats_clv.py",
+   "path": "tools/stats_clv.py",
+   "bytes": 6050,
+   "sha256": "545d5a5952a13d0e865e6b8847f0f3a2f69a4609ae201d557ef800b3577d4f58"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\stats_v1_calibration_wf.py",
+   "path": "tools/stats_v1_calibration_wf.py",
+   "bytes": 25675,
+   "sha256": "70b32e1e940670813fa2be6bdb32f0fa90ceba453e59474aafbd347ef575c7c2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_check_domain.py",
+   "path": "tools/ste_check_domain.py",
+   "bytes": 1713,
+   "sha256": "df4f6e1fd1bb3e9c3eb51fb573a7a05e2184cafa70b778d603e9712f429543bf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_gate.py",
+   "path": "tools/ste_gate.py",
+   "bytes": 21688,
+   "sha256": "ccee47d6b362619933230fa5b98157e111a5c0dbff92d04abc3c3606d4de8903"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_lint\\__main__.py",
+   "path": "tools/ste_lint/__main__.py",
+   "bytes": 96,
+   "sha256": "7f4f927b9bc168542804755efba5003baa424fff9ccf09dc34e05fb7f3c52ecf"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_lint\\cli.py",
+   "path": "tools/ste_lint/cli.py",
+   "bytes": 5281,
+   "sha256": "55f090bcf9787c67245b2c3a8c7eb2b8cbfe7f9ad0b342521b7bbc88cc009960"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_lint\\lint.py",
+   "path": "tools/ste_lint/lint.py",
+   "bytes": 17972,
+   "sha256": "1470d20c5dbd9f41dc426bdd5201bf187243ba296909bc940375dbe2fd7210b4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_lint\\rules.py",
+   "path": "tools/ste_lint/rules.py",
+   "bytes": 42003,
+   "sha256": "57d5b629b610d488f55fa9ec9cbef77c121c5defb7698f7d3efa56cc1fb84a1b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_lint\\tokenize.py",
+   "path": "tools/ste_lint/tokenize.py",
+   "bytes": 8238,
+   "sha256": "4a104082dd7fc993d49eef047205d98576f0df9ce0626adc85cd8eb0a9e42006"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\sync_cloud_news.py",
+   "path": "tools/sync_cloud_news.py",
+   "bytes": 16060,
+   "sha256": "0b03d67d1aa9f571f1addd5911f4b20d6c5078c45e8e6e49769a9638d89b1596"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\under_env_backtest.py",
+   "path": "tools/under_env_backtest.py",
+   "bytes": 4727,
+   "sha256": "040d7c6e86b3cec447f6aff7e1d41d0eec4d15d6c71e5da1c0f51bbd36a77ecb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\verifier_snapshot.py",
+   "path": "tools/verifier_snapshot.py",
+   "bytes": 12251,
+   "sha256": "a6ecde3e2030fa3f5b562faf5bed73b4e7302f7baef21e285b4941ece19ef0b2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\verifier_v5_backtest.py",
+   "path": "tools/verifier_v5_backtest.py",
+   "bytes": 9598,
+   "sha256": "be7ee36234e2d8201f071239b585e4fd03023a2ac7b0ccedbe131fd67a2f048e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\walkforward_backtest.py",
+   "path": "tools/walkforward_backtest.py",
+   "bytes": 15688,
+   "sha256": "f67783f91f6a40457df14d4b72ce265b1f80546adbb0e6dfa5cd8ef254b1afc6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\fit_xg_proxy.py",
+   "path": "tools/fit_xg_proxy.py",
+   "bytes": 5642,
+   "sha256": "1b0c9ff95874fd1785216aea33694cc41c6e3f418ddc93373d7ebab56d38acb4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\footballDataFresh.ts",
+   "path": "apps/worker/src/footballDataFresh.ts",
+   "bytes": 1398,
+   "sha256": "5bbc0312fb0300da27821d72191a7a4433399c6a1ece86f839a89a3438cc6684"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\acquireChain.ts",
+   "path": "apps/worker/src/acquireChain.ts",
+   "bytes": 2651,
+   "sha256": "7b04c0f1533024594a164f7ebebc0204d3e148459b0806aeab88b10474dab4cd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\acquisitionStatus.ts",
+   "path": "apps/worker/src/acquisitionStatus.ts",
+   "bytes": 2537,
+   "sha256": "eb73fdb3c6cbc6d12a3345cb4ca0ec688ae994279b9bf3fded1559a1edfbbc17"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\agreementCompare.ts",
+   "path": "apps/worker/src/agreementCompare.ts",
+   "bytes": 3247,
+   "sha256": "c18cd76a184b102ac045ec53c401030c49db6b9b5862481ec718fe9d30e50673"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\analystAlert.ts",
+   "path": "apps/worker/src/analystAlert.ts",
+   "bytes": 7184,
+   "sha256": "c62cd038e8238393c759bbe97c6a105fea285842c3b1e57af8614c1375a03b56"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\buildFreshness.ts",
+   "path": "apps/worker/src/buildFreshness.ts",
+   "bytes": 21894,
+   "sha256": "91614e5260bc0702aef11fe217645ffcf68954a4b767c40ef0e6fb2e7139cdb2"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\captionCodes.ts",
+   "path": "apps/worker/src/captionCodes.ts",
+   "bytes": 31393,
+   "sha256": "fc537051545440f2409a0f17ca2a4d51e09439c42414fa819b1422155bce69d8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\catalogOverlay.ts",
+   "path": "apps/worker/src/catalogOverlay.ts",
+   "bytes": 980,
+   "sha256": "ac07f4f1148157161fadcc9b597e5b5597ad1b5c039e728d1566e6caf8daa52c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\chainPreamble.ts",
+   "path": "apps/worker/src/chainPreamble.ts",
+   "bytes": 7890,
+   "sha256": "f6bb98a3c3c59c0f6fb9f5e6fc66d4a452d228e7ab53a195d033a07c6f7eb350"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\closingOddsSweep.ts",
+   "path": "apps/worker/src/closingOddsSweep.ts",
+   "bytes": 5740,
+   "sha256": "33a9de05c993c7f24fdd7994624cdf0b7217858281d51ff036ecc869e50dc288"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\csFit.ts",
+   "path": "apps/worker/src/csFit.ts",
+   "bytes": 983,
+   "sha256": "e10676b1e44f95180dececd81aa48557bc65109bbfa2d24e48810b90e85c4186"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\dailyAcquisition.ts",
+   "path": "apps/worker/src/dailyAcquisition.ts",
+   "bytes": 116845,
+   "sha256": "e440afd81545a151e85fc9c26d7ccdb39af44206c840da1c9cb24b1ffd719215"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\dailyHeartbeat.ts",
+   "path": "apps/worker/src/dailyHeartbeat.ts",
+   "bytes": 7596,
+   "sha256": "5b6338a567ec0c4a9aec1bef279d9f258a16f1ea8c42b7699571d99464c0e8b7"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\effectiveConfig.ts",
+   "path": "apps/worker/src/effectiveConfig.ts",
+   "bytes": 5706,
+   "sha256": "ec700c83ed50d17ecc867fc24e2e5408a16951721427a032fc9491e494d0665e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\export-store.ts",
+   "path": "apps/worker/src/export-store.ts",
+   "bytes": 1865,
+   "sha256": "d9747a831836afea951e9646df6021ce8ef1aec3fbc67d969a9c8bd08073dcea"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\f1CoverageClock.ts",
+   "path": "apps/worker/src/f1CoverageClock.ts",
+   "bytes": 5981,
+   "sha256": "866f2480cb604d08bd8b6b953996b34eea0f6e5d04294b77ff001e82e0f082a4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\fixtureFeed.ts",
+   "path": "apps/worker/src/fixtureFeed.ts",
+   "bytes": 9110,
+   "sha256": "b8da53dff01c554d164ca5c887b996b13abfde6f9e1c98744fc481072d0a45db"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\gapManifest.ts",
+   "path": "apps/worker/src/gapManifest.ts",
+   "bytes": 5984,
+   "sha256": "89aa3c3d0bccd3266f9320fd12cc5fa7e6a83852845d177f9f95c898e74cd77b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\goalsAccumulator.ts",
+   "path": "apps/worker/src/goalsAccumulator.ts",
+   "bytes": 24868,
+   "sha256": "9502824deb9abf7511eb7cd9dfc8878b96d3bb40d9cead552dd5868134f9efa4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\goalsV3Pipeline.ts",
+   "path": "apps/worker/src/goalsV3Pipeline.ts",
+   "bytes": 26432,
+   "sha256": "0759457b6337b0540284f8a9a424d5854aba32566d099830b29508494a97d330"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\import-backfill.ts",
+   "path": "apps/worker/src/import-backfill.ts",
+   "bytes": 2049,
+   "sha256": "5ea291ee45fb000c3571b2b08bae414c951286ec20729381578b842b8bcc8495"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\index.ts",
+   "path": "apps/worker/src/index.ts",
+   "bytes": 103930,
+   "sha256": "b2c3a9c283f9d9d9ad68b911ea1c5728dbe8f9a0e3a3efcd390322214be338b8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\inputHealth.ts",
+   "path": "apps/worker/src/inputHealth.ts",
+   "bytes": 10985,
+   "sha256": "3b724f95a88e0981e5ed28010253dac4a1150f1ce579bec6f4a0c28833b212e3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\learningLoop.ts",
+   "path": "apps/worker/src/learningLoop.ts",
+   "bytes": 17554,
+   "sha256": "e2ad4dd9497e855704e945f92ccc11925e4e6fb36575c9b9d1ca0b1ea7eb84ad"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\liveXgRefresh.ts",
+   "path": "apps/worker/src/liveXgRefresh.ts",
+   "bytes": 5265,
+   "sha256": "fbcee0886ce943c8a9c1a452847294be487389c88db74e2f6c276c81d29051b1"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\logger.ts",
+   "path": "apps/worker/src/logger.ts",
+   "bytes": 2300,
+   "sha256": "014933e0d3789d95ca941f49bc4c2c38f292204b3abffa3e3e19ac985b3da990"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\oracleBetCandidates.ts",
+   "path": "apps/worker/src/oracleBetCandidates.ts",
+   "bytes": 26828,
+   "sha256": "201cdac83cf318e204ac3a8767cdbf878ebf7d3f561c25972b19959dbd7e98ec"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\recodes.ts",
+   "path": "apps/worker/src/recodes.ts",
+   "bytes": 11336,
+   "sha256": "f4b1c5e60229834d867b3c03f142db4fe83df98f5d8fc198fe2b08228e3a2a29"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\resolveYesterday.ts",
+   "path": "apps/worker/src/resolveYesterday.ts",
+   "bytes": 3419,
+   "sha256": "654f79a427774ca5e2fa0eacd72ec0848190c536eb4657d4c7ac27e6a4eb3753"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\resultsBoard.ts",
+   "path": "apps/worker/src/resultsBoard.ts",
+   "bytes": 6669,
+   "sha256": "e18696019bb277dca60b985f57ebd3742e8d42087fe8ce1a287efcf5cddb23ac"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\runLock.ts",
+   "path": "apps/worker/src/runLock.ts",
+   "bytes": 10552,
+   "sha256": "b7b58fd6c7d8e519dc4af7953fdf377e608ea733bbde7dfc186c589b83b9bf21"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\smoke.ts",
+   "path": "apps/worker/src/smoke.ts",
+   "bytes": 1342,
+   "sha256": "0b15edf4cc7871483f541e69f5ab4038dcf6fbad855ff03b6c684f2d75d2b4be"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\statsGapFill.ts",
+   "path": "apps/worker/src/statsGapFill.ts",
+   "bytes": 12059,
+   "sha256": "3a14ce364110b007709dc6fc1c93d1b2648c6bb2557ad06e0d7e263ff0d7f828"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\statsStoryGate.ts",
+   "path": "apps/worker/src/statsStoryGate.ts",
+   "bytes": 3203,
+   "sha256": "cade578402e69002d0a295747a32a2a86084ed5670ae92c581d6e8119e424c2f"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\storyBoard.ts",
+   "path": "apps/worker/src/storyBoard.ts",
+   "bytes": 4646,
+   "sha256": "5b6a1dd10a448a2b60b48cf82c9d63cc148e346261412456aac2fe3ee710d0ec"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\telegramCredentialAlert.ts",
+   "path": "apps/worker/src/telegramCredentialAlert.ts",
+   "bytes": 4228,
+   "sha256": "d3b0711136839e0f6dc8a6cf727b4a6a22d64e839091a2fa8b5f1d2847afe923"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\triggerGate.ts",
+   "path": "apps/worker/src/triggerGate.ts",
+   "bytes": 2367,
+   "sha256": "51e93e568aaacc6e518c733b682611f93f6949676f93ce109220c2205ee737e5"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\unifiedBatch.ts",
+   "path": "apps/worker/src/unifiedBatch.ts",
+   "bytes": 7372,
+   "sha256": "5382f22ae1db685acfe037665f0c7346db67d92326193cc252f628b01c15c898"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\unreachableRetry.ts",
+   "path": "apps/worker/src/unreachableRetry.ts",
+   "bytes": 3792,
+   "sha256": "c6312e77cf44783faec792ea951047cd2897158a385ec0e2b4a9671dbe86f8a4"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\workerContext.ts",
+   "path": "apps/worker/src/workerContext.ts",
+   "bytes": 3580,
+   "sha256": "c817b4dc0ecf9fa18c239cd63ad33c95aabf606de1148e888435869dc5e27cb8"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\workerUtils.ts",
+   "path": "apps/worker/src/workerUtils.ts",
+   "bytes": 25452,
+   "sha256": "a08d0198f83ff37f461278693eb13a07b9e497b188bc240735258ea5d1c87edb"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\worker\\src\\xgCoverageNote.ts",
+   "path": "apps/worker/src/xgCoverageNote.ts",
+   "bytes": 1024,
+   "sha256": "e5a7219ff2338c3358a2d1d7234e5972000b51431c5430782a43361dcbe41374"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\apps\\bot\\src\\reportFiles.ts",
+   "path": "apps/bot/src/reportFiles.ts",
+   "bytes": 3914,
+   "sha256": "08f0f8dfdce781115bcee0c4a3aca61171cc0c5b16d8a3034397a803d607f67c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\divergenceReport.ts",
+   "path": "packages/engine/src/marketsV3/divergenceReport.ts",
+   "bytes": 17919,
+   "sha256": "1e878cca2fb8a53914d012d5a505e1d22610e49c2b29f6866708228aa96fcc52"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\marketsV3\\engineReportBlocks.ts",
+   "path": "packages/engine/src/marketsV3/engineReportBlocks.ts",
+   "bytes": 7661,
+   "sha256": "46bb73b5bb0101dcfb2ff3ed616009b78050c5bb3868347bb8283172e58661c9"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\report\\ste\\phrase.ts",
+   "path": "packages/engine/src/report/ste/phrase.ts",
+   "bytes": 11479,
+   "sha256": "6b3c80a9c16c58ffd2582f70b5a9bb160cb7fb864e4de8cb0cdeec42417b1987"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\engine\\src\\report\\ste\\reasonCodes.ts",
+   "path": "packages/engine/src/report/ste/reasonCodes.ts",
+   "bytes": 2076,
+   "sha256": "44e9b8f3ce01b97bfec74a8ed77b8ce61b17e71a12fad723578e1f37efa96f7b"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\columnFillReport.ts",
+   "path": "packages/runtime/src/columnFillReport.ts",
+   "bytes": 2588,
+   "sha256": "b096c21599194409d04a5bbc12a0134f44edb4de80719939c0466d2b42543c3d"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\dailyFixtureReport.ts",
+   "path": "packages/runtime/src/dailyFixtureReport.ts",
+   "bytes": 24680,
+   "sha256": "086c8bab38248d1a6853b76909e380fd96a30a7e3ef8f7e22a582c2b4b837cca"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\report.ts",
+   "path": "packages/runtime/src/report.ts",
+   "bytes": 14918,
+   "sha256": "cf15767b86b699037b722b81bbbe8db11196bbf3013b52fd5cdd16baf5fb9284"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\packages\\runtime\\src\\reportPatterns.ts",
+   "path": "packages/runtime/src/reportPatterns.ts",
+   "bytes": 37033,
+   "sha256": "12e25d3fd6cda6da53b02ba5c763c9293efaf94e822d27c20d2731f3ec3d8dfa"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\calibration_report.py",
+   "path": "tools/oracle_engine/calibration_report.py",
+   "bytes": 5963,
+   "sha256": "544d412a540665080a3e6096bc0ff86ebb9781bc3d66d3e008614d1013aaa4dd"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\oracle_engine\\report.py",
+   "path": "tools/oracle_engine/report.py",
+   "bytes": 67746,
+   "sha256": "2a3dc417f83ff6501d59abdb6cdac49cdfdac000df9c88f749c406eb9b48811c"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\render_md.py",
+   "path": "tools/render_md.py",
+   "bytes": 30772,
+   "sha256": "774d9dab30ca3cee1d76d5d85072093bad8f311c34c6f6677c3a554029dce84e"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\render_results_board.py",
+   "path": "tools/render_results_board.py",
+   "bytes": 18222,
+   "sha256": "499c03a4d11ca3e935d65098f9e29d70b31898ccd23f8477d3ca4fc8864328a6"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\render_story_board.py",
+   "path": "tools/render_story_board.py",
+   "bytes": 13005,
+   "sha256": "af94d7278b0309604912075d47b022358b4138a5b24cdc045bc2aaab767b5ed3"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\results_board.py",
+   "path": "tools/results_board.py",
+   "bytes": 19172,
+   "sha256": "1007ba064c31b5f94b0423e649f009948e1fd6c6feb3f980cb7c40a1ffa17f62"
+  },
+  {
+   "origin": "C:\\Users\\HP PC\\Documents\\ORACLE\\ORACLE Agent\\tools\\ste_report_debt.py",
+   "path": "tools/ste_report_debt.py",
+   "bytes": 3665,
+   "sha256": "8f3c43dacd4586192cfae90c84ee2720bed7be99ffdbe1660df65efafe0b55e4"
+  }
+ ]
+}

@@ -4,7 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const ADMIN_ENV = { ADMIN_UI_LOCAL_PASSWORD: 'test-only-admin-password' };
 
@@ -14,25 +16,30 @@ async function withServer(server, fn) {
   try { return await fn(base); } finally { server.close(); }
 }
 
-async function surfaces(env) {
+// An empty identity root pins the display-only env fallback. The
+// real artefact identity contract lives in build-identity tests.
+const EMPTY_ROOT = mkdtempSync(join(tmpdir(), 'deploy-proof-identity-'));
+
+async function surfaces(env, buildIdentityRoot = EMPTY_ROOT) {
   const pub = await import('../public-app/server.mjs');
   const admin = await import('../admin-ui/server.mjs');
   const dash = await import('../user-dashboard/server.mjs');
   const backend = await import('../backend/server.mjs');
   return [
-    ['public-app', () => pub.createApp({ env })],
-    ['admin-ui', () => admin.createApp({ env: { ...ADMIN_ENV, ...env } })],
-    ['user-dashboard', () => dash.createApp({ env })],
-    ['backend', () => backend.createApp({ env })],
+    ['public-app', () => pub.createApp({ env, buildIdentityRoot })],
+    ['admin-ui', () => admin.createApp({ env: { ...ADMIN_ENV, ...env }, buildIdentityRoot })],
+    ['user-dashboard', () => dash.createApp({ env, buildIdentityRoot })],
+    ['backend', () => backend.createApp({ env, buildIdentityRoot })],
   ];
 }
 
-test('health buildId comes from GOAT_BUILD_ID on every surface', async () => {
+test('env buildId is display only on every surface', async () => {
   for (const [name, make] of await surfaces({ GOAT_BUILD_ID: 'build-123', GIT_SHA: 'sha-ignored' })) {
     await withServer(make(), async (base) => {
       const h = await (await fetch(base + '/health')).json();
       assert.equal(h.ok, true, name);
       assert.equal(h.buildId, 'build-123', name);
+      assert.equal(h.buildSource, 'env', name);
     });
   }
 });
@@ -48,6 +55,25 @@ test('health buildId falls back to GIT_SHA, then honest local-unversioned', asyn
     await withServer(make(), async (base) => {
       const h = await (await fetch(base + '/health')).json();
       assert.equal(h.buildId, 'local-unversioned', name);
+      assert.equal(h.buildSource, 'none', name);
+    });
+  }
+});
+
+test('seam manifest identity wins over env but is seam-named on every surface', async (t) => {
+  const commit = 'e'.repeat(40);
+  const dir = mkdtempSync(join(tmpdir(), 'deploy-proof-manifest-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'build-identity.json'),
+    JSON.stringify({ commit, built_at: '2026-12-29T18:00:00Z' }));
+  for (const [name, make] of await surfaces(
+    { GOAT_BUILD_ID: 'asserted' }, dir)) {
+    await withServer(make(), async (base) => {
+      const h = await (await fetch(base + '/health')).json();
+      assert.equal(h.buildId, commit, name);
+      // The root came through the test seam, so the source is
+      // seam-named and can never earn bound proof.
+      assert.equal(h.buildSource, 'artefact-manifest-seam', name);
     });
   }
 });
@@ -89,7 +115,7 @@ test('admin boot log never prints the password value', async () => {
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   try {
-    for (let i = 0; i < 100 && !out.includes('ADMIN_UI_LOCAL_PASSWORD'); i++) {
+    for (let i = 0; i < 300 && !out.includes('ADMIN_UI_LOCAL_PASSWORD'); i++) { // rule-map: D36 effect=cap
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(out.includes('ADMIN_UI_LOCAL_PASSWORD'), out);

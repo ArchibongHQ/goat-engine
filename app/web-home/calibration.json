@@ -1,52 +1,52 @@
 {
-  "updated_at": "2026-12-18T15:23:13Z",
-  "latest_scored_date": "2026-12-17",
-  "scored_days": 17,
-  "scored_shipped_days": 6,
+  "updated_at": "2026-12-19T13:12:12Z",
+  "latest_scored_date": "2026-12-18",
+  "scored_days": 18,
+  "scored_shipped_days": 7,
   "summary_fallback_days": 0,
   "target_days": 30,
   "status": "interim",
   "claim": "No proven edge yet. Confidence is interim judgement, checked against results daily. Fitted calibration after about 30 scored days.",
-  "decisive_picks": 2620,
-  "wins": 1864,
-  "losses": 756,
+  "decisive_picks": 2641,
+  "wins": 1878,
+  "losses": 763,
   "hit_rate_pct": 71.1,
   "hit_rate_denominator": "decisive headline picks (win or loss; pushes and unsettled excluded)",
   "claimed_confidence_pct": 66.2,
-  "claimed_confidence_n": 2620,
+  "claimed_confidence_n": 2641,
   "claimed_confidence_denominator": "decisive headline picks with a recorded confidence (mean of per-pick confidence, not band midpoints)",
   "denominators": {
     "base": "headline picks as shipped",
     "base_definition": "per day, in_slip legs on a stamped day (unstamped picks excluded), unlabelled rows on a legacy unstamped day",
-    "headline_picks": 2772,
-    "decisive_picks": 2620,
+    "headline_picks": 2795,
+    "decisive_picks": 2641,
     "decisive_definition": "headline picks graded win or loss; pushes and unsettled excluded",
-    "claimed_confidence_n": 2620,
+    "claimed_confidence_n": 2641,
     "claimed_confidence_definition": "decisive headline picks with a recorded confidence",
-    "clv_denominator": 2772,
+    "clv_denominator": 2795,
     "clv_definition": "all headline picks, pushes and unsettled included, same denominator every tier",
     "summary_fallback_days": 0,
     "fallback": "summary only days keep summary win and loss counts and synthetic CLV rows; no per-pick confidence is claimed for them"
   },
-  "clv_coverage_pct": 18.2,
-  "mean_clv_pct": -0.15,
+  "clv_coverage_pct": 18.5,
+  "mean_clv_pct": -0.14,
   "clv_record": {
-    "denominator": 2772,
+    "denominator": 2795,
     "denominator_basis": "headline picks as shipped",
     "sportybet": {
       "status": "available",
       "reason": null,
-      "n": 504,
-      "denominator": 2772,
-      "coverage_pct": 18.2,
-      "mean_clv_log": -0.0015,
-      "mean_clv_pct": -0.15
+      "n": 516,
+      "denominator": 2795,
+      "coverage_pct": 18.5,
+      "mean_clv_log": -0.0014,
+      "mean_clv_pct": -0.14
     },
     "consensus": {
       "status": "not_available",
       "reason": "no usable close recorded for this tier",
       "n": 0,
-      "denominator": 2772,
+      "denominator": 2795,
       "coverage_pct": 0.0,
       "mean_clv_log": null,
       "mean_clv_pct": null
@@ -55,7 +55,7 @@
       "status": "available",
       "reason": null,
       "n": 52,
-      "denominator": 2772,
+      "denominator": 2795,
       "coverage_pct": 1.9,
       "mean_clv_log": -0.0752,
       "mean_clv_pct": -7.52
@@ -63,22 +63,22 @@
   },
   "clv_rolling": {
     "last_7": {
-      "denominator": 416,
+      "denominator": 388,
       "denominator_basis": "headline picks as shipped",
       "sportybet": {
         "status": "available",
         "reason": null,
-        "n": 250,
-        "denominator": 416,
-        "coverage_pct": 60.1,
-        "mean_clv_log": -0.0019,
-        "mean_clv_pct": -0.19
+        "n": 214,
+        "denominator": 388,
+        "coverage_pct": 55.2,
+        "mean_clv_log": 0.0006,
+        "mean_clv_pct": 0.06
       },
       "consensus": {
         "status": "not_available",
         "reason": "no usable close recorded for this tier",
         "n": 0,
-        "denominator": 416,
+        "denominator": 388,
         "coverage_pct": 0.0,
         "mean_clv_log": null,
         "mean_clv_pct": null
@@ -87,29 +87,29 @@
         "status": "not_available",
         "reason": "no usable close recorded for this tier",
         "n": 0,
-        "denominator": 416,
+        "denominator": 388,
         "coverage_pct": 0.0,
         "mean_clv_log": null,
         "mean_clv_pct": null
       }
     },
     "last_30": {
-      "denominator": 2772,
+      "denominator": 2795,
       "denominator_basis": "headline picks as shipped",
       "sportybet": {
         "status": "available",
         "reason": null,
-        "n": 504,
-        "denominator": 2772,
-        "coverage_pct": 18.2,
-        "mean_clv_log": -0.0015,
-        "mean_clv_pct": -0.15
+        "n": 516,
+        "denominator": 2795,
+        "coverage_pct": 18.5,
+        "mean_clv_log": -0.0014,
+        "mean_clv_pct": -0.14
       },
       "consensus": {
         "status": "not_available",
         "reason": "no usable close recorded for this tier",
         "n": 0,
-        "denominator": 2772,
+        "denominator": 2795,
         "coverage_pct": 0.0,
         "mean_clv_log": null,
         "mean_clv_pct": null
@@ -118,7 +118,7 @@
         "status": "available",
         "reason": null,
         "n": 52,
-        "denominator": 2772,
+        "denominator": 2795,
         "coverage_pct": 1.9,
         "mean_clv_log": -0.0752,
         "mean_clv_pct": -7.52
@@ -130,8 +130,172 @@
     "hit_rate_bar": "300 resolved per bin, 30 scored days, confidence interval printed",
     "clv_bar": "80 percent coverage, labelled SportyBet close",
     "publishable": false,
-    "reason": "17 scored days, per-bin sample and interval not published, CLV coverage 18.2 percent"
+    "reason": "18 scored days, per-bin sample and interval not published, CLV coverage 18.5 percent"
   },
+  "per_day": [
+    {
+      "date": "2026-12-01",
+      "wins": 66,
+      "losses": 60,
+      "pushes": 2,
+      "decisive_picks": 126,
+      "headline_picks": 134,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-02",
+      "wins": 90,
+      "losses": 31,
+      "pushes": 2,
+      "decisive_picks": 121,
+      "headline_picks": 125,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-03",
+      "wins": 97,
+      "losses": 18,
+      "pushes": 0,
+      "decisive_picks": 115,
+      "headline_picks": 125,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-04",
+      "wins": 175,
+      "losses": 44,
+      "pushes": 1,
+      "decisive_picks": 219,
+      "headline_picks": 228,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-05",
+      "wins": 489,
+      "losses": 106,
+      "pushes": 2,
+      "decisive_picks": 595,
+      "headline_picks": 615,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-06",
+      "wins": 389,
+      "losses": 189,
+      "pushes": 0,
+      "decisive_picks": 578,
+      "headline_picks": 612,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-07",
+      "wins": 59,
+      "losses": 38,
+      "pushes": 1,
+      "decisive_picks": 97,
+      "headline_picks": 109,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-08",
+      "wins": 100,
+      "losses": 56,
+      "pushes": 1,
+      "decisive_picks": 156,
+      "headline_picks": 166,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-09",
+      "wins": 91,
+      "losses": 49,
+      "pushes": 0,
+      "decisive_picks": 140,
+      "headline_picks": 142,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-10",
+      "wins": 60,
+      "losses": 38,
+      "pushes": 1,
+      "decisive_picks": 98,
+      "headline_picks": 100,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-11",
+      "wins": 33,
+      "losses": 18,
+      "pushes": 0,
+      "decisive_picks": 51,
+      "headline_picks": 51,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-12",
+      "wins": 9,
+      "losses": 5,
+      "pushes": 0,
+      "decisive_picks": 14,
+      "headline_picks": 18,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-13",
+      "wins": 68,
+      "losses": 41,
+      "pushes": 5,
+      "decisive_picks": 109,
+      "headline_picks": 128,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-14",
+      "wins": 26,
+      "losses": 8,
+      "pushes": 1,
+      "decisive_picks": 34,
+      "headline_picks": 37,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-15",
+      "wins": 36,
+      "losses": 15,
+      "pushes": 1,
+      "decisive_picks": 51,
+      "headline_picks": 56,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-16",
+      "wins": 50,
+      "losses": 23,
+      "pushes": 6,
+      "decisive_picks": 73,
+      "headline_picks": 81,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-17",
+      "wins": 26,
+      "losses": 17,
+      "pushes": 1,
+      "decisive_picks": 43,
+      "headline_picks": 45,
+      "summary_fallback": false
+    },
+    {
+      "date": "2026-12-18",
+      "wins": 14,
+      "losses": 7,
+      "pushes": 1,
+      "decisive_picks": 21,
+      "headline_picks": 23,
+      "summary_fallback": false
+    }
+  ],
   "per_bin_min_resolved": null,
   "hit_rate_ci": null
 }

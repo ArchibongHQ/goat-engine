@@ -137,6 +137,45 @@ class TestPropagatePreviewRecord(unittest.TestCase):
         self.assertEqual(
             report["counts"]["preview_record"]["propagated"], 3)
 
+    def test_load_story_outer_preview_record_wins_over_handoff(self):
+        # 19 Dec 2026 shipped shape: the outer story record carries
+        # the preview stamp from the preview file, the story_verdict
+        # handoff carries no status and a stale count. Loading must
+        # not discard the outer stamp: 10 searched zeros shipped
+        # unknown and one searched 3 shipped as 0, so previews_found
+        # disagreed with searched_ok by exactly that fixture.
+        doc = {"verdicts": [
+            {"eventId": "sr:match:1", "previews_found": 0,
+             "preview_status": "searched",
+             "preview_note": "no further previews exist",
+             "story_verdict": {"eventId": "sr:match:1",
+                               "market": "Over/Under",
+                               "outcome": "Over 2.5",
+                               "previews_found": 0}},
+            {"eventId": "sr:match:2", "previews_found": 3,
+             "preview_status": "searched", "preview_note": None,
+             "story_verdict": {"eventId": "sr:match:2",
+                               "market": None, "outcome": None,
+                               "previews_found": 0}},
+        ]}
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "story_verdicts.json")
+            with open(path, "w") as f:
+                json.dump(doc, f)
+            story, status = gm.load_story_verdicts(path)
+        self.assertEqual(status, "ok")
+        vs = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+               "previews_found": None, "preview_status": None},
+              {"eventId": "sr:match:2", "verdict": "NO_BET",
+               "previews_found": 0, "preview_status": None}]
+        gm.propagate_preview_record(vs, story)
+        self.assertEqual(vs[0]["previews_found"], 0)
+        self.assertEqual(vs[0]["preview_status"], "searched")
+        self.assertEqual(vs[0]["preview_note"],
+                         "no further previews exist")
+        self.assertEqual(vs[1]["previews_found"], 3)
+        self.assertEqual(vs[1]["preview_status"], "searched")
+
     def test_count_without_status_still_carries(self):
         vs = [{"eventId": "a", "verdict": "NO_BET",
                "previews_found": 0}]

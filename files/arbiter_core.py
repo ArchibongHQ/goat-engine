@@ -6473,6 +6473,10 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
     """Checker interface with named errors, latency and provenance.
 
     A malformed reply and an abstention each get one schema retry.
+    Two unlike failures, one abstention and one invalid reply in
+    either order, get one further attempt: ending unusable after
+    two unlike failures wasted a decidable fixture on the early
+    board. The same failure twice keeps its named twice kind.
     Transport retry for timeout, rate limit and provider failure is
     inside the injected checker, bounded there and counted in the
     log. Any other checker failure returns unavailable with a stable
@@ -6491,6 +6495,7 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
            "model": _initial["judge_model"],
            "provider": _initial["judge_provider"],
            "route": _initial["judge_route"],
+           "connector": None,
            "attempts": 0, "transport_attempts": 0,
            "model_attempted": False, "model_response_received": False,
            "latency_ms": None, "failure_kind": None,
@@ -6505,7 +6510,7 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
     feedback = None
     first_failure = None
     started = time.perf_counter()
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         try:
             raw = checker(packet, feedback=feedback, route=route)
         except Exception as exc:  # checker down fails closed upstream
@@ -6552,15 +6557,23 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
                 log["model_attempted"] = True
                 log["model_response_received"] = True
                 log["attempts"] = attempt
+            _failed_connector = _safe_attr("connector")
+            if isinstance(_failed_connector, str) and re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                    _failed_connector):
+                log["connector"] = _failed_connector
             attempts = _safe_attr("transport_attempts")
             if isinstance(attempts, int) and not isinstance(
                     attempts, bool) and 0 <= attempts <= 100:
                 log["transport_attempts"] += attempts
-            if log["failure_kind"] == "malformed_response" and attempt == 1:
-                first_failure = "invalid"
-                feedback = "malformed_response:schema_retry"
-                continue
             if log["failure_kind"] == "malformed_response":
+                if attempt == 1:
+                    first_failure = "invalid"
+                    feedback = "malformed_response:schema_retry"
+                    continue
+                if attempt == 2 and first_failure == "abstain":
+                    feedback = "malformed_response:schema_retry"
+                    continue
                 if first_failure == "abstain":
                     log["failure_kind"] = "judge_verdict_unusable"
                     return {"status": "judge_verdict_unusable",
@@ -6585,6 +6598,14 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
         log["model"] = _meta_get("model") or log["model"]
         log["provider"] = _meta_get("provider") or log["provider"]
         log["route"] = _meta_get("route") or log["route"]
+        _connector = _meta_get("connector")
+        # Actual registered connector that answered, bounded
+        # to a plain configuration name; never a credential.
+        log["connector"] = (
+            _connector if isinstance(_connector, str)
+            and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                _connector) else None)
         def _has_deepseek(value, depth=0, budget=None):
             if budget is None:
                 budget = [500]
@@ -6807,11 +6828,14 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
                 safe_output, sort_keys=True).encode()
             ).hexdigest()
         if not errors:
-            if _raw_get("verdict") == "abstain" and attempt == 1:
-                first_failure = "abstain"
-                feedback = "abstain_retry"
-                continue
             if _raw_get("verdict") == "abstain":
+                if attempt == 1:
+                    first_failure = "abstain"
+                    feedback = "abstain_retry"
+                    continue
+                if attempt == 2 and first_failure == "invalid":
+                    feedback = "abstain_retry"
+                    continue
                 kind = ("abstain_twice" if first_failure == "abstain"
                         else "judge_verdict_unusable")
                 log["failure_kind"] = kind
@@ -6819,6 +6843,9 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
             return {"status": "ok", "output": raw, "log": log}
         if attempt == 1:
             first_failure = "invalid"
+        elif attempt == 2 and first_failure == "invalid":
+            log["failure_kind"] = "invalid_twice"
+            return {"status": "invalid_twice", "log": log}
         feedback = "schema_errors:" + ",".join(errors)
     kind = ("invalid_twice" if first_failure == "invalid"
             else "judge_verdict_unusable")

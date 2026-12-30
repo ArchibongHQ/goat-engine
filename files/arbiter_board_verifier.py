@@ -56,14 +56,15 @@ Any failure withholds the board loudly and names the fix that
 must be dispatched. A collapsed board never ships. The Arbiter
 still chooses the GOAT pick or the Oracle pick only. It never
 invents a third pick, never swaps markets and never rejects
-both engines. A No bet board verdict keeps its reason and its
-eligibility state, with the Arbiter choice standing in the
-stamp for the record and for scoring. The board gate, not the
-Arbiter, keeps that fixture off the slips. For a No bet row
-the verifier therefore checks the final pick against the
-Arbiter stamp, and an explicit undecided eligibility value
-with a named No bet reason is a named gate state, not an
-unstamped row. Selection rows keep every strict check.
+both engines. A No bet board verdict keeps its reason, with
+the Arbiter choice standing in the stamp for the record and
+for scoring, and its eligibility stamp derives not eligible
+in the one stamping place. The board gate, not the Arbiter,
+keeps that fixture off the slips. For a No bet row the
+verifier therefore checks the final pick against the Arbiter
+stamp, and an undecided eligibility value is unstamped
+however named its reason stands. Selection rows keep every
+strict check.
 """
 from __future__ import annotations
 
@@ -330,15 +331,28 @@ def _claims_for_category(name, info):
     legs = [leg for leg in _legs(info) if isinstance(leg, dict)]
     if not legs:
         return []
+    # A proven alias disclosure claims no code of its own:
+    # identical sets alias the kept code, so the alias is
+    # not a second actual code claim. The kept claim still
+    # judges identical comparison and exact coverage.
+    if isinstance(info, dict) and info.get("code_claim") is False \
+            and info.get("alias_of"):
+        return []
     canonical = _canonical_name(name)
     if canonical == "singles_basket":
+        aliased = set()
+        if isinstance(info, dict):
+            for row in info.get("aliased_legs") or []:
+                if isinstance(row, dict) and row.get("alias_of") \
+                        and row.get("code_claim") is False:
+                    aliased.add(_leg_key(row.get("leg") or {}))
         return [{
             "category": name, "canonical": canonical,
             "kind": "separate one-leg code",
             "key": (_leg_key(leg),),
             "label": "%s separate one-leg code for event %s"
                      % (name, _leg_key(leg)[0]),
-        } for leg in legs]
+        } for leg in legs if _leg_key(leg) not in aliased]
     return [{
         "category": name, "canonical": canonical,
         "kind": "combined slip",
@@ -970,16 +984,13 @@ def verify_board(rows, arbiter_record=None, slips=None,
         stamp = row.get("slip_eligible")
         arbiter_stamp = row.get("arbiter") \
             if isinstance(row.get("arbiter"), dict) else {}
-        no_bet_gate_state = (
-            row.get("verdict") != "SELECTION"
-            and stamp is None
-            and "slip_eligible" in row
-            and bool(row.get("no_bet_reason_code")
-                     or row.get("no_bet_reason"))
-            and isinstance(arbiter_stamp.get("final_pick"),
-                           dict))
-        if not isinstance(stamp, bool) \
-                and not no_bet_gate_state:
+        # The stamp is derived in one place for selection and
+        # No bet rows alike, and a No bet row derives false.
+        # An undecided stamp beside a reason and a final pick
+        # is still unstamped: Jordan against Lebanon reached
+        # this verifier undecided on 30 December 2026 and
+        # withheld the board.
+        if not isinstance(stamp, bool):
             fail("eligibility_unstamped",
                  "%s has no eligibility stamp. Derive the stamp "
                  "in one place for selection and No bet rows."

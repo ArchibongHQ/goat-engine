@@ -1,3 +1,4 @@
+# Test-change-reason: unknown-market sharp records must declare their partition exactly (30 Dec 2026 BLOCK fix); fixtures declare it, assertions unchanged.
 import os,sys,unittest
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),".."))
 import featured12_builder as f
@@ -12,7 +13,7 @@ def leg(i,prob=.72,odds=1.50,**kw):
  d={"event_id":f"sr:match:{i}","fixture":f"A{i} v B{i}","league":f"L{i%7}",
  "kickoff_iso":"2026-12-29T20:00:00+01:00","family":"totals over 1.5",
  "market":"Over/Under","outcome":"Over 1.5","bookie_odds":odds,"model_prob":prob,
- "sharp_odds":1.45,"sharp_market_odds":[1.45,2.80],"sharp_source":"named",
+ "sharp_record":{"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":"Over/Under","specifier":"","active":True,"outcomes":{"Over 1.5":1.45,"Under 1.5":2.80},"declared_partition":["Over 1.5","Under 1.5"],"target_outcome":"Over 1.5"},
  "data_tier":1,"is_senior":True,"thin_data":False,"audit_status":"SUPPORTED",
  "is_signed_arbiter":True,"is_main_run":True,"league_over15_rate":.8,"combined_xg":3.0,
  "xg_sample_matches":8,"xg_source":"fotmob","engine_exact_match":True,
@@ -20,7 +21,8 @@ def leg(i,prob=.72,odds=1.50,**kw):
  d.update(kw); return d
 def leg3(i,prob=.72,odds=1.50,**kw):
  fam,market,outcome=FAMS[i%3]
- return leg(i,prob,odds,family=fam,market=market,outcome=outcome,**kw)
+ rec={"event_id":f"sr:match:{i}","provider":"oddspapi","bookmaker":"pinnacle","captured_at":"2026-12-29T19:45:00+01:00","kickoff":"2026-12-29T20:00:00+01:00","market":market,"specifier":"","active":True,"outcomes":{outcome:1.45,"Other":2.80},"declared_partition":[outcome,"Other"],"target_outcome":outcome}
+ return leg(i,prob,odds,family=fam,market=market,outcome=outcome,sharp_record=kw.pop("sharp_record",rec),**kw)
 class T(unittest.TestCase):
  def test_devig_power_and_fail_closed(self):
   p,valid,m=f.devig(2.0,[2.0,3.4,3.8]); self.assertTrue(valid);self.assertEqual(m,"power");self.assertTrue(0<p<1)
@@ -70,9 +72,9 @@ class T(unittest.TestCase):
   x=leg3(1,audit_status="SUPPORTED",
    goal_verifier={"evidence_audit":{"verdict":"NOT_SUPPORTED"}})
   self.assertEqual(f.normalize(x)["audit_status"],"NOT_SUPPORTED")
-  r=f.build_featured12([leg3(i,sharp_market_odds=[],sharp_odds=None) for i in range(10)],NOW)
+  r=f.build_featured12([leg3(i,sharp_record=None) for i in range(10)],NOW)
   self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
-  self.assertIn("DEVIG_INVALID",[x["rejection_code"] for x in r["rejected_audit_log"]])
+  self.assertIn("SHARP_RECORD_MISSING",[x["rejection_code"] for x in r["rejected_audit_log"]])
  def test_banned_markets_and_under(self):
   cases=[dict(market="Correct Score",outcome="1-0",family="correct score"),
    dict(market="Over/Under",outcome="Under 2.5",family="totals under 2.5"),
@@ -84,18 +86,20 @@ class T(unittest.TestCase):
    self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
  def test_kickoff_buffers_feeling_exception(self):
   legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:20:00+01:00") for i in range(10)]
+  for x in legs: x["sharp_record"]=dict(x["sharp_record"],captured_at="2026-12-29T12:05:00+01:00",kickoff="2026-12-29T12:20:00+01:00")
   r=f.build_featured12(legs,NOW)
   feel=[s for s in r["slips"] if s["key"]=="feeling_lucky_whatsapp"][0]
   self.assertIn(feel["status"],("BOOKED","SHORT_SHIPPED"))
   self.assertGreaterEqual(feel["legs_count"],3)
   self.assertIn("KICKOFF_BUFFER",[x["rejection_code"] for x in r["rejected_audit_log"]])
   legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:05:00+01:00") for i in range(10)]
+  for x in legs: x["sharp_record"]=dict(x["sharp_record"],captured_at="2026-12-29T11:50:00+01:00",kickoff="2026-12-29T12:05:00+01:00")
   r=f.build_featured12(legs,NOW)
   self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
  def test_field_sort_and_refill(self):
-  pool=[leg(1,.75,1.55,family="double chance",market="Double Chance",outcome="Home or Draw",league="L1"),
-   leg(2,.74,1.55,family="draw no bet",market="Draw No Bet",outcome="Home",league="L1"),
-   leg(3,.70,1.55,family="draw no bet",market="Draw No Bet",outcome="Home",league="L2")]
+  pool=[leg3(1,.75,1.55,league="L1"),leg3(2,.74,1.55,league="L1"),leg3(5,.70,1.55,league="L2")]
+  pool[0].update(family="double chance"); pool[1].update(family="draw no bet"); pool[2].update(family="draw no bet")
+  pool[2]["event_id"]="sr:match:3"; pool[2]["sharp_record"]=dict(pool[2]["sharp_record"],event_id="sr:match:3")
   r=f.build_featured12(pool,NOW); s=[x for x in r["slips"] if x["key"]=="double_pick"][0]
   self.assertEqual([l["event_id"] for l in s["legs"]],["sr:match:1","sr:match:3"])
   a=f.normalize(leg(1,.72,1.45)); b=f.normalize(leg(2,.68,1.72))
@@ -142,5 +146,39 @@ class Wiring(unittest.TestCase):
   self.assertTrue(board["slips"])
   self.assertEqual(len(board["featured12"]["slips"]),12)
   self.assertGreaterEqual(len(board["slips"]),26)
+
+
+
+class LiteralFramework(unittest.TestCase):
+ def test_literal_tier_exact_bounds(self):
+  self.assertEqual(f.literal_tier(.60,1.67),"A")
+  self.assertIsNone(f.literal_tier(.60,1.66))
+  self.assertEqual(f.literal_tier(.65,1.54),"B")
+  self.assertIsNone(f.literal_tier(.65,1.55))
+  self.assertIsNone(f.literal_tier(.80,1.25))  # ev exactly zero, not positive
+  self.assertEqual(f.literal_tier(.80,1.26),"B")
+  self.assertIsNone(f.literal_tier(.62,1.80))  # between tiers
+  self.assertIsNone(f.literal_tier(.55,1.70))  # negative ev
+ def test_single_pick_hard_gate_and_priced_in(self):
+  # Option B leg can be single pick
+  r=f.build_featured12([leg3(i,.72,1.45,league=f"L{i}") for i in range(10)],NOW)
+  sp=[x for x in r["slips"] if x["key"]=="single_pick"][0]
+  self.assertEqual(sp["legs_count"],1)
+  self.assertIn(sp["legs"][0]["literal_tier"],("A","B"))
+  # Between tiers: prob .62 odds 1.80 ev positive but no literal tier
+  r=f.build_featured12([leg3(i,.62,1.80,league=f"L{i}") for i in range(10)],NOW)
+  sp=[x for x in r["slips"] if x["key"]=="single_pick"][0]
+  self.assertEqual(sp["status"],"EMPTY")
+  self.assertIn("LITERAL_TIER_A_B_REQUIRED",[x["rejection_code"] for x in r["rejected_audit_log"]])
+  # Priced-in streak rejected in Featured
+  r=f.build_featured12([leg3(i,.72,1.45,league=f"L{i}",streak_priced_in=True) for i in range(10)],NOW)
+  self.assertTrue(all(x["status"]=="EMPTY" for x in r["slips"]))
+  self.assertIn("STREAK_PRICED_IN",[x["rejection_code"] for x in r["rejected_audit_log"]])
+ def test_motivation_named_unavailable(self):
+  n=f.normalize(leg(1))
+  self.assertEqual(n["motivation_signal"],"Not publicly available")
+  n=f.normalize(leg(1,motivation_signal="title race",historical_repetition_frequency=.8))
+  self.assertEqual(n["motivation_signal"],"title race")
+  self.assertEqual(n["historical_repetition_frequency"],.8)
 
 if __name__=="__main__": unittest.main()

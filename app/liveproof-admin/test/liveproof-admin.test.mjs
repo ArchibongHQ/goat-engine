@@ -130,6 +130,11 @@ const CALLS = {
   'harm.self-exclusion-start': ['/api/harm/self-exclusions', { userId: 'u2', endsAt: '2027-01-16T00:00:00.000Z' }],
   'harm.self-exclusion-reverse': ['/api/harm/self-exclusions/ex1/reverse', {}],
   'announcement.publish': ['/api/announcements', { title: 'Beta note', text: 'Local rehearsal announcement.' }],
+  // Expire names the announcement publish just created. In the
+  // refusal matrix no announcement exists yet and every refusal
+  // lands before the handler, so a placeholder identifier is enough.
+  'announcement.expire': (ctx) => [
+    `/api/announcements/${ctx['announcement.publish']?.body?.announcement?.id || 'announcement-pending'}/expire`, {}],
   'milestone.create': ['/api/milestones', { title: 'Added in live proof', phase: 'later', status: 'planned' }],
   'milestone.update': ['/api/milestones/ms1', { status: 'in-progress', notes: 'Started in live proof.' }],
   'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
@@ -160,6 +165,10 @@ const CALLS = {
   'agents.auto-repair-escalate': (ctx) => ['/api/agents/auto-repair/escalate',
     { queueId: ctx['agents.auto-repair-detect']?.body?.queued?.[0]?.id || 'repair-pending',
       escalationReason: 'live_proof_escalation' }],
+  // Closeout body carries bindings only; empty bindings judge every
+  // artefact missing by name, ready and spend stay false, and the
+  // run still audits. The matrix adds the written reason.
+  'operations.prepared-heads-closeout': ['/api/operations/prepared-heads/closeout', {}],
 };
 
 // A CALLS entry is a fixed [path, body] pair, or a function of the

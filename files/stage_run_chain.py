@@ -60,6 +60,7 @@ set would hide the break instead of fixing it.
 
 import argparse
 import hashlib
+import json
 import importlib.util
 import os
 import re
@@ -154,6 +155,8 @@ STAGE_FILES = (
     "aimode_validation.py",
     "aimode_gapfill.py",
     "aimode_xg.py",
+    "oracle_xg_plumbing.py",
+    "oracle_full_plumbing.py",
     "aimode_consumption_census.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
@@ -280,6 +283,130 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _sha256_lf(path):
+    """Hash of the LF-normalized bytes, for CRLF checkouts."""
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _tree_manifest_problems(src_root, tree):
+    """Verify tree contents against its HASH_MANIFEST, both shapes.
+
+    oracle_full manifest: {"files": [{"path", "bytes", "sha256"}]};
+    oracle_xg manifest: {path: sha256}. An empty, malformed or
+    truncated manifest is refused; the {"fake": true} allowance
+    applies only to a single-file test fixture tree, never a
+    production tree. Manifest paths that escape the tree and
+    symlinked manifest or entry files are refused by name. A hash
+    matching the raw bytes or their LF-normalized form passes, so a
+    CRLF checkout of an LF blob is not a false mismatch; any real
+    edit matches neither.
+    """
+    manifest_path = os.path.join(src_root, "HASH_MANIFEST.json")
+    if os.path.islink(src_root) or os.path.islink(manifest_path):
+        return ["%s/HASH_MANIFEST.json: symlink refused" % tree]
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+    except Exception as exc:
+        return ["%s/HASH_MANIFEST.json: unreadable (%s)"
+                % (tree, type(exc).__name__)]
+    entries = []
+    malformed = []
+    if isinstance(manifest, dict) and isinstance(manifest.get("files"), list):
+        for entry in manifest["files"]:
+            if isinstance(entry, dict):
+                entries.append((entry.get("path"), entry.get("sha256"),
+                                entry.get("bytes")))
+            else:
+                malformed.append(entry)
+    elif isinstance(manifest, dict):
+        for path, digest in manifest.items():
+            if isinstance(digest, str) and len(digest) == 64:
+                entries.append((path, digest, None))
+            elif path != "fake":
+                malformed.append(path)
+    problems = ["%s: malformed manifest entry %r" % (tree, item)
+                for item in malformed]
+    if not entries:
+        on_disk = sum(len(names) for _d, _s, names in os.walk(src_root))
+        if not (isinstance(manifest, dict) and manifest.get("fake") is True
+                and on_disk <= 1):
+            problems.append(
+                "%s/HASH_MANIFEST.json: empty or truncated manifest "
+                "refused (%d files on disk)" % (tree, on_disk))
+        return problems
+    root_abs = os.path.abspath(src_root)
+    for rel, digest, size in entries:
+        if not rel or not digest or not isinstance(rel, str):
+            problems.append("%s: manifest entry without path/hash" % tree)
+            continue
+        path = os.path.normpath(os.path.join(src_root, rel))
+        if os.path.commonpath([root_abs, os.path.abspath(path)]) != root_abs:
+            problems.append("%s/%s: manifest path escapes tree"
+                            % (tree, rel))
+        elif os.path.islink(path):
+            problems.append("%s/%s: symlink refused against manifest"
+                            % (tree, rel))
+        elif not os.path.isfile(path):
+            problems.append("%s/%s: missing against hash manifest"
+                            % (tree, rel))
+        elif digest not in (_sha256(path), _sha256_lf(path)) or (
+                size is not None and os.path.getsize(path) != size
+                and _sha256(path) != digest):
+            problems.append("%s/%s: hash mismatch against manifest"
+                            % (tree, rel))
+    return problems
+
+
+def _tree_extra_problems(tree, src_root, dst_root):
+    """Extra or symlinked staged files refused by name.
+
+    A planted module must never shadow verbatim Oracle imports.
+    Scandir recursion never follows links, so a symlinked parent
+    directory and planted .pyc files are named instead of hidden.
+    Bytecode is accepted only as the __pycache__ entry of a module
+    the tree actually stages, in the matching folder.
+    """
+    if not os.path.isdir(src_root):
+        return []
+    expected = set()
+    for dirpath, _dn, filenames in os.walk(src_root):
+        for filename in filenames:
+            if not filename.endswith(".pyc"):
+                expected.add(os.path.relpath(
+                    os.path.join(dirpath, filename), src_root))
+    if os.path.islink(dst_root):
+        return ["%s: symlink refused in run folder" % tree]
+    problems = []
+    if os.path.isdir(dst_root):
+        stack = [dst_root]
+        while stack:
+            current = stack.pop()
+            try:
+                entries = list(os.scandir(current))
+            except OSError:
+                continue
+            for entry in entries:
+                rel = os.path.relpath(entry.path, dst_root)
+                if entry.is_symlink():
+                    problems.append(
+                        "%s/%s: symlink refused in run folder" % (tree, rel))
+                elif entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif os.path.basename(os.path.dirname(entry.path)) == "__pycache__":
+                    # Unhashed bytecode is never clean: a planted
+                    # pyc could shadow the staged source module.
+                    problems.append(
+                        "%s/%s: unexpected extra file in run folder"
+                        % (tree, rel))
+                elif rel not in expected:
+                    problems.append(
+                        "%s/%s: unexpected extra file in run folder"
+                        % (tree, rel))
+    return problems
+
+
 def stage_chain(run_dir, files_dir=None):
     """Copy the support files into run_dir, byte-identical.
 
@@ -306,11 +433,36 @@ def stage_chain(run_dir, files_dir=None):
             )
         sources[name] = src
 
+    for tree in ("oracle_xg", "oracle_full"):
+        if not os.path.isfile(os.path.join(files_dir, tree, "HASH_MANIFEST.json")):
+            raise FileNotFoundError(
+                "%s tree missing from files dir %s" % (tree, files_dir))
+        tree_problems = _tree_manifest_problems(
+            os.path.join(files_dir, tree), tree)
+        if tree_problems:
+            raise ValueError("incomplete %s tree, refusing to stage: %s"
+                             % (tree, "; ".join(tree_problems[:5])))
     oracle_src = os.path.join(files_dir, "oracle_imported")
     if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
         raise FileNotFoundError(
             "imported Oracle tree missing from files dir %s"
             % files_dir)
+    # Refuse planted extras, bytecode and symlinks in any staged
+    # tree before copying anything, so a shadow module can never
+    # ride along with a fresh stage.
+    for tree in ("oracle_xg", "oracle_imported", "oracle_full"):
+        _dst = os.path.join(run_dir, tree)
+        for _root, _dirs, _files in os.walk(_dst):
+            if "__pycache__" in _dirs:
+                shutil.rmtree(os.path.join(_root, "__pycache__"),
+                              ignore_errors=True)
+                _dirs.remove("__pycache__")
+        extra = _tree_extra_problems(
+            tree, os.path.join(files_dir, tree),
+            os.path.join(run_dir, tree))
+        if extra:
+            raise ValueError("staged extra file refused: %s"
+                             % "; ".join(extra))
     os.makedirs(run_dir, exist_ok=True)
     result = {"staged": [], "already": [], "replaced": []}
     for name in STAGE_FILES:
@@ -320,6 +472,8 @@ def stage_chain(run_dir, files_dir=None):
         if os.path.isfile(dst) and _sha256(dst) == want:
             result["already"].append(name)
             continue
+        if os.path.islink(dst):
+            raise ValueError("staged symlink refused: %s" % dst)
         existed = os.path.isfile(dst)
         shutil.copyfile(src, dst)
         if _sha256(dst) != want:
@@ -330,14 +484,48 @@ def stage_chain(run_dir, files_dir=None):
     # Stage the imported Oracle tree byte for byte. Oracle works
     # exactly as imported, so every staged file must hash identical
     # to the imported copy or staging fails before any board runs.
+    for tree in ("oracle_xg", "oracle_full"):
+        src_root = os.path.join(files_dir, tree)
+        if not os.path.isfile(os.path.join(src_root, "HASH_MANIFEST.json")):
+            raise FileNotFoundError("%s tree missing: %s" % (tree, src_root))
+        copied = False
+        for dirpath, _d, filenames in os.walk(src_root):
+            for _dirname in _d:
+                if os.path.islink(os.path.join(dirpath, _dirname)):
+                    raise ValueError(
+                        "staged %s source dir symlink refused: %s"
+                        % (tree, os.path.join(dirpath, _dirname)))
+            for filename in filenames:
+                if filename.endswith(".pyc"):
+                    continue
+                src = os.path.join(dirpath, filename)
+                if os.path.islink(src):
+                    raise ValueError("staged %s source symlink refused: %s"
+                                     % (tree, src))
+                dst = os.path.join(run_dir, tree, os.path.relpath(src, src_root))
+                if os.path.islink(dst):
+                    raise ValueError("staged %s symlink refused: %s"
+                                     % (tree, dst))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
+                    continue
+                shutil.copyfile(src, dst); copied = True
+                if _sha256(dst) != _sha256(src):
+                    raise ValueError("staged %s mismatch: %s" % (tree, dst))
+        result["staged" if copied else "already"].append(tree + "/")
     oracle_dst = os.path.join(run_dir, "oracle_imported")
     oracle_copied = False
     oracle_existed = os.path.isdir(oracle_dst)
     for dirpath, _dirnames, filenames in os.walk(oracle_src):
         for filename in filenames:
+            if filename.endswith(".pyc"):
+                continue
             src = os.path.join(dirpath, filename)
             relative = os.path.relpath(src, oracle_src)
             dst = os.path.join(oracle_dst, relative)
+            if os.path.islink(dst):
+                raise ValueError(
+                    "staged oracle_imported symlink refused: %s" % dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
                 continue
@@ -354,6 +542,19 @@ def stage_chain(run_dir, files_dir=None):
             "oracle_imported/")
     else:
         result["already"].append("oracle_imported/")
+    # Check after staging, before any chain step can run: extras,
+    # bytecode and symlink parents that appeared during staging
+    # refuse the whole stage by name.
+    # Purge unhashed bytecode: it must never shadow staged source.
+    for _root, _dirs, _files in os.walk(run_dir):
+        if "__pycache__" in _dirs:
+            shutil.rmtree(os.path.join(_root, "__pycache__"),
+                          ignore_errors=True)
+            _dirs.remove("__pycache__")
+    ok, problems = check_chain(run_dir, files_dir)
+    if not ok:
+        raise ValueError("staged chain failed check: %s"
+                         % "; ".join(problems))
     return result
 
 
@@ -393,6 +594,8 @@ def check_chain(run_dir, files_dir=None):
         dst = os.path.join(os.path.abspath(run_dir), name)
         if not os.path.isfile(src):
             problems.append("%s: missing from files dir %s" % (name, files_dir))
+        elif os.path.islink(dst):
+            problems.append("%s: symlink refused in run folder" % name)
         elif not os.path.isfile(dst):
             problems.append("%s: missing from run folder" % name)
         elif _sha256(dst) != _sha256(src):
@@ -406,6 +609,8 @@ def check_chain(run_dir, files_dir=None):
     else:
         for dirpath, _dirnames, filenames in os.walk(oracle_src):
             for filename in filenames:
+                if filename.endswith(".pyc"):
+                    continue
                 src = os.path.join(dirpath, filename)
                 relative = os.path.relpath(src, oracle_src)
                 dst = os.path.join(oracle_dst, relative)
@@ -417,6 +622,37 @@ def check_chain(run_dir, files_dir=None):
                     problems.append(
                         "oracle_imported/%s: stale copy in run folder"
                         % relative)
+    for tree in ("oracle_xg", "oracle_full"):
+        tree_src = os.path.join(files_dir, tree)
+        tree_dst = os.path.join(os.path.abspath(run_dir), tree)
+        if not os.path.isfile(os.path.join(tree_src, "HASH_MANIFEST.json")):
+            problems.append("%s: missing from files dir %s"
+                            % (tree, files_dir))
+            continue
+        problems.extend(_tree_manifest_problems(tree_src, tree))
+        for dirpath, _d, filenames in os.walk(tree_src):
+            for filename in filenames:
+                if filename.endswith(".pyc"):
+                    continue
+                src = os.path.join(dirpath, filename)
+                rel = os.path.relpath(src, tree_src)
+                dst = os.path.join(tree_dst, rel)
+                if os.path.islink(dst):
+                    problems.append(
+                        "%s/%s: symlink refused in run folder" % (tree, rel))
+                elif not os.path.isfile(dst):
+                    problems.append(
+                        "%s/%s: missing from run folder" % (tree, rel))
+                elif _sha256(dst) != _sha256(src):
+                    problems.append(
+                        "%s/%s: stale copy in run folder" % (tree, rel))
+        problems.extend(_tree_extra_problems(tree, tree_src, tree_dst))
+    # Same extra/symlink refusal for oracle_imported. Its missing
+    # and stale files are named above; duplicates from the extra
+    # scan are removed while keeping first-seen order.
+    problems.extend(_tree_extra_problems(
+        "oracle_imported", oracle_src, oracle_dst))
+    problems = list(dict.fromkeys(problems))
     return (not problems, problems)
 
 

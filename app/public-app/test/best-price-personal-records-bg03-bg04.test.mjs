@@ -7,7 +7,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.mjs';
-import { bestPriceTable } from '../best-price.mjs';
+import { bestPriceTable, bestPriceLegsFromSlip } from '../best-price.mjs';
+import { buildSlip } from '../strategy-builder.mjs';
 import { personalRecords } from '../subscriber-ledger.mjs';
 import { policyFor } from '../rate-limit.mjs';
 import { readFileSync } from 'node:fs';
@@ -307,4 +308,66 @@ test('BG-04: leap and century leap period bounds read exact days', () => {
     assert.equal(r.sampleSize, 1, day);
     assert.deepEqual(r.period, { from: day, to: day });
   }
+});
+
+test('BG-03 slip on screen: source and capture carried, no price says so', () => {
+  const slip = { legs: [
+    { home: 'Team One', away: 'Team Two', market: 'Total goals',
+      selection: 'Over 1.5', pick: 'Total goals Over 1.5', odds: 1.8,
+      bookmaker: 'SportyBet', source: 'bundle', capturedAt: old },
+    { home: 'Team Three', away: 'Team Four', market: 'Result',
+      selection: 'Home', pick: 'Result Home', odds: 2.1,
+      bookmaker: 'SportyBet', source: 'bundle', capturedAt: null },
+    { game: 'Team Five v Team Six', market: 'Result', selection: 'Away',
+      prices: [
+        { bookmaker: 'Book B', odds: 2.4, source: 'conversion', capturedAt: fresh },
+        { bookmaker: 'Book A', odds: 2.2, source: 'conversion', capturedAt: fresh },
+      ] },
+  ] };
+  const legs = bestPriceLegsFromSlip(slip);
+  assert.deepEqual(legs[0], { game: 'Team One v Team Two',
+    market: 'Total goals', selection: 'Over 1.5', prices: [
+      { bookmaker: 'SportyBet', odds: 1.8, source: 'bundle', capturedAt: old }] });
+  // No capture time on the slip means no price is shown. The time
+  // is never filled in with now.
+  assert.deepEqual(legs[1].prices, []);
+  assert.equal(legs[2].prices.length, 2);
+  const r = bestPriceTable({ slip, sourceBookmaker: 'SportyBet' }, NOW);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.rows[0].prices[0].stale, true);
+  assert.equal(r.rows[0].prices[0].source, 'bundle');
+  assert.equal(r.rows[1].bestOdds, null);
+  assert.match(r.lines[1], /no price/i);
+  assert.equal(r.rows[2].bestBookmakers[0], 'Book B');
+  assert.equal(bestPriceTable({ slip: { legs: [] } }, NOW).ok, false);
+  assert.equal(bestPriceTable({ slip, legs: [] }, NOW).ok, false);
+});
+
+test('BG-03 slip on screen: built slip carries bundle price facts', () => {
+  const board = { status: 'published', date: '2026-12-19',
+    generatedAt: old, fixtures: [
+      { eventId: '1', home: 'A', away: 'B', decision: 'selection',
+        market: 'Total goals', selection: 'Over 1.5',
+        pick: 'Total goals Over 1.5', odds: 1.8,
+        confidencePct: 72, lbEv: 0.08 }] };
+  const slip = buildSlip({ board, strategy: 'story-first',
+    risk: 'low', legs: 1, targetOdds: null });
+  assert.equal(slip.legs[0].market, 'Total goals');
+  assert.equal(slip.legs[0].selection, 'Over 1.5');
+  assert.equal(slip.legs[0].bookmaker, 'SportyBet');
+  assert.equal(slip.legs[0].source, 'bundle');
+  assert.equal(slip.legs[0].capturedAt, old);
+  const noTime = buildSlip({ board: { ...board, generatedAt: null },
+    strategy: 'story-first', risk: 'low', legs: 1, targetOdds: null });
+  assert.equal(noTime.legs[0].capturedAt, null);
+});
+
+test('BG-03 surface: slip on screen first, pasted JSON fallback only', () => {
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(js, /let lastSlip=null/);
+  assert.match(js, /lastSlip=b\.slip/);
+  assert.match(js, /payload=\{slip:lastSlip\}/);
+  assert.match(page, /slip on screen/i);
+  assert.match(page, /fallback/i);
 });

@@ -1210,9 +1210,26 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                    if _raw_source in ("gapfill", "backfill",
                                       "xg_gapfill", "backfill_xg")
                    else _raw_source)
-        _cls = xg_provenance.classify_xg(source=_source, kind="real")
+        # Bridge the stored per-side provenance kind/source into
+        # xg_provenance instead of forcing kind real on every row.
+        # Legacy untagged event blocks (no source, no kind) keep
+        # their historical real fallback; explicit google_ai stays
+        # low-confidence proxy and never counts as measured.
+        _stored_kind = _row.get("kind") or _row.get("xg_kind")
+        if _stored_kind:
+            _cls = xg_provenance.classify_xg(source=_source,
+                                             kind=_stored_kind)
+        elif _source in ("none", ""):
+            _cls = xg_provenance.classify_xg(source=_source, kind="real")
+        else:
+            _cls = xg_provenance.classify_xg(source=_source)
         if _source == "football-data":
             _cls = dict(_cls, weight=min(_cls["weight"], 0.5))
+        if _row.get("xga_src") == "estimated":
+            _cls = dict(_cls, kind="proxy",
+                        weight=min(_cls["weight"], 0.5),
+                        measured=False, low_confidence=True,
+                        reason="estimated xGA (league mean), proxy weight")
         feats["xg_%s_pg" % _side] = _xgf
         feats["xg_%s_conc_pg" % _side] = _xga
         _side_sample[_side] = _num(_row.get("n"))
@@ -1228,6 +1245,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats["xg_%s_sample" % _side] = _side_sample[_side]
         feats["xg_w_%s" % _side] = _cls["weight"] if _cls else 0.0
         feats["xg_%s_kind" % _side] = _cls["kind"] if _cls else "none"
+        feats["xg_%s_measured" % _side] = bool(
+            _cls.get("measured")) if _cls else False
+        feats["xg_%s_low_confidence" % _side] = bool(
+            _cls.get("low_confidence")) if _cls else False
     _present = [_side for _side in ("home", "away")
                 if _side_cls[_side] is not None]
     feats["xg_present"] = bool(_present)
@@ -1239,12 +1260,20 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         # Pair weight is the weaker side, never the stronger claim.
         feats["xg_w_used"] = min(feats["xg_w_home"],
                                  feats["xg_w_away"])
+        feats["xg_measured_pair"] = bool(_pair_cls.get("measured"))
+        feats["xg_low_confidence"] = bool(
+            _pair_cls.get("low_confidence"))
     elif _present:
         feats["xg_kind"] = _side_cls[_present[0]]["kind"]
         feats["xg_w_used"] = feats["xg_w_%s" % _present[0]]
+        feats["xg_measured_pair"] = False
+        feats["xg_low_confidence"] = bool(
+            _side_cls[_present[0]].get("low_confidence"))
     else:
         feats["xg_kind"] = "none"
         feats["xg_w_used"] = 0.0
+        feats["xg_measured_pair"] = False
+        feats["xg_low_confidence"] = False
     _sources = [_side_source[_side] for _side in _present]
     feats["xg_source"] = ("+".join(dict.fromkeys(_sources))
                           if _sources else "none")
@@ -7212,6 +7241,11 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "elo_w": verdict.get("elo_w"),
             "elo_w_basis": verdict.get("elo_w_basis"),
             "previews_found": verdict.get("previews_found"),
+            # Line 46: status and note ride the selection handoff
+            # too, not only the no-selection one. Without them a
+            # searched zero ships unknown (11/549 on 19 Dec 2026).
+            "preview_status": verdict.get("preview_status"),
+            "preview_note": verdict.get("preview_note"),
             "livescore_form_present": bool(
                 ((verdict.get("livescore") or {}).get("home")
                  or {}).get("form_rating") is not None
