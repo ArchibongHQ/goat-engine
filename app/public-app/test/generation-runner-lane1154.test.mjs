@@ -150,7 +150,7 @@ test('default publish path sends identity only, code stripped',
       boardsPath: inputFile([coded('2026-12-26', 'SYNTHETIC-A')]),
       ...steps(events),
       url: 'https://example.invalid/internal/board-identity',
-      secret: 'synthetic-secret-value',
+      secret: 'placeholder-placeholder-value',
       fetchImpl: async (url, init) => {
         bodies.push(init.body);
         secretHeaderPresent = Boolean(
@@ -169,7 +169,7 @@ test('default publish path sends identity only, code stripped',
     assert.equal(bodies.length, 1);
     assert.equal(bodies[0].includes('SYNTHETIC-A'), false);
     assert.equal(JSON.stringify(result)
-      .includes('synthetic-secret-value'), false);
+      .includes('placeholder-placeholder-value'), false);
   });
 
 test('unreadable or malformed input refuses before any step',
@@ -208,11 +208,11 @@ test('command line refuses empty batch with exit two', () => {
     new URL('../generation-runner.mjs', import.meta.url).pathname,
     '--boards', boardsPath, '--steps', stepsPath,
   ], { encoding: 'utf8', env: { ...process.env,
-    GOAT_BOARD_IDENTITY_SECRET: 'synthetic-secret-value' } });
+    GOAT_BOARD_IDENTITY_SECRET: 'placeholder-placeholder-value' } });
   assert.equal(run.status, 2);
   const printed = JSON.parse(run.stdout);
   assert.equal(printed.ok, false);
   assert.equal(printed.generationProof, false);
   assert.equal(printed.reason, 'generation_runner_empty_batch');
-  assert.equal(run.stdout.includes('synthetic-secret-value'), false);
+  assert.equal(run.stdout.includes('placeholder-placeholder-value'), false);
 });
