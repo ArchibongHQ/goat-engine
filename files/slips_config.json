@@ -47,6 +47,7 @@
     "target": 3.0,
     "optimizer": {
      "min_legs": 2,
+     "booked_min_legs": 3,
      "search_pool": 24,
      "price_gap_max_pts": 25.0,
      "agreement_bonus_pts": 2.0
@@ -88,6 +89,7 @@
     "target": 3.0,
     "optimizer": {
      "min_legs": 2,
+     "booked_min_legs": 3,
      "search_pool": 24,
      "price_gap_max_pts": 25.0,
      "agreement_bonus_pts": 2.0

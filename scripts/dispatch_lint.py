@@ -30,7 +30,7 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-combined registry branch fix/registry-optimizer-option-a-20261230, registry hash beginning 3da20b96 and checker hash
+combined registry branch fix/registry-gaps1-2-20261230, registry hash beginning 281491a7 and checker hash
 beginning f0a181d3, Peter D31 Option A confirmation 30 Dec 2026. A different production registry is stale and
 refuses. A checker hash beginning 18aba4ac, f4413348, bedea786 or 23cefd3f is superseded
 and refuses by name. Each cited row also carries an Exact words
@@ -140,7 +140,7 @@ PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
 # Pair re-pinned 30 Dec 2026 for Peter D31 Option A confirmation.
 PINNED_REGISTRY_SHA256 = (
-    "3da20b963086af325dd722d6b6f3e0027730d0ee5c85d0d48288e4910f3acd83")
+    "281491a7cbcfdf8181377da822b77b4367574274e4ca3b9fbb56719bcd455824")
 PINNED_REGISTRY_CHECKER_SHA256 = (
     "f0a181d3734393ebb058153c6e8a8a6ac50a287a4526dc739a407a6fbcce3991")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786", "23cefd3f")

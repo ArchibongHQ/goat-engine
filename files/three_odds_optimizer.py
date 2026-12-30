@@ -46,7 +46,12 @@ DEFAULTS = {
     "ceiling": 4.0,
     # rule-map: D31 effect=cap
     "cap": 5,
+    # Search minimum: combinations of 2 to 5 are searched.
+    # rule-map: D31 effect=floor
     "min_legs": 2,
+    # Booked minimum: only 3 to 5 leg slips may book.
+    # rule-map: D31 effect=floor
+    "booked_min_legs": 3,
     # rule-map: D31 effect=floor
     "joint_floor": 0.25,
     # rule-map: D31 effect=cap
@@ -358,13 +363,17 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                                 str(leg["eventId"]),
                                 str(leg.get("market") or ""),
                                 str(leg.get("outcome") or "")))
-    # Search the whole admitted clean pool, never a truncated
-    # search_pool prefix. Qualification is by exact band and
-    # joint floor, not by where a leg ranks.
-    search = clean
+    # Exact ranked search_pool prefix (24 by default), never
+    # the whole admitted clean pool beyond that prefix.
+    # rule-map: D31 effect=cap
+    search_pool = int(cfg["search_pool"])
+    search = clean[:search_pool] if search_pool > 0 else []
     target, ceiling = float(cfg["target"]), float(cfg["ceiling"])
     cap = min(int(cfg["cap"]), 5)
+    # rule-map: D31 effect=floor
     min_legs = max(2, int(cfg["min_legs"]))
+    # rule-map: D31 effect=floor
+    booked_min_legs = max(min_legs, int(cfg["booked_min_legs"]))
     # rule-map: D31 effect=floor
     joint_floor = float(cfg["joint_floor"])
     fifth_key = cfg["fifth_key"]
@@ -652,13 +661,17 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                         or key > best_in_band[0]):
                     best_in_band = (key, stats)
                 # rule-map: D31 effect=floor
-                if stats["joint"] >= joint_floor and (
-                        best is None or key > best[0]):
+                if (new_size >= booked_min_legs
+                        and stats["joint"] >= joint_floor and (
+                        best is None or key > best[0])):
                     best = (key, stats)
-                # Adding any leg lowers the joint objective, or
-                # ties it with more legs, so no extension of an
-                # in-band combination can win the key.
-                continue
+                if new_size >= booked_min_legs:
+                    # Adding any leg lowers the joint objective,
+                    # so no extension of a bookable in-band
+                    # combination can win the key. Below booked
+                    # minimum, extension is the only bookable
+                    # form and must be searched.
+                    continue
             # rule-map: D31 effect=cap
             if new_size >= cap:
                 continue
@@ -719,12 +732,21 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         chosen = best[1]
     elif best_in_band is not None:
         chosen = best_in_band[1]
-        failed.append(
-            "weak day skipped: best in-band combination joint "
-            # rule-map: D31 effect=log
-            "%.1f%% below %.0f%% floor; no code"
-            # rule-map: D31 effect=log
-            % (chosen["joint"] * 100.0, joint_floor * 100.0))
+        if len(chosen["legs"]) < booked_min_legs:
+            failed.append(
+                "below booked minimum %d legs: best searched "
+                "combination has %d leg(s); search minimum is "
+                "%d, booked minimum is %d; no slip, no code, "
+                "never padded" % (booked_min_legs,
+                                  len(chosen["legs"]), min_legs,
+                                  booked_min_legs))
+        else:
+            failed.append(
+                "weak day skipped: best in-band combination joint "
+                # rule-map: D31 effect=log
+                "%.1f%% below %.0f%% floor; no code"
+                # rule-map: D31 effect=log
+                % (chosen["joint"] * 100.0, joint_floor * 100.0))
     else:
         failed.append(
             "band unreachable: no clean %d to %d leg combination "
@@ -754,10 +776,10 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     book = not failed
     if book:
         notes.append(
-            "optimizer: %d leg(s) @%.2f chosen from %d clean pool "
+            "optimizer: %d leg(s) @%.2f chosen from %d search pool "
             "leg(s) for highest joint hit probability; joint %.1f%%, "
             "1-in-%.1f, implied %.1f%%, EV %+.1f%%, overlap %d"
-            % (len(legs), prod, len(clean), joint * 100.0,
+            % (len(legs), prod, len(search), joint * 100.0,
                1.0 / joint if joint else 0.0, 100.0 / prod,
                (joint * prod - 1.0) * 100.0, overlap))
     return {
@@ -809,9 +831,12 @@ def recheck_drop(legs, dropped_ids, build=None):
         joint *= (_pct(leg, "p_model_pct", "p_model", "c_hat",
                        "confidence") or 0.0) / 100.0
     failed = []
-    if len(kept) < max(2, int(cfg["min_legs"])):
-        failed.append("recheck left %d leg(s), below minimum; "
-                      "no replacement, no code" % len(kept))
+    # rule-map: D31 effect=floor
+    booked_min_legs = max(2, int(cfg["booked_min_legs"]))
+    if len(kept) < booked_min_legs:
+        failed.append("recheck left %d leg(s), below booked "
+                      "minimum %d; no replacement, no code"
+                      % (len(kept), booked_min_legs))
     if kept and not float(cfg["target"]) <= prod < float(
             cfg["ceiling"]):
         failed.append("recheck product %.2f outside band; "
