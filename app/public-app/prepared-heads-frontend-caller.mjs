@@ -1039,9 +1039,9 @@ function functionRanges(code) {
         match.index);
       const declaredAssigned = new RegExp(
         '(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)'
-        + '\\s*=\\s*(?:async\\s*)?$').exec(before);
+        + '\\s*=\\s*\\(?\\s*(?:async\\s*)?$').exec(before);
       const assigned = declaredAssigned
-        || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?$/
+        || /(?:^|[;{},])\s*([A-Za-z_$][\w$]*)\s*=\s*\(?\s*(?:async\s*)?$/
           .exec(before);
       const stored = new RegExp(
         '[A-Za-z_$][\\w$]*\\s*(?:\\?\\.)?\\.'
@@ -1178,20 +1178,34 @@ function reachableRanges(code, ranges) {
         && (!range.method || candidate.owner === range.owner))
       .map((candidate) => {
         const scope = containing(candidate);
+        // A rival bound by a declaration list, a parenthesised
+        // initializer or a separate declaration followed by a
+        // plain assignment is still a lexical binding, even
+        // where the assignment spelling alone looks plain.
+        const scopeText = code.slice(scope ? scope.start : 0,
+          candidate.start);
+        const lexicalDeclared = candidate.lexical
+          || [...scopeText.matchAll(
+            /(?:^|[;{}])\s*(?:const|let|var)\s+([^;{}]*)/g)]
+            .some((decl) => new RegExp(
+              '(?:^|,)\\s*' + esc(range.name)
+              + '\\s*(?:=|,|$)').test(decl[1]));
         return {
           candidate,
           scope,
+          lexicalDeclared,
           size: scope ? scope.end - scope.start : Infinity,
         };
       });
     const ownSize = parent ? parent.end - parent.start : Infinity;
-    const shadowed = (index) => rivals.some(({ candidate, scope, size }) =>
+    const shadowed = (index) => rivals.some(
+      ({ candidate, scope, size, lexicalDeclared }) =>
       (!scope || (index >= scope.start && index < scope.end))
       // A hoisted declaration, a const, let or var binding and
       // a method shadow their whole scope; a plain assigned
       // replacement shadows only references after it, so a call
       // before the assignment still runs this body.
-      && (candidate.declared || candidate.lexical || candidate.method
+      && (candidate.declared || lexicalDeclared || candidate.method
         || index >= candidate.start)
       && (size < ownSize
         || (size === ownSize && candidate.start > range.start)));
