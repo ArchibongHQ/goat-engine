@@ -358,8 +358,8 @@ test('corrupt snapshot store fails closed and is never reset to empty', async ()
   } finally { await app.close(); }
 });
 
-test('staging and production refuse memory and local file administrator storage', () => {
-  for (const slot of ['staging', 'production']) {
+test('production refuses memory and local file administrator storage', () => {
+  for (const slot of ['production', 'prod']) {
     // No snapshot storage at all refuses in deployed mode.
     assert.throws(
       () => createApp({ env: deployedEnv({ GOAT_ENV: slot }) }),

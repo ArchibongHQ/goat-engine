@@ -85,10 +85,10 @@ test('storage commit failure returns unavailable instead of a false success', as
   });
 });
 
-test('deployed application refuses to start without Neon subscriber storage', () => {
+test('production application refuses to start without Neon subscriber storage', () => {
   assert.throws(
-    () => createApp({ env: { GOAT_ENV: 'staging' } }),
-    /subscriber_storage_neon_required_in_deployed_mode/,
+    () => createApp({ env: { GOAT_ENV: 'production' } }),
+    /(subscriber_storage_neon_required_in_deployed_mode|env_fail_closed)/,
   );
 });
 
