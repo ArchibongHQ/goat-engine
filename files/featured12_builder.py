@@ -133,6 +133,98 @@ def _parse_dt(v):
         return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
     except Exception: return None
 
+def _sharp_text(value):
+    return "" if value is None else str(value).strip()
+
+def _sharp_norm(value):
+    return " ".join(_sharp_text(value).lower().split())
+
+def sharp_binding_problem(leg):
+    """Return (code, detail) for the first sharp binding fault, else None.
+
+    One binding check for every entry point: named non-SportyBet source,
+    present and parseable timestamp, market, specifier and outcome
+    identical to the leg, and a complete outcome set for the market.
+    No staleness age is enforced because no approved rule exists yet.
+    """
+    if not isinstance(leg, dict):
+        return "SHARP_SOURCE_MISSING", "sharp_source missing"
+    source = _sharp_text(leg.get("sharp_source"))
+    if not source or source.casefold() == "not publicly available":
+        return "SHARP_SOURCE_MISSING", "sharp_source missing"
+    if "sportybet" in source.casefold().replace(" ", ""):
+        return ("SHARP_SOURCE_NOT_SHARP",
+                "sharp_source is SportyBet, a bookie price is not a sharp source")
+    ts = leg.get("sharp_timestamp")
+    if ts is None or (isinstance(ts, str) and not ts.strip()):
+        return "SHARP_TIMESTAMP_MISSING", "sharp_timestamp missing"
+    if _parse_dt(ts) is None:
+        return "SHARP_TIMESTAMP_INVALID", "sharp_timestamp is not parseable"
+    if "sharp_market" not in leg or not _sharp_text(leg.get("sharp_market")):
+        return ("SHARP_MARKET_MISMATCH",
+                "sharp_market missing, leg market is %r" % leg.get("market"))
+    if _sharp_norm(leg.get("sharp_market")) != _sharp_norm(leg.get("market")):
+        return ("SHARP_MARKET_MISMATCH",
+                "sharp_market %r does not match leg market %r"
+                % (leg.get("sharp_market"), leg.get("market")))
+    if "sharp_specifier" not in leg:
+        return ("SHARP_SPECIFIER_MISMATCH",
+                "sharp_specifier missing, leg specifier is %r"
+                % leg.get("specifier"))
+    if _sharp_norm(leg.get("sharp_specifier")) != _sharp_norm(leg.get("specifier")):
+        return ("SHARP_SPECIFIER_MISMATCH",
+                "sharp_specifier %r does not match leg specifier %r"
+                % (leg.get("sharp_specifier"), leg.get("specifier")))
+    if "sharp_outcome" not in leg or not _sharp_text(leg.get("sharp_outcome")):
+        return ("SHARP_OUTCOME_MISMATCH",
+                "sharp_outcome missing, leg outcome is %r"
+                % leg.get("outcome"))
+    if _sharp_norm(leg.get("sharp_outcome")) != _sharp_norm(leg.get("outcome")):
+        return ("SHARP_OUTCOME_MISMATCH",
+                "sharp_outcome %r does not match leg outcome %r"
+                % (leg.get("sharp_outcome"), leg.get("outcome")))
+    raw_set = leg.get("sharp_outcome_set")
+    if isinstance(raw_set, dict):
+        outcomes = list(raw_set.keys())
+    elif isinstance(raw_set, (list, tuple)):
+        outcomes = list(raw_set)
+    else:
+        outcomes = []
+    if not outcomes:
+        return "SHARP_OUTCOME_SET_INCOMPLETE", "sharp_outcome_set missing"
+    clean = [_sharp_norm(x) for x in outcomes]
+    if any(not x for x in clean) or len(set(clean)) != len(clean):
+        return ("SHARP_OUTCOME_SET_INCOMPLETE",
+                "sharp_outcome_set must name distinct non-empty outcomes")
+    if _sharp_norm(leg.get("sharp_outcome")) not in clean:
+        return ("SHARP_OUTCOME_SET_INCOMPLETE",
+                "sharp_outcome is not in sharp_outcome_set")
+    market_norm = _sharp_norm(leg.get("market"))
+    three_way = any(tok in market_norm for tok in ("1x2", "match winner",
+                                                   "home/draw/away"))
+    required = 3 if three_way else 2
+    if len(clean) < required:
+        return ("SHARP_OUTCOME_SET_INCOMPLETE",
+                "sharp_outcome_set has %d outcomes, market needs %d"
+                % (len(clean), required))
+    odds = leg.get("sharp_market_odds") or leg.get("sharp_odds_list")
+    if isinstance(odds, (int, float)) and not isinstance(odds, bool):
+        odds = [odds]
+    if isinstance(odds, (list, tuple)) and len(odds) in (2, 3) and len(clean) != len(odds):
+        return ("SHARP_OUTCOME_SET_INCOMPLETE",
+                "sharp_outcome_set has %d outcomes for %d market odds"
+                % (len(clean), len(odds)))
+    return None
+
+def _reject_detail(code, leg):
+    if isinstance(code, str) and code.startswith("SHARP_"):
+        problem = sharp_binding_problem(leg if isinstance(leg, dict) else {})
+        if problem and problem[0] == code:
+            return problem[1]
+        if code == "SHARP_SOURCE_MISSING":
+            return "sharp_source missing"
+    return code
+
 def _audit_status(leg):
     """One label truth, fail closed: NOT_SUPPORTED in any stamp wins."""
     if not isinstance(leg,dict): return "UNVERIFIABLE"
@@ -277,6 +369,8 @@ def _global_reject(leg,now,buffer=30):
     if leg["audit_status"]=="NOT_SUPPORTED": return "NOT_SUPPORTED"
     if leg["audit_status"] in ("UNVERIFIABLE",""): return "AUDIT_UNVERIFIABLE"
     if leg.get("sharp_source") in (None,"","Not publicly available"): return "SHARP_SOURCE_MISSING"
+    binding=sharp_binding_problem(leg)
+    if binding: return binding[0]
     if not leg["devig_valid"]: return "DEVIG_INVALID"
     if leg["calibrated_ev"] is None or leg["calibrated_ev"]<=0: return "NEGATIVE_EV"
     if leg["coherence_gap"] is None or leg["coherence_gap"]>.12: return "COHERENCE_QUARANTINE"
@@ -342,7 +436,7 @@ def _compile(spec,pool,usage,rejected):
     cand=[]
     for leg in pool:
         r=_cat_reject(leg,spec,usage)
-        if r: rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":r,"detail":r})
+        if r: rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":r,"detail":_reject_detail(r,leg)})
         else: cand.append(leg)
     cand=_rank(cand,spec)
     selected=[]
@@ -411,7 +505,7 @@ def build_featured12(raw_legs,now=None):
     for leg in legs:
         r=_global_reject(leg,now,10)
         if r:
-            rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":"global","rejection_code":r,"detail":r})
+            rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":"global","rejection_code":r,"detail":_reject_detail(r,leg)})
         else: pool.append(leg)
     usage={}; slips=[]
     for spec in CATS:
@@ -419,7 +513,7 @@ def build_featured12(raw_legs,now=None):
         for l in pool:
             r=_global_reject(l,now,buf)
             if r:
-                rejected.append({"event_id":l["event_id"],"fixture":l["fixture"],"market":l["market"],"category":key,"rejection_code":r,"detail":r})
+                rejected.append({"event_id":l["event_id"],"fixture":l["fixture"],"market":l["market"],"category":key,"rejection_code":r,"detail":_reject_detail(r,l)})
             else: cat_pool.append(l)
         slips.append(_compile(spec,cat_pool,usage,rejected))
     booked=sum(1 for s in slips if s["status"] in ("BOOKED","SHORT_SHIPPED"))
@@ -451,7 +545,9 @@ def rebind_featured(slip,live,now=None):
         if odds is None or odds<=1: continue
         p=_f(leg.get("model_prob"))
         if p is None or ev(p,odds)<=0: continue
-        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
+        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds)
+        if sharp_binding_problem(x): continue
+        kept.append(x)
     joint,comb,sev=_metrics(kept)
     x=spec[-1]
     reason=None
@@ -489,12 +585,14 @@ def render_featured12_html(board):
         link=str(slip.get("sportybet_link") or "")
         if link.lower().startswith(("http://","https://")):
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
-        out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th></tr></thead><tbody>')
+        out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp timestamp</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:
-            out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
+            out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture")),_esc(leg.get("market")),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
-              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev"))))
+              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),
+              _esc(leg.get("sharp_source") or "Not publicly available"),
+              _esc(leg.get("sharp_timestamp") or "Not publicly available")))
         out.append('</tbody></table></article>')
     rejected=(board or {}).get("rejected_audit_log") or []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))

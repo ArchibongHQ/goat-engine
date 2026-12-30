@@ -13,14 +13,25 @@ def leg(i,prob=.72,odds=1.50,**kw):
  "kickoff_iso":"2026-12-29T20:00:00+01:00","family":"totals over 1.5",
  "market":"Over/Under","outcome":"Over 1.5","bookie_odds":odds,"model_prob":prob,
  "sharp_odds":1.45,"sharp_market_odds":[1.45,2.80],"sharp_source":"named",
+ "sharp_timestamp":"2026-12-29T11:55:00+01:00","sharp_market":"Over/Under",
+ "sharp_specifier":"","sharp_outcome":"Over 1.5",
+ "sharp_outcome_set":["Over 1.5","Under 1.5"],
  "data_tier":1,"is_senior":True,"thin_data":False,"audit_status":"SUPPORTED",
  "is_signed_arbiter":True,"is_main_run":True,"league_over15_rate":.8,"combined_xg":3.0,
  "xg_sample_matches":8,"xg_source":"fotmob","engine_exact_match":True,
  "oracle_prob":prob,"goat_prob":prob}
- d.update(kw); return d
+ d.update(kw)
+ if "market" in kw and "sharp_market" not in kw: d["sharp_market"]=d["market"]
+ if "outcome" in kw and "sharp_outcome" not in kw:
+  d["sharp_outcome"]=d["outcome"]
+  d["sharp_outcome_set"]=[d["outcome"],"Synthetic counterpart"]
+ return d
 def leg3(i,prob=.72,odds=1.50,**kw):
  fam,market,outcome=FAMS[i%3]
- return leg(i,prob,odds,family=fam,market=market,outcome=outcome,**kw)
+ binding={"sharp_market":market,"sharp_outcome":outcome,
+  "sharp_specifier":"","sharp_outcome_set":[outcome,"Synthetic counterpart"]}
+ binding.update(kw)
+ return leg(i,prob,odds,family=fam,market=market,outcome=outcome,**binding)
 class T(unittest.TestCase):
  def test_devig_power_and_fail_closed(self):
   p,valid,m=f.devig(2.0,[2.0,3.4,3.8]); self.assertTrue(valid);self.assertEqual(m,"power");self.assertTrue(0<p<1)
