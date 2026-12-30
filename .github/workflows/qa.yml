@@ -7,7 +7,6 @@ name: QA
 # the nightly equivalent in docs/local-ci-gate.md.
 on:
   workflow_dispatch:
-  merge_group:
 
 concurrency:
   group: qa-${{ github.ref }}

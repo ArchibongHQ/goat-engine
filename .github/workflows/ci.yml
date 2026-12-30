@@ -32,8 +32,8 @@
 # of the parallel exact suite during the public window. The Node
 # job and the cheap gates never fetch it.
 #
-# Caching: pip is cached against requirements.txt (one pinned
-# dependency). There is no npm cache because the app has no
+# Caching: pip is cached against requirements.txt, whose hash
+# keys the cache. There is no npm cache because the app has no
 # lockfile and no installed dependencies, so there is nothing to
 # cache and setup-node cache: npm would fail the job. The npm
 # audit step arms itself when a lockfile lands, as in app-ci.yml.
