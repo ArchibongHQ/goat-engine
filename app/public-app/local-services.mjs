@@ -744,6 +744,14 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       const user = db.data.users.find((u) => u.telegramId && u.telegramId === String(telegramId));
       return user && !user.paused && !user.excluded ? publicUser(user) : null;
     },
+    // Internal only: maps a session user to the Clerk subject for
+    // the Neon users.clerk_id lookup. Never added to publicUser,
+    // never serialised in a response, log or error.
+    identityFor(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return null;
+      return { clerkId: user.clerkId || null, email: user.email ?? null };
+    },
     verify(token) {
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
