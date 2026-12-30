@@ -270,8 +270,10 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // so it would hide exactly the expired codes. Absent or
     // unparseable stays null and never flags expired.
     const stamp = field(slip, 'booked_at_utc');
+    // Strict parse only: loose Date.parse rolls overflow dates
+    // forward, which could hide an expired code as fresh.
     const issuedMs = code && typeof stamp === 'string'
-      ? Date.parse(stamp) : NaN;
+      ? parseStrictTimestampMs(stamp) : NaN;
     const codeIssuedAt = Number.isNaN(issuedMs)
       ? null : new Date(issuedMs).toISOString();
     return {
@@ -690,7 +692,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const rawStamp = typeof stamp === 'string' ? stamp
       : (typeof prior === 'string' ? prior : null);
     const issuedMs = cleaned.code && rawStamp !== null
-      ? Date.parse(rawStamp) : NaN;
+      ? parseStrictTimestampMs(rawStamp) : NaN;
     const codeIssuedAt = Number.isNaN(issuedMs)
       ? null : new Date(issuedMs).toISOString();
     return {

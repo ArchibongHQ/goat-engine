@@ -106,3 +106,13 @@ test('signed bundle keeps the slip stamp through the allowlist', () => {
   assert.equal(row(b).codeIssuedAt, fresh);
   assert.equal(row(b).codeExpired, false);
 });
+
+test('overflow or loose stamp stays null, never rolls forward', () => {
+  for (const bad of ['2026-02-30T10:00:00Z', 'Dec 19 2026',
+    '2026-12-19', '2026-12-19T24:00:00Z']) {
+    const b = boardWith([slip({ booked_at_utc: bad })],
+      new Date().toISOString());
+    assert.equal(row(b).codeIssuedAt, null, bad);
+    assert.equal(row(b).codeExpired, false, bad);
+  }
+});
