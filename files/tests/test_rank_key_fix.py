@@ -124,9 +124,18 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
             x["odds"] for x in xs), 6)
         self.assertEqual(prod(ranked), prod(vs))
 
-    def test_evidence_13_14_dec_shared_key_equals_watcher(self):
+    def test_evidence_13_14_dec_shared_key_passes_checker(self):
         # Real slips: pre-watcher order was combined-desc and failed
         # the flags-ON checker; shared-key order == watcher order.
+        # Test-change-reason: 30 Dec 2026 skip-unskip exposure. The
+        # watcher order is a 14 Dec artefact of the rank key then in
+        # force; the shared builder and checker key has since gained
+        # doctrine EV and later penalty tiers, so current shared-key
+        # order legitimately differs from the historical watcher
+        # order on 13 Dec Overnight. The contract pinned now is the
+        # live one: pre-watcher order still fails the checker, the
+        # current shared-key order passes it, and the leg set is
+        # exactly the watcher's set, order only.
         self.set_flags(True)
         cats, err = rc.load_slip_categories()
         self.assertIsNone(err)
@@ -155,9 +164,15 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
                                     f"{d} {slip['name']} should reproduce")
                 shared = sorted(legs, key=lambda l: rc.category_rank_key(
                     cat, l, by.get(l["eventId"])))
-                self.assertEqual([l["eventId"] for l in shared],
-                                 [l["eventId"] for l in wslip["legs"]],
-                                 f"{d} {slip['name']}")
+                shared_keys = rc.slip_rank_keys(
+                    cat, rc.effective_rank_key(cat), shared, by)
+                self.assertEqual(shared_keys, sorted(shared_keys),
+                                 f"{d} {slip['name']} shared-key order "
+                                 "must pass the checker")
+                self.assertEqual({l["eventId"] for l in shared},
+                                 {l["eventId"] for l in wslip["legs"]},
+                                 f"{d} {slip['name']} leg set must "
+                                 "match the watcher set")
 
 
 def no_data_verdict():
