@@ -76,8 +76,10 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -658,9 +660,33 @@ def record_release(repo_dir, live_dir):
         "recorded_at": datetime.now(timezone(timedelta(hours=1))).isoformat(),
     }
     path = os.path.join(live_dir, "release_sha.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(record, f, indent=1, sort_keys=True)
-        f.write("\n")
+    # Exclusive temp in the live folder plus replace: a planted symlink
+    # or hardlink at release_sha.json is replaced itself, never followed
+    # or truncated through (lane 4458 hole 7).
+    fd, tmp_path = tempfile.mkstemp(dir=live_dir, prefix=".release_sha.",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(record, f, indent=1, sort_keys=True)
+            f.write("\n")
+        # Preserve a lawful existing record mode masked to
+        # 0o777; a planted link or no record falls back to
+        # 0o644, never the link target mode and never mkstemp
+        # 0o600 by accident.
+        try:
+            _st = os.lstat(path)
+            mode = (_st.st_mode & 0o777
+                    if stat.S_ISREG(_st.st_mode) else 0o644)
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     return path, record
 
 

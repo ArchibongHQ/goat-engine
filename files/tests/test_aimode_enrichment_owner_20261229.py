@@ -347,8 +347,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       endpoint_notes[-1])
         # Test-change-reason: sharp binding note is the last
         # manifest note after restacking onto the booking landing;
-        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 842/903.
-        # union recount is 61 core plus 842 closure equals 903.
+        # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
+        # union recount is 64 core plus 845 closure equals 909.
         booking_notes = [note for note in manifest["notes"]
                          if note.startswith("Booking production")]
         self.assertTrue(booking_notes)
@@ -372,14 +372,28 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(full_notes)
         self.assertIn("61 core plus 842 import closure equals 903",
                       full_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("Merge of PR 1220 with main Oracle 409", note)
+        # Test-change-reason: the withheld manifest note is the
+        # last note after the 30 Dec 2026 restack, so select the
+        # merge note by its opening words, never by position.
+        merge_notes = [note for note in manifest["notes"]
+                       if note.startswith(
+                           "Merge of PR 1220 with main Oracle 409")]
+        self.assertTrue(merge_notes)
+        note = merge_notes[-1]
         # Test-change-reason: exactly one note carries the current
-        # recount string (the Oracle 409 note asserted above); the
+        # recount string (the withheld note asserted below); the
         # merge note names the union without repeating the recount,
         # so the recount pin test counts one carrier.
         self.assertIn("union recount is carried by the Oracle 409",
                       note)
+        withheld_notes = [note for note in manifest["notes"]
+                          if note.startswith(
+                              "Withheld manifest sync route")]
+        self.assertTrue(withheld_notes)
+        self.assertIn("64", withheld_notes[-1])
+        self.assertIn("845", withheld_notes[-1])
+        self.assertIn("909 unique names", withheld_notes[-1])
+        self.assertEqual(manifest["notes"][-1], withheld_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -387,8 +401,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
-        self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 842)
+        self.assertEqual(len(manifest["modules"]), 64)
+        self.assertEqual(len(manifest["import_closure"]), 845)
 
 
 if __name__ == "__main__":

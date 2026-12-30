@@ -989,11 +989,649 @@ class RestoreDownload(unittest.TestCase):
             self.assertEqual((td / "out" / "inner.txt").read_bytes(),
                              b"hello restore\n")
 
+    def _synthetic_archive(self, encryption=None):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            data = b"hello restore\n"
+            info = tarfile.TarInfo("inner.txt"); info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        blob = buf.getvalue()
+        half = len(blob) // 2
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob[:half],
+                  "goat-backup/runs/x.tar.xz.part001": blob[half:]}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        if encryption is not None:
+            entry["encryption"] = encryption
+        return chunks, entry
+
+    def _run_restore(self, td, chunks, entry, served=None):
+        served = served or chunks
+        def fake_download(key, token, dest):
+            Path(dest).write_bytes(served[key])
+        with mock.patch.object(r2, "manifest",
+                               return_value={entry["key"]: entry}), \
+                mock.patch.object(r2, "list_r2", return_value=[
+                    {"key": p["key"], "size": p["size"], "etag": "e"}
+                    for p in entry["parts"]]), \
+                mock.patch.object(r2, "mint",
+                                  return_value={k: "t" for k in chunks}), \
+                mock.patch.object(r2, "download_part", fake_download), \
+                mock.patch.object(r2, "LOG", td / "log"):
+            return r2.restore_download(entry["key"], td / "out")
+
+    def test_tampered_part_refused_and_nothing_extracted(self):
+        chunks, entry = self._synthetic_archive()
+        served = dict(chunks)
+        bad = bytearray(served["goat-backup/runs/x.tar.xz.part001"])
+        bad[0] ^= 0xFF
+        served["goat-backup/runs/x.tar.xz.part001"] = bytes(bad)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry, served=served)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "inner.txt").exists())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
+            self.assertIn("sha256 mismatch",
+                          (td / "log").read_text())
+
+    def test_unencrypted_archive_restore_warns_as_limit(self):
+        chunks, entry = self._synthetic_archive()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            log_text = (td / "log").read_text()
+            self.assertIn("unencrypted", log_text)
+            self.assertIn("warning", log_text)
+        enc = {"algorithm": "aes-256-gcm",
+               "key_source": "secure-vault", "key_id": "k1"}
+        chunks, entry = self._synthetic_archive(encryption=enc)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("unencrypted", (td / "log").read_text())
+
+    def _archive_with_members(self, members):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            for name, kind, linkname, data in members:
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                info.linkname = linkname
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data) if data else None)
+        blob = buf.getvalue()
+        half = len(blob) // 2
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob[:half],
+                  "goat-backup/runs/x.tar.xz.part001": blob[half:]}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        return chunks, entry
+
+    def test_hostile_members_refused_cleanly_no_partial(self):
+        import tarfile
+        good = ("inner.txt", tarfile.REGTYPE, "", b"hello restore\n")
+        hostile = [
+            ("../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ("a/../../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ("a/../inner.txt", tarfile.REGTYPE, "", b"x"),
+            ("/abs.txt", tarfile.REGTYPE, "", b"x"),
+            ("link", tarfile.SYMTYPE, "/etc/passwd", b""),
+            ("link", tarfile.SYMTYPE, "../outside", b""),
+            ("hard", tarfile.LNKTYPE, "../outside", b""),
+            ("hard", tarfile.LNKTYPE, "/etc/passwd", b""),
+            ("dev", tarfile.CHRTYPE, "", b""),
+            ("dev", tarfile.BLKTYPE, "", b""),
+            ("fifo", tarfile.FIFOTYPE, "", b""),
+            ("../" + "x" * 200 + "\nINJECTED LOG LINE",
+             tarfile.REGTYPE, "", b"x"),
+        ]
+        for member in hostile:
+            with self.subTest(member=member[0], kind=member[1]):
+                chunks, entry = self._archive_with_members(
+                    [good, member])
+                with tempfile.TemporaryDirectory() as td:
+                    td = Path(td)
+                    rc = self._run_restore(td, chunks, entry)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("hostile archive member",
+                                  (td / "log").read_text())
+                    # No partial extraction, nothing outside, and
+                    # the joined archive does not claim success.
+                    self.assertFalse((td / "out" / "inner.txt").exists())
+                    self.assertFalse((td / "escape.txt").exists())
+                    self.assertFalse((td / "out" / "x.tar.xz").exists())
+                    self.assertFalse((td / "out" / "link").exists())
+                    self.assertFalse((td / "out" / "hard").exists())
+                    # A hostile name cannot shape the log: injected
+                    # text never appears as its own log line.
+                    for line in (td / "log").read_text().splitlines():
+                        self.assertFalse(
+                            line.startswith("INJECTED LOG LINE"))
+
+    def test_preexisting_target_refused_original_kept(self):
+        import tarfile
+        # Overwrite-then-fail order from lane 1159: pre.txt would
+        # be overwritten before the clash member fails part-way.
+        members = [
+            ("pre.txt", tarfile.REGTYPE, "", b"new content\n"),
+            ("clash", tarfile.REGTYPE, "", b"x"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            (out / "clash").mkdir(parents=True)
+            (out / "clash" / "keep.txt").write_bytes(b"keep\n")
+            (out / "pre.txt").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "pre.txt").read_bytes(),
+                             b"original\n")
+            self.assertEqual((out / "clash" / "keep.txt").read_bytes(),
+                             b"keep\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_target_refused_even_if_restore_would_work(self):
+        import tarfile
+        members = [("inner.txt", tarfile.REGTYPE, "",
+                    b"new content\n")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "inner.txt").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "inner.txt").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_file_as_parent_refused_original_kept(self):
+        import tarfile
+        members = [("sub/inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "sub").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "sub").read_bytes(), b"original\n")
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_link_as_parent_refused_original_kept(self):
+        import tarfile
+        members = [("sub/inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            elsewhere = td / "elsewhere"
+            elsewhere.mkdir(parents=True)
+            out.mkdir(parents=True)
+            (out / "sub").symlink_to(elsewhere, target_is_directory=True)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertFalse((elsewhere / "inner.txt").exists())
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_preexisting_archive_file_refused_original_kept(self):
+        import tarfile
+        members = [("inner.txt", tarfile.REGTYPE, "", b"x")]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            (out / "x.tar.xz").write_bytes(b"original\n")
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("already exists", (td / "log").read_text())
+            self.assertEqual((out / "x.tar.xz").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "inner.txt").exists())
+
+    def test_directory_member_on_existing_directory_allowed(self):
+        import tarfile
+        members = [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello\n"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "out" / "sub").mkdir(parents=True)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out" / "sub" / "inner.txt")
+                             .read_bytes(), b"hello\n")
+
+    def test_implicit_parent_dirs_cleaned_on_partway_failure(self):
+        import tarfile
+        # The nested file creates implicit parent folders, then a
+        # file member landing on one of those folders fails
+        # part-way. No empty implicit folder may remain.
+        members = [
+            ("nest/deep/file.txt", tarfile.REGTYPE, "", b"x"),
+            ("nest/deep", tarfile.REGTYPE, "", b"x"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "nest").exists())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
+
+    def test_unreadable_archive_refused_cleanly(self):
+        blob = b"not a tar archive at all"
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("unreadable archive",
+                          (td / "log").read_text())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
+
+    def _assert_link_refused(self, members, setup, kept):
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            setup(out)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("refused", (td / "log").read_text())
+            for rel, data in kept.items():
+                self.assertEqual((out / rel).read_bytes(), data)
+            self.assertFalse((out / "x.tar.xz").exists())
+            self.assertFalse((out / "link").exists()
+                             or (out / "link").is_symlink())
+            self.assertFalse((out / "hard").exists())
+
+    def test_symlink_member_write_through_refused(self):
+        import tarfile
+        members = [
+            ("link", tarfile.SYMTYPE, "sub", b""),
+            ("link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "sub").mkdir()
+            (out / "sub" / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"sub/keep.txt": b"original\n"})
+
+    def test_symlink_to_dot_write_through_refused(self):
+        import tarfile
+        members = [
+            ("link", tarfile.SYMTYPE, ".", b""),
+            ("link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"keep.txt": b"original\n"})
+
+    def test_nested_symlink_write_through_refused(self):
+        import tarfile
+        members = [
+            ("a", tarfile.DIRTYPE, "", b""),
+            ("a/link", tarfile.SYMTYPE, "../sub", b""),
+            ("a/link/keep.txt", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "sub").mkdir()
+            (out / "sub" / "keep.txt").write_bytes(b"original\n")
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out = td / "out"
+            out.mkdir(parents=True)
+            setup(out)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertEqual((out / "sub" / "keep.txt").read_bytes(),
+                             b"original\n")
+            self.assertFalse((out / "a").exists())
+            self.assertFalse((out / "x.tar.xz").exists())
+
+    def test_hardlink_to_preexisting_then_duplicate_refused(self):
+        import tarfile
+        members = [
+            ("hard", tarfile.LNKTYPE, "keep.txt", b""),
+            ("hard", tarfile.REGTYPE, "", b"OVERWRITTEN"),
+        ]
+        def setup(out):
+            (out / "keep.txt").write_bytes(b"original\n")
+        self._assert_link_refused(
+            members, setup, {"keep.txt": b"original\n"})
+
+    def test_duplicate_member_target_refused(self):
+        import tarfile
+        members = [
+            ("inner.txt", tarfile.REGTYPE, "", b"first\n"),
+            ("./inner.txt", tarfile.REGTYPE, "", b"second\n"),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "inner.txt").exists())
+
+    def test_lawful_symlink_and_hardlink_still_restore(self):
+        import tarfile
+        members = [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello\n"),
+            ("link", tarfile.SYMTYPE, "sub/inner.txt", b""),
+            ("hard", tarfile.LNKTYPE, "sub/inner.txt", b""),
+        ]
+        chunks, entry = self._archive_with_members(members)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            out = td / "out"
+            self.assertEqual((out / "link").read_bytes(), b"hello\n")
+            self.assertEqual((out / "hard").read_bytes(), b"hello\n")
+
     def test_worker_source_has_authed_download_route(self):
         src = (Path(FILES) / "backup_worker.js").read_text()
         self.assertIn('req.method === "GET"', src)
         self.assertIn("env.BUCKET.get(key)", src)
         self.assertIn("x-upload-token", src)
+
+class RestoreDrillLocal(unittest.TestCase):
+    """Local restore drill: a downloaded archive drills with no
+    credential, no mint, no object list, and no manifest."""
+
+    def setUp(self):
+        # The drill logs through the module LOG path. Point it at a
+        # temp file so tests never read or write the real backup
+        # log, and never depend on its folder existing (it does not
+        # exist on a clean hosted runner).
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(r2, "LOG", Path(tmp.name) / "log")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _archive(self, td, members):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            for name, kind, link, data in members:
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                info.linkname = link
+                info.size = len(data) if kind == tarfile.REGTYPE else 0
+                tf.addfile(info, io.BytesIO(data)
+                           if kind == tarfile.REGTYPE else None)
+        path = td / "drill.tar.xz"
+        path.write_bytes(buf.getvalue())
+        return path
+
+    def _good(self, td):
+        import tarfile
+        return self._archive(td, [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello drill\n"),
+        ])
+
+    def test_good_archive_extracts_without_credential(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with mock.patch.object(r2, "mint",
+                                   side_effect=AssertionError("mint")), \
+                 mock.patch.object(r2, "list_r2",
+                                   side_effect=AssertionError("list")):
+                rc = r2.restore_drill_local(archive, td / "out", sha)
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/sub/inner.txt").read_bytes(),
+                             b"hello drill\n")
+            self.assertTrue(archive.exists())
+
+    def test_sha_mismatch_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            rc = r2.restore_drill_local(archive, td / "out", "0" * 64)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_hostile_member_refuses_archive_kept(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._archive(td, [
+                ("inner.txt", tarfile.REGTYPE, "", b"x"),
+                ("../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ])
+            rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/inner.txt").exists())
+            self.assertFalse((td / "escape.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_existing_target_refuses_nothing_overwritten(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            target = td / "out/sub/inner.txt"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"keep me\n")
+            rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertEqual(target.read_bytes(), b"keep me\n")
+
+    def test_member_count_over_cap_refuses_nothing_extracted(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._archive(td, [
+                ("a.txt", tarfile.REGTYPE, "", b"a"),
+                ("b.txt", tarfile.REGTYPE, "", b"b"),
+                ("c.txt", tarfile.REGTYPE, "", b"c"),
+            ])
+            with mock.patch.object(r2, "MAX_RESTORE_MEMBERS", 2):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/a.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_extracted_size_over_cap_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(
+                    r2, "MAX_RESTORE_EXTRACTED_BYTES", 4):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_extracted_size_over_free_space_refuses(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(
+                    r2.shutil, "disk_usage",
+                    return_value=mock.Mock(free=1)):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def _pax_archive(self, td, comment_len, count=1):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz",
+                          format=tarfile.PAX_FORMAT) as tf:
+            for i in range(count):
+                info = tarfile.TarInfo(f"f{i}.txt")
+                info.size = 1
+                info.pax_headers = {"comment": "x" * comment_len}
+                tf.addfile(info, io.BytesIO(b"x"))
+        path = td / "drill.tar.xz"
+        path.write_bytes(buf.getvalue())
+        return path
+
+    def test_oversized_pax_header_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 5000)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/f0.txt").exists())
+            self.assertIn("header", (td / "log").read_text())
+            self.assertTrue(archive.exists())
+
+    def test_oversized_gnu_longname_refuses_nothing_extracted(self):
+        import io, tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            name = "/".join(["a" * 100] * 30) + "/f.txt"
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:xz",
+                              format=tarfile.GNU_FORMAT) as tf:
+                info = tarfile.TarInfo(name)
+                info.size = 1
+                tf.addfile(info, io.BytesIO(b"x"))
+            archive = td / "drill.tar.xz"
+            archive.write_bytes(buf.getvalue())
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out").exists()
+                             and any((td / "out").rglob("f.txt")))
+            self.assertIn("header", (td / "log").read_text())
+
+    def test_many_small_headers_over_scan_cap_refuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 400, count=20)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_HEADER_SCAN_BYTES", 8192,
+                     create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/f0.txt").exists())
+            self.assertIn("header", (td / "log").read_text())
+
+    def test_small_pax_header_still_restores(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._pax_archive(td, 100)
+            with mock.patch.object(r2, "LOG", td / "log"), \
+                 mock.patch.object(r2, "MAX_RESTORE_HEADER_BYTES",
+                                   1024, create=True), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_HEADER_SCAN_BYTES", 65536,
+                     create=True):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/f0.txt").read_bytes(), b"x")
+
+    def test_archive_exactly_at_caps_still_restores(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            with mock.patch.object(r2, "MAX_RESTORE_MEMBERS", 2), \
+                 mock.patch.object(
+                     r2, "MAX_RESTORE_EXTRACTED_BYTES",
+                     len(b"hello drill\n")), \
+                 mock.patch.object(
+                     r2.shutil, "disk_usage",
+                     return_value=mock.Mock(
+                         free=r2.RESTORE_FREE_RESERVE_BYTES
+                         + len(b"hello drill\n"))):
+                rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/sub/inner.txt").read_bytes(),
+                             b"hello drill\n")
+
+    def test_missing_and_wrong_name_refuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.assertEqual(
+                r2.restore_drill_local(td / "nope.tar.xz", td / "out"), 1)
+            plain = td / "plain.xz"
+            plain.write_bytes(b"x")
+            self.assertEqual(
+                r2.restore_drill_local(plain, td / "out"), 1)
+            archive = self._good(td)
+            self.assertEqual(
+                r2.restore_drill_local(archive, td / "out", "zz"), 1)
+
+    def test_missing_log_folder_does_not_mask_drill_result(self):
+        # A log path whose folder does not exist (clean runner, or
+        # the hidden folder was moved) must not turn a refusal or
+        # a success into a crash. Logging is best effort; the
+        # printed line still reaches the caller.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            missing = td / "no-such-folder" / "r2_backup.log"
+            with mock.patch.object(r2, "LOG", missing):
+                self.assertEqual(
+                    r2.restore_drill_local(td / "nope.tar.xz",
+                                           td / "out"), 1)
+                self.assertEqual(
+                    r2.restore_drill_local(archive, td / "out2"), 0)
+
+    def test_archive_name_cannot_forge_a_log_line(self):
+        # A newline in the archive name must not shape the log:
+        # the age check trusts a clean done line, so a forged one
+        # could make a stale backup look fresh.
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            forged = ("x\n2026-12-30T00:00:00+00:00 done "
+                      "uploaded=[] failed=[]\n.tar.xz")
+            rc = r2.restore_drill_local(td / forged, td / "out")
+            self.assertEqual(rc, 1)
+            lines = Path(r2.LOG).read_text().splitlines()
+            self.assertEqual(len(lines), 1)
+            # The age check fallback trusts any line holding a
+            # clean done marker, so the forged marker must not
+            # survive into the log in any form.
+            self.assertFalse(any(
+                " done " in line and "failed=[]" in line
+                for line in lines))
 
 if __name__ == "__main__":
     unittest.main()

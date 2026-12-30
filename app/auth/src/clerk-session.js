@@ -7,16 +7,59 @@ import { principalFromClaims } from './index.js';
 
 const SLOTS = ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET', 'CLERK_ISSUER_URL'];
 
+// Owner ruling, 28 December 2026: admin second factor freshness is 5
+// minutes, admin actions only, ordinary sign in unchanged. The window
+// is named configuration so the ruling is not a magic literal; an
+// unreadable value refuses admin actions by name instead of inventing
+// a fallback, and never blocks ordinary sign in.
+export const ADMIN_MFA_MAX_AGE_ENV = 'CLERK_ADMIN_MFA_MAX_AGE_MIN';
+export const ADMIN_MFA_DEFAULT_MAX_AGE_MIN = 5;
+
+function readMaxAgeMinutes(value) {
+  if (typeof value === 'number')
+    return Number.isFinite(value) && Number.isInteger(value) && value > 0 ? value : null;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!/^\d+$/.test(text)) return null;
+    const n = Number(text);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  return null;
+}
+
+function adminMfaWindow(env, override) {
+  if (override !== undefined) {
+    // The explicit option is a caller number, never text or a boolean.
+    const minutes = typeof override === 'number' ? readMaxAgeMinutes(override) : null;
+    return minutes === null
+      ? { ok: false, reason: 'admin_mfa_window_invalid', source: 'option' }
+      : { ok: true, minutes, source: 'option' };
+  }
+  const raw = env[ADMIN_MFA_MAX_AGE_ENV];
+  if (raw === undefined || (typeof raw === 'string' && raw.trim() === ''))
+    return { ok: true, minutes: ADMIN_MFA_DEFAULT_MAX_AGE_MIN, source: 'default' };
+  const minutes = typeof raw === 'string' ? readMaxAgeMinutes(raw) : null;
+  return minutes === null
+    ? { ok: false, reason: 'admin_mfa_window_invalid', source: 'env' }
+    : { ok: true, minutes, source: 'env' };
+}
+
 export function authReadiness(env = process.env) {
   // CLERK_ISSUER_URL is optional when the publishable key is set,
   // because issuerFrom decodes the issuer host from that key.
   const missing = SLOTS.filter((n) => !env[n] // rule-map: D34 effect=filter
     && !(n === 'CLERK_ISSUER_URL' && env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY));
+  const window = adminMfaWindow(env, undefined);
   return {
     mode: missing.length === 0 ? 'configured' : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
     slots: SLOTS, missing,
     authorizedPartiesConfigured: Boolean(env.CLERK_AUTHORIZED_PARTIES),
-    mfa: { requiredForAdmin: true, methods: ['totp'], gated: 'Clerk plan and live keys, owner step' },
+    mfa: {
+      requiredForAdmin: true, methods: ['totp'], gated: 'Clerk plan and live keys, owner step',
+      adminMaxAgeMin: window.ok ? window.minutes : null,
+      adminMaxAgeEnv: ADMIN_MFA_MAX_AGE_ENV,
+      adminMaxAgeState: window.ok ? window.source : 'invalid_config',
+    },
     passkeys: { supported: true, gated: 'Clerk plan and live keys, owner step' },
   };
 }
@@ -38,8 +81,9 @@ function issuerFrom(env) {
 
 export function createClerkSessionVerifier({ env = process.env, fetchImpl = globalThis.fetch,
   now = () => Date.now(), jwksTtlMs = 10 * 60_000, clockSkewSec = 30,
-  jwksForceCooldownMs = 60_000, jwksTimeoutMs = 5_000, adminMfaMaxAgeMin = 12 * 60 } = {}) {
+  jwksForceCooldownMs = 60_000, jwksTimeoutMs = 5_000, adminMfaMaxAgeMin = undefined } = {}) {
   const issuer = issuerFrom(env);
+  const mfaWindow = adminMfaWindow(env, adminMfaMaxAgeMin);
   const parties = (env.CLERK_AUTHORIZED_PARTIES || '').split(',').map((s) => s.trim()).filter(Boolean);
   let cache = null; // { keys: Map kid->KeyObject, fetchedAt }
   async function jwks(force = false) {
@@ -116,14 +160,24 @@ export function createClerkSessionVerifier({ env = process.env, fetchImpl = glob
       // factor]; -1 means that factor was never verified this session.
       // Strict types: null, empty string and arrays coerce to >= 0 in
       // JavaScript and must never count as a verified second factor.
-      // Freshness: a second factor from long ago is not an admin
-      // step-up, so admin MFA ages out after adminMfaMaxAgeMin.
+      // Freshness: admin actions need a second factor at most
+      // adminMfaMaxAgeMin old, 5 minutes by owner ruling unless the
+      // named configuration says otherwise. The gate fires only for
+      // role admin, so ordinary sign in never needs a second factor
+      // and is never blocked by an unreadable window value. Age rides
+      // the return so the app session record can carry it; null means
+      // never verified or malformed.
+      const isAdmin = principal.roles.includes('admin');
+      if (isAdmin && !mfaWindow.ok) return { ok: false, reason: mfaWindow.reason };
+      const maxAgeMin = mfaWindow.ok ? mfaWindow.minutes : 0;
+      const mfaAgeMin = Array.isArray(claims.fva)
+        && Number.isFinite(claims.fva[1]) && claims.fva[1] >= 0
+        ? claims.fva[1] : null;
       const mfaVerified = Array.isArray(claims.fva)
         && Number.isFinite(claims.fva[0]) && claims.fva[0] >= 0
-        && Number.isFinite(claims.fva[1]) && claims.fva[1] >= 0
-        && claims.fva[1] <= adminMfaMaxAgeMin;
-      if (principal.roles.includes('admin') && !mfaVerified) return { ok: false, reason: 'mfa_required' };
-      return { ok: true, principal, sessionId: claims.sid || null, mfaVerified };
+        && mfaAgeMin !== null && mfaAgeMin <= maxAgeMin;
+      if (isAdmin && !mfaVerified) return { ok: false, reason: 'mfa_required' };
+      return { ok: true, principal, sessionId: claims.sid || null, mfaVerified, mfaAgeMin };
     },
   };
 }
