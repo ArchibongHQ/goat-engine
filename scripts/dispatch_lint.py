@@ -142,7 +142,7 @@ PINNED_REGISTRY_JSON = os.path.join(
 # S1 pair reviewed at head 9a8b8d41. The S7 slot after the S1 merge
 # re-pins these constants to the merged pair in the merge record.
 PINNED_REGISTRY_SHA256 = (
-    "ad9056799824c125aaf28e9ab65f3b217acae374c14d36f2bd73868cada3b65f")
+    "2ab6083721a558a232815a5e8f4ad010e1335d3b000b0d9d7b87159419e96a5c")
 PINNED_REGISTRY_CHECKER_SHA256 = (
     "8ce02598784056996ffe038ff384cd28cb08ba1ad7083ac101ccdeb384319366")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348")
