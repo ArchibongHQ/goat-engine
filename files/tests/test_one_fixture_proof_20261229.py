@@ -21,7 +21,8 @@ CENSUS = {"eventId": "sr:match:78154050", "enrichment_ran": True,
                      "form_home": {"state": "accepted"},
                      "lineups": {"state": "quarantined"}}}
 FINAL = {"eventId": "sr:match:78154050", "signed": True,
-         "market": "Totals Over 1.5", "odds": 1.45}
+         "market": "Totals Over 1.5", "specifier": "total=1.5",
+         "outcome": "Over 1.5", "odds": 1.45}
 
 
 class OneFixtureProofTest(unittest.TestCase):
@@ -82,9 +83,6 @@ class OneFixtureProofTest(unittest.TestCase):
         self.assertFalse(out["booked"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class BlockersTest(unittest.TestCase):
     def test_final_in_rows_and_identity_required(self):
@@ -99,3 +97,85 @@ class BlockersTest(unittest.TestCase):
         for m in ("GG-No","BTTS - No","Both Halves Under 1.5 Yes","Totals UNDER 3.5"):
             o=proof.run_one_fixture_proof(FIXTURE,CENSUS,dict(FINAL,market=m)); self.assertFalse(o["ok"],m)
         o=proof.run_one_fixture_proof(FIXTURE,CENSUS,dict(FINAL,market="Both Halves Under 1.5 No")); self.assertTrue(o["ok"])
+
+
+class BlockFixTest(unittest.TestCase):
+    """Regression tests for the 30 Dec 2026 fresh-review BLOCK."""
+
+    def test_banned_selection_in_outcome_refuses(self):
+        for market, outcome in (
+                ("Both Teams To Score", "No"),
+                ("GG", "No"),
+                ("Totals", "Under 2.5"),
+                ("Both Halves Under 1.5", "Yes")):
+            final = dict(FINAL, market=market, specifier="",
+                         outcome=outcome)
+            out = proof.run_one_fixture_proof(FIXTURE, CENSUS, final)
+            self.assertFalse(out["ok"], (market, outcome))
+            self.assertTrue(
+                any(r.startswith("banned_market:")
+                    for r in out["reasons"]), out["reasons"])
+        allowed = dict(FINAL, market="Both Halves Under 1.5",
+                       specifier="", outcome="No")
+        out = proof.run_one_fixture_proof(FIXTURE, CENSUS, allowed)
+        self.assertTrue(out["ok"], out)
+
+    def test_outcome_and_specifier_required_and_carried(self):
+        for drop, reason in (("outcome", "final_outcome_missing"),
+                             ("specifier", "final_specifier_missing")):
+            final = {k: v for k, v in FINAL.items() if k != drop}
+            out = proof.run_one_fixture_proof(FIXTURE, CENSUS, final)
+            self.assertFalse(out["ok"], drop)
+            self.assertIn(reason, out["reasons"])
+        out = proof.run_one_fixture_proof(FIXTURE, CENSUS, FINAL)
+        leg = out["adopted_51"][0]["legs"][0]
+        self.assertEqual(leg["specifier"], "total=1.5")
+        self.assertEqual(leg["outcome"], "Over 1.5")
+        # Empty specifier is the canonical identity for markets
+        # without a line, so a present empty string still passes.
+        final = dict(FINAL, market="Double Chance", specifier="",
+                     outcome="Home or Draw")
+        out = proof.run_one_fixture_proof(FIXTURE, CENSUS, final)
+        self.assertTrue(out["ok"], out)
+
+    def test_empty_census_refuses(self):
+        cases = [
+            ({"eventId": FIXTURE["eventId"]},
+             "census_fields_missing"),
+            ({"eventId": FIXTURE["eventId"], "enrichment_ran": True},
+             "census_fields_missing"),
+            ({"eventId": FIXTURE["eventId"], "enrichment_ran": True,
+              "fields": {}}, "census_fields_missing"),
+            ({"eventId": FIXTURE["eventId"], "enrichment_ran": True,
+              "fields": []}, "census_fields_missing"),
+            ({"eventId": FIXTURE["eventId"],
+              "fields": {"xg_home": {"state": "accepted"}}},
+             "enrichment_ran_missing"),
+            ({"eventId": FIXTURE["eventId"], "enrichment_ran": False,
+              "fields": {"xg_home": {"state": "accepted"}}},
+             "enrichment_not_run"),
+        ]
+        for census, reason in cases:
+            out = proof.run_one_fixture_proof(FIXTURE, census, FINAL)
+            self.assertFalse(out["ok"], census)
+            self.assertIn(reason, out["reasons"])
+
+    def test_sportradar_id_and_odds_validated(self):
+        for event_id in ("12345", "sr:match:abc", "sr:match:",
+                         "match:78154050"):
+            fixture = dict(FIXTURE, eventId=event_id)
+            census = dict(CENSUS, eventId=event_id)
+            final = dict(FINAL, eventId=event_id)
+            out = proof.run_one_fixture_proof(fixture, census, final)
+            self.assertFalse(out["ok"], event_id)
+            self.assertIn("fixture_event_id_invalid", out["reasons"])
+        for odds in (None, 0, 1, 1.0, -1.5, "1.45", True,
+                     float("nan"), float("inf")):
+            final = dict(FINAL, odds=odds)
+            out = proof.run_one_fixture_proof(FIXTURE, CENSUS, final)
+            self.assertFalse(out["ok"], odds)
+            self.assertIn("final_odds_invalid", out["reasons"])
+
+
+if __name__ == "__main__":
+    unittest.main()
