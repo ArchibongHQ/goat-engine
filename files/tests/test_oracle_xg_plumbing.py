@@ -938,5 +938,32 @@ class FootballDataTempLinkTests(unittest.TestCase):
                     set())
 
 
+class ReviewFixes20261230(unittest.TestCase):
+    def test_sofascore_real_measured(self):
+        import xg_provenance
+        c=xg_provenance.classify_xg(source="sofascore")
+        self.assertEqual((c["kind"],c["weight"],c["measured"]),("real",1.0,True))
+        ev=[{"eventId":"1","home":"A","away":"B"}]
+        table={"a":{"xgf":1.4,"xga":1.1,"src":"sofascore","n":10},
+               "b":{"xgf":1.2,"xga":1.3,"src":"sofascore","n":10}}
+        counts=o.apply_table(ev,table)
+        self.assertEqual(counts["fixtures_both_sides"],1)
+        self.assertEqual(ev[0]["xg"]["home"]["weight"],1.0)
+        self.assertTrue(ev[0]["xg"]["home"]["measured"])
+    def test_estimated_xga_not_measured(self):
+        ev=[{"eventId":"1","home":"A","away":"B"}]
+        table={"a":{"xgf":1.4,"xga":1.1,"src":"fotmob","xga_src":"estimated"},
+               "b":{"xgf":1.2,"xga":1.3,"src":"fotmob"}}
+        o.apply_table(ev,table)
+        self.assertEqual(ev[0]["xg"]["home"]["confidence"],"estimated")
+        self.assertFalse(ev[0]["xg"]["home"]["measured"])
+        self.assertTrue(ev[0]["xg"]["away"]["measured"])
+    def test_negative_cap_disables(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ,{"ORACLE_XG_FALLBACK_MAX_TEAMS":"-1"}):
+            self.assertEqual(o._env_cap("ORACLE_XG_FALLBACK_MAX_TEAMS",40),0)
+    def test_seed_hashes_enforced(self):
+        self.assertTrue(o.verify_seed_hashes())
+
 if __name__ == "__main__":
     unittest.main()

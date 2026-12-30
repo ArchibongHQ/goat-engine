@@ -395,16 +395,11 @@ def _tree_extra_problems(tree, src_root, dst_root):
                 elif entry.is_dir(follow_symlinks=False):
                     stack.append(entry.path)
                 elif os.path.basename(os.path.dirname(entry.path)) == "__pycache__":
-                    mod = entry.name.split(".cpython-")[0] + ".py"
-                    parent = os.path.relpath(
-                        os.path.dirname(os.path.dirname(entry.path)), dst_root)
-                    want = mod if parent == "." else os.path.join(parent, mod)
-                    if not (entry.name.endswith(".pyc")
-                            and ".cpython-" in entry.name
-                            and want in expected):
-                        problems.append(
-                            "%s/%s: unexpected extra file in run folder"
-                            % (tree, rel))
+                    # Unhashed bytecode is never clean: a planted
+                    # pyc could shadow the staged source module.
+                    problems.append(
+                        "%s/%s: unexpected extra file in run folder"
+                        % (tree, rel))
                 elif rel not in expected:
                     problems.append(
                         "%s/%s: unexpected extra file in run folder"
@@ -456,6 +451,12 @@ def stage_chain(run_dir, files_dir=None):
     # tree before copying anything, so a shadow module can never
     # ride along with a fresh stage.
     for tree in ("oracle_xg", "oracle_imported", "oracle_full"):
+        _dst = os.path.join(run_dir, tree)
+        for _root, _dirs, _files in os.walk(_dst):
+            if "__pycache__" in _dirs:
+                shutil.rmtree(os.path.join(_root, "__pycache__"),
+                              ignore_errors=True)
+                _dirs.remove("__pycache__")
         extra = _tree_extra_problems(
             tree, os.path.join(files_dir, tree),
             os.path.join(run_dir, tree))
@@ -517,6 +518,8 @@ def stage_chain(run_dir, files_dir=None):
     oracle_existed = os.path.isdir(oracle_dst)
     for dirpath, _dirnames, filenames in os.walk(oracle_src):
         for filename in filenames:
+            if filename.endswith(".pyc"):
+                continue
             src = os.path.join(dirpath, filename)
             relative = os.path.relpath(src, oracle_src)
             dst = os.path.join(oracle_dst, relative)
@@ -542,6 +545,12 @@ def stage_chain(run_dir, files_dir=None):
     # Check after staging, before any chain step can run: extras,
     # bytecode and symlink parents that appeared during staging
     # refuse the whole stage by name.
+    # Purge unhashed bytecode: it must never shadow staged source.
+    for _root, _dirs, _files in os.walk(run_dir):
+        if "__pycache__" in _dirs:
+            shutil.rmtree(os.path.join(_root, "__pycache__"),
+                          ignore_errors=True)
+            _dirs.remove("__pycache__")
     ok, problems = check_chain(run_dir, files_dir)
     if not ok:
         raise ValueError("staged chain failed check: %s"
@@ -600,6 +609,8 @@ def check_chain(run_dir, files_dir=None):
     else:
         for dirpath, _dirnames, filenames in os.walk(oracle_src):
             for filename in filenames:
+                if filename.endswith(".pyc"):
+                    continue
                 src = os.path.join(dirpath, filename)
                 relative = os.path.relpath(src, oracle_src)
                 dst = os.path.join(oracle_dst, relative)

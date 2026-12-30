@@ -441,7 +441,7 @@ class BytecodeStagingTests(unittest.TestCase):
         with open(path, "wb") as fh:
             fh.write(b"cached-bytecode")
 
-    def test_valid_bytecode_accepted_all_trees(self):
+    def test_bytecode_purged_all_trees(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self._src_with_modules(tmp)
             run_dir = os.path.join(tmp, "run")
@@ -486,12 +486,11 @@ class BytecodeStagingTests(unittest.TestCase):
                                 and "unexpected extra" in p
                                 for p in problems),
                             problems)
-                        with self.assertRaises(ValueError) as caught:
-                            stage_run_chain.stage_chain(run_dir, src)
-                        self.assertIn(self._pyc_name(stem),
-                                      str(caught.exception))
+                        stage_run_chain.stage_chain(run_dir, src)
+                        self.assertFalse(os.path.exists(path))
                     finally:
-                        os.remove(path)
+                        if os.path.lexists(path):
+                            os.remove(path)
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok, problems)
 
@@ -522,11 +521,11 @@ class BytecodeStagingTests(unittest.TestCase):
                                 and "symlink refused" in p
                                 for p in problems),
                             problems)
-                        with self.assertRaises(ValueError) as caught:
-                            stage_run_chain.stage_chain(run_dir, src)
-                        self.assertIn("symlink", str(caught.exception))
+                        stage_run_chain.stage_chain(run_dir, src)
+                        self.assertFalse(os.path.lexists(path))
                     finally:
-                        os.remove(path)
+                        if os.path.lexists(path):
+                            os.remove(path)
             with open(victim, "rb") as fh:
                 self.assertEqual(fh.read(), b"victim-bytecode")
             ok, problems = stage_run_chain.check_chain(run_dir, src)
