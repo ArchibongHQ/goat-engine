@@ -33,6 +33,7 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import {
   KILL_SWITCH_DEFAULTS, killSwitchPath, readKillSwitches, writeKillSwitch,
 } from '../support/src/kill-switches.mjs';
+import {
   announcementsPath, readAnnouncements, createAnnouncement,
   expireAnnouncement, validateAudience, announcementState,
 } from '../support/src/announcements.mjs';
@@ -601,6 +602,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       savedTrinityTokenPassTier = data.trinityTokenPassTier ?? null;
       savedClarityProjectId = data.clarityProjectId ?? null;
     }
+  }
+  // Kill-switch file is authoritative over controls file copy:
+  // re-apply after controls load so dual stores cannot diverge.
+  if (killPath) {
+    const stored = readKillSwitches(killPath);
+    for (const name of Object.keys(KILL_DEFAULTS)) state.killSwitches.set(name, stored.switches[name].engaged);
   }
   const persistControls = () => {
     if (!controlsPath) return;
@@ -3895,7 +3902,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             }
           }
           state.killSwitches.set(seg[2], body.engaged);
-          if (!commitControls(res, () => state.killSwitches.set(seg[2], before))) return;
+          if (!commitControls(res, () => { state.killSwitches.set(seg[2], before);
+            if (killPath) { try { writeKillSwitch(killPath, seg[2], before, { updatedBy: session.account.id, reason: 'rollback: controls write failed', now }); } catch {} }
+          })) return;
           const entry = audit(session, 'kill_switch.toggle', seg[2], reason, { before, after: body.engaged });
           return json(res, 200, { ok: true, switch: { name: seg[2], engaged: body.engaged }, auditId: entry.id });
         }

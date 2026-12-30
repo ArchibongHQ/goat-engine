@@ -1327,8 +1327,10 @@ def bundle_publish_status(run):
     if not record.get("fingerprint") \
             or envelope.get("fingerprint") != record.get("fingerprint"):
         return "FAIL", "envelope fingerprint does not match publish record"
-    return "PASS", ("signed bundle published: key %s, sequence %d, "
-                    "expires %s, empty categories %s"
+    return "PASS", ("publish record shape only (signature not "
+                    "cryptographically verified by checklist; legacy "
+                    "Q43 13 categories, not featured 12 plus 51): "
+                    "key %s, sequence %d, expires %s, empty categories %s"
                     % (key_id, sequence, record.get("expires_at"),
                        record.get("empty_categories") or []))
 

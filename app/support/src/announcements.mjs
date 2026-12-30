@@ -135,6 +135,6 @@ export function visibleAnnouncements(records, { nowMs = Date.now(),
     .filter((r) => audienceMatches(r.audience, { founding, tier }))
     .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
     .map((r) => ({
-      id: r.id, date: r.publishedAt.slice(0, 10), title: r.title, body: r.body,
+      id: r.id, date: new Date(Date.parse(r.publishedAt) + 3600e3).toISOString().slice(0, 10), title: r.title, body: r.body, // Lagos (WAT) date, not UTC
     }));
 }

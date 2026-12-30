@@ -178,10 +178,10 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
     // BG-01 and BG-06 signed-in check. Own entries and own saved
     // limits only, picked by the session user id. The caller may
     // send a planned stake and nothing about the past.
-    guardrails(userId, body = {}) {
+    guardrails(userId, body = {}, settingsOverride = undefined) {
       const user = (db.data.users || []).find((u) => u.id === userId);
       return ledgerGuardrails({ entries: entriesFor(userId).map(view),
-        settings: (user && user.settings) || {},
+        settings: settingsOverride ?? ((user && user.settings) || {}),
         plannedStakeNaira: body.plannedStakeNaira, nowMs: now() });
     },
     addBankroll(userId, body = {}) {

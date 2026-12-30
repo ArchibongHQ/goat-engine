@@ -477,6 +477,36 @@ export function boundOdds(value) {
   return Number.isFinite(value) && value > 0
     && value <= MAX_SERVED_ODDS ? value : null;
 }
+
+// Bounded trimmer passthrough (PR1216): served allowlist must not
+// drop the BG-02 warning, but raw trimmer never rides through.
+// Numbers bounded, text through boundLabel, legs capped.
+function cleanTrimmer(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
+  const pct = (v) => Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+  const leg = (l) => l && typeof l === 'object' ? {
+    game: boundLabel(readField(l, 'game'), null),
+    market: boundLabel(readField(l, 'market'), null),
+    selection: boundLabel(readField(l, 'selection'), null),
+    odds: boundOdds(readField(l, 'odds')),
+    confidencePct: pct(readField(l, 'confidencePct')),
+  } : null;
+  const weakest = Array.isArray(readField(t, 'weakestLegs'))
+    ? readField(t, 'weakestLegs').slice(0, 3).map(leg).filter(Boolean) : [];
+  const tr = readField(t, 'trimmed');
+  return {
+    suggested: readField(t, 'suggested') === true,
+    fullSlipWinChancePct: pct(readField(t, 'fullSlipWinChancePct')),
+    weakestLegs: weakest,
+    trimmed: tr && typeof tr === 'object' ? {
+      legCount: boundLegs(readField(tr, 'legCount')),
+      totalOdds: boundOdds(readField(tr, 'totalOdds')),
+      fullSlipWinChancePct: pct(readField(tr, 'fullSlipWinChancePct')),
+    } : null,
+    note: boundLabel(readField(t, 'note'), null),
+    warning: boundLabel(readField(t, 'warning'), null),
+  };
+}
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const code = validBookingCode(rawCode);
@@ -506,6 +536,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     lottery: cat === 'lottery_ticket',
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
+    trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code

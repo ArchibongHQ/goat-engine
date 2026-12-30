@@ -129,8 +129,9 @@ test('settings POST database failure is 503 and saves nothing local', async () =
       assert.equal(r.status, 503, failAt);
       assert.deepEqual(r.body, { ok: false, reason: 'database_unavailable' });
       const dash = await call('/api/dashboard', { token });
-      assert.notEqual(dash.body.profile.displayName, 'Should Not Save');
-      assert.equal(dash.body.settings.notifications, true, 'local path untouched');
+      // Reads follow Neon writes: Neon down means dashboard 503,
+      // never stale local settings presented as current.
+      assert.equal(dash.status, 503, failAt);
     });
   }
   const calls = [];

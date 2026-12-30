@@ -1460,7 +1460,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           || path === '/api/dashboard/pause' || path === '/api/dashboard/self-exclude';
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
-        if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
+        if (path === '/api/dashboard' && req.method === 'GET') {
+          const d = dashboard.get(user.id);
+          // Reads follow Neon writes (PR1211+1212): overlay Neon
+          // settings for Clerk users, never present stale local.
+          if (vendors.databaseConfigured) {
+            const identity = auth.identityFor(user.id);
+            if (identity?.clerkId) {
+              const r = await neonSettings.get(identity.clerkId);
+              if (!r.ok) return json(res, 503, { ok: false, reason: 'database_unavailable' });
+              d.settings = r.settings;
+              if (d.profile) d.profile.displayName = r.displayName;
+            }
+          }
+          return json(res, 200, d);
+        }
         // CP-12: bankroll ledger. User-reported codes, stakes and
         // results only. The ledger never holds money.
         if (path === '/api/dashboard/bankroll' && req.method === 'GET')
@@ -1481,7 +1495,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const extra = unknownFields(body, ['plannedStakeNaira']);
           if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
-          const r = ledger.guardrails(user.id, body);
+          let settingsOverride;
+          if (vendors.databaseConfigured) {
+            const identity = auth.identityFor(user.id);
+            if (identity?.clerkId) {
+              const nr = await neonSettings.get(identity.clerkId);
+              if (!nr.ok) return json(res, 503, { ok: false, reason: 'database_unavailable' });
+              settingsOverride = nr.settings;
+            }
+          }
+          const r = ledger.guardrails(user.id, body, settingsOverride);
           return json(res, r.ok ? 200 : 422, r);
         }
         if (path === '/api/dashboard/bankroll' && req.method === 'POST') {
