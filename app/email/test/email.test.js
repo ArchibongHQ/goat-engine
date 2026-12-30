@@ -4,7 +4,7 @@ import {ackTemplate,createEmailer,renderTemplate,TEMPLATES} from '../src/email.j
 // send from an invented old-brand sender. Sender domain proof is blocked
 // until the domain is bought and verified, so a send now needs an
 // explicit verified `from` from the caller.
-test('tier ack windows',()=>{assert.match(ackTemplate('odogwu').text,/instant/i);assert.match(ackTemplate('obong_owo').text,/4 hours/);assert.match(ackTemplate('jjc').text,/24 hours/);assert.match(ackTemplate('free_trial').text,/24 hours/)});
+test('tier ack windows',()=>{assert.match(ackTemplate('odogwu').text,/instant/i);assert.match(ackTemplate('obong_owo').text,/4 hours/);assert.match(ackTemplate('jjc').text,/no support/);assert.match(ackTemplate('free_trial').text,/no support/)});
 test('no transport or no verified sender is unavailable, zero network',async()=>{
  assert.equal((await createEmailer().sendAck({to:'a@b.c',tier:'jjc'})).status,'unavailable');
  assert.equal((await createEmailer({transport:async()=>{throw new Error('must not send')}}).sendAck({to:'a@b.c',tier:'jjc'})).status,'unavailable')});

@@ -1,15 +1,15 @@
 // GOAT AI support-system local stub (Phase 1 foundations, P1-33 structure).
 // Instant acknowledgement for all tiers; response windows per Peter's
 // 13 Dec 2026 decision: Odogwu instant, Obong Owo within 4 hours,
-// JJC within 24 hours. Drafting assistant drafts, owner approves/sends;
+// JJC and Free Trial have no support (website benefits govern, Peter 30 Dec 2026). Drafting assistant drafts, owner approves/sends;
 // legal mailbox is owner-only. NO live sending in this stub: outbound
 // items are queued-not-sent until mailboxes/channels exist (domain-gated).
 
 export const TIER_WINDOWS = Object.freeze({
   odogwu: Object.freeze({ windowMs: 0, instant: true, priority: 0, label: 'instantly' }),
   'obong-owo': Object.freeze({ windowMs: 4 * 3600e3, instant: false, priority: 1, label: 'within 4 hours' }),
-  jjc: Object.freeze({ windowMs: 24 * 3600e3, instant: false, priority: 2, label: 'within 24 hours' }),
-  'free-trial': Object.freeze({ windowMs: 24 * 3600e3, instant: false, priority: 3, label: 'within 24 hours' }),
+  jjc: Object.freeze({ windowMs: null, instant: false, priority: 2, label: 'no support on this tier' }),
+  'free-trial': Object.freeze({ windowMs: null, instant: false, priority: 3, label: 'no support on this tier' }),
 });
 
 const MAX_BODY = 20000;
@@ -58,7 +58,7 @@ export function acknowledgementFor(tier, mailbox = 'support') {
   // Fixed template; ticket content is never interpolated (injection containment).
   return Object.freeze({
     instant: true,
-    message: `Thanks — your message has been received. Our support team aims to respond ${w.label}. This acknowledgement confirms receipt only.`,
+    message: w.windowMs === null ? 'Thanks — your message has been received. This tier has no support window. This acknowledgement confirms receipt only.' : `Thanks — your message has been received. Our support team aims to respond ${w.label}. This acknowledgement confirms receipt only.`,
   });
 }
 
@@ -101,7 +101,7 @@ export class SupportQueue {
       ownerOnly: mailbox === 'legal',
       status: 'awaiting-draft',
       createdAt,
-      dueAt: createdAt + w.windowMs,
+      dueAt: w.windowMs === null ? null : createdAt + w.windowMs,
       acknowledgement: acknowledgementFor(tier, mailbox),
       draft: null, rejectionNote: null, firstReplyAt: null,
     };
@@ -198,8 +198,8 @@ export class SupportQueue {
     const windowMs = TIER_WINDOWS[t.tier].windowMs;
     const measuredTo = t.firstReplyAt ?? at;
     const workingElapsedMs = workingHoursElapsedMs(t.createdAt, measuredTo);
-    const inside = workingElapsedMs <= windowMs;
-    const status = t.firstReplyAt !== null
+    const inside = windowMs === null ? null : workingElapsedMs <= windowMs;
+    const status = windowMs === null ? 'no-support-tier' : t.firstReplyAt !== null
       ? (inside ? 'answered-inside-window' : 'answered-breached')
       : (inside ? 'waiting' : 'breached');
     return Object.freeze({
@@ -213,7 +213,7 @@ export class SupportQueue {
   // with its reply clock flag so staffing can be measured.
   replyQueue(at = this.#now()) {
     return [...this.#tickets.values()]
-      .filter((t) => t.firstReplyAt === null)
+      .filter((t) => t.firstReplyAt === null && (TIER_WINDOWS[t.tier].windowMs !== null || t.ownerOnly))
       .sort((a, b) =>
         TIER_WINDOWS[a.tier].priority - TIER_WINDOWS[b.tier].priority ||
         a.createdAt - b.createdAt || a.seq - b.seq)
@@ -226,7 +226,7 @@ export class SupportQueue {
     // list; replyClock keeps whether that reply was inside the window.
     // Owner SLA view: includes legal tickets.
     return [...this.#tickets.values()]
-      .filter((t) => t.firstReplyAt === null && at > t.dueAt)
+      .filter((t) => t.firstReplyAt === null && t.dueAt !== null && at > t.dueAt)
       .sort((a, b) =>
         TIER_WINDOWS[a.tier].priority - TIER_WINDOWS[b.tier].priority ||
         a.createdAt - b.createdAt || a.seq - b.seq)
