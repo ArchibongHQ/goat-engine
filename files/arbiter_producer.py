@@ -1368,23 +1368,44 @@ def _enrich_card(card, row, event, pick, now_ts):
             if isinstance(score, (int, float)):
                 core["slip_score"] = score
         leg = card.get("leg") or {}
-        book = row.get("bookAs") if isinstance(
-            row.get("bookAs"), dict) else {}
-        same_leg = (
-            str(leg.get("market_name") or leg.get("market") or "")
-            == str(row.get("market") or book.get("market") or "")
-            and str(leg.get("specifier") or "")
-            == str(row.get("specifier") or book.get("specifier") or "")
-            and str(leg.get("outcome") or "")
-            == str(row.get("outcome") or book.get("outcome") or ""))
+        def _norm(value):
+            return " ".join(str(value or "").split()).lower()
+        def _spec(value):
+            text = str(value or "").strip().lower()
+            return text.rsplit("=", 1)[1].strip() if "=" in text else text
+        card_id = (_norm(leg.get("market_name") or leg.get("market")),
+                   _spec(leg.get("specifier")),
+                   _norm(leg.get("outcome")))
+        if row.get("market") and row.get("outcome"):
+            row_id = (_norm(row.get("market")),
+                      _spec(row.get("specifier")),
+                      _norm(row.get("outcome")))
+        else:
+            book = row.get("bookAs") if isinstance(
+                row.get("bookAs"), dict) else {}
+            row_id = (_norm(book.get("market_name")),
+                      _spec(book.get("specifier")),
+                      _norm(book.get("selection_desc")))
+        same_leg = bool(card_id[0] and card_id[2]
+                        and card_id == row_id)
         pivoted = bool(leg.get("pivoted") or core.get("pivot_record")
                        or card.get("pivot_from"))
-        if same_leg and not pivoted and not isinstance(
-                core.get("lower_bound_ev"), (int, float)):
-            if isinstance(row.get("lb_ev"), (int, float)):
-                core["lower_bound_ev"] = row["lb_ev"]
-                core["lb_basis"] = row.get("lb_basis")
-                core["p_push"] = row.get("p_push")
+        def _num(value):
+            return (isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and value == value
+                    and abs(float(value)) != float("inf"))
+        if pivoted or not same_leg:
+            core["lower_bound_ev"] = None
+            core["lb_basis"] = None
+            core["p_push"] = None
+        elif not _num(core.get("lower_bound_ev")) and _num(
+                row.get("lb_ev")):
+            basis = row.get("lb_basis")
+            push = row.get("p_push")
+            core["lower_bound_ev"] = row["lb_ev"]
+            core["lb_basis"] = basis if isinstance(basis, str) else None
+            core["p_push"] = push if _num(push) else None
     else:
         # Oracle story codes (RESULT_HANDICAP, TEAM_GOALS) are not
         # canonical market families. Stamping one as market_family
