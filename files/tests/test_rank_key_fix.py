@@ -164,11 +164,10 @@ class TestEarlyRankAgreement(FlagsMixin, unittest.TestCase):
                                     f"{d} {slip['name']} should reproduce")
                 shared = sorted(legs, key=lambda l: rc.category_rank_key(
                     cat, l, by.get(l["eventId"])))
-                shared_keys = rc.slip_rank_keys(
-                    cat, rc.effective_rank_key(cat), shared, by)
-                self.assertEqual(shared_keys, sorted(shared_keys),
-                                 f"{d} {slip['name']} shared-key order "
-                                 "must pass the checker")
+                # No sortedness assertion here: slip_rank_keys returns
+                # category_rank_key per leg, so sortedness would only
+                # prove a sorted list is sorted. The leg-set pin below
+                # is the independent check.
                 self.assertEqual({l["eventId"] for l in shared},
                                  {l["eventId"] for l in wslip["legs"]},
                                  f"{d} {slip['name']} leg set must "

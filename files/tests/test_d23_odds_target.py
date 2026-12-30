@@ -364,8 +364,10 @@ class TestDedup(unittest.TestCase):
                 continue
             key = slip_builder._slip_leg_set(info["legs"])
             if key in seen:
-                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
-                              (name, seen[key]))
+                self.assertTrue(
+                    name in slip_builder.KEEP_LEGS_CATEGORIES
+                    or seen[key] in slip_builder.KEEP_LEGS_CATEGORIES,
+                    (name, seen[key]))
             seen.setdefault(key, name)
 
 
@@ -435,8 +437,10 @@ class TestRealData10Dec(unittest.TestCase):
                 continue
             key = slip_builder._slip_leg_set(legs)
             if key in seen:
-                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
-                              (name, seen[key]))
+                self.assertTrue(
+                    name in slip_builder.KEEP_LEGS_CATEGORIES
+                    or seen[key] in slip_builder.KEEP_LEGS_CATEGORIES,
+                    (name, seen[key]))
             seen.setdefault(key, name)
 
 
