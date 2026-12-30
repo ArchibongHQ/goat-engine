@@ -148,8 +148,9 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Unknown keys survive, so a backup from a newer build still restores.
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
-  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
+  'bankrollEntries', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
 const corruptDb = (detail) => {
@@ -262,10 +263,40 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     }
     data.challengeEntries = [...byId.values()];
   };
+  // Admin-owned collections (cost feed, vendor call records) live in
+  // the same shared file. A save from stale public app memory must
+  // never clobber them: disk fills an empty memory copy, and when
+  // both hold rows the newer updated stamp wins.
+  const mergeAdminCollections = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')); } catch { return; }
+    if (!disk || typeof disk !== 'object' || Array.isArray(disk)) return;
+    for (const name of ['costFeed', 'vendorCalls']) {
+      const diskRows = disk[name];
+      if (!Array.isArray(diskRows)) continue;
+      const memRows = Array.isArray(data[name]) ? data[name] : [];
+      if (memRows.length === 0 && diskRows.length > 0) {
+        data[name] = diskRows;
+        const stamp = disk[`${name}UpdatedAt`];
+        if (stamp !== undefined) data[`${name}UpdatedAt`] = stamp;
+        continue;
+      }
+      if (memRows.length > 0 && diskRows.length > 0) {
+        const at = String(data[`${name}UpdatedAt`] || '');
+        const bt = String(disk[`${name}UpdatedAt`] || '');
+        if (bt > at) {
+          data[name] = diskRows;
+          data[`${name}UpdatedAt`] = disk[`${name}UpdatedAt`];
+        }
+      }
+    }
+  };
   // Returns true once the rename has landed. A failure after that
   // point is an unknown commit outcome, never a clean rollback.
   const saveInternal = (onRenamed = null) => {
     if (!path) return false;
+    mergeAdminCollections();
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
