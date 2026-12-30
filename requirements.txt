@@ -10,6 +10,19 @@
 # CVE-2026-25645 (weekly security audit, 13 Dec 2026); the floor
 # is guarded by files/tests/test_requirements_security.py.
 #
+# numpy and scipy (30 Dec 2026, hosted CI parity): the imported
+# Oracle tree under files/oracle_imported/tools imports both
+# unguarded at module level (hfpts_stats_story, hfpts_cs_model,
+# hfpts_model_v7 and hfpts_devig), and oracle_native_slips imports
+# that tree at module level, so booking, report, Arbiter and the
+# native Oracle test modules all fail to import on a clean hosted
+# runner without them. The live VM has both installed, which hid
+# the missing pins locally: hosted main run 52808072646 reported
+# 60 baseline-new failures, 18 of them whole test modules
+# collapsing to one loader error each. Pinned to the versions
+# installed on the live VM so hosted and local run the same code.
+# The pins are guarded by files/tests/test_requirements_security.py.
+#
 # NOT listed here (deliberate):
 # - oracle_*.py (legacy ORACLE score path) lazily imports lib/tools/
 #   databases/scrape_fixtures/hfpts_devig, which live outside this repo
@@ -17,5 +30,6 @@
 #   imports are lazy or guarded and the daily pipeline never needs them;
 #   a fresh clone runs the daily pipeline without them. If the ORACLE
 #   score path is ever revived, its dependencies need their own manifest.
-# - No numpy/pandas/catboost anywhere in the import scan.
 requests==2.34.2
+numpy==1.26.4
+scipy==1.11.4
