@@ -912,6 +912,34 @@ class HardEnrichmentGateTest(unittest.TestCase):
                     "census_mismatch" in b and key in b
                     for b in gate["blockers"]), gate["blockers"])
 
+    def test_early_manifest_does_not_block_main_census(self):
+        """30 Dec 2026: early and main generations coexist.
+
+        The early pass manifest names its own generation.
+        The main census gate must judge identity against the
+        main board generation only, never union both
+        manifests into one expected identity.
+        """
+        from aimode_enrichment_owner import hard_gate
+        task = gate_task(
+            "consumed",
+            milestones=["answered", "accepted", "joined",
+                        "consumed"])
+        with tempfile.TemporaryDirectory() as run_dir:
+            write_gate_record(
+                run_dir, [task],
+                answers={"q1": "verbatim answer"})
+            with open(os.path.join(
+                    run_dir, "early_board_generation.json"),
+                    "w") as h:
+                json.dump({
+                    "schema": "board-generation-v1",
+                    "generation_id": "early-gen",
+                    "run_date": "2026-12-29", "pass": "early",
+                    "state": "provisional"}, h)
+            gate = hard_gate(run_dir)
+            self.assertTrue(gate["ready"], gate["blockers"])
+
     def test_zero_fixtures_named_empty_pack_provenance_opens(self):
         """Zero fixture opening removed lane 6035: it blocks.
 
