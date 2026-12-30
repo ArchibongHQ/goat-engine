@@ -23,6 +23,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from datetime import date as _date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trinity_router
@@ -177,6 +178,19 @@ PETER_AUTHORITY_GATE = (
 # off under this authority, so a proof verdict never books.
 PROOF_SPIN_SCOPE = "proof_spin_only"
 PROOF_SPIN_MAX_ROUTED_ROWS = 100
+# Production authority wiring, prepared 30 December 2026 and
+# pending Peter approval. Nothing here grants production
+# authority: the operator may set these environment names only
+# after Peter approves, with his exact approval reference.
+# Default and every incomplete setting stay proof spin, booking
+# off. Code never invents an authority field value.
+PRODUCTION_SCOPE = "production"
+AUTHORITY_SCOPE_ENV = "GOAT_JUDGE_AUTHORITY_SCOPE"
+AUTHORITY_FIELD_ENVS = {
+    "authorised_by": "GOAT_JUDGE_AUTHORISED_BY",
+    "authorised_on": "GOAT_JUDGE_AUTHORISED_ON",
+    "approval_reference": "GOAT_JUDGE_APPROVAL_REFERENCE",
+}
 _GEMINI_PROOF_AUTHORITY_FIELDS = {
     "authorised_by": "Peter Archibong",
     "authorised_on": "2026-12-29",
@@ -1804,19 +1818,40 @@ def enforce_booking_authority(result, checker):
     """
     if not isinstance(result, dict) or checker is None:
         return False
-    if getattr(checker, "booking_allowed", None) is not False \
+    _gate_fields = getattr(checker, "gate_fields", None) or {}
+    if getattr(checker, "gate_scope", None) == PRODUCTION_SCOPE \
+            and getattr(checker, "booking_allowed", None) is True \
+            and _gate_fields.get("by") == "Peter Archibong" \
+            and _gate_fields.get("on") \
+            and _gate_fields.get("reference"):
+        result["judge_booking_authority"] = {
+            "authority_scope": PRODUCTION_SCOPE,
+            "booking_allowed": True,
+            "gate_fields": dict(
+                getattr(checker, "gate_fields", {}) or {}),
+            "reason": "judge production authority: booking "
+                      "allowed under recorded approval",
+        }
+        return False
+    if getattr(checker, "gate_scope", None) == PRODUCTION_SCOPE:
+        # Production scope without complete gate fields never
+        # leaves booking allowed by default.
+        pass
+    elif getattr(checker, "booking_allowed", None) is not False \
             and getattr(checker, "proof_spin_only", None) \
             is not True:
         return False
     result["booking_allowed"] = False
     result["withheld"] = True
     result["judge_booking_authority"] = {
-        "authority_scope": PROOF_SPIN_SCOPE,
+        "authority_scope": getattr(
+            checker, "gate_scope", PROOF_SPIN_SCOPE),
         "proof_spin_id": PROOF_SPIN_ID,
         "max_routed_rows": PROOF_SPIN_MAX_ROUTED_ROWS,
         "cap_scope": "persistent_proof_spin_total",
         "booking_allowed": False,
-        "reason": "judge proof spin authority: booking off",
+        "reason": getattr(checker, "authority_reason", None)
+        or "judge proof spin authority: booking off",
     }
     verdict = result.get("board_verification")
     if isinstance(verdict, dict):
@@ -1888,6 +1923,80 @@ def _stamp_gate_metadata(checker, source=None):
     return checker
 
 
+def _production_authority(environ):
+    """Read operator supplied production authority, fail closed.
+
+    Returns (requested, fields, missing). Requested is True only
+    when the scope name says production. Fields are read from the
+    environment exactly as supplied and never invented. A blank
+    field, an unparseable authorised_on date, or an unknown scope
+    value names the missing fields and grants nothing.
+    """
+    scope = str(environ.get(AUTHORITY_SCOPE_ENV) or "").strip()
+    if not scope or scope == PROOF_SPIN_SCOPE:
+        return False, {}, ()
+    fields = {}
+    missing = []
+    for field, env_name in AUTHORITY_FIELD_ENVS.items():
+        value = str(environ.get(env_name) or "").strip()
+        fields[field] = value or None
+        if not value:
+            missing.append(field)
+    if fields.get("authorised_by") != "Peter Archibong":
+        if "authorised_by" not in missing:
+            missing.append("authorised_by")
+    if fields.get("authorised_on"):
+        try:
+            authorised_on = _date.fromisoformat(
+                fields["authorised_on"])
+            if authorised_on > _date.today():
+                raise ValueError("future authority date")
+        except ValueError:
+            if "authorised_on" not in missing:
+                missing.append("authorised_on")
+    if scope != PRODUCTION_SCOPE:
+        missing = list(AUTHORITY_FIELDS)
+    return True, fields, tuple(missing)
+
+
+def _stamp_production_metadata(checker, fields):
+    """Stamp complete production authority on one checker."""
+    checker.gate_fields = {
+        "by": fields["authorised_by"],
+        "on": fields["authorised_on"],
+        "reference": fields["approval_reference"]}
+    checker.gate_scope = PRODUCTION_SCOPE
+    checker.booking_allowed = True
+    checker.proof_spin_only = False
+    return checker
+
+
+def _apply_authority_stamp(checker, requested, fields):
+    """Stamp an unavailable checker booking off, every scope.
+
+    Production authority stamps only the real configured
+    checker. An unavailable checker can never decide a fixture,
+    so booking stays off with a named reason even when the
+    production fields are complete.
+    """
+    checker = _stamp_gate_metadata(checker)
+    if requested:
+        checker.authority_reason = (
+            "judge production authority configured but checker "
+            "unavailable: booking off")
+    return checker
+
+
+def _stamp_authority_refusal(checker, missing):
+    """Stamp a named production authority refusal, booking off."""
+    checker = _stamp_gate_metadata(checker)
+    checker.authority_reason = (
+        "judge production authority incomplete: missing "
+        + ", ".join(missing)
+        + "; booking off until Peter approval fields are set")
+    return checker
+
+
 def default_judge_checker(environ=None):
     """The checker the live producer entrypoint always injects.
 
@@ -1944,17 +2053,29 @@ def default_judge_checker(environ=None):
             lambda model: bool(_GATEWAY_MODEL_RE.match(model or ""))
             and not _is_deepseek_text(model or ""))
     if route == "gemini_testing":
+        _prod_requested, _prod_fields, _prod_missing = \
+            _production_authority(environ)
+        if _prod_requested and _prod_missing:
+            return _stamp_authority_refusal(_sender_checker(
+                _unavailable_sender(
+                    "judge_route_misconfigured",
+                    "judge production authority incomplete: "
+                    "missing " + ", ".join(_prod_missing)),
+                "judge_route_misconfigured",
+                "judge_route_misconfigured",
+                None, max_transport_attempts=1), _prod_missing)
         try:
             timeout_s = float(environ.get("GOAT_JUDGE_TIMEOUT_S") or 75)
         except (TypeError, ValueError, OverflowError):
             timeout_s = 0
         if not math.isfinite(timeout_s) or timeout_s <= 0 \
                 or timeout_s > 180:
-            return _stamp_gate_metadata(_sender_checker(
+            return _apply_authority_stamp(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "judge_route_misconfigured",
                 "judge_route_misconfigured",
-                None, max_transport_attempts=1))
+                None, max_transport_attempts=1),
+                _prod_requested, _prod_fields)
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
         # Optional second registered connector, same model,
@@ -1968,16 +2089,18 @@ def default_judge_checker(environ=None):
             safe_model = (model if _MODEL_RE.match(model)
                           and _model_in_family(model, "gemini")
                           else None)
-            return _stamp_gate_metadata(_sender_checker(
+            return _apply_authority_stamp(_sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
-                max_transport_attempts=1))
+                max_transport_attempts=1),
+                _prod_requested, _prod_fields)
         if not _MODEL_RE.match(model) \
                 or not _model_in_family(model, "gemini"):
-            return _stamp_gate_metadata(_sender_checker(
+            return _apply_authority_stamp(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1))
+                max_transport_attempts=1),
+                _prod_requested, _prod_fields)
         thinking_level = str(environ.get(
             "GOAT_JUDGE_GEMINI_THINKING_LEVEL") or "MINIMAL")
         try:
@@ -2005,14 +2128,18 @@ def default_judge_checker(environ=None):
                     fallback_connector=fallback_connector,
                     model=model)
         except ValueError:
-            return _stamp_gate_metadata(_sender_checker(
+            return _apply_authority_stamp(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
-                max_transport_attempts=1))
-        return _proof_spin_checker(make_judge_checker(
+                max_transport_attempts=1),
+                _prod_requested, _prod_fields)
+        checker = make_judge_checker(
             sender=sender, provider="gemini_testing",
-            route_name="gemini_testing", intended_model=model),
-            environ=environ)
+            route_name="gemini_testing", intended_model=model)
+        if _prod_requested:
+            return _stamp_production_metadata(
+                checker, _prod_fields)
+        return _proof_spin_checker(checker, environ=environ)
     return _sender_checker(
         _unavailable_sender("judge_route_misconfigured"),
         "judge_route_misconfigured", "judge_route_misconfigured",

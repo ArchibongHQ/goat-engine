@@ -50,6 +50,7 @@ import argparse
 import json
 import math
 import os
+import time
 import sys
 from datetime import date, datetime, timezone
 
@@ -480,25 +481,68 @@ def resolve_run_date(run_dir, explicit=None):
             continue
     return None
 
+MAX_WAIT_SECONDS = 1800.0
+
+
+def _bounded_wait_seconds(wait_seconds):
+    """Clamp the prep wait to a finite named maximum.
+
+    An infinite or huge environment value must never hang the
+    join: non-finite values fall back to the default and finite
+    values clamp to MAX_WAIT_SECONDS, so expiry always reaches
+    the freshness gate and fails closed.
+    """
+    if wait_seconds is None:
+        try:
+            wait_seconds = float(os.environ.get(
+                "GOAT_XG_JOIN_WAIT_SECONDS") or 1200)
+        except (TypeError, ValueError):
+            wait_seconds = 1200
+    try:
+        value = float(wait_seconds)
+    except (TypeError, ValueError):
+        return 1200.0
+    if not math.isfinite(value):
+        return 1200.0
+    return min(MAX_WAIT_SECONDS, max(0.0, value))
+
+
 def run(run_dir, run_date, source="footystats", n=5,
-        verdicts_name="verdicts.json"):
+        verdicts_name="verdicts.json", wait_seconds=None):
     """Run the gate + join. Returns (exit_code, report dict).
 
     On gate failure the report is returned with status ``failed`` and
     verdicts.json is NOT touched. On success verdicts.json is rewritten
     in place (same top-level shape, ``xg`` added per verdict) and the
     report carries status ``ok`` with coverage counts.
+
+    A prep manifest still saying started is a fetch still running,
+    not failed data: the early join raced a prep chunk whose own
+    timeout is 1500 seconds and read it as failed after about seven
+    minutes. Wait bounded for a terminal prep status before judging
+    freshness. The wait defaults to GOAT_XG_JOIN_WAIT_SECONDS or
+    1200 seconds and still fails closed when it expires.
     """
     manifest_path = os.path.join(run_dir, f"xg_prep_{run_date}.json")
     rows_path = os.path.join(run_dir, f"xg_rows_{run_date}.json")
     verdicts_path = os.path.join(run_dir, verdicts_name)
     report_path = os.path.join(run_dir, f"xg_join_{run_date}.json")
 
-    manifest = None
-    try:
-        manifest = _load_json(manifest_path)
-    except (OSError, ValueError):
+    wait_seconds = _bounded_wait_seconds(wait_seconds)
+    deadline = time.monotonic() + wait_seconds
+    while True:
         manifest = None
+        try:
+            manifest = _load_json(manifest_path)
+        except (OSError, ValueError):
+            manifest = None
+        if not (isinstance(manifest, dict)
+                and manifest.get("status") == "started"
+                and manifest.get("run_date") == run_date
+                and time.monotonic() < deadline):
+            break
+        time.sleep(min(5.0, max(
+            0.05, deadline - time.monotonic())))
     rows = None
     try:
         data = _load_json(rows_path)
