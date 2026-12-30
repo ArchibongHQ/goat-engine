@@ -9812,6 +9812,12 @@ def _exact_final_leg(verdict):
     if _final_lb is not None:
         leg["lb_ev"] = _final_lb
         leg["lower_bound_ev"] = _final_lb
+        # Basis and push travel atomically with the exact
+        # final value, never from the stale verdict row.
+        for _key in ("lb_basis", "p_push", "p_push_pct",
+                     "p_draw"):
+            if final.get(_key) is not None:
+                leg[_key] = final[_key]
     final_odds = plain(final.get("odds"))
     if final_odds is None or final_odds <= 1.0:
         final_odds = plain(verdict.get("odds"))
@@ -10421,7 +10427,23 @@ def _best40_generic_leg(leg, by_event):
     # implied probability did. Engine legs spell it
     # lower_bound_ev, verdicts spell it lb_ev; the generic leg
     # carries both spellings from whichever record holds it.
-    for _src in (leg, v):
+    # Atomic lb identity: value, basis and push come from
+    # one source only, and the verdict source counts only
+    # when its exact identity matches this leg. Inheriting
+    # a verdict lb_ev onto a different market or outcome
+    # would judge this leg on another leg's number.
+    _verdict_identity = {
+        "eventId": v.get("eventId", v.get("event_id")),
+        "market": v.get("market", v.get("market_name")),
+        "specifier": v.get("specifier"),
+        "outcome": v.get("outcome", v.get("selection_desc")),
+    }
+    _sources = [leg]
+    if _parity is not None and \
+            _parity.signed_leg_identity(out) == \
+            _parity.signed_leg_identity(_verdict_identity):
+        _sources.append(v)
+    for _src in _sources:
         _lb = _src.get("lb_ev")
         if _lb is None:
             _lb = _src.get("lower_bound_ev")
@@ -10429,12 +10451,11 @@ def _best40_generic_leg(leg, by_event):
                 and not isinstance(_lb, bool):
             out["lb_ev"] = float(_lb)
             out["lower_bound_ev"] = float(_lb)
+            for _key in ("lb_basis", "p_push", "p_push_pct",
+                         "p_draw"):
+                if _src.get(_key) is not None:
+                    out[_key] = _src[_key]
             break
-    for _key in ("lb_basis", "p_push", "p_push_pct", "p_draw"):
-        if leg.get(_key) is not None:
-            out[_key] = leg[_key]
-        elif v.get(_key) is not None:
-            out[_key] = v[_key]
     if leg.get("market_id"):
         out["market_id"] = str(leg["market_id"])
         out["bookAs"] = {"market_id": str(leg["market_id"]),

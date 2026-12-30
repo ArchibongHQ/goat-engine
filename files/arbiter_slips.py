@@ -189,9 +189,11 @@ def _clean_floor_penalty(pick, cfg=None):
         value = cfg.get("clean_floor_lower_bound_ev")
         if isinstance(value, (int, float)):
             floor = float(value)
-    ev = pick.get("lower_bound_ev")
-    if ev is None:
-        ev = pick.get("lb_ev")
+    # Push-corrected lb_ev on its recorded basis, one
+    # definition in leg_parity. Point EV never stands in:
+    # a missing lower bound fails closed at 25 points.
+    import leg_parity
+    ev = leg_parity.push_corrected_lb_ev(pick)
     if ev is None:
         return 25.0
     return min(50.0, max(0.0, (floor - float(ev)) * 100.0))

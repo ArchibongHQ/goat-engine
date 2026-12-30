@@ -497,6 +497,19 @@ def _clean_leg(leg, engine, census):
                 else low <= number <= high)
             if inside:
                 out[name] = number
+    if "lower_bound_ev" in out:
+        # Atomic lb identity: value, basis and push snapshot
+        # travel together from this same leg, or push would
+        # be added twice downstream and the floor would
+        # judge a different basis than the stamp recorded.
+        if type(leg.get("lb_basis")) is str \
+                and leg["lb_basis"].strip() \
+                and _clean_text(leg["lb_basis"]):
+            out["lb_basis"] = leg["lb_basis"]
+        for _push_key in ("p_push", "p_push_pct", "p_draw"):
+            _push = _num(leg.get(_push_key))
+            if _push is not None and 0.0 <= _push <= 100.0:
+                out[_push_key] = _push
     # Data tier, story family and kickoff travel only in
     # their clean shape, lane 4876. An unclean value drops
     # here at the shared root and the rank gate still names

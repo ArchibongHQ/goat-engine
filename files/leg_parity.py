@@ -958,9 +958,19 @@ def signed_final_lottery_only(leg, verdict=None):
     # stamp on another leg switching it on.
     analysed = _num((leg or {}).get(
         "signed_final_lottery_only_analysed_lb_ev"))
+    stamped_identity = (leg or {}).get(
+        "signed_final_lottery_only_identity")
+    # The stamp is atomic: analysed push-corrected lb_ev,
+    # its basis and push snapshot, and the exact signed
+    # identity travel together. A copied stamp on another
+    # identity, or a legacy stamp with no identity, fails
+    # closed on the drift path.
     return bool((leg or {}).get("signed_final_lottery_only")
                 is True and analysed is not None
-                and analysed < CLEAN_LB_FLOOR)
+                and analysed < CLEAN_LB_FLOOR
+                and isinstance(stamped_identity, (list, tuple))
+                and tuple(stamped_identity)
+                == signed_leg_identity(leg))
 
 
 def stamp_signed_final_lottery_only(leg, verdict=None):
@@ -969,9 +979,17 @@ def stamp_signed_final_lottery_only(leg, verdict=None):
     if not isinstance(leg, dict) or not signed_final_lottery_only(
             leg, verdict):
         return False
+    # Point EV is never lb_ev: analysed stays None when the
+    # lower bound is missing, so the drift path fails closed
+    # while the Lottery-only label still prints.
+    analysed = push_corrected_lb_ev(leg)
     leg["signed_final_lottery_only"] = True
-    leg["signed_final_lottery_only_analysed_lb_ev"] = \
-        push_corrected_lb_ev(leg)
+    leg["signed_final_lottery_only_analysed_lb_ev"] = analysed
+    leg["signed_final_lottery_only_identity"] = list(
+        signed_leg_identity(leg))
+    leg["signed_final_lottery_only_lb_basis"] = leg.get(
+        "lb_basis")
+    leg["signed_final_lottery_only_p_push"] = _push_frac(leg)
     leg["below_clean_floor"] = True
     leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
     return True

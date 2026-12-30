@@ -179,6 +179,29 @@ class TestLotteryFenceUnits(unittest.TestCase):
         self.assertEqual(
             parity.lottery_fence(probe, odds=2.64), (True, []))
 
+    def test_copied_stamp_drift_gains_nothing(self):
+        # Stamp binds exact identity atomically: copying the
+        # whole stamp to another outcome must not switch on
+        # the favourable-drift Lottery exception.
+        v = leg(odds=2.4, conf=45.0, implied=41.0, lb_ev=-0.2309)
+        v["arbiter_final"] = True
+        self.assertTrue(parity.stamp_signed_final_lottery_only(v))
+        copied = dict(v, outcome="Under 2.5", lb_ev=-0.10)
+        self.assertFalse(
+            parity.signed_final_lottery_only(copied))
+
+    def test_best40_generic_leg_never_inherits_other_identity_lb(self):
+        engine_leg = {
+            "event_id": "e1", "market": "Over/Under",
+            "specifier": "total=2.5", "outcome": "Under 2.5",
+            "odds": 1.9, "probability": 0.55, "engine": "goat",
+        }
+        verdict = leg(lb_ev=-0.05)
+        out = slip_builder._best40_generic_leg(
+            engine_leg, {"e1": verdict})
+        self.assertNotIn("lb_ev", out)
+        self.assertNotIn("lower_bound_ev", out)
+
     def test_unsigned_below_clean_floor_keeps_lottery_fence(self):
         v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
         ok, reasons = parity.lottery_fence(v)
