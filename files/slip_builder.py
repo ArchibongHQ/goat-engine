@@ -9843,10 +9843,11 @@ def _exact_final_leg(verdict):
             and (leg.get("implied_prob") is None
                  or (leg_implied is not None and leg_implied > 0)):
         _coherence_gate.normalise(leg)
-    if isinstance(leg.get("lb_ev"), (int, float)):
-        # One leg, one lb number: both spellings agree after
-        # any coherence recompute.
-        leg["lower_bound_ev"] = leg["lb_ev"]
+    # One leg, one lb number: both spellings agree after
+    # any coherence recompute, including a suppressed
+    # claim nulled by normalise. A surviving lower_bound_ev
+    # would resurrect the withdrawn claim downstream.
+    leg["lower_bound_ev"] = leg.get("lb_ev")
     leg["exact_final_probability_restamped"] = {
         "source": "arbiter_final_record",
         "probability_pct": probability_pct,
@@ -11715,6 +11716,14 @@ LEG_FIELDS = (
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "agreement_strong",
     "chosen_engine",
+    # Signed-final Lottery stamp rides into slips.json or
+    # booking loads the leg without its drift proof.
+    "arbiter_final", "lower_bound_ev",
+    "signed_final_lottery_only",
+    "signed_final_lottery_only_analysed_lb_ev",
+    "signed_final_lottery_only_identity",
+    "signed_final_lottery_only_lb_basis",
+    "signed_final_lottery_only_p_push",
 )
 
 

@@ -982,9 +982,16 @@ def signed_final_lottery_only(leg, verdict=None):
 def stamp_signed_final_lottery_only(leg, verdict=None):
     """Stamp the Lottery-only label fields on a signed final
     below the clean floor. Returns True when stamped."""
-    if not isinstance(leg, dict) or not signed_final_lottery_only(
-            leg, verdict):
+    if not isinstance(leg, dict):
         return False
+    if not signed_final_lottery_only(leg, verdict):
+        # Legacy stamp repair: a pre-identity stamp on an
+        # exact signed final currently below floor may be
+        # rebound to this identity. Drift path stays closed.
+        if not (leg.get("signed_final_lottery_only") is True
+                and exact_signed_leg(leg, verdict)
+                and below_clean_floor(leg)):
+            return False
     # Point EV is never lb_ev: analysed stays None when the
     # lower bound is missing, so the drift path fails closed
     # while the Lottery-only label still prints.

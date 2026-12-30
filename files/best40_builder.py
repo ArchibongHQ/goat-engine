@@ -505,7 +505,7 @@ def _clean_leg(leg, engine, census):
         if type(leg.get("lb_basis")) is str \
                 and leg["lb_basis"].strip() \
                 and _clean_text(leg["lb_basis"]):
-            out["lb_basis"] = leg["lb_basis"]
+            out["lb_basis"] = leg["lb_basis"].strip()
         for _push_key in ("p_push", "p_push_pct", "p_draw"):
             _push = _num(leg.get(_push_key))
             if _push is not None and 0.0 <= _push <= 100.0:
