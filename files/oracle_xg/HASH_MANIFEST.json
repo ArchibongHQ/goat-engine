@@ -1,0 +1,9 @@
+{
+ "acquire_daily.py": "9947a7d5bc63a14d4afc23e6923a14a3b0c44da26b23da03792cc2470b0b4f9f",
+ "build_xg_table.py": "cf09aa365e478618e35d6179beb082deb3802af48b3ae616b5bf3a61d296f4e9",
+ "fetch_fotmob_xg.py": "6f30d3b4900b08b94d1fc765c08079a97ddc080676077ba0b6c072fb7ddd5015",
+ "fetch_xg.py": "f6b809b198f33a63e22bbd8f33e808be85da3a5827f326965e9ea73dca986d9b",
+ "fetch_xg_fallback.py": "058f79843a918f6eed5cd45ad7650ce59531cfb84ab0901b62d4671dc7ff6ebf",
+ "scrape_google_ai.py": "45cdb91c4986cbab115b17817a4526ac98b15e94bfd16de6ceac934098ec3ec7",
+ "xg_funnel.py": "bfbe9b26ba06843d88cf992c5fb34d5a904d5e5916f2e87a39e8b569d103bfa7"
+}
