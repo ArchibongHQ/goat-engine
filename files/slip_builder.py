@@ -1487,7 +1487,9 @@ def rollover_guard_build(name, cfg=None):
             return build if build.get("rollover_guard") else None
     # No config supplied: the named categories are guarded by
     # definition at the shipped band.
-    return {"target": 3.0, "ceiling": 4.0, "cap": 5}
+    # rule-map: D31 effect=floor lines=2
+    return {"target": 3.0, "ceiling": 4.0, "cap": 5,
+            "optimizer": {"booked_min_legs": 3}}
 STORY_WEAK_DATA_TIER = 50.0
 STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
@@ -1862,18 +1864,45 @@ def _bind_exact_signed_odds(leg, verdict):
     copied signed stamp never counts as exact coverage. Odds
     drift still never drops, swaps, refills, or withholds an
     open exact leg; this binds the one truthful built price.
+
+    The signed final odds bind beside the row. A verdict row
+    priced from another priced line at 2.88 beside the signed
+    final at 2.94 shipped the St Johnstone against Hearts
+    Lottery leg at the wrong price on 30 December 2026, so
+    when the final odds differ from the row odds the leg
+    claim fields restamp from the signed final in the one
+    shared definition, priced from the gated verdict card
+    probability claim, and the stale row claim fields never
+    copy over it. Restamping again changes nothing.
     """
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
         return leg
     if not _is_exact_signed_leg(leg, verdict):
         return leg
     odds = _odds_number(verdict.get("odds"))
-    if odds is None:
+    final = _parity.signed_final_pick(verdict) \
+        if _parity is not None else None
+    final_odds = _odds_number(final.get("odds")) \
+        if final else None
+    binding_source = "refreshed_signed_verdict_row"
+    if final_odds is not None and final_odds != odds:
+        if _odds_number(leg.get("odds")) != final_odds:
+            for field in ("raw_prob", "c_hat", "confidence",
+                          "confidence_calibrated",
+                          "implied_prob", "p_push", "p_push_pct",
+                          "push_split_known"):
+                if verdict.get(field) is not None:
+                    leg[field] = copy.deepcopy(verdict[field])
+            _parity.restamp_signed_final_claims(leg, final)
+        odds = final_odds
+        binding_source = "arbiter_signed_final"
+    elif odds is None:
         return leg
-    for field in _SIGNED_ODDS_FIELDS:
-        if verdict.get(field) is not None:
-            leg[field] = copy.deepcopy(verdict[field])
-    leg["odds"] = odds
+    else:
+        for field in _SIGNED_ODDS_FIELDS:
+            if verdict.get(field) is not None:
+                leg[field] = copy.deepcopy(verdict[field])
+        leg["odds"] = odds
     claim = verdict.get("c_hat")
     if isinstance(claim, bool) or not isinstance(
             claim, (int, float)):
@@ -1902,7 +1931,7 @@ def _bind_exact_signed_odds(leg, verdict):
     if isinstance(leg.get("board_pick"), dict):
         leg["board_pick"]["odds"] = odds
     leg["odds_binding"] = {
-        "source": "refreshed_signed_verdict_row",
+        "source": binding_source,
         "odds": odds,
         "implied_prob": leg.get("implied_prob"),
         "odds_age_hours": leg.get("odds_age_hours"),
@@ -1975,6 +2004,15 @@ def _assert_exact_signed_odds(built, verdicts):
     with two probabilities. A Best 40 engine leg is excluded:
     its probability record is the persisted engine leg, even
     when its triple matches the signed final.
+
+    The signed final odds judge the leg beside the row. A
+    row priced from another priced line at 2.88 beside the
+    signed final at 2.94 never covers an exact leg at 2.88,
+    and its stale claim fields never copy over a leg already
+    restamped to 2.94 (St Johnstone against Hearts,
+    30 December 2026). Only the gated probability basis
+    binds from such a row; the odds-derived fields stand as
+    restamped from the signed final.
     """
     finals = {str(v.get("eventId") or ""): v
               for v in _signed_final_rows(verdicts)}
@@ -1982,12 +2020,24 @@ def _assert_exact_signed_odds(built, verdicts):
         verdict = finals.get(str(leg.get("eventId") or ""))
         if verdict is None or not _is_exact_signed_leg(leg, verdict):
             continue
+        final = _parity.signed_final_pick(verdict) \
+            if _parity is not None else None
+        final_odds = _odds_number(final.get("odds")) \
+            if final else None
+        row_odds = _odds_number(verdict.get("odds"))
         sourced = str(leg.get("sourced_from") or "")
         if not sourced.startswith("best40:"):
-            for field in _EXACT_CARD_PROBABILITY_FIELDS:
+            fields = _EXACT_CARD_PROBABILITY_FIELDS
+            if final_odds is not None \
+                    and final_odds != row_odds:
+                fields = ("raw_prob", "confidence", "c_hat",
+                          "confidence_calibrated", "p_win_pct",
+                          "p_push_pct", "p_lose_pct")
+            for field in fields:
                 if verdict.get(field) is not None:
                     leg[field] = copy.deepcopy(verdict[field])
-        signed = _odds_number(verdict.get("odds"))
+        signed = final_odds if final_odds is not None \
+            else row_odds
         carried = _odds_number(leg.get("odds"))
         if signed is not None and carried != signed:
             raise ValueError(
@@ -2315,7 +2365,11 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
                    if l.get("thin_data")
                    or l.get("market") != "Over/Under"
                    or l.get("outcome") != "Over 1.5"]
-            if bad or not (2 <= len(kept) <= cap) \
+            # rule-map: D31 effect=floor
+            booked_min = int((guard.get("optimizer") or {}).get(
+                "booked_min_legs") or 3)
+            # rule-map: D31 effect=floor
+            if bad or not (booked_min <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"
                        if bad else
@@ -4711,8 +4765,15 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             by_id[v["eventId"]] = v
     candidates = []
     _seen_options = {"best_line": 0, "priced_leg": 0}
+    # Counted drops, one per fixture (19 Dec 2026, slice CZ): a
+    # fixture with a family signal but no candidate option is
+    # attributed once, to the first gate that dropped it, in
+    # check order. The empty reason names these counts instead
+    # of claiming no signal existed.
+    drop_reasons = {}
     for eid, v in by_id.items():
         options = []
+        fixture_drops = []
         if family and in_family(v, family, cfg) \
                 and not is_under_direction(v) \
                 and whitelist_check(v, cfg)[0]:
@@ -4727,6 +4788,10 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     "selection_desc": v.get("outcome")}
             options.append(final_leg)
         for fam in sources:
+            _entry = (v.get("evaluated_families") or {}).get(fam)
+            if isinstance(_entry, dict) and _entry.get("best_line") \
+                    and _valid_best_line(_entry.get("best_line")) is None:
+                fixture_drops.append("invalid_best_line")
             for line, is_best in _priced_evaluated_lines(v, fam):
                 leg = _family_synthetic_leg(
                     v, fam, line,
@@ -4734,15 +4799,21 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                                  else "priced_line"))
                 if build.get("family_filter_best_lines") and family \
                         and not in_family(leg, family, cfg):
+                    fixture_drops.append("family_filter")
                     continue  # e.g. Goal Rush: Over/GG-Yes only
                 if is_under_direction(leg):
+                    fixture_drops.append("under_direction")
                     continue  # never Under, never GG-No
                 if _parity is not None and not (
                         leg.get("parity") or {}).get("ok"):
+                    _pr = (leg.get("parity") or {}).get("reasons") or []
+                    fixture_drops.append(_pr[0] if _pr and all(ch.isalnum() or ch in "_-" for ch in str(_pr[0])) else "parity")
                     continue  # themed parity: direction/lb/cal
                 if is_corners_leg(leg) and not corners_flag_on():
+                    fixture_drops.append("corners_flag_off")
                     continue
                 if not whitelist_check(leg, cfg)[0]:
+                    fixture_drops.append("whitelist")
                     continue
                 # Rank on the leg's post-normalise edge, never
                 # the stale claimed best_line edge (14 Dec:
@@ -4751,6 +4822,11 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 _seen_options["best_line" if is_best
                               else "priced_leg"] += 1
                 options.append(leg)
+        if not options:
+            if fixture_drops:
+                _r = fixture_drops[0]
+                drop_reasons[_r] = drop_reasons.get(_r, 0) + 1
+            continue
         # Exact-identity dedupe, best ranked copy kept, except
         # the signed row copy always survives its synthetic
         # exact-identity twin: rank was computed on the stale
@@ -4758,15 +4834,31 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         # selection is one leg at the refreshed signed odds.
         options.sort(key=_family_rank_key)
         candidates.extend(_prefer_signed_row_copies(options, v))
+    # Gate drops after options exist are counted per fixture:
+    # a fixture counts once, only when the gate removes its
+    # last option. Leg counts would mix units with the
+    # per-fixture counts above and overstate the reason.
+    def _count_fixture_drops(before, after, reason):
+        lost = ({c.get("eventId") for c in before}
+                - {c.get("eventId") for c in after})
+        if lost:
+            drop_reasons[reason] = (
+                drop_reasons.get(reason, 0) + len(lost))
     if build.get("exclude_thin_data"):
+        _before = candidates
         candidates = [c for c in candidates
                       if not c.get("thin_data")
                       or _arbiter_final(c)]
+        _count_fixture_drops(_before, candidates, "thin_data")
     if build.get("filters"):
+        _before = candidates
         candidates = [c for c in candidates
                       if _leg_filters_ok(c, build["filters"])]
+        _count_fixture_drops(_before, candidates, "filters")
+    _before = candidates
     candidates = _clean_pool(cat.get("name") or "clean", candidates,
                              verdicts=list(by_id.values()))
+    _count_fixture_drops(_before, candidates, "clean_gate")
     # Best surviving option per fixture, in category rank order.
     candidates.sort(key=_family_rank_key)
     candidates = _one_leg_per_fixture(candidates)
@@ -4805,7 +4897,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         "admitted_pool": len(candidates),
         "final_selection_candidates": sum(
             1 for c in candidates if _kind(c) == "final"),
-        "senior_eligible_fixtures": len(eligible_ids)}
+        "senior_eligible_fixtures": len(eligible_ids),
+        "drop_reasons": drop_reasons}
 
 
 # Categories whose pool is every priced evaluated leg, not only
@@ -4929,6 +5022,10 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 pass
         shortfall = None
         if len(legs) < n:
+            _drops = counts.get("drop_reasons") or {}
+            _drop_text = ("; dropped: " + ", ".join(
+                "%s=%d" % kv for kv in sorted(_drops.items()))
+                if _drops else "")
             shortfall = (
                 f"books short: {len(legs)} of {n}, only {len(pool)} "
                 f"candidate leg(s) ({counts['best_line_candidates']} "
@@ -4938,7 +5035,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 f"{counts['final_selection_candidates']} final "
                 f"selection(s)) among "
                 f"{counts['senior_eligible_fixtures']} senior eligible "
-                f"fixture(s); books short, never pads")
+                f"fixture(s){_drop_text}; books short, never pads")
         notes = ["family pool: %s candidate(s) from priced "
                  "evaluated legs in the family plus final "
                  "selections, ranked with labels and penalties"
@@ -6224,6 +6321,7 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         # excluded every Algeria Ligue 2 fixture today, including
         # two green-evidence legs that complete the 3.00 band,
         # and emptied 3 odds and the Free Trial code with it.
+        # rule-map: D31 effect=label
         if not r.get("league_below_floor_label"):
             r["league_below_floor_label"] = True
             r["tier1_penalty_pts"] = (
@@ -7010,22 +7108,47 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             ranked, _excluded, reasons, build,
             qualified=qualified,
             parity_checked=_parity is not None))
-    if lawful_pool_sink is not None and cat["name"] == "three_odds":
+    if lawful_pool_sink is not None and cat["name"] in (
+            "three_odds", "three_odds_enhanced"):
         # Freeze the admitted Tier 1 pool before ranking choices
         # or allocation. The empty-majority gate
         # recomputes Three Odds feasibility from this record and
         # the lawful selected-leg fallback pool, never from the
         # builder reason text.
+        # Carry c_hat, p_model and p_implied as their own percent
+        # fields, plus every guard and identity field the
+        # optimizer reads. No probability is copied into another
+        # probability field and no fraction is rescaled, so the
+        # gate recomputes the same pool the builder searched.
         lawful_pool_sink[:] = [{
             "eventId": row.get("eventId"),
             "odds": _num(row.get("ft_over15_odds")),
-            "p_model_pct": (_num(row.get("p_model_pct"))
-                            if _num(row.get("p_model_pct")) is not None
-                            else ((_num(row.get("p_model")) or 0) * 100.0
-                                  if _num(row.get("p_model")) is not None
-                                  and _num(row.get("p_model")) <= 1.0
-                                  else _num(row.get("p_model")))),
-            "confidence": _num(row.get("c_hat")),
+            "c_hat": _num(row.get("c_hat")),
+            "confidence": _num(row.get("confidence")),
+            "p_model": _num(row.get("p_model_pct")),
+            "p_model_pct": _num(row.get("p_model_pct")),
+            "p_implied": (_num(row.get("p_market_pct"))
+                          if _num(row.get("p_market_pct")) is not None
+                          else _num(row.get("implied_prob"))),
+            "p_market_pct": _num(row.get("p_market_pct")),
+            "thin_data": row.get("thin_data"),
+            "slip_eligible": row.get("slip_eligible"),
+            "board_slip_eligible": row.get("board_slip_eligible"),
+            # rule-map: D27 effect=fence
+            "gate_blocked": row.get("gate_blocked"),
+            "audit_verdict": audit_verdict(row),
+            "audit_blocked": row.get("audit_blocked"),
+            "tier1_penalty_pts": row.get("tier1_penalty_pts"),
+            "tier1_labels": list(row.get("tier1_labels") or []),
+            "kickoff_wat": row.get("kickoff_wat"),
+            "league": row.get("league"),
+            "market": row.get("market"),
+            "specifier": row.get("specifier"),
+            "outcome": row.get("outcome"),
+            "arbiter_final": row.get("arbiter_final"),
+            "source": row.get("source"),
+            "blend": _num(row.get("blend")),
+            "shadow_score": _num(row.get("shadow_score")),
         } for row in ranked]
     # Named-list goal-rich: shadow logs would-be accumulate, shipped
     # ranking unchanged; promoted (shadow=false, post-proof + Peter
@@ -7074,14 +7197,16 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 notes, run_dir=run_dir)
             ranked = _shadow_ranked
 
-    def _optimizer_acc(pool_ranked, label):
+    def _optimizer_acc(pool_ranked, label, objective_key=None):
         """Hit-rate optimizer acc for three_odds / Enhanced.
 
-        Same clean pool and guard for both; Enhanced ranks its pool
-        by the A-D blend first, then the same combination search
-        judges it, so the paired comparison stays honest. Arbiter
-        agreement is read shadow-safe from verdict stamps when
-        present; absent stamps change nothing.
+        Same clean pool and guard for both. Enhanced maximises
+        the product of the A-D shadow score (blend, boosts and
+        demotion) instead of c_hat, so the blend really chooses
+        the combination while the band, joint floor and guard
+        stay identical and the paired comparison stays honest.
+        Arbiter agreement is read shadow-safe from verdict stamps
+        when present; absent stamps change nothing.
         """
         import three_odds_optimizer as _opt
         agreement = set()
@@ -7091,8 +7216,14 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                     or _v.get("oracle_agreement")
                     or (_v.get("arbiter") or {}).get("agreement")):
                 agreement.add(str(_eid))
+        _build = build
+        if objective_key:
+            _build = dict(build)
+            _optimizer_cfg = dict(build.get("optimizer") or {})
+            _optimizer_cfg["objective_key"] = objective_key
+            _build["optimizer"] = _optimizer_cfg
         acc = _opt.optimize(
-            pool_ranked, build, agreement_ids=agreement or None,
+            pool_ranked, _build, agreement_ids=agreement or None,
             priority_fn=(_goals_rich.priority
                          if _goals_rich is not None else None),
             bonus_fn=(lambda r: _goals_rich.bonus("three_odds", r)
@@ -7113,7 +7244,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             acc = _optimizer_acc(
                 _eranked,
                 "3.0 Odds Enhanced: blend rank A-D, then hit-rate "
-                "optimizer, same guard as 3 odds, paired comparison")
+                "optimizer on the blend objective, same guard as "
+                "3 odds, paired comparison",
+                objective_key="shadow_score")
             ranked = _eranked
             _eacc = None
         else:
@@ -7844,7 +7977,13 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
         counts["senior_eligible"] = senior
-        return ("0 candidate leg(s): no positive-edge %s best line or "
+        # The build shortfall carries the counted drop reasons.
+        # Prefer it: the generic text below once claimed no
+        # positive-edge best line on a board with 62 corners
+        # best lines, 32 positive edge (19 Dec 2026).
+        if info.get("shortfall"):
+            return info["shortfall"], counts
+        return ("0 candidate leg(s): no %s best line or "
                 "final selection among %d senior eligible fixture(s)"
                 % (name.replace("_10", "").replace("_", " "), senior)), counts
     if name == "nonsenior":
@@ -9691,6 +9830,14 @@ def _exact_shape_refusals(name, cat, current, proposed, action, cfg):
     cap = build.get("cap") or build.get("n") \
         or (cat or {}).get("max_legs") or 50
     max_legs = (cat or {}).get("max_legs") or 50
+    if name == LOTTERY_CATEGORY:
+        # Forty is the Lottery fill target, never its leg cap:
+        # the category maximum is fifty legs (slips config
+        # max_legs and the gate config category maximum).
+        # Reading the fill target as a cap stranded signed
+        # finals past forty with leg_cap although a lawful
+        # Lottery home stood open (30 Dec 2026).
+        cap = max_legs
     limit = min(int(cap), int(max_legs), 50)
     if len(proposed) > limit:
         add("leg_cap")
@@ -9748,8 +9895,15 @@ def _exact_final_leg(verdict):
     with it by more than one point, restamp from the final
     record, clear the stale unshrunk and halves claims, and
     renormalise. No fence is lowered and no probability is
-    invented. A row already coherent with its final record is
-    returned unchanged.
+    invented. A row already coherent with its final record
+    probability still restamps its odds and odds-derived
+    claim fields from the signed final odds when its price
+    came from another priced line: the St Johnstone against
+    Hearts leg at 2.88 beside the signed final at 2.94
+    withheld the board on 30 December 2026 although its
+    probability was coherent. At the signed odds already,
+    the row is returned unchanged, so restamping again
+    changes nothing.
     """
     leg = dict(verdict)
     arbiter = verdict.get("arbiter") \
@@ -9794,6 +9948,8 @@ def _exact_final_leg(verdict):
     stale = (_confidence is None
              or abs(_confidence - probability_pct) > 1.0)
     if not stale:
+        if _parity is not None:
+            _parity.restamp_signed_final_claims(leg, final)
         return leg
     for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
                 "both_halves_shrunk_prob", "lb_chance", "lb_ev",
@@ -9823,6 +9979,10 @@ def _exact_final_leg(verdict):
     if final_odds is None or final_odds <= 1.0:
         final_odds = plain(verdict.get("odds"))
     if final_odds is not None and final_odds > 1.0:
+        # The signed odds themselves, never the row price
+        # from another priced line, price the restamped leg
+        # through coherence normalise below.
+        leg["odds"] = final_odds
         raw_implied = 100.0 / final_odds
         implied = plain(verdict.get("implied_prob"))
         implied_pct = None if implied is None else (
@@ -9864,21 +10024,40 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
     duplicate removal, and the blocking fence, because the old
     fixture completion ran after those passes and read a synthetic
     same-fixture leg as covered while eleven exact signed finals
-    were missing as themselves. Search order is deterministic:
-    same-fixture synthetic replacement first, then add where target
-    and cap headroom allow, then swap the lowest-ranked non-exact
-    leg whose fixture exact final is already covered elsewhere.
-    Sole exact coverage is never swapped out. No slip is padded,
-    no category definition is forced, and a signed final is never
-    watchlisted, split, renamed, or erased. Baish at odds 1.09
-    refuses Lottery on its band and searches lawful non-Lottery
-    homes; stale audit refuses every home until commit 5 refresh
-    or a recorded ruling, never a silent waiver.
+    were missing as themselves. It runs again after those fences
+    and fixture coverage (30 Dec 2026: twenty-four exact finals
+    stood uncovered after the fences removed legs, and the
+    refresh only named the fault), re-adding an exact leg
+    lawfully wherever headroom or a swap opened. Search order is
+    deterministic: same-fixture synthetic replacement first, then
+    add where target and cap headroom allow, then swap the
+    lowest-ranked leg that is not sole exact coverage, whether
+    unsigned, synthetic, or an exact leg already covered
+    elsewhere. Sole exact coverage is never
+    swapped out, and passes repeat until no final moves, so a
+    synthetic leg swapped out for one final never strands its
+    own final. No slip is padded, no category definition is
+    forced, and a signed final is never watchlisted, split,
+    renamed, or erased. Baish at odds 1.09 refuses Lottery on
+    its band and searches lawful non-Lottery homes. Audit
+    staleness labels the exact final and never refuses a home.
+    A final below the clean floor goes Lottery only, labelled,
+    past the forty fill target up to the fifty leg maximum,
+    and never sits on a clean slip.
     """
     finals = _signed_final_rows(verdicts)
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     order = _exact_category_order(built, cfg)
-    actions = []
+    # A post-fence re-run keeps the earlier placement record:
+    # the sequence placed, removed by a fence, re-added is the
+    # truthful audit trail, never overwritten to look direct.
+    _previous = next(
+        (info.get("exact_final_coverage")
+         for info in (built or {}).values()
+         if isinstance(info, dict)
+         and isinstance(info.get("exact_final_coverage"), dict)),
+        None) or {}
+    actions = list(_previous.get("actions") or [])
     refusals_by_event = {}
     leg_refusal_cache = {}
     checks = ["category_identity", "family", "band", "leg_cap",
@@ -9924,6 +10103,31 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
         info["display_name"] = disp
         info["renamed"] = renamed
         info["empty_reason"] = None
+        if _contract is not None and name != "singles_basket":
+            # A post-fence placement lands after the contract
+            # pass stamped metrics, so restamp them here: the
+            # shipped slip never quotes the pre-placement
+            # composition.
+            _metrics = _contract.slip_metrics(proposed)
+            info["slip_metrics"] = _metrics
+            info["label_class"] = _contract.label_class(
+                name, proposed, cfg)
+            _rates = dict(info.get("joint_rates") or {})
+            _rates.update({
+                "joint_hit_probability":
+                    _metrics["joint_hit_probability"],
+                "one_in_n": _metrics["one_in_n"],
+                "implied_probability":
+                    _metrics["implied_probability"],
+                "ev": _metrics["ev"],
+                "label_class": info["label_class"]})
+            info["joint_rates"] = _rates
+            _line = _contract.metrics_line(
+                name, proposed, _metrics, cfg)
+            info["metrics_line"] = _line
+            _notes = info.setdefault("notes", [])
+            if _line not in _notes:
+                _notes.append(_line)
         info.setdefault("notes", []).append(
             "exact-final completion: signed final %s placed as "
             "itself in %s by %s, never synthetic fixture coverage"
@@ -9942,113 +10146,149 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                 if rows},
         })
 
-    for verdict in finals:
-        event_id = str(verdict.get("eventId") or "")
-        _fixture, exact_covered, _cats = _exact_coverage_state(
-            built, finals)
-        if event_id in exact_covered:
-            continue
-        refusals = {name: [] for name in order}
-        placed = False
-
-        def merge_refusals(name, rows):
-            for reason in rows:
-                if reason not in refusals[name]:
-                    refusals[name].append(reason)
-
-        # Phase 1: replace a same-fixture synthetic leg.
-        for name in order:
-            if placed:
-                break
-            legs = list((built[name] or {}).get("legs") or [])
-            for index, leg in enumerate(legs):
-                if str(leg.get("eventId") or "") != event_id:
-                    continue
-                if _is_exact_signed_leg(leg, verdict):
-                    continue
-                exact_leg = _exact_final_leg(verdict)
-                proposed = legs[:index] + [exact_leg] \
-                    + legs[index + 1:]
-                rows = proposal_refusals(
-                    name, legs, proposed, "replace_same_fixture",
-                    exact_leg, verdict)
-                if rows:
-                    merge_refusals(name, rows)
-                    continue
-                place(name, proposed, "replace_same_fixture",
-                      verdict, leg, refusals)
-                placed = True
-                break
-        # Phase 2: add only where target and cap headroom allow.
-        if not placed:
-            for name in order:
-                legs = list((built[name] or {}).get("legs") or [])
-                if any(str(leg.get("eventId") or "") == event_id
-                       for leg in legs):
-                    merge_refusals(
-                        name, ["category_shape:duplicate_fixture"])
-                    continue
-                exact_leg = _exact_final_leg(verdict)
-                proposed = legs + [exact_leg]
-                rows = proposal_refusals(
-                    name, legs, proposed, "add_headroom",
-                    exact_leg, verdict)
-                if rows:
-                    merge_refusals(name, rows)
-                    continue
-                place(name, proposed, "add_headroom", verdict,
-                      None, refusals)
-                placed = True
-                break
-        # Phase 3: swap the lowest-ranked non-exact leg whose
-        # fixture exact final is already covered elsewhere.
-        if not placed:
-            _fixture, exact_now, _cats = _exact_coverage_state(
+    # Passes repeat until no final moves: swapping a
+    # synthetic leg out for one final can open the lawful
+    # home its own final needed, and that final retries in
+    # the same completion run instead of standing uncovered.
+    while True:
+        _actions_before = len(actions)
+        refusals_by_event = {}
+        for verdict in finals:
+            event_id = str(verdict.get("eventId") or "")
+            _fixture, exact_covered, _cats = _exact_coverage_state(
                 built, finals)
-            by_id = {str(v.get("eventId") or ""): v
-                     for v in finals}
+            if event_id in exact_covered:
+                continue
+            refusals = {name: [] for name in order}
+            placed = False
+
+            def merge_refusals(name, rows):
+                for reason in rows:
+                    if reason not in refusals[name]:
+                        refusals[name].append(reason)
+
+            # Phase 1: replace a same-fixture synthetic leg.
             for name in order:
                 if placed:
                     break
                 legs = list((built[name] or {}).get("legs") or [])
-                candidates = []
                 for index, leg in enumerate(legs):
-                    leg_event = str(leg.get("eventId") or "")
-                    if leg_event == event_id \
-                            or leg_event not in exact_now:
+                    if str(leg.get("eventId") or "") != event_id:
                         continue
-                    own = by_id.get(leg_event)
-                    if own is not None and _is_exact_signed_leg(
-                            leg, own):
+                    if _is_exact_signed_leg(leg, verdict):
                         continue
-                    candidates.append((index, leg))
-                candidates.sort(
-                    key=lambda item: cplus_rank_key(item[1], name),
-                    reverse=True)
-                if not candidates:
-                    merge_refusals(
-                        name, ["leg_cap:no_lawful_swap_candidate"])
-                    continue
-                for index, leg in candidates:
                     exact_leg = _exact_final_leg(verdict)
                     proposed = legs[:index] + [exact_leg] \
                         + legs[index + 1:]
                     rows = proposal_refusals(
-                        name, legs, proposed, "swap_non_exact",
+                        name, legs, proposed, "replace_same_fixture",
                         exact_leg, verdict)
                     if rows:
                         merge_refusals(name, rows)
                         continue
-                    place(name, proposed, "swap_non_exact",
+                    place(name, proposed, "replace_same_fixture",
                           verdict, leg, refusals)
                     placed = True
                     break
-        if not placed:
-            for name in order:
-                if not refusals[name]:
-                    refusals[name] = [
-                        "category_shape:no_lawful_home"]
-            refusals_by_event[event_id] = refusals
+            # Phase 2: add only where target and cap headroom allow.
+            if not placed:
+                for name in order:
+                    legs = list((built[name] or {}).get("legs") or [])
+                    if any(str(leg.get("eventId") or "") == event_id
+                           for leg in legs):
+                        merge_refusals(
+                            name, ["category_shape:duplicate_fixture"])
+                        continue
+                    exact_leg = _exact_final_leg(verdict)
+                    proposed = legs + [exact_leg]
+                    rows = proposal_refusals(
+                        name, legs, proposed, "add_headroom",
+                        exact_leg, verdict)
+                    if rows:
+                        merge_refusals(name, rows)
+                        continue
+                    place(name, proposed, "add_headroom", verdict,
+                          None, refusals)
+                    placed = True
+                    break
+            # Phase 3: swap the lowest-ranked leg that is not
+            # sole exact coverage: an unsigned leg, a synthetic
+            # leg (its exact final covered elsewhere before one
+            # still uncovered, which the retry pass then
+            # re-homes), or an exact leg already covered in
+            # another category. Sole exact
+            # coverage is never swapped out, so one signed
+            # final is never erased to place another. Reading
+            # only synthetic-covered-elsewhere legs as swap
+            # candidates stranded finals behind full slips of
+            # unsigned legs with leg_cap (30 Dec 2026).
+            if not placed:
+                _fixture, exact_now, exact_cats = \
+                    _exact_coverage_state(built, finals)
+                by_id = {str(v.get("eventId") or ""): v
+                         for v in finals}
+                for name in order:
+                    if placed:
+                        break
+                    legs = list((built[name] or {}).get("legs") or [])
+                    candidates = []
+                    for index, leg in enumerate(legs):
+                        leg_event = str(leg.get("eventId") or "")
+                        if leg_event == event_id:
+                            continue
+                        own = by_id.get(leg_event)
+                        if own is None:
+                            swap_class = 0
+                        elif _is_exact_signed_leg(leg, own):
+                            if not any(
+                                    cat != name for cat in
+                                    exact_cats.get(leg_event)
+                                    or []):
+                                continue
+                            swap_class = 3
+                        elif leg_event in exact_now:
+                            swap_class = 1
+                        else:
+                            swap_class = 2
+                        candidates.append(
+                            (swap_class, index, leg))
+                    # Lowest ranked lawful candidate goes
+                    # first; swap class only breaks rank ties,
+                    # so a high-ranked unsigned leg never leaves
+                    # ahead of a low-ranked synthetic leg.
+                    candidates.sort(key=lambda item: item[0])
+                    candidates.sort(
+                        key=lambda item: cplus_rank_key(
+                            item[2], name),
+                        reverse=True)
+                    candidates = [(index, leg) for _class, index,
+                                  leg in candidates]
+                    if not candidates:
+                        merge_refusals(
+                            name, ["leg_cap:no_lawful_swap_candidate"])
+                        continue
+                    for index, leg in candidates:
+                        exact_leg = _exact_final_leg(verdict)
+                        proposed = legs[:index] + [exact_leg] \
+                            + legs[index + 1:]
+                        rows = proposal_refusals(
+                            name, legs, proposed, "swap_non_exact",
+                            exact_leg, verdict)
+                        if rows:
+                            merge_refusals(name, rows)
+                            continue
+                        place(name, proposed, "swap_non_exact",
+                              verdict, leg, refusals)
+                        placed = True
+                        break
+            if not placed:
+                for name in order:
+                    if not refusals[name]:
+                        refusals[name] = [
+                            "category_shape:no_lawful_home"]
+                refusals_by_event[event_id] = refusals
+        if len(actions) == _actions_before:
+            break
     # Stamp exact identity on every exact-covered leg so the leg
     # projection and the document record cannot disagree silently.
     by_id = {str(v.get("eventId") or ""): v for v in finals}
@@ -10124,6 +10364,55 @@ def _refresh_exact_final_coverage(built, verdicts, cfg=None):
     record = _exact_coverage_record(
         built, finals, actions, refusals_by_event)
     return _stamp_exact_coverage_record(built, record)
+
+
+def _complete_exact_final_coverage_after_fences(
+        built, verdicts, cfg, regen_time=None):
+    """Exact completion after every fence that removes legs.
+
+    Slip contract, duplicate removal, the blocking fence and
+    fixture coverage all run after the first completion and
+    can remove an exact leg or open headroom the first run
+    never saw. Refreshing the record alone left the fault
+    standing named with no lawful home attempted (30 Dec
+    2026, twenty-four exact finals uncovered). This re-run
+    places each uncovered signed final as itself under the
+    same category shape, leg cap, parity, contract and
+    release checks, so a synthetic same-fixture leg never
+    cures exact absence and no fence is lowered. A final
+    with no lawful home keeps its named refusals.
+    """
+    record = _complete_exact_final_coverage(
+        built, verdicts, cfg, regen_time=regen_time)
+    # Fixture coverage ran before this placement, so its
+    # uncovered list can name a fixture the exact leg now
+    # covers. Sync the record to the shipped legs.
+    lottery = (built or {}).get(LOTTERY_CATEGORY) or {}
+    fixture_record = lottery.get("fixture_coverage")
+    if isinstance(fixture_record, dict) \
+            and isinstance(fixture_record.get("uncovered"), list):
+        covered_ids = {
+            str(leg.get("eventId") or leg.get("event_id") or "")
+            for _name, leg in _built_leg_rows(built)}
+        uncovered = [
+            row for row in fixture_record["uncovered"]
+            if str((row or {}).get("eventId") or "")
+            not in covered_ids]
+        if len(uncovered) != len(fixture_record["uncovered"]):
+            fixture_record["uncovered"] = uncovered
+            selected = fixture_record.get("selected")
+            if isinstance(selected, int):
+                fixture_record["covered"] = \
+                    selected - len(uncovered)
+            reason_counts = {}
+            for row in uncovered:
+                reason = (row or {}).get("reason")
+                reason_counts[reason] = \
+                    reason_counts.get(reason, 0) + 1
+            fixture_record["uncovered_reasons"] = reason_counts
+            fixture_record["lottery_legs"] = len(
+                lottery.get("legs") or [])
+    return record
 
 
 def _complete_fixture_coverage(built, verdicts, eligible,
@@ -10371,6 +10660,44 @@ def _best40_rows_from_verdicts(verdicts):
         stamp = v.get("arbiter") or {}
         legs = stamp.get("engine_legs")
         if isinstance(legs, dict):
+            # Copy before any proof carry, 30 Dec 2026: the
+            # stamp record is never mutated. A verdict lower
+            # bound triple rides onto an engine leg only where
+            # the exact identity matches, market, specifier
+            # and outcome, so a different leg never borrows
+            # another leg number.
+            legs = {name: (dict(value)
+                           if isinstance(value, dict) else value)
+                    for name, value in legs.items()}
+            _verdict_id = (str(v.get("eventId")
+                               or v.get("event_id") or ""),
+                           v.get("market")
+                           or v.get("market_name"),
+                           v.get("specifier") or "",
+                           v.get("outcome")
+                           or v.get("selection_desc"))
+            for _name in ("goat", "oracle"):
+                _leg = legs.get(_name)
+                if not isinstance(_leg, dict):
+                    continue
+                _leg_id = (str(_leg.get("event_id") or ""),
+                           _leg.get("market"),
+                           _leg.get("specifier") or "",
+                           _leg.get("outcome"))
+                _lb = v.get("lb_ev")
+                if _lb is None:
+                    _lb = v.get("lower_bound_ev")
+                if _leg_id == _verdict_id and isinstance(
+                        _lb, (int, float)) and not isinstance(
+                        _lb, bool) and not isinstance(
+                        _leg.get("lower_bound_ev"),
+                        (int, float)):
+                    _leg["lower_bound_ev"] = float(_lb)
+                    _leg["lb_ev"] = float(_lb)
+                    for _key in ("lb_basis", "p_push",
+                                 "p_push_pct", "p_draw"):
+                        if v.get(_key) is not None:
+                            _leg[_key] = v[_key]
             engine_legs.append(legs)
             chosen = stamp.get("chosen_engine")
             if chosen in ("goat", "oracle") \
@@ -10390,8 +10717,11 @@ def _best40_rows_from_verdicts(verdicts):
     admit = None
     if _parity is not None:
         def admit(category, leg):
-            return _parity.slip_admission_ok(
-                category, _best40_generic_leg(leg, by_event))
+            probe = _best40_generic_leg(leg, by_event)
+            allowed = _parity.slip_admission_ok(category, probe)
+            reasons = [] if allowed else \
+                _parity.proof_admission_reasons(category, probe)
+            return allowed, reasons
     return _best40.build_best40(
         engine_legs, finals, admit=admit), by_event
 
@@ -10408,7 +10738,8 @@ def _best40_generic_leg(leg, by_event):
     """
     v = by_event.get(str(leg["event_id"])) or {}
     out = {
-        "eventId": leg["event_id"], "home": v.get("home"),
+        "eventId": leg["event_id"], "event_id": leg["event_id"],
+        "home": v.get("home"),
         "away": v.get("away"), "league": v.get("league"),
         "kickoff_wat": v.get("kickoff_wat") or leg.get("kickoff"),
         "verdict": "SELECTION", "market": leg["market"],
@@ -10420,6 +10751,13 @@ def _best40_generic_leg(leg, by_event):
         "confidence_calibrated": round(
             float(leg["probability"]) * 100.0, 4),
         "engine_origin": leg["engine"],
+        "engine": leg["engine"],
+        # Probability and source in their own names, 30 Dec
+        # 2026, beside the percent confidence spellings, so
+        # admission, booking and report consumers never read
+        # a missing proof field off a leg that held it.
+        "probability": float(leg["probability"]),
+        "source": leg.get("source") or leg["engine"],
         "sourced_from": "best40:%s" % leg["engine"],
         "early_pass_done": False,
     }
@@ -10669,6 +11007,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
              "confidence": _num(leg.get("confidence"))}
             for leg in _pool if isinstance(leg, dict)]
     _tier1_lawful_pool = []
+    _tier1_lawful_pool_enhanced = []
 
     # F-260 (10 Dec 2026): the Overnight slip is a RECORD of the
     # already-booked early-pass code, not a fresh build — resolve the
@@ -11083,9 +11422,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     sharp_missing_reason=sharp_missing_reason,
                     sharp_include_raw_close=sharp_include_raw_close,
                     run_dir=run_dir,
-                    lawful_pool_sink=(_tier1_lawful_pool
-                                      if name == "three_odds"
-                                      else None),
+                    lawful_pool_sink=(
+                        _tier1_lawful_pool
+                        if name == "three_odds"
+                        else (_tier1_lawful_pool_enhanced
+                              if name == "three_odds_enhanced"
+                              else None)),
                     tier1_proof_sink=_tier1_proof)
                 _record(name, legs, qualified, shortfall, notes)
                 if _tier1_proof:
@@ -11158,6 +11500,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
     _lawful_core_pool["three_odds"] = list(_tier1_lawful_pool)
+    _lawful_core_pool["three_odds_enhanced"] = list(
+        _tier1_lawful_pool_enhanced)
     _gate_record = _empty_gate.frozen_record(
         board_type, len(eligible), _lawful_core_pool)
     for _info in out.values():
@@ -11408,6 +11752,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                                ineligible, cfg,
                                regen_time=regen_time)
     _refresh_exact_final_coverage(out, verdicts, cfg)
+    # Exact completion after the fences (30 Dec 2026): contract,
+    # duplicate removal, the blocking fence and fixture
+    # coverage removed legs after the first completion and
+    # twenty-four signed finals stood uncovered with only the
+    # fault named. Re-run completion now, under every fence,
+    # so each exact final reaches a lawful slip claim or keeps
+    # its named refusals. The label, empty-reason and honesty
+    # passes below judge the final composition.
+    _complete_exact_final_coverage_after_fences(
+        out, verdicts, cfg, regen_time=regen_time)
     ensure_unique_display_names(out)
     restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
@@ -11490,6 +11844,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition so alias marks survive to the verifier
     # and booker: one kept code, aliases named.
     apply_exact_duplicate_dedup(out)
+    # The coverage record judges the shipped composition, not
+    # the pre-dedup one: an exact leg emptied as an alias
+    # still claims through the kept identical slip, and any
+    # other loss stands named.
+    _refresh_exact_final_coverage(out, verdicts, cfg)
     _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,

@@ -12,6 +12,7 @@ Usage:
   python3 scripts/history-secret-scan.py --repo PATH --all
 """
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -41,24 +42,64 @@ PLACEHOLDER = re.compile(
     r"your[-_]|replace[-_]?me|dummy|fake|todo|xxx+|<[^>]+>|\$\{[^}]+\})")
 
 
-def is_placeholder(line):
-    match = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", line)
-    return bool(match and PLACEHOLDER.search(match.group(1)))
+def _match_value(rule, match):
+    """The secret value inside one match, for placeholder and hash."""
+    value = match.group(0)
+    if rule == "generic-assignment":
+        quoted = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", value)
+        if quoted:
+            value = quoted.group(1)
+    return value
+
+
+def _is_placeholder_match(rule, match):
+    # Placeholder is judged per match, and only a generic
+    # assignment can carry the marker: a placeholder secret on a
+    # line must never excuse a real key shape beside it.
+    return (rule == "generic-assignment"
+            and bool(PLACEHOLDER.search(_match_value(rule, match))))
+
+
+def _value_hash(rule, match, following=""):
+    """Short hash of the matched value, never the value itself.
+
+    Baseline entries may carry this hash as a fourth field, so an
+    entry covers exactly the classified fixture value in that
+    commit and file, not any other secret shape added beside it.
+    The private-key match is only the header, identical for every
+    key, so its hash also binds the following added line.
+    """
+    value = _match_value(rule, match)
+    if rule == "private-key":
+        value = value + "\n" + following.strip()
+    return hashlib.sha256(value.encode()).hexdigest()[:12]
 
 
 def scan_patch(lines, commit="unknown"):
-    """Yield (commit, file, rule) for added lines in a git patch."""
+    """Yield (commit, file, rule, value_hash) for added lines.
+
+    Every match on a line is judged: a second secret of the same
+    rule beside a baselined one is its own finding.
+    """
     path = "unknown"
-    for line in lines:
+    buffered = list(lines)
+    for index, line in enumerate(buffered):
         if line.startswith("commit "):
             commit = line.split()[1][:12]
         elif line.startswith("+++ b/"):
             path = line[6:].strip()
         elif line.startswith("+") and not line.startswith("+++"):
             added = line[1:]
+            following = ""
+            if index + 1 < len(buffered):
+                nxt = buffered[index + 1]
+                if nxt.startswith("+") and not nxt.startswith("+++"):
+                    following = nxt[1:]
             for rule, pattern in RULES:
-                if pattern.search(added) and not is_placeholder(added):
-                    yield commit, path, rule
+                for match in pattern.finditer(added):
+                    if not _is_placeholder_match(rule, match):
+                        yield (commit, path, rule,
+                               _value_hash(rule, match, following))
 
 
 def main(argv=None):
@@ -66,7 +107,8 @@ def main(argv=None):
     parser.add_argument("--repo", default=".", help="git repository path")
     parser.add_argument("--baseline", default=None,
                         help="baseline file of known fixture findings, "
-                             "one 'commit file rule' per line; default is "
+                             "one 'commit file rule [value-hash]' per "
+                             "line; default is "
                              "history-secret-baseline.txt beside this script")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--all", action="store_true", help="scan all refs")
@@ -110,7 +152,7 @@ def main(argv=None):
         with open(baseline_path, encoding="utf-8") as fh:
             for raw in fh:
                 parts = raw.split("#", 1)[0].split()
-                if len(parts) == 3:
+                if len(parts) in (3, 4):
                     baseline.add(tuple(parts))
     elif args.baseline:
         print(f"FAIL history-secret-scan: baseline not found: {baseline_path}",
@@ -119,9 +161,10 @@ def main(argv=None):
         return 2
     count = 0
     baselined = 0
-    for commit, path, rule in scan_patch(
+    for commit, path, rule, value_hash in scan_patch(
             proc.stdout, commit="staged" if args.staged else "unknown"):
-        if (commit, path, rule) in baseline:
+        if ((commit, path, rule) in baseline
+                or (commit, path, rule, value_hash) in baseline):
             baselined += 1
             continue
         print(f"finding commit={commit} file={path} rule={rule}", flush=True)

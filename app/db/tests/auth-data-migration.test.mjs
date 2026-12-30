@@ -8,12 +8,15 @@ const all = files.map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
 const m2 = readFileSync(new URL('0002_auth_data_expand.sql', dir), 'utf8');
 const seed = readFileSync(new URL('../seeds/local_seed.sql', import.meta.url), 'utf8');
 const down = readFileSync(new URL('compensating/0002_auth_data_expand.down.sql', dir), 'utf8');
+const m4 = readFileSync(new URL('0004_clerk_email_nullable.sql', dir), 'utf8');
+const down4 = readFileSync(new URL('compensating/0004_clerk_email_nullable.down.sql', dir), 'utf8');
 
 test('migration order numbered, expand phase, transactional', () => {
-  // Test-change-reason: B60 adds migration 0003 (durable collections);
-  // the inventory assertion grows with it, nothing is weakened.
+  // Test-change-reason: B60 adds migration 0003 (durable collections)
+  // and the Neon settings route adds 0004 (Clerk email nullable);
+  // the inventory assertion grows with them, nothing is weakened.
   assert.deepEqual(files, ['0001_schema_v1.sql', '0002_auth_data_expand.sql',
-    '0003_durable_collections.sql']);
+    '0003_durable_collections.sql', '0004_clerk_email_nullable.sql']);
   assert.match(m2, /-- phase: expand/);
   assert.match(m2, /^BEGIN;/m); assert.match(m2, /COMMIT;/);
   assert.doesNotMatch(m2, /\b(drop table|drop column|truncate)\b/i);
@@ -137,4 +140,15 @@ test('seed is fake, local only, idempotent; compensating script reverses expand'
   assert.doesNotMatch(seed, /@(gmail|yahoo|outlook)\./);
   assert.match(down, /-- phase: contract/);
   assert.match(down, /rollback/i);
+});
+
+test('0004 makes email nullable for Clerk identity, compensating script guarded', () => {
+  assert.match(m4, /-- phase: expand/);
+  assert.match(m4, /^BEGIN;/m); assert.match(m4, /COMMIT;/);
+  assert.match(m4, /ALTER TABLE users ALTER COLUMN email DROP NOT NULL/);
+  assert.doesNotMatch(m4, /@example|placeholder@/i);
+  assert.match(down4, /-- phase: contract/);
+  assert.match(down4, /email IS NULL/);
+  assert.match(down4, /RAISE EXCEPTION 'email_null_rows_exist/);
+  assert.match(down4, /ALTER TABLE users ALTER COLUMN email SET NOT NULL/);
 });

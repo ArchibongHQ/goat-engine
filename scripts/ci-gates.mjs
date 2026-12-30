@@ -61,7 +61,7 @@ function main(gate) {
   } else if (gate === 'q58') {
     // Redacted payload replay: real shape, no real reference or email.
     const raw = JSON.stringify({ event: 'charge.success', data: { reference: 'REDACTED', amount: 189900, customer: { email: 'REDACTED' } } });
-    const secret = 'ci-replay-secret';
+    const secret = 'fake-ci-replay-secret';
     const sig = crypto.createHmac('sha512', secret).update(raw).digest('hex');
     const now = Math.floor(Date.now() / 1000);
     const cases = [

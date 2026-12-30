@@ -9,6 +9,7 @@ import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
 import { lagosDayKey } from './dashboard.mjs';
 import { tombstoneFor } from './local-services.mjs';
 import { queueView } from './refill2.mjs';
+import { switchEngaged } from '../support/src/kill-switches.mjs';
 import { parseConvertCommand, createLocalTelegramConverter,
   formatConvertReply, convertUsage } from '../conversion/src/telegram-convert.js';
 
@@ -16,39 +17,103 @@ const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is config
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null, telegramConverter = null } = {}) {
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null, telegramConverter = null, killSwitchPath = null } = {}) {
   // CP-05: one local converter per service unless a test or a later
   // live adapter injects its own. Quota stays on the shared counter.
   const convertOnTelegram = telegramConverter || createLocalTelegramConverter();
   db.data.usage = db.data.usage || [];
+  // Append-only chat quota ledger (DU refund rule). Events carry no
+  // prompt, answer or secret text, only the closed reason codes.
+  db.data.quotaLedger = db.data.quotaLedger || [];
   db.data.chatJobs = db.data.chatJobs || [];
   db.data.telegramLinks = db.data.telegramLinks || [];
   db.data.telegramLinkCodes = db.data.telegramLinkCodes || [];
   db.data.telegramLinkAttempts = db.data.telegramLinkAttempts || [];
   db.data.telegramUpdates = db.data.telegramUpdates || [];
 
-  const usageFor = (userId) => {
-    const day = lagosDayKey(now());
+  const usageFor = (userId, day = lagosDayKey(now())) => {
     let row = db.data.usage.find((x) => x.userId === userId && x.day === day);
     if (!row) { row = { userId, day, queries: 0, conversions: 0 }; db.data.usage.push(row); }
     return row;
   };
+  // A refund that lands after Lagos midnight credits the new day
+  // (queryRefunds), so effective use can sit one below the raw count
+  // per refunded charge, never more. Same-day refunds decrement the
+  // charge day directly and need no credit field.
+  const effectiveQueries = (row) => row.queries - (row.queryRefunds || 0);
   const quotaView = (userId, tier) => {
     const policy = getTierPolicy(tier);
     const usage = usageFor(userId);
+    const used = effectiveQueries(usage);
     return {
-      queries: { used: usage.queries, limit: policy.quotas.queriesPerDay, remaining: Math.max(0, policy.quotas.queriesPerDay - usage.queries) },
+      queries: { used: Math.max(0, used), limit: policy.quotas.queriesPerDay, remaining: Math.max(0, policy.quotas.queriesPerDay - used) },
       conversions: { used: usage.conversions, limit: policy.quotas.conversionsPerDay, remaining: Math.max(0, policy.quotas.conversionsPerDay - usage.conversions) },
     };
   };
+  // Exactly once: the job state transition is the compare-and-swap
+  // (single writer local store), the ledger key is the replay guard.
+  // Only the caller that flips charged to refunded appends the event
+  // and moves the counter, in the same save as the job outcome.
+  const refundOnce = (job, reason) => {
+    if (!job || job.action !== 'chat' || job.quotaState !== 'charged' || !job.chargeKey) return false;
+    const key = `refund:${job.chargeKey}`;
+    job.quotaState = 'refunded';
+    job.quotaRefundReason = reason;
+    job.quotaRefundedAt = now();
+    if (db.data.quotaLedger.some((e) => e.idempotencyKey === key)) return true;
+    const day = lagosDayKey(now());
+    if (day === job.chargeDay) {
+      const row = usageFor(job.userId, day);
+      row.queries = Math.max(0, row.queries - 1);
+    } else {
+      const row = usageFor(job.userId, day);
+      row.queryRefunds = (row.queryRefunds || 0) + 1;
+    }
+    db.data.quotaLedger.push({
+      userId: job.userId, kind: 'chat_query_refund', delta: 1,
+      idempotencyKey: key, chargeKey: job.chargeKey, jobId: job.id,
+      reason, day, chargeDay: job.chargeDay,
+      tier: job.tier, allowance: job.chargeAllowance ?? null,
+      createdAt: new Date(now()).toISOString(),
+    });
+    db.audit('chat.quota_refunded', { userId: job.userId, jobId: job.id, reason }, now());
+    return true;
+  };
+  const settle = (job) => {
+    if (job && job.action === 'chat' && job.quotaState === 'charged') job.quotaState = 'settled';
+  };
+  // Reconciler: terminal jobs still charged, plus processing jobs
+  // past their lease. A job inside its lease is left alone. Running
+  // it twice refunds once, by the same transition and key.
+  const WORKER_LEASE_MS = 15 * 60 * 1000;
+  function reconcileQuotaRefunds() {
+    let refunded = 0;
+    for (const job of db.data.chatJobs) {
+      if (job.action !== 'chat' || job.quotaState !== 'charged') continue;
+      if (job.status === 'cancelled') { if (refundOnce(job, 'surface_stopped')) refunded += 1; }
+      else if (job.status === 'answered' && job.aiMode === 'vendor-error') {
+        if (refundOnce(job, 'vendor_error')) refunded += 1;
+      } else if (job.status === 'processing'
+        && now() - (job.processingStartedAt || job.enqueuedAt || 0) > WORKER_LEASE_MS) {
+        job.status = 'failed';
+        if (refundOnce(job, 'worker_lost')) refunded += 1;
+      }
+    }
+    if (refunded) db.save();
+    return refunded;
+  }
   const publicJob = (job) => ({
     ok: true, jobId: job.id, status: job.status, tier: job.tier, action: job.action,
     channel: job.channel, waitMs: Math.max(0, job.releaseAt - now()),
     releaseAt: new Date(job.releaseAt).toISOString(),
-    reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
+    reply: job.reply, cancelReason: job.cancelReason ?? null,
+    aiMode: job.aiMode, aiProvider: job.aiProvider,
     aiModel: job.aiModel ?? null, aiStatus: job.aiStatus ?? null, aiError: job.aiError ?? null,
     aiThinkingLevel: job.aiThinkingLevel ?? null,
     aiFallback: Boolean(job.aiFallback), aiReceipt: job.aiReceipt ?? null,
+    quotaRefund: job.quotaState === 'refunded'
+      ? { refunded: true, reason: job.quotaRefundReason || null }
+      : { refunded: false, reason: null },
     quota: quotaView(job.userId, job.tier),
     queue: queueView(job, db.data.chatJobs, now()),
   });
@@ -66,11 +131,28 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.aiModel = null; job.aiStatus = null; job.aiError = null;
         job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
         job.cancelledAt = now();
+        refundOnce(job, 'surface_stopped');
         db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
         continue;
       }
       if (owner.paused || job.releaseAt > now()) continue;
+      // Kill switch rechecked at release: engaged after queueing
+      // still stops the AI call. Quota was charged at enqueue, so
+      // the charged query is refunded once, the same refundOnce
+      // path every other no-answer outcome uses.
+      if (switchEngaged(killSwitchPath, 'feature:llm-chat')) {
+        job.status = 'cancelled'; job.reply = null;
+        job.cancelReason = 'surface_stopped';
+        job.aiMode = 'not-called'; job.aiProvider = null;
+        job.aiModel = null; job.aiStatus = null; job.aiError = null;
+        job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
+        job.cancelledAt = now();
+        refundOnce(job, 'surface_stopped');
+        db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel, reason: 'surface_stopped' }, now());
+        continue;
+      }
       job.status = 'processing';
+      job.processingStartedAt = now();
       try {
         // Grounded prompt from the caller (tier-fenced board bundle);
         // the raw message alone would lose main-side grounding.
@@ -84,16 +166,37 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.aiFallback = Boolean(ai.fallback);
         job.aiReceipt = ai.receipt ?? null;
         // A vendor error is never masked as the placeholder reply.
-        job.reply = ai.reply || (ai.mode === 'vendor-error'
-          ? 'The AI provider could not be reached. No answer was generated. Please try again.'
-          : PLACEHOLDER_REPLY);
+        // No usable answer means the chat charge is refunded once.
+        // The local placeholder is a settled local answer, and a
+        // fallback answer settles too: one charge covers all tries.
+        const usable = typeof ai.reply === 'string' && ai.reply.trim().length > 0;
+        if (usable) {
+          job.reply = ai.reply;
+          settle(job);
+        } else if (ai.mode === 'local-placeholder') {
+          job.reply = PLACEHOLDER_REPLY;
+          settle(job);
+        } else {
+          const stopped = /stopped|kill|disabled/i.test(String(ai.error || ai.reason || ''));
+          const reason = ai.mode === 'vendor-error'
+            ? (stopped ? 'providers_stopped' : 'vendor_error')
+            : 'empty_answer';
+          const refunded = refundOnce(job, reason);
+          job.reply = 'The AI provider could not be reached. No answer was generated. '
+            + (refunded ? 'Your chat query was returned. ' : '')
+            + 'Please try again.';
+        }
       } catch (e) {
         await vendors.errors.capture(e, { route: 'chat', jobId: job.id });
         job.aiMode = 'vendor-error'; job.aiProvider = null; job.aiModel = null;
         job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
         job.aiStatus = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
         job.aiError = e?.message || 'vendor_error';
-        job.reply = 'The AI provider could not be reached. No answer was generated. Please try again.';
+        const timedOut = /timeout|timed out|abort/i.test(String(e?.message || e?.name || ''));
+        const refunded = refundOnce(job, timedOut ? 'vendor_timeout' : 'vendor_error');
+        job.reply = 'The AI provider could not be reached. No answer was generated. '
+          + (refunded ? 'Your chat query was returned. ' : '')
+          + 'Please try again.';
       }
       job.status = 'answered'; job.answeredAt = now();
       db.audit('chat.answered', { userId: job.userId, jobId: job.id, channel: job.channel,
@@ -124,21 +227,40 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     if (!policy.chat.enabled) return reject('tier_no_chat');
     if (!entitlement) return reject('billing_not_verified');
     if (action === 'convert' && !policy.capabilities.convert) return reject('capability_not_in_tier');
+    // Kill switch before the quota increment, so web and Telegram
+    // stop together and neither charges. Convert action is a chat
+    // surface action here; conversion posts gate in the server.
+    if (switchEngaged(killSwitchPath, 'feature:llm-chat')) return reject('surface_stopped');
     const usage = usageFor(userId);
     const kind = action === 'convert' ? 'conversions' : 'queries';
     const limit = action === 'convert' ? policy.quotas.conversionsPerDay : policy.quotas.queriesPerDay;
-    if (usage[kind] >= limit) return reject('quota_exceeded');
+    const usedNow = action === 'convert' ? usage.conversions : effectiveQueries(usage);
+    if (usedNow >= limit) return reject('quota_exceeded');
     const t = now();
     const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
+    const jobId = `job_${randomBytes(8).toString('hex')}`;
     usage[kind] += 1; // charged at enqueue; conversions charge on any attempt
+    // Chat charge event, snapshot of tier and allowance at charge
+    // time. The job carries the key so a refund links back exactly.
+    const chargeKey = action === 'chat' ? `chat:${userId}:${jobId}` : null;
+    if (chargeKey && !db.data.quotaLedger.some((e) => e.idempotencyKey === chargeKey)) {
+      db.data.quotaLedger.push({
+        userId, kind: 'chat_query', delta: -1, idempotencyKey: chargeKey,
+        jobId, reason: null, day: usage.day, chargeDay: usage.day,
+        tier, allowance: limit, createdAt: new Date(t).toISOString(),
+      });
+    }
     // Dashboard history reads historyEvents; record the same event
     // dashboard.recordUsage writes, without double-charging usage.
     db.data.historyEvents = db.data.historyEvents || [];
     db.data.historyEvents.push({ userId, kind: action === 'convert' ? 'conversion' : 'query',
       detail: { channel, action }, at: new Date(now()).toISOString() });
     const job = {
-      id: `job_${randomBytes(8).toString('hex')}`, userId, tier, action, channel,
+      id: jobId, userId, tier, action, channel,
       message: message.slice(0, 4000), enqueuedAt: t,
+      chargeKey, chargeDay: usage.day, chargeAllowance: limit,
+      quotaState: action === 'chat' ? 'charged' : null,
+      quotaRefundReason: null,
       releaseAt: gate.releaseAtMs, status: 'queued', reply: null,
       aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null,
       aiThinkingLevel: null, aiFallback: false, aiReceipt: null,
@@ -424,5 +546,6 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     return { status: 200, action: 'handled', updateId, chatId: msg.chat?.id ?? null, reply };
   }
 
-  return { submitChat, jobStatus, history, processDue, quotaView, linkStart, linkConfirm, unlink, telegramStatus, handleTelegramText, handleWebhookUpdate };
+  reconcileQuotaRefunds(); // startup sweep for charged terminal jobs
+  return { submitChat, jobStatus, history, processDue, quotaView, reconcileQuotaRefunds, linkStart, linkConfirm, unlink, telegramStatus, handleTelegramText, handleWebhookUpdate };
 }

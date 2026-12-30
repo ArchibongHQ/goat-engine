@@ -37,7 +37,7 @@ function boardDir({ signed = null, unsigned = true } = {}) {
   return dir;
 }
 function envelope({ date = TODAY, categoryVersion = BOARD_CATEGORY_VERSION,
-  code = 'REAL12', expiresAt = '2026-12-25T00:00:00Z' } = {}) {
+  code = 'TEST13', expiresAt = '2026-12-25T00:00:00Z' } = {}) {
   return signBundle({
     privateKeyPem: priv, keyId: 'board-1', sequence: 7,
     issuedAt: '2026-12-24T04:30:00Z', expiresAt,
@@ -57,7 +57,7 @@ const noCodes = (board) => {
   assert.deepEqual(board.slips, []);
   assert.deepEqual(board.fixtures, []);
   assert.ok(!JSON.stringify(board).includes('FORGED1'));
-  assert.ok(!JSON.stringify(board).includes('REAL12'));
+  assert.ok(!JSON.stringify(board).includes('TEST13'));
 };
 
 test('W0-05 deployed board feed refuses unsigned run folder JSON', () => {
@@ -77,7 +77,7 @@ test('W0-05 deployed board feed serves only a valid signed bundle for today', ()
   assert.equal(board.status, 'published');
   assert.equal(board.source, 'signed-bundle');
   assert.equal(board.date, TODAY);
-  assert.equal(board.slips.find((s) => s.category === 'steady_5').code, 'REAL12');
+  assert.equal(board.slips.find((s) => s.category === 'steady_5').code, 'TEST13');
   // A second read of the same bundle still serves. Reads do not
   // consume a sequence and turn the board unknown.
   const again = loadBoard({ dir: boardDir({ signed: envelope() }),

@@ -184,9 +184,10 @@ export function openApi() {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export function communityPage() {
-  const items = ANNOUNCEMENTS.map((a) =>
-    `<article><h2>${esc(a.title)}</h2><p><small>${esc(a.date)}</small></p><p>${esc(a.body)}</p></article>`).join('');
+export function communityPage(list = ANNOUNCEMENTS) {
+  const items = list.length ? list.map((a) =>
+    `<article><h2>${esc(a.title)}</h2><p><small>${esc(a.date)}</small></p><p>${esc(a.body)}</p></article>`).join('')
+    : '<p>No announcements right now.</p>';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Community announcements</title></head><body><main><h1>Announcements</h1><p>Read only. There is no posting here yet, by design: announcements first, discussion later if it earns its place.</p>${items}<p><a href="/">Back to the app</a></p></main></body></html>`;
 }
 export function neverPage() {

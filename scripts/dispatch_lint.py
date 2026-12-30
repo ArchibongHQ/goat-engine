@@ -30,10 +30,9 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-head 9a8b8d41, registry hash beginning ad905679 and checker hash
-beginning 8ce02598, until the S1 merge record and a later re-pin slot
-name a new pair. A different production registry is stale and
-refuses. A checker hash beginning 18aba4ac or f4413348 is superseded
+combined registry branch restack/pr1203-registry-combine-20261230, registry hash beginning e7126228 and checker hash
+beginning beabb7db, Peter D34 Option A approval 30 Dec 2026 20:45 WAT and D35 built quotas. A different production registry is stale and
+refuses. A checker hash beginning 18aba4ac, f4413348, bedea786, 23cefd3f or 741097de is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
 verbatim hash for a partial row, and null for an unknown row. An
@@ -139,13 +138,14 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED_REGISTRY_LINT = os.path.join(_REPO_ROOT, "scripts", "brief_lint.py")
 PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
-# S1 pair reviewed at head 9a8b8d41. The S7 slot after the S1 merge
-# re-pins these constants to the merged pair in the merge record.
+# Pair re-pinned 30 Dec 2026 for Peter D32 approval and the
+# main signed final row renumbered D33 on restack.
 PINNED_REGISTRY_SHA256 = (
-    "2ab6083721a558a232815a5e8f4ad010e1335d3b000b0d9d7b87159419e96a5c")
+    "e71262289dc4271178371f6e947cdee969d15926dab086818d3b9b6e85df009e")
 PINNED_REGISTRY_CHECKER_SHA256 = (
-    "8ce02598784056996ffe038ff384cd28cb08ba1ad7083ac101ccdeb384319366")
-SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348")
+    "beabb7dbf0a83fc749588d07566038514a237a92660ed1811c710be6ace56f0f")
+SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786",
+                               "23cefd3f", "741097de")
 # Backwards-compatible names for importers; values are the pinned paths.
 DEFAULT_REGISTRY_LINT = PINNED_REGISTRY_LINT
 DEFAULT_REGISTRY_JSON = PINNED_REGISTRY_JSON

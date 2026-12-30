@@ -13,7 +13,7 @@ function fixtureBoardDir() {
   const dir = mkdtempSync(join(tmpdir(), 'goat-e2e-board-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-16',
-    slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'E2ET01', legs: 2, combined_odds: 3.5 }],
+    slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'TEST06', legs: 2, combined_odds: 3.5 }],
     codes: {},
   }));
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
@@ -71,7 +71,7 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
     assert.equal((await call('/api/payments/entitlement', { token })).body.entitlement.tier, 'odogwu');
 
     const paid = await call('/api/dashboard', { token });
-    assert.equal(paid.body.slips[0].code, 'E2ET01', 'paid tier sees the real board code');
+    assert.equal(paid.body.slips[0].code, 'TEST06', 'paid tier sees the real board code');
 
     // Chat: entitled, but no Gemini key in env, so honest not-vendor state.
     // Test-change-reason: the shared chat queue returns a labelled

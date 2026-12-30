@@ -27,10 +27,12 @@ class TestH2(unittest.TestCase):
         by_id = {i["id"]: i for i in items}
         self.assertEqual(by_id["postbook-quality"]["class"], "HARD")
         self.assertTrue(by_id["postbook-quality"]["blocking"])
-        # 13 SOFT: +paired-feed-recorded (14 Dec harm-feed wiring,
+        # 14 SOFT: +paired-feed-recorded (14 Dec harm-feed wiring,
         # non-blocking WARN) +slip-funnel-census (24 Dec 2026,
         # print-only funnel alarm, non-blocking WARN)
-        self.assertEqual(sum(i["class"] == "SOFT" for i in items), 13)
+        # +bundle-publish (30 Dec 2026 lane D, disclosed ungated
+        # FAIL, non-blocking)
+        self.assertEqual(sum(i["class"] == "SOFT" for i in items), 14)
 
     def test_silent_reclassification_detected(self):
         reg = copy.deepcopy(cc.load())

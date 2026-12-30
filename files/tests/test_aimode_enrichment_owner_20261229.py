@@ -360,10 +360,30 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("sharp_record.py", sharp_notes[-1])
         self.assertIn("61 core plus 384 import closure equals 445",
                       sharp_notes[-1])
-        note = manifest["notes"][-1]
-        self.assertIn("Oracle 409 verbatim", note)
+        # Test-change-reason: merge union keeps the PR 1220 oracle_xg
+        # note, the main Oracle 409 note and a merge recount note;
+        # assert each by name, never by position alone.
+        xg_notes = [note for note in manifest["notes"]
+                    if note.startswith("Oracle xG funnel restore")]
+        self.assertTrue(xg_notes)
+        self.assertIn("oracle_xg_plumbing.py", xg_notes[-1])
+        full_notes = [note for note in manifest["notes"]
+                      if note.startswith("Oracle 409 verbatim")]
+        self.assertTrue(full_notes)
         self.assertIn("61 core plus 842 import closure equals 903",
+                      full_notes[-1])
+        note = manifest["notes"][-1]
+        self.assertIn("Merge of PR 1220 with main Oracle 409", note)
+        # Test-change-reason: exactly one note carries the current
+        # recount string (the Oracle 409 note asserted above); the
+        # merge note names the union without repeating the recount,
+        # so the recount pin test counts one carrier.
+        self.assertIn("union recount is carried by the Oracle 409",
                       note)
+        self.assertIn("oracle_xg_plumbing.py",
+                      manifest["import_closure"])
+        self.assertIn("oracle_full_plumbing.py",
+                      manifest["import_closure"])
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])

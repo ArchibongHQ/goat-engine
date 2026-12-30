@@ -56,7 +56,7 @@ LAWFUL_EMPTY_MARKERS = (
     "zero candidate", "0 candidate", "no positive-edge",
     "short:", "achieved", "early selection", "no standing",
     "below the", "unreachable", "no code today",
-    "identical leg set", "not booked separately",
+    "weak day skipped:", "identical leg set", "not booked separately",
 )
 
 # Reason text that admits a wiring or fence defect. A category
@@ -72,6 +72,23 @@ DEFECT_EMPTY_MARKERS = (
     "stale odds", "odds stale", "odds age missing",
     "missing odds age", "needs odds refresh",
     "needs_odds_refresh", "no reprice",
+    # Best 40, 30 Dec 2026: a pool that never arrived and a
+    # pool emptied by missing proof are defects, never lawful
+    # empties, however the category note reads.
+    "no engine legs supplied", "pool absent",
+    "lb_proof_missing", "implied_proof_missing",
+    "proof_missing",
+    # Best 40 defect exclusions, fresh review block 2,
+    # 30 Dec 2026: a pool emptied because its legs carried a
+    # booking identity fault, a malformed shape, an unknown
+    # origin or missing Oracle rank proof, or because
+    # admission removed legs with no named fence reason, is
+    # defect-empty in all five categories. The count forms
+    # match the builder shortfall, so a zero count named in
+    # prose never alarms.
+    "defect exclusions", "booking_identity_fault",
+    "identity_fault=", "unknown_origin=", "unknown origin",
+    "malformed=", "unrankable=", "admission_unproven",
 )
 
 # Card fields rules consume. Present means a real value, not a

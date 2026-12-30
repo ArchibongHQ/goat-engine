@@ -137,7 +137,7 @@ function snapRow(entry) {
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
-function resolveDef(entry) {
+export function resolveDef(entry) {
   const snap = snapRow(entry);
   const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
@@ -477,6 +477,36 @@ export function boundOdds(value) {
   return Number.isFinite(value) && value > 0
     && value <= MAX_SERVED_ODDS ? value : null;
 }
+
+// Bounded trimmer passthrough: served allowlist must not
+// drop the trimmer warning, but raw trimmer never rides through.
+// Numbers bounded, text through boundLabel, legs capped.
+function cleanTrimmer(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
+  const pct = (v) => Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+  const leg = (l) => l && typeof l === 'object' ? {
+    game: boundLabel(readField(l, 'game'), null),
+    market: boundLabel(readField(l, 'market'), null),
+    selection: boundLabel(readField(l, 'selection'), null),
+    odds: boundOdds(readField(l, 'odds')),
+    confidencePct: pct(readField(l, 'confidencePct')),
+  } : null;
+  const weakest = Array.isArray(readField(t, 'weakestLegs'))
+    ? readField(t, 'weakestLegs').slice(0, 3).map(leg).filter(Boolean) : [];
+  const tr = readField(t, 'trimmed');
+  return {
+    suggested: readField(t, 'suggested') === true,
+    fullSlipWinChancePct: pct(readField(t, 'fullSlipWinChancePct')),
+    weakestLegs: weakest,
+    trimmed: tr && typeof tr === 'object' ? {
+      legCount: boundLegs(readField(tr, 'legCount')),
+      totalOdds: boundOdds(readField(tr, 'totalOdds')),
+      fullSlipWinChancePct: pct(readField(tr, 'fullSlipWinChancePct')),
+    } : null,
+    note: boundLabel(readField(t, 'note'), null),
+    warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
+  };
+}
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const code = validBookingCode(rawCode);
@@ -506,6 +536,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     lottery: cat === 'lottery_ticket',
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
+    trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code
@@ -635,14 +666,30 @@ const boundDate = (value) => typeof value === 'string'
 // this one helper instead of a local free text bound.
 // Lane 4946: the admin board runs path shares it too.
 export const boundTimestamp = (value) => {
+  // Strict calendar timestamp with an explicit zone. Impossible
+  // dates, missing zones and out of range offsets stay absent.
   if (typeof value !== 'string' || value.length > 64) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$/
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/
     .exec(value);
   if (!m) return null;
-  const [, , mo, d, h, mi, s] = m;
-  return +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31
-    && +h <= 23 && +mi <= 59 && (s === undefined || +s <= 60)
-    ? value : null;
+  const [year, mo, d, h, mi] = m.slice(1, 6).map(Number);
+  const sec = m[6] === undefined ? 0 : Number(m[6]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
+  if (m[8] !== 'Z') {
+    const sign = m[8][0] === '-' ? -1 : 1;
+    const offHour = Number(m[8].slice(1, 3));
+    const offMinute = Number(m[8].slice(4, 6));
+    const maxOffHour = sign < 0 ? 12 : 14;
+    if (offHour > maxOffHour || offMinute > 59
+      || (offHour === maxOffHour && offMinute !== 0)) return null;
+  }
+  const written = new Date(0);
+  written.setUTCFullYear(year, mo - 1, d);
+  written.setUTCHours(h, mi, sec, 0);
+  return written.getUTCFullYear() === year
+    && written.getUTCMonth() === mo - 1 && written.getUTCDate() === d
+    && written.getUTCHours() === h && written.getUTCMinutes() === mi
+    && written.getUTCSeconds() === sec ? value : null;
 };
 // Lane 4958: exported so the admin board runs incident id
 // shares this one id shape instead of a local free text bound.
@@ -822,7 +869,7 @@ export function cleanEarlyReport(report) {
 }
 function cleanLegTuples(legs) {
   if (!Array.isArray(legs)) return null;
-  return snapshotRows(legs, 60).map((leg) => {
+  return snapshotRows(legs, 50).map((leg) => {
     const specifier = readField(leg, 'specifier');
     return {
       eventId: boundId(readField(leg, 'eventId')
@@ -833,6 +880,11 @@ function cleanLegTuples(legs) {
         : boundText(specifier, 60),
       outcome: boundText(readField(leg, 'outcome')
         ?? readField(leg, 'selection'), 120),
+      confidencePct: (() => {
+        const value = readField(leg, 'confidencePct');
+        return Number.isFinite(value) && value > 1 && value <= 100
+          ? value : null;
+      })(),
     };
   });
 }
@@ -860,7 +912,15 @@ function cleanCodesDoc(doc) {
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     const row = cleanServedRow(slip, { category: def[0], name: def[1] });
-    const tuples = cleanLegTuples(readField(slip, 'legs'));
+    // Per-slip mint stamp survives the signed bundle allowlist so
+    // the feed can derive codeIssuedAt from it. Bounded timestamp
+    // only; absent or hostile stays absent.
+    const booked = row.code
+      && (!codes[def[0]] || row.code === codes[def[0]])
+      ? boundTimestamp(readField(slip, 'booked_at_utc')) : null;
+    if (booked) row.booked_at_utc = booked;
+    const tuples = cleanLegTuples(readField(slip, 'legs'))
+      ?? cleanLegTuples(readField(slip, 'leg_detail'));
     slips.push(tuples ? { ...row, legs: tuples } : row);
   }
   const out = { date: boundDate(readField(doc, 'date')), codes, slips };
@@ -1155,7 +1215,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   return BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
-      combinedOdds: null, lottery: def.category === 'lottery_ticket' };
+      combinedOdds: null, lottery: def.category === 'lottery_ticket', trimmer: null };
     if (tier === 'free-trial' && def.category !== 'three_odds') {
       return { ...base, status: 'locked',
         label: 'Locked on Free Trial. Paid plans see the board rows.' };
@@ -1193,6 +1253,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
           combinedOdds: boundOdds(odds),
+          trimmer: cleanTrimmer(readField(source, 'trimmer')),
           label: boundLabel(readField(source, 'label'),
             def.category === 'lottery_ticket'
               ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.') };
@@ -1227,16 +1288,68 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export const fingerprint = (payload) =>
   createHash('sha256').update(canonicalJson(payload)).digest('hex');
 
+const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+// Strict time parse: garbage must reject, never pass as NaN comparisons.
+const parseTime = (v, field) => {
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  if (Number.isNaN(ms)) throw new Error(`${field} is not a valid time`);
+  return ms;
+};
+function checkRow(c) {
+  if (c.status === 'booked') {
+    if (!isText(c.code)) throw new Error(`booked category ${c.name} has empty code`);
+    if (!Number.isInteger(c.legs) || c.legs < 1)
+      throw new Error(`booked category ${c.name} has no legs`);
+  } else if (c.status === 'empty') {
+    if (c.code !== null || c.legs !== 0)
+      throw new Error(`empty category ${c.name} must carry code null and legs 0`);
+  } else {
+    throw new Error(`category ${c.name} has unknown status ${c.status}`);
+  }
+}
 function validatePayload(p) {
-  if (!p?.date || !Array.isArray(p.categories)) throw new Error('bundle payload needs date and categories');
-  for (const s of p.selections ?? []) if (!s.rationale?.trim()) throw new Error('selection missing rationale');
-  for (const c of p.categories) if (c.status === 'booked' && !c.code) throw new Error(`booked category ${c.name} has empty code`);
+  if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.date ?? '')
+      || Number.isNaN(Date.parse(p.date))
+      || new Date(p.date).toISOString().slice(0, 10) !== p.date)
+    throw new Error('bundle payload needs a real YYYY-MM-DD date');
+  if (!Array.isArray(p.categories)) throw new Error('bundle payload needs categories');
+  if (!Array.isArray(p.selections)) throw new Error('bundle payload needs selections array');
+  for (const s of p.selections)
+    if (!isText(s?.rationale)) throw new Error('selection missing rationale');
+  const ids = p.categories.map((c) => c.category);
+  const approved = CATEGORY_DEFS.map((c) => c.category);
+  if (ids.length !== approved.length
+      || approved.some((id) => ids.filter((x) => x === id).length !== 1))
+    throw new Error('bundle payload must carry the approved 13 categories, each once');
+  for (const c of p.categories) checkRow(c);
+  if (p.earlyOvernight) checkRow(p.earlyOvernight);
+  if (p.feelingLucky?.code != null && !isText(p.feelingLucky.code))
+    throw new Error('feeling lucky code is empty');
 }
 
-export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt }) {
+export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt, now }) {
+  // Refuse a raw booked row with a missing or whitespace code by name
+  // before sanitising can turn it into an empty row and hide the fault.
+  const rawRows = [
+    ...(Array.isArray(payload?.categories) ? payload.categories : []),
+    ...(payload?.earlyOvernight ? [payload.earlyOvernight] : []),
+  ];
+  for (const c of rawRows) {
+    if (c?.status === 'booked' && !isText(c.code))
+      throw new Error(`booked category ${c?.name} has empty code`);
+  }
   payload = sanitizeBoardPayload(payload);
   validatePayload(payload);
   if (!Number.isInteger(sequence) || sequence < 1) throw new Error('sequence must be a positive integer');
+  if (!isText(keyId)) throw new Error('keyId required');
+  const issuedMs = parseTime(issuedAt, 'issuedAt');
+  const expiresMs = parseTime(expiresAt, 'expiresAt');
+  if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+  // Expired-at-sign is enforced when the caller supplies sign time.
+  // The publish gate always does. Direct test signers with fixture
+  // dates omit it, so frozen tests stay date independent.
+  if (now !== undefined && expiresMs <= parseTime(now, 'now'))
+    throw new Error('bundle already expired at sign time');
   const envelope = { keyId, sequence, issuedAt, expiresAt, fingerprint: fingerprint(payload), payload: structuredClone(payload) };
   envelope.signature = sign(null, Buffer.from(canonicalJson(envelope)), privateKeyPem).toString('base64');
   envelope.algorithm = 'Ed25519';
@@ -1250,13 +1363,18 @@ export function createBundleConsumer({ keyring }) {
   return {
     get lastSequence() { return lastSequence; },
     consume(envelope, { now = new Date().toISOString() } = {}) {
-      const nowMs = Date.parse(now);
+      const nowMs = parseTime(now, 'now');
       if (!envelope?.payload || !envelope.signature) throw new Error('missing envelope/signature');
       if (envelope.algorithm !== 'Ed25519') throw new Error('unsupported signature algorithm');
-      if (Date.parse(envelope.expiresAt) <= nowMs) throw new Error('bundle expired');
+      const issuedMs = parseTime(envelope.issuedAt, 'issuedAt');
+      const expiresMs = parseTime(envelope.expiresAt, 'expiresAt');
+      if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+      if (issuedMs > nowMs + 5 * 60e3) throw new Error('bundle issued in the future');
+      if (expiresMs <= nowMs) throw new Error('bundle expired');
       const key = keyring.find((k) => k.keyId === envelope.keyId);
       if (!key) throw new Error(`unknown key ${envelope.keyId}`);
-      if (nowMs < Date.parse(key.notBefore) || nowMs > Date.parse(key.notAfter))
+      if (nowMs < parseTime(key.notBefore, 'key notBefore')
+          || nowMs > parseTime(key.notAfter, 'key notAfter'))
         throw new Error(`key ${key.keyId} outside its validity window`);
       if (!Number.isInteger(envelope.sequence) || envelope.sequence <= lastSequence)
         throw new Error(`replay or out-of-order sequence ${envelope.sequence}`);

@@ -634,6 +634,7 @@ class Lane715JudgeLowFixTests(unittest.TestCase):
                  if action.dest.startswith("judge_")]
         self.assertEqual(dests, [
             "judge_route", "judge_gemini_connector",
+            "judge_gemini_fallback_connector",
             "judge_gemini_model", "judge_gemini_thinking_level",
             "judge_claude_connector", "judge_claude_model",
             "judge_gateway_connector", "judge_gateway_model",

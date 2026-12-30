@@ -31,6 +31,13 @@ import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
+import {
+  KILL_SWITCH_DEFAULTS, killSwitchPath, readKillSwitches, writeKillSwitch,
+} from '../support/src/kill-switches.mjs';
+import {
+  announcementsPath, readAnnouncements, createAnnouncement,
+  expireAnnouncement, validateAudience, announcementState,
+} from '../support/src/announcements.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { adminPreparedHeads } from './prepared-heads-caller.mjs';
 import {
@@ -229,12 +236,11 @@ export const TIERS = Object.freeze([
   { code: 'odogwu', label: 'Tier 3', days: 1, naira: 599, chatDelaySeconds: 0, note: '7 days: 3499. 30 days: 9999. Instant.' },
 ]);
 
-const KILL_DEFAULTS = {
-  'bundle:publish': false, 'bundle:serve': false,
-  'feature:conversion': true, 'feature:payments': true, 'feature:llm-chat': true,
-  'feature:challenge': true, 'feature:code-hub': true,
-  'provider:gemini': true, 'provider:deepseek': true,
-};
+// Names and defaults live in the shared store the public app reads.
+// Built surfaces default open, so this screen matches the running
+// app. Engaged still means stopped, and a corrupt store file reads
+// every switch engaged.
+const KILL_DEFAULTS = KILL_SWITCH_DEFAULTS;
 
 const FLAG_DEFAULTS = [
   'conversion', 'llm-chat', 'corners-shadow', 'challenge', 'code-hub',
@@ -267,8 +273,8 @@ export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
   { tier: 'obong-owo', window: 'within 4 hours', route: 'standard queue' },
-  { tier: 'jjc', window: 'within 24 hours', route: 'standard queue' },
-  { tier: 'free-trial', window: 'within 24 hours', route: 'help articles first' },
+  { tier: 'jjc', window: 'no support', route: 'help articles only' },
+  { tier: 'free-trial', window: 'no support', route: 'help articles only' },
 ].map((r) => Object.freeze(r)));
 // Support windows rota shape. Staff are unassigned until beta staffing is
 // real. An unassigned slot is shown as unassigned, never filled with a name.
@@ -371,6 +377,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator', permission: 'harm:operate' },
   { method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', stepUp: true, permission: 'harm:administer' },
   { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true, permission: 'announcements:administer' },
+  { method: 'POST', path: '/api/announcements/:id/expire', minRole: 'admin', stepUp: true, permission: 'announcements:administer' },
   { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true, permission: 'costs:administer' },
   { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
   { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
@@ -493,6 +500,33 @@ const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, buildIdentityRoot = undefined } = {}) {
   const state = createState(seed);
+  // Kill switches persist in the shared file the public app reads.
+  // Seed the screen from it at boot. No path configured means the
+  // old in-memory behaviour, named here rather than hidden.
+  const killPath = killSwitchPath(env);
+  if (killPath) {
+    const stored = readKillSwitches(killPath);
+    for (const name of Object.keys(KILL_DEFAULTS)) {
+      state.killSwitches.set(name, stored.switches[name].engaged);
+    }
+  }
+  // Announcements persist in the shared store the public app reads
+  // fresh, so a publish or expire reaches subscribers on the next
+  // request and survives a restart. No path configured means the
+  // old in-memory rehearsal, named here rather than hidden. Seed
+  // records stay labelled seededLocal; real publishes never are.
+  const annPath = announcementsPath(env);
+  const annView = (r) => ({
+    ...r,
+    text: r.text ?? r.body,
+    body: r.body ?? r.text,
+    publishedBy: r.publishedBy ?? r.createdBy ?? null,
+    readOnly: true, repliesEnabled: false,
+    state: announcementState(r, now().getTime()),
+  });
+  const annRecords = () => (annPath
+    ? readAnnouncements(annPath)
+    : { announcements: state.announcements });
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
   // run setup panel are local rehearsal only and stay unreachable
@@ -581,13 +615,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       savedClarityProjectId = data.clarityProjectId ?? null;
     }
   }
+  // Kill-switch file is authoritative over controls file copy:
+  // re-apply after controls load so dual stores cannot diverge.
+  if (killPath) {
+    const stored = readKillSwitches(killPath);
+    for (const name of Object.keys(KILL_DEFAULTS)) state.killSwitches.set(name, stored.switches[name].engaged);
+  }
   const persistControls = () => {
     if (!controlsPath) return;
     if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
     saveControlsFile(controlsPath, {
       version: 1,
       updatedAt: now().toISOString(),
-      killSwitches: Object.fromEntries(state.killSwitches),
+      killSwitches: killPath ? {} : Object.fromEntries(state.killSwitches),
       featureFlags: [...state.featureFlags.values()],
       costFeed: state.costFeed,
       abuseRules: state.abuseRules.map(({ id, threshold, action, owner }) => ({ id, threshold, action, owner })),
@@ -2034,7 +2074,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     } catch { return null; } })(),
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
     auditEntries: auditLog.entries().length,
-    announcements: state.announcements.length,
+    announcements: (() => { const s = annRecords();
+      return s.corrupt ? null : s.announcements.length; })(),
     milestones: state.milestones.length,
     consentRecords: records ? mergedConsentRecords(records).length : null,
     selfExclusionsActive: records
@@ -2698,7 +2739,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
                   entitlements: records?.entitlements?.length ?? null,
                   supportOpen: state.supportQueue.length,
                   moderationOpen: state.challengeQueue.length + state.codeHubQueue.length,
-                  announcements: state.announcements.length }; })(),
+                  announcements: (() => { const s = annRecords();
+                    return s.corrupt ? null : s.announcements.length; })() }; })(),
               accountsAggregate: (() => { const records = safeAccountRecords();
                 const groups = {};
                 for (const user of records?.users || []) {
@@ -3812,8 +3854,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/announcements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        const store = annRecords();
+        if (store.corrupt) {
+          return json(res, 200, {
+            ok: true, recordsStore: recordsStatus, announcements: [], fallbackActive: false,
+            alert: 'store_corrupt',
+            note: 'The announcements store is corrupt. Subscribers see no announcements. The file is left untouched for repair.',
+          });
+        }
         return json(res, 200, {
-          ok: true, recordsStore: recordsStatus, announcements: [...state.announcements].reverse(),
+          ok: true, recordsStore: recordsStatus,
+          announcements: [...store.announcements].reverse().map(annView),
+          fallbackActive: store.announcements.length === 0,
           note: 'Community announcements are read-only. Replies are disabled by design.',
         });
       }
@@ -3943,8 +3995,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (!state.killSwitches.has(seg[2])) return fail(res, 404, 'unknown_switch');
           if (typeof body.engaged !== 'boolean') return fail(res, 422, 'engaged_must_be_boolean');
           const before = state.killSwitches.get(seg[2]);
+          if (killPath) {
+            try {
+              writeKillSwitch(killPath, seg[2], body.engaged,
+                { updatedBy: session.account.id, reason, now });
+            } catch {
+              return fail(res, 503, 'kill_switch_write_failed');
+            }
+          }
           state.killSwitches.set(seg[2], body.engaged);
-          if (!commitControls(res, () => state.killSwitches.set(seg[2], before))) return;
+          if (!commitControls(res, () => { state.killSwitches.set(seg[2], before);
+            if (killPath) { try { writeKillSwitch(killPath, seg[2], before, { updatedBy: session.account.id, reason: 'rollback: controls write failed', now }); } catch {} }
+          })) return;
           const entry = audit(session, 'kill_switch.toggle', seg[2], reason, { before, after: body.engaged });
           return json(res, 200, { ok: true, switch: { name: seg[2], engaged: body.engaged }, auditId: entry.id });
         }
@@ -4577,16 +4639,70 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             return fail(res, 403, 'external_sharing_disabled');
           }
           if (!String(body.title ?? '').trim() || !String(body.text ?? '').trim()) return fail(res, 422, 'title_and_text_required');
-          const announcement = {
-            id: `ann-${++state.seq}`, title: String(body.title).trim().slice(0, 200),
-            text: String(body.text).trim().slice(0, 2000),
-            readOnly: true, repliesEnabled: false,
-            publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
-          };
-          state.announcements.push(announcement);
-          if (!commitRecords(res, () => { state.announcements.pop(); state.seq -= 1; })) return;
-          const entry = audit(session, 'announcement.publish', announcement.id, reason, { readOnly: true });
-          return json(res, 201, { ok: true, announcement, auditId: entry.id });
+          const audience = validateAudience(body.audience,
+            TIERS.map((t) => t.code).filter((c) => c !== 'free-trial'));
+          if (!audience.ok) return fail(res, 422, audience.error);
+          let expiresAt = null;
+          if (body.expiresAt !== undefined && body.expiresAt !== null) {
+            const at = new Date(body.expiresAt);
+            if (Number.isNaN(at.getTime()) || at.getTime() <= now().getTime()) {
+              return fail(res, 422, 'expires_at_must_be_future');
+            }
+            expiresAt = at.toISOString();
+          }
+          const title = String(body.title).trim().slice(0, 200);
+          const text = String(body.text).trim().slice(0, 2000);
+          let record;
+          if (annPath) {
+            // File first, audit after: a failed write answers 503
+            // with state and audit untouched, so the screen never
+            // claims a publish that did not persist.
+            try {
+              record = createAnnouncement(annPath, {
+                title, body: text, audience: audience.audience, expiresAt,
+                createdBy: session.account.id, now,
+              });
+            } catch { return fail(res, 503, 'announcement_write_failed'); }
+          } else {
+            // No shared file configured: keep the durable records
+            // file path main already uses beside in-memory rehearsal.
+            record = {
+              id: `ann-${++state.seq}`, title, text,
+              readOnly: true, repliesEnabled: false,
+              audience: audience.audience, expiresAt,
+              publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
+            };
+            state.announcements.push(record);
+            if (!commitRecords(res, () => { state.announcements.pop(); state.seq -= 1; })) return;
+          }
+          const entry = audit(session, 'announcement.publish', record.id, reason,
+            { readOnly: true, audience: record.audience, expiresAt: record.expiresAt });
+          return json(res, 201, { ok: true, announcement: annView(record), auditId: entry.id });
+        }
+        if (seg[1] === 'announcements' && seg[2] && seg[3] === 'expire' && !seg[4]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'announcements:administer' }); if (!session) return;
+          let result;
+          if (annPath) {
+            try { result = expireAnnouncement(annPath, seg[2], { now }); }
+            catch { return fail(res, 503, 'announcement_write_failed'); }
+          } else {
+            const record = state.announcements.find((r) => r.id === seg[2]);
+            if (!record) result = null;
+            else if (record.expiredAt) result = { record, changed: false };
+            else {
+              record.expiredAt = now().toISOString();
+              if (!commitRecords(res, () => { delete record.expiredAt; })) return;
+              result = { record, changed: true };
+            }
+          }
+          if (!result) return fail(res, 404, 'announcement_not_found');
+          const entry = result.changed
+            ? audit(session, 'announcement.expire', result.record.id, reason, { readOnly: true })
+            : null;
+          return json(res, 200, {
+            ok: true, announcement: annView(result.record),
+            changed: result.changed, auditId: entry ? entry.id : null,
+          });
         }
       }
 

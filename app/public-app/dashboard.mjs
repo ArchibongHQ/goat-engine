@@ -9,11 +9,16 @@ import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
 import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
+import { createPremiumBenefits } from './premium-benefits.mjs';
+import { CATEGORY_DEFS } from '../board-product/src/index.js';
+const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
-  country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
+  country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard',
+  bankrollNaira: null, guardrailUnitPct: null, guardrailDailyLossLimitPct: null });
 const SETTINGS_FIELDS = ['displayName', 'notifications', 'dailySpendLimitNaira', 'country',
-  'defaultBookmaker', 'language', 'thinkingDepth', 'mode'];
+  'defaultBookmaker', 'language', 'thinkingDepth', 'mode',
+  'bankrollNaira', 'guardrailUnitPct', 'guardrailDailyLossLimitPct'];
 
 // Lagos is UTC+1 year round. Next midnight Lagos as ISO string.
 export function nextLagosMidnight(nowMs) {
@@ -48,6 +53,69 @@ export function historyRows(events, userId, kind, cap = 50) {
     .map((e) => ({ kind: e.kind, at: e.at || null, detail: cleanHistoryDetail(e.detail || {}) }));
 }
 
+// Pure settings validation, shared by the local store path and the
+// Neon path so field rules and tier gates cannot drift. Returns
+// { ok, displayName, settingsPatch } where displayName is undefined
+// when absent, or the same refusal shapes updateSettings returns.
+export function validateSettings(input = {}, tier = 'free-trial') {
+  const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
+  if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
+  const { displayName, notifications, dailySpendLimitNaira, country,
+    defaultBookmaker, language, thinkingDepth, mode,
+    bankrollNaira, guardrailUnitPct, guardrailDailyLossLimitPct } = input;
+  if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
+    || (mode !== undefined && mode !== 'standard')) {
+    if (tier !== 'odogwu') return { ok: false, reason: 'top_tier_only' };
+  }
+  const settingsPatch = {};
+  let name;
+  if (displayName !== undefined) {
+    if (typeof displayName !== 'string' || displayName.length > 80) return { ok: false, reason: 'invalid_display_name' };
+    name = displayName.trim();
+  }
+  if (notifications !== undefined) {
+    if (typeof notifications !== 'boolean') return { ok: false, reason: 'invalid_notifications' };
+    settingsPatch.notifications = notifications;
+  }
+  if (dailySpendLimitNaira !== undefined) {
+    if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0))
+      return { ok: false, reason: 'invalid_limit' };
+    settingsPatch.dailySpendLimitNaira = dailySpendLimitNaira;
+  }
+  if (country !== undefined) {
+    if (country !== null && !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'invalid_country' };
+    settingsPatch.country = country;
+  }
+  if (defaultBookmaker !== undefined) {
+    if (defaultBookmaker !== null && (typeof defaultBookmaker !== 'string' || !defaultBookmaker.trim() || defaultBookmaker.length > 40))
+      return { ok: false, reason: 'invalid_bookmaker' };
+    settingsPatch.defaultBookmaker = defaultBookmaker?.trim() ?? null;
+  }
+  if (language !== undefined) {
+    if (!['en', 'pidgin'].includes(language)) return { ok: false, reason: 'invalid_language' };
+    settingsPatch.language = language;
+  }
+  if (thinkingDepth !== undefined) {
+    if (!['standard', 'deep'].includes(thinkingDepth)) return { ok: false, reason: 'invalid_thinking_depth' };
+    settingsPatch.thinkingDepth = thinkingDepth;
+  }
+  if (mode !== undefined) {
+    if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
+    settingsPatch.mode = mode;
+  }
+  // BG-01 saved limits (PR1211) validated in the shared validator so
+  // local and Neon paths cannot drift. Null clears a limit to unset.
+  const limitOk = (v, min, max) => v === undefined || v === null
+    || (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
+  if (!limitOk(bankrollNaira, 1, 1000000000)) return { ok: false, reason: 'invalid_bankroll' };
+  if (!limitOk(guardrailUnitPct, 0.1, 10)) return { ok: false, reason: 'invalid_guardrail_unit_pct' };
+  if (!limitOk(guardrailDailyLossLimitPct, 0.1, 100)) return { ok: false, reason: 'invalid_guardrail_daily_loss_limit_pct' };
+  if (bankrollNaira !== undefined) settingsPatch.bankrollNaira = bankrollNaira;
+  if (guardrailUnitPct !== undefined) settingsPatch.guardrailUnitPct = guardrailUnitPct;
+  if (guardrailDailyLossLimitPct !== undefined) settingsPatch.guardrailDailyLossLimitPct = guardrailDailyLossLimitPct;
+  return { ok: true, displayName: name, settingsPatch };
+}
+
 export function createDashboard({ db, payments, now = () => Date.now(), boardFor = null, rawBoard = null, privacyStores = null } = {}) {
   const strategyBuilder = createStrategyBuilder({ db, payments, now,
     loadRawBoard: () => (rawBoard ? rawBoard() : loadBoard()), lagosDayKey, nextLagosMidnight });
@@ -58,6 +126,36 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
     let row = db.data.usage.find((x) => x.userId === userId && x.day === day);
     if (!row) { row = { userId, day, queries: 0, conversions: 0 }; db.data.usage.push(row); }
     return row;
+  };
+
+  const unifiedPremium = (userId) => {
+    const billing = privacyStores ? privacyStores().billing : null;
+    const legacy = (db.data.premiumBenefits || []).find((x) => x.userId === userId);
+    const legacyFrozen = Boolean(legacy?.frozenUntil && now() < legacy.frozenUntil);
+    if (billing?.premiumBenefits) {
+      if (legacy && !billing.premiumBenefits.recordFor(userId)?.legacyMigrated) {
+        const local = (db.data.entitlements || []).find((e) => e.userId === userId);
+        billing.premiumBenefits.migrateLegacy({ userId, legacy,
+          localEntitlement: local?.tier === 'odogwu' ? local : null });
+        db.data.premiumBenefits = db.data.premiumBenefits.filter((x) => x.userId !== userId); // rule-map: D34 effect=filter
+        db.save();
+      }
+      const state = billing.premiumBenefits.state(userId);
+      if (state.entitlement) {
+        return !legacyFrozen && state.status !== 'frozen'
+          && ['active', 'grace'].includes(state.status);
+      }
+      const local = (db.data.entitlements || []).find((e) => e.userId === userId);
+      if (local?.tier === 'odogwu') {
+        billing.premiumBenefits.adoptLocalPremium(local);
+        const adopted = billing.premiumBenefits.state(userId);
+        return !legacyFrozen && adopted.status !== 'frozen'
+          && ['active', 'grace'].includes(adopted.status);
+      }
+      if (billing.premiumBenefits.recordFor(userId)) return false;
+    }
+    const local = createPremiumBenefits({ db, now });
+    return !legacyFrozen && Boolean(local.adsFor(userId).serveAds === false);
   };
   return {
     recordUsage(userId, kind, detail = {}) {
@@ -101,7 +199,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const telegram = link
         ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
-      const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
+      // queryRefunds credits a refund that landed after Lagos
+      // midnight onto the new day; display use never goes below 0.
+      const meter = (used, limit) => ({ used: Math.max(0, used), limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier, userId) : null;
       // The dashboard fences featured itself, never trusting the
       // provider view: unpublished or absent boards and free
@@ -133,7 +233,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           tier, displayName: policy.displayName, entitlement,
           chat: policy.chat, support: policy.support,
           meters: {
-            queries: meter(usage.queries, policy.quotas.queriesPerDay),
+            queries: meter(usage.queries - (usage.queryRefunds || 0), policy.quotas.queriesPerDay),
             conversions: meter(usage.conversions, policy.quotas.conversionsPerDay),
           },
           researchBalance: strategyBuilder.balance(userId),
@@ -153,6 +253,22 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         // tier-fenced board view the board section judges. Free
         // trial and no-board states carry the empty named surface.
         featured12,
+        ads: unifiedPremium(userId)
+          ? { serveAds: false, reason: 'premium_ads_removed' }
+          : { serveAds: true, reason: 'ads_served' },
+        teamSpecial: (() => {
+          if (!unifiedPremium(userId))
+            return { ok: false, reason: 'team_special_premium_only', picks: [] };
+          const slips = board?.access === 'full' ? (board.slips || []) : [];
+          const picks = slips.filter((x) => x?.code && x.status === 'booked' // rule-map: D34 effect=filter
+            && TEAM_SPECIAL_ALLOW.has(x.category))
+            .map((x) => ({ category: x.category, name: x.name, code: x.code,
+              legs: x.legs ?? null, combinedOdds: x.combinedOdds ?? null,
+              source: 'board_category' }));
+          return { ok: true, status: picks.length ? 'published' : 'empty',
+            date: board?.date ?? null, picks,
+            note: 'Team Special copies booked board categories only. Empty ships empty, never padded.' };
+        })(),
         bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
           note: 'Your own record of placed codes. The ledger never holds money.' },
         supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
@@ -187,50 +303,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
     updateSettings(userId, input = {}) {
       const user = findUser(userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
-      const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
-      if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
-      const { displayName, notifications, dailySpendLimitNaira, country,
-        defaultBookmaker, language, thinkingDepth, mode } = input;
       const tier = payments.entitlementFor(userId)?.tier || 'free-trial';
-      if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
-        || (mode !== undefined && mode !== 'standard')) {
-        if (tier !== 'odogwu') return { ok: false, reason: 'top_tier_only' };
-      }
-      if (displayName !== undefined) {
-        if (typeof displayName !== 'string' || displayName.length > 80) return { ok: false, reason: 'invalid_display_name' };
-        user.displayName = displayName.trim();
-      }
-      user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}) };
-      if (notifications !== undefined) {
-        if (typeof notifications !== 'boolean') return { ok: false, reason: 'invalid_notifications' };
-        user.settings.notifications = notifications;
-      }
-      if (dailySpendLimitNaira !== undefined) {
-        if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0))
-          return { ok: false, reason: 'invalid_limit' };
-        user.settings.dailySpendLimitNaira = dailySpendLimitNaira;
-      }
-      if (country !== undefined) {
-        if (country !== null && !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'invalid_country' };
-        user.settings.country = country;
-      }
-      if (defaultBookmaker !== undefined) {
-        if (defaultBookmaker !== null && (typeof defaultBookmaker !== 'string' || !defaultBookmaker.trim() || defaultBookmaker.length > 40))
-          return { ok: false, reason: 'invalid_bookmaker' };
-        user.settings.defaultBookmaker = defaultBookmaker?.trim() ?? null;
-      }
-      if (language !== undefined) {
-        if (!['en', 'pidgin'].includes(language)) return { ok: false, reason: 'invalid_language' };
-        user.settings.language = language;
-      }
-      if (thinkingDepth !== undefined) {
-        if (!['standard', 'deep'].includes(thinkingDepth)) return { ok: false, reason: 'invalid_thinking_depth' };
-        user.settings.thinkingDepth = thinkingDepth;
-      }
-      if (mode !== undefined) {
-        if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
-        user.settings.mode = mode;
-      }
+      const v = validateSettings(input, tier);
+      if (!v.ok) return v;
+      if (v.displayName !== undefined) user.displayName = v.displayName;
+      user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}), ...v.settingsPatch };
       db.audit('dashboard.settings_updated', { userId }, now());
       db.save();
       return { ok: true, settings: user.settings, displayName: user.displayName || '' };
@@ -271,6 +348,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         // SEC-015: billing-store history is part of the export.
         billing: stores.billing?.exportFor ? stores.billing.exportFor(userId) : null,
+        premiumBenefits: (db.data.premiumBenefits || []).filter((x) => x.userId === userId), // rule-map: D34 effect=filter
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
         historyEvents: ['query', 'conversion', 'import']
           .flatMap((kind) => historyRows(db.data.historyEvents, userId, kind, 1000)),
@@ -360,6 +438,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.users = db.data.users.filter((u) => u.id !== userId);
       db.data.sessions = db.data.sessions.filter((x) => x.userId !== userId);
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
+      db.data.premiumBenefits = (db.data.premiumBenefits || []).filter((x) => x.userId !== userId); // rule-map: D34 effect=filter
       db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
       db.data.historyEvents = (db.data.historyEvents || []).filter((x) => x.userId !== userId);

@@ -7,6 +7,7 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { createPremiumBenefits } from './premium-benefits.mjs';
 
 export const VENDOR_SLOTS = Object.freeze({
   auth: ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET'],
@@ -134,7 +135,7 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
   telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], identityTombstones: [],
   recoveryRequests: [], usage: [], codeHubEntries: [],
   challengeEntries: [], codedDayRegistry: [], freeTrialClaims: [],
-  freeTrialClaimIntents: [] });
+  freeTrialClaimIntents: [], premiumBenefits: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -744,6 +745,14 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       const user = db.data.users.find((u) => u.telegramId && u.telegramId === String(telegramId));
       return user && !user.paused && !user.excluded ? publicUser(user) : null;
     },
+    // Internal only: maps a session user to the Clerk subject for
+    // the Neon users.clerk_id lookup. Never added to publicUser,
+    // never serialised in a response, log or error.
+    identityFor(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return null;
+      return { clerkId: user.clerkId || null, email: user.email ?? null };
+    },
     verify(token) {
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
@@ -861,15 +870,21 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), bachsE
       const raw = JSON.stringify({ id: `evt_${randomBytes(6).toString('hex')}`, type: 'charge.success', status: 'success', reference, amountMinor: checkout.amountMinor, currency: checkout.currency, occurredAt: now() });
       return this.handleWebhook(raw, sign(raw));
     },
+    // Premium benefits consume the same persisted entitlement.
+    premiumBenefits: createPremiumBenefits({ db, now }),
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
       if (!e) return null;
+      // Frozen means paused: no tier, board or benefit access until
+      // the freeze window ends. Expiry already moved by those days.
+      if (this.premiumBenefits.isFrozen(userId)) return null;
       if (now() < e.expiresAt) return e;
-      // Grace: tier holds 7 days past expiry (the dunning window in
-      // money-data), flagged so callers can warn. Past grace the
-      // entitlement is gone and callers downgrade to free trial.
-      const graceEndsAt = e.expiresAt + 7 * 24 * 3600e3;
-      return now() < graceEndsAt ? { ...e, grace: true, graceEndsAt } : null;
+      // One grace authority: the tier policy. Premium holds 2 days
+      // past expiry (website benefits govern); other tiers hold none.
+      // Past grace the entitlement is gone and callers downgrade.
+      const state = this.premiumBenefits.entitlementState(userId);
+      return state.status === 'grace'
+        ? { ...e, grace: true, graceEndsAt: state.graceEndsAt } : null;
     },
   };
 }
