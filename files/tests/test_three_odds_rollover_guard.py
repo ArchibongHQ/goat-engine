@@ -118,6 +118,7 @@ class TestBuilderFenceGuard(unittest.TestCase):
         legs = [leg("a"), leg("b"), leg("c")]
         verdicts = [verdict("a"), verdict("b"),
                     verdict("c", evidence_verdict="NOT_SUPPORTED")]
+        # rule-map: D31 effect=floor
         info = self._fence("three_odds", legs, verdicts)
         self.assertEqual(info["legs"], [])
 
@@ -187,6 +188,7 @@ class TestBookingGateGuard(unittest.TestCase):
 
     def test_pair_in_band_mints_no_code(self):
         legs = [leg("a", odds=1.80), leg("b", odds=1.80)]
+        # rule-map: D31 effect=floor
         kept, _r, _rec = slip_gate.enforce_post_backfill(
             "three_odds", self._pairs(legs), 2, CFG)
         self.assertEqual(kept, [])

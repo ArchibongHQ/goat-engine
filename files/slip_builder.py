@@ -1487,6 +1487,7 @@ def rollover_guard_build(name, cfg=None):
             return build if build.get("rollover_guard") else None
     # No config supplied: the named categories are guarded by
     # definition at the shipped band.
+    # rule-map: D31 effect=floor lines=2
     return {"target": 3.0, "ceiling": 4.0, "cap": 5,
             "optimizer": {"booked_min_legs": 3}}
 STORY_WEAK_DATA_TIER = 50.0
@@ -2367,6 +2368,7 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
             # rule-map: D31 effect=floor
             booked_min = int((guard.get("optimizer") or {}).get(
                 "booked_min_legs") or 3)
+            # rule-map: D31 effect=floor
             if bad or not (booked_min <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"

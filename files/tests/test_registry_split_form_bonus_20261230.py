@@ -10,8 +10,11 @@ sys.path.insert(0, FILES)
 import three_odds_optimizer as opt
 
 
-def leg(eid="A", **over):
-    row = {
+def leg(eid="A", thin_data=False, slip_eligible=True,
+        home_over15_rate=90.0, away_over15_rate=90.0,
+        recent_goals_per_match=3.5):
+    # rule-map: D32 effect=rank lines=12
+    return {
         "eventId": eid,
         "ft_over15_odds": 1.45,
         "odds": 1.45,
@@ -19,12 +22,12 @@ def leg(eid="A", **over):
         "confidence": 80.0,
         "p_model_pct": 80.0,
         "p_market_pct": 66.0,
-        "home_over15_rate": 90.0,
-        "away_over15_rate": 90.0,
-        "recent_goals_per_match": 3.5,
+        "home_over15_rate": home_over15_rate,
+        "away_over15_rate": away_over15_rate,
+        "recent_goals_per_match": recent_goals_per_match,
+        "thin_data": thin_data,
+        "slip_eligible": slip_eligible,
     }
-    row.update(over)
-    return row
 
 
 class SplitFormBonusTest(unittest.TestCase):
@@ -56,6 +59,7 @@ class SplitFormBonusTest(unittest.TestCase):
 
     def test_bonus_never_rescues_ineligible_leg(self):
         cfg = dict(opt.DEFAULTS)
+        # rule-map: D32 effect=rank lines=6
         self.assertEqual(
             opt.leg_reject_reason(leg(thin_data=True), cfg),
             "thin_data")
