@@ -84,12 +84,15 @@ def shadow_score(leg):
             or isinstance(ch, bool) \
             or not 0 < pm <= 100 or not 0 < ch < 100:
         return None
+    # rule-map: D31 effect=rank
     blend = 0.65 * pm + 0.35 * ch
+    # rule-map: D31 effect=rank
     boost = ((BOOST_PTS if (leg.get("btts_implied") or 0) >= 50 else 0.0)
              + (BOOST_PTS if (leg.get("fh_over05_implied") or 0) >= 65
                 else 0.0))
     pmod = leg.get("p_model_pct")
     excess = (pmod - pm) if pmod is not None else 0.0
+    # rule-map: D31 effect=demotion
     demoted = excess > 5.0
     score = blend + boost - (excess - 5.0 if demoted else 0.0)
     return {"blend": round(blend, 2), "boost": boost,
@@ -133,6 +136,7 @@ def accumulate_shadow(ranked, build=None):
     ceiling = build.get("ceiling") or 4.0
     target = build.get("target") or 3.0
     fifth_min = build.get("fifth_min") or 70.0
+    # rule-map: D31 effect=cap
     top_half = max(1, len(ranked) // 2)
     legs, prod, i = [], 1.0, 0
     while i < len(ranked) and len(legs) < cap:

@@ -6223,6 +6223,7 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         # excluded every Algeria Ligue 2 fixture today, including
         # two green-evidence legs that complete the 3.00 band,
         # and emptied 3 odds and the Free Trial code with it.
+        # rule-map: D31 effect=label
         if not r.get("league_below_floor_label"):
             r["league_below_floor_label"] = True
             r["tier1_penalty_pts"] = (
