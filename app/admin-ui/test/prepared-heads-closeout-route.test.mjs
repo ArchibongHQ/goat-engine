@@ -113,7 +113,7 @@ test('live route: anon 401, admin 403, owner needs step-up', async () => {
     const adminToken = await login('admin');
     const admin = await call(CLOSEOUT_ROUTE.path, adminToken);
     assert.equal(admin.status, 403);
-    // The gate rank check refuses admin first; owner_only in the
+    // The gate rank check refuses admin first; owner_only in the // rule-map: D36 effect=gate
     // route module is the second fence behind it.
     assert.equal(admin.body.error, 'forbidden');
     const ownerToken = await login('owner');

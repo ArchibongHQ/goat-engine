@@ -31,7 +31,7 @@ const raw = {
     { key: 'not_a_featured_key', status: 'BOOKED',
       booking_code: 'ZZZ999', legs: [] },
   ],
-  rejected_audit_log: [{ detail: 'must not serve' }],
+  rejected_audit_log: [{ detail: 'must not serve' }], // rule-map: D36 effect=gate
 };
 
 test('featured surface is allowlisted and link rebuilt', () => {
@@ -73,7 +73,7 @@ test('subscriber files render featured before adopted 51', () => {
   const html = readFileSync(
     join(HERE, '../public-app/index.html'), 'utf8');
   const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
-  assert.ok(html.indexOf('id="featured12"') >= 0);
+  assert.ok(html.indexOf('id="featured12"') >= 0); // rule-map: D36 effect=cap
   assert.ok(html.indexOf('id="featured12"')
     < html.indexOf('id="boardSlips"'));
   assert.match(js, /function featured12Cards/);
@@ -218,7 +218,7 @@ test('statement-position regex earns no featured renderer proof', () => {
 // slash after throw, instanceof or extends opens a regex, never
 // division, so the exact call shape inside it earns nothing.
 // Export default is module syntax; the served app.js is a classic
-// script, so the real parser gate refuses it closed.
+// script, so the real parser gate refuses it closed. // rule-map: D36 effect=gate
 test('keyword-position regex earns no featured renderer proof', () => {
   const shape = "function featured12Cards(f){} "
     + "$('featured12').innerHTML=featured12Cards(b.featured12); "
@@ -371,7 +371,7 @@ test('no-semicolon class field leaks no featured proof', () => {
       'async method after call initializer'],
     [`class A { x = {}\n ${asyncMethod} }`,
       'async method after object initializer'],
-    [`class A { x = () => 1\n ${asyncMethod} }`,
+    [`class A { x = () => 1\n ${asyncMethod} }`, // rule-map: D36 effect=cap
       'async method after arrow initializer'],
     [`class A { x = async () => await y\n ${asyncMethod} }`,
       'async method after async arrow initializer'],
@@ -443,7 +443,7 @@ test('paren field, comment terminator, keyword name leak nothing',
         'async method after member call initializer'],
       [`class A { x = new F(1)\n ${asyncMethod} }`,
         'async method after new initializer'],
-      [`class A { x = (() => 1)()\n ${asyncMethod} }`,
+      [`class A { x = (() => 1)()\n ${asyncMethod} }`, // rule-map: D36 effect=cap
         'async method after IIFE initializer'],
       [`class A { x = () => f(1)\n ${asyncMethod} }`,
         'async method after arrow-body call initializer'],

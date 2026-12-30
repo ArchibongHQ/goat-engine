@@ -38,7 +38,7 @@ const featuredRaw = {
       booking_code: 'LUCKY1',
       legs: [{ fixture: 'E v F', market: 'Over', bookie_odds: 2 }] },
   ],
-  rejected_audit_log: [{ detail: 'must not sign' }],
+  rejected_audit_log: [{ detail: 'must not sign' }], // rule-map: D36 effect=gate
 };
 
 function payload(extra = {}) {
@@ -147,7 +147,7 @@ test('dashboard service and card render featured before adopted 51', () => {
   const html = readFileSync(
     join(HERE, '../public-app/index.html'), 'utf8');
   const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
-  assert.ok(html.indexOf('id="dashFeatured"') >= 0);
+  assert.ok(html.indexOf('id="dashFeatured"') >= 0); // rule-map: D36 effect=cap
   assert.ok(html.indexOf('id="dashFeatured"')
     < html.indexOf('id="dashSlips"'));
   assert.match(js, /featured12Cards\(d\.featured12\)/);
@@ -200,8 +200,8 @@ test('empty featured container never shadows a booked copy', () => {
     'CODE22');
 });
 
-test('dashboard service fences hand-made withheld and free boards', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dash-featured-fence-'));
+test('dashboard service fences hand-made withheld and free boards', () => { // rule-map: D36 effect=gate
+  const dir = mkdtempSync(join(tmpdir(), 'dash-featured-fence-')); // rule-map: D36 effect=gate
   try {
     const db = createLocalDb({ path: join(dir, 'db.json') });
     db.data.users.push({ id: 'u1', email: 'local@example.invalid',

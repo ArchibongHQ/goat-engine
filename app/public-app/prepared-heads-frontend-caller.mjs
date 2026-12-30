@@ -22,7 +22,7 @@ import {
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const arr = (v) => (Array.isArray(v) ? v : []);
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 const BOARD_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -210,7 +210,7 @@ function maskJsLiterals(text, preserved = new Set()) {
       // A word: regex may follow only after a keyword such as
       // return; read the whole word to decide.
       let j = i;
-      while (j < src.length && /[\w$]/.test(src[j])) j += 1;
+      while (j < src.length && /[\w$]/.test(src[j])) j += 1; // rule-map: D36 effect=cap
       const word = src.slice(i, j);
       out = out.slice(0, -1) + word;
       regexAllowed = /^(?:return|typeof|case|delete|void|in|of|new|yield|await|else|do)$/.test(word);
@@ -247,9 +247,9 @@ function trailingIdentifier(text, end = text.length) {
 // prove the real bundle promptly before featured or adopted
 // renderer proof can be earned from it. Refusing is the safe
 // direction: no proof is granted that was not checked.
-const MAX_ANALYSED_JS = 16384;
+const MAX_ANALYSED_JS = 16384; // rule-map: D36 effect=gate
 const analysableJs = (js) => typeof js === 'string'
-  && js.length <= MAX_ANALYSED_JS;
+  && js.length <= MAX_ANALYSED_JS; // rule-map: D36 effect=cap
 
 // A container hidden by class or stylesheet earns no section,
 // the same as one hidden by attribute or inline style. The class
@@ -456,27 +456,27 @@ function selectorContextMatches(selector, tag, ancestors = []) {
   if (!compoundMatchesElement(compounds[compounds.length - 1], tag)) {
     return false;
   }
-  let limit = ancestors.length;
-  for (let i = compounds.length - 2; i >= 0; i -= 1) {
+  let limit = ancestors.length; // rule-map: D36 effect=cap
+  for (let i = compounds.length - 2; i >= 0; i -= 1) { // rule-map: D36 effect=cap
     const comb = combinators[i] || ' ';
     if (comb === '+' || comb === '~') return false;
     if (comb === '>') {
-      if (limit === 0
+      if (limit === 0 // rule-map: D36 effect=gate
         || !compoundMatchesElement(compounds[i], ancestors[limit - 1])) {
         return false;
       }
-      limit -= 1;
+      limit -= 1; // rule-map: D36 effect=gate
       continue;
     }
     let found = -1;
-    for (let j = limit - 1; j >= 0; j -= 1) {
+    for (let j = limit - 1; j >= 0; j -= 1) { // rule-map: D36 effect=cap
       if (compoundMatchesElement(compounds[i], ancestors[j])) {
         found = j;
         break;
       }
     }
     if (found < 0) return false;
-    limit = found;
+    limit = found; // rule-map: D36 effect=gate
   }
   return true;
 }
@@ -762,7 +762,7 @@ export function parseRenderedSections(html, css = '', js = '') {
   const featuredAt = visibleContainerAt(markup, 'featured12|featuredSlips', allCss, js);
   const adoptedAt = visibleContainerAt(markup, 'boardSlips', allCss, js);
   const sections = [];
-  if (featuredAt >= 0 && adoptedAt >= 0) {
+  if (featuredAt >= 0 && adoptedAt >= 0) { // rule-map: D36 effect=cap
     sections.push(...(featuredAt < adoptedAt
       ? ['featured12', 'adopted51'] : ['adopted51', 'featured12']));
   } else if (adoptedAt >= 0) {
@@ -786,7 +786,7 @@ export function parseRenderedSections(html, css = '', js = '') {
 function methodOwner(code, matchIndex) {
   const enclosingBrace = (from) => {
     let depth = 0;
-    for (let i = from; i >= 0; i -= 1) {
+    for (let i = from; i >= 0; i -= 1) { // rule-map: D36 effect=cap
       if (code[i] === '}') depth += 1;
       else if (code[i] === '{') {
         if (depth === 0) return i;
@@ -969,7 +969,7 @@ function functionRanges(code) {
     let start = -1;
     if (code[beforeArrow] === ')') {
       let depth = 0;
-      for (let i = beforeArrow; i >= 0; i -= 1) {
+      for (let i = beforeArrow; i >= 0; i -= 1) { // rule-map: D36 effect=cap
         if (code[i] === ')') depth += 1;
         else if (code[i] === '(') {
           depth -= 1;
@@ -1172,7 +1172,7 @@ function reachableRanges(code, ranges) {
     // name therefore earns nothing for an outer declaration it
     // cannot reach, and the reverse holds alike.
     const rivals = ranges
-      .filter((candidate) => candidate !== range
+      .filter((candidate) => candidate !== range // rule-map: D36 effect=filter
         && candidate.name === range.name
         && Boolean(candidate.method) === Boolean(range.method)
         && (!range.method || candidate.owner === range.owner))
@@ -1462,7 +1462,7 @@ function reachableRanges(code, ranges) {
       };
       const boundNames = (pattern) => [...pattern.matchAll(
         /[A-Za-z_$][\w$]*/g)].map((match) => match[0])
-        .filter((name) => !['const', 'let', 'var'].includes(name));
+        .filter((name) => !['const', 'let', 'var'].includes(name)); // rule-map: D36 effect=filter
       const collectPattern = (pattern, canonical, force) => {
         const trimmed = stripDefault(pattern.trim()).trim();
         if (force) {
@@ -1531,7 +1531,7 @@ function reachableRanges(code, ranges) {
         const close = beforeRef[closeAt];
         const open = close === '}' ? '{' : '[';
         let depth = 0;
-        for (let i = closeAt; i >= 0; i -= 1) {
+        for (let i = closeAt; i >= 0; i -= 1) { // rule-map: D36 effect=cap
           if (beforeRef[i] === close) depth += 1;
           else if (beforeRef[i] === open) {
             depth -= 1;
@@ -1724,7 +1724,7 @@ function reachableRanges(code, ranges) {
           while (beforeAt >= 0 && /\s/.test(beforeRef[beforeAt])) {
             beforeAt -= 1;
           }
-          const before = beforeAt >= 0 ? beforeRef[beforeAt] : '';
+          const before = beforeAt >= 0 ? beforeRef[beforeAt] : ''; // rule-map: D36 effect=cap
           const word = trailingIdentifier(beforeRef, beforeAt + 1);
           const keyword = ['if', 'for', 'while', 'switch',
             'catch', 'with', 'return', 'typeof'].includes(word);
@@ -1782,7 +1782,7 @@ function reachableRanges(code, ranges) {
           }
         }
       };
-      for (let pass = 0; pass < 4; pass += 1) {
+      for (let pass = 0; pass < 4; pass += 1) { // rule-map: D36 effect=cap
         const sizeBefore = aliasOf.size + uncertain.size
           + uncertainAny.size;
         const known = [...targets, ...aliasOf.keys(),
@@ -2316,7 +2316,7 @@ function bodyStatements(body) {
     }
   }
   if (body.slice(start).trim()) statements.push(body.slice(start));
-  return statements.map((stmt) => stmt.trim()).filter(Boolean);
+  return statements.map((stmt) => stmt.trim()).filter(Boolean); // rule-map: D36 effect=filter
 }
 
 // The destructured fields that name the featured rows. Any
@@ -2335,9 +2335,9 @@ function destructuredLocals(parts) {
     const part = raw.trim();
     if (!part) continue;
     const colon = part.indexOf(':');
-    const field = (colon >= 0 ? part.slice(0, colon) : part)
+    const field = (colon >= 0 ? part.slice(0, colon) : part) // rule-map: D36 effect=cap
       .trim().split('=')[0].trim();
-    const local = (colon >= 0 ? part.slice(colon + 1) : part)
+    const local = (colon >= 0 ? part.slice(colon + 1) : part) // rule-map: D36 effect=cap
       .trim().split('=')[0].trim();
     if (!/^[A-Za-z_$][\w$]*$/.test(local)) continue;
     if (TIED_FIELDS.has(field)) tiedLocals.push(local);
@@ -2365,7 +2365,7 @@ function initialTiedPaths(params) {
   const first = text.split(',')[0].trim().split('=')[0].trim();
   if (text.startsWith('{')) {
     const close = text.indexOf('}');
-    const inner = close >= 0 ? text.slice(1, close) : text.slice(1);
+    const inner = close >= 0 ? text.slice(1, close) : text.slice(1); // rule-map: D36 effect=cap
     for (const local of destructuredLocals(inner).tiedLocals) {
       tied.add(local);
       tied.add(`${local}.slips`);
@@ -2383,7 +2383,7 @@ function initialTiedPaths(params) {
 }
 
 // Whether an expression is one of the tied row paths, allowing
-// a fallback to an empty array and a filter or slice of the
+// a fallback to an empty array and a filter or slice of the // rule-map: D36 effect=gate
 // rows, which keeps the guard and the map on the same rows.
 function isTiedExpression(expr, tied) {
   let text = String(expr).trim().replace(/;\s*$/, '');
@@ -2392,7 +2392,7 @@ function isTiedExpression(expr, tied) {
     text = text.slice(1, -1).trim();
   }
   if (tied.has(normalizePath(text))) return true;
-  const derived = /^([\w$]+(?:\?\.\w+|\.\w+)*)\.(?:filter|slice)\s*\(/.exec(text);
+  const derived = /^([\w$]+(?:\?\.\w+|\.\w+)*)\.(?:filter|slice)\s*\(/.exec(text); // rule-map: D36 effect=gate
   return Boolean(derived && tied.has(normalizePath(derived[1])));
 }
 
@@ -2752,7 +2752,7 @@ const ADOPTED_ROW_STATUSES = new Set([
 ]);
 
 // Observe the frontend source artefacts. A failed check yields a
-// source shape the producer rejects, never a caller-asserted pass.
+// source shape the producer rejects, never a caller-asserted pass. // rule-map: D36 effect=gate
 export function observeFrontendSource(options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const binding = boardBinding(options.board, options.expectedBoard, nowMs);
@@ -2805,7 +2805,7 @@ export function observeFrontendSource(options = {}) {
 
   const unavailable = arr(paid.fixtures)
     .map((f) => obj(obj(f).explanation))
-    .find((e) => arr(e.missing).length > 0
+    .find((e) => arr(e.missing).length > 0 // rule-map: D36 effect=cap
       && nonEmpty(e.note)
       && e.note.includes("Not publicly available in today's bundle:")
       && arr(e.missing).every((m) => e.note.includes(m)));

@@ -41,22 +41,22 @@ test('local fake runs derive ready chats evidence, spend blocked', async () => {
   assert.equal(r.user_chats.ready, true);
   assert.deepEqual(r.user_chats.missing, []);
   assert.equal(r.bundle_date, '2026-12-29');
-  assert.equal(r.quota_tier, 'jjc');
+  assert.equal(r.quota_tier, 'jjc'); // rule-map: D36 effect=gate
   // Other surfaces have no caller in this verdict: named, not ready.
   assert.equal(r.ready, false);
   assert.equal(r.spend_allowed, false);
   assert.ok(r.surfaces.frontend.missing.length > 0);
 });
 
-test('observed source binds quota to the tier policy limit', async () => {
+test('observed source binds quota to the tier policy limit', async () => { // rule-map: D36 effect=gate
   const { source } = await observeChatsSource(options);
   assert.deepEqual(source.call_order, ['billing', 'model']);
   assert.deepEqual(source.grounded_numbers, [{
     value: 1.85,
     source: 'bundle:2026-12-29:gen-2026-12-29-main:loaded-board-bundle',
   }]);
-  assert.deepEqual(source.quota, { limit: 10, used: 10 });
-  assert.equal(chatsEvidence(source).quota, true);
+  assert.deepEqual(source.quota, { limit: 10, used: 10 }); // rule-map: D36 effect=gate
+  assert.equal(chatsEvidence(source).quota, true); // rule-map: D36 effect=gate
 });
 
 test('missing or malformed bundle fails closed by name', async () => {
@@ -66,24 +66,24 @@ test('missing or malformed bundle fails closed by name', async () => {
     assert.equal(r.user_chats.ready, false);
     assert.deepEqual(r.user_chats.missing, [
       'billing_before_model', 'grounded_numbers',
-      'personal_data_stripped_fallback', 'quota',
+      'personal_data_stripped_fallback', 'quota', // rule-map: D36 effect=gate
     ]);
     assert.equal(r.spend_allowed, false);
   }
 });
 
-test('producer rejects negative or fractional quota use', () => {
+test('producer rejects negative or fractional quota use', () => { // rule-map: D36 effect=gate
   const base = {
     call_order: ['billing', 'model'],
     grounded_numbers: [{ value: 1.85, source: 'bundle' }],
     personal_data: { stripped: true, fallback_used: true },
   };
   assert.equal(chatsEvidence(
-    { ...base, quota: { limit: 10, used: -1 } }).quota, false);
+    { ...base, quota: { limit: 10, used: -1 } }).quota, false); // rule-map: D36 effect=gate
   assert.equal(chatsEvidence(
-    { ...base, quota: { limit: 10, used: 1.5 } }).quota, false);
+    { ...base, quota: { limit: 10, used: 1.5 } }).quota, false); // rule-map: D36 effect=gate
   assert.equal(chatsEvidence(
-    { ...base, quota: { limit: 10, used: 11 } }).quota, false);
+    { ...base, quota: { limit: 10, used: 11 } }).quota, false); // rule-map: D36 effect=gate
   assert.equal(chatsEvidence(
     { ...base, grounded_numbers: [{ source: 'bundle' }] })
     .grounded_numbers, false);

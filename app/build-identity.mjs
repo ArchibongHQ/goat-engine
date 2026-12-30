@@ -112,7 +112,7 @@ export function gitHeadFromFiles(rootDir = APP_DIR, read = readFileSync) {
 // whole tree even when the caller runs inside app/. Output: the
 // flag kind found, or null. A git failure throws to the caller,
 // which must fail closed, never read it as clean. Sparse
-// checkouts set skip-worktree on excluded paths, so they refuse
+// checkouts set skip-worktree on excluded paths, so they refuse // rule-map: D36 effect=gate
 // here too until the flags are cleared; that is deliberate.
 export function hiddenIndexFlag(exec, cwd) {
   const listing = exec('git',
@@ -172,7 +172,7 @@ export function resolveBuildIdentity({
   read = readFileSync, exec = execFileSync,
 } = {}) {
   const envId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '')
-    .trim().slice(0, 128);
+    .trim().slice(0, 128); // rule-map: D36 effect=cap
   const injected = read !== readFileSync || exec !== execFileSync;
   const key = `${rootDir}|${envId}|${seam ? 'seam' : 'artefact'}`;
   if (!injected && cache.has(key)) return cache.get(key);

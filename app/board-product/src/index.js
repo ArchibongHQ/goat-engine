@@ -728,7 +728,7 @@ export const FEATURED12_DEFS = Object.freeze([
 ].map((row) => Object.freeze(row)));
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
-const boundFeaturedText = (value, max = 160) => {
+const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
   return t ? boundText(t, max) : null;
@@ -790,7 +790,7 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'combinedOdds')) : null,
       shortfallReason };
   });
-  const booked = slips.filter((x) => x.code).length;
+  const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
 }
@@ -802,7 +802,7 @@ export function cleanFeatured12(raw) {
 // copy, so no two surfaces can serve different featured codes
 // from the same payload.
 export function canonicalFeatured12(...raws) {
-  const cleaned = raws.filter((r) => r !== undefined)
+  const cleaned = raws.filter((r) => r !== undefined) // rule-map: D36 effect=filter
     .map((r) => cleanFeatured12(r));
   return cleaned.find((x) => x.slips.some((s) => s.code))
     ?? cleaned[0] ?? cleanFeatured12(null);

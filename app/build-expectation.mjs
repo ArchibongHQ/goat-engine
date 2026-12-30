@@ -17,8 +17,8 @@ export const EXPECTED_BUILD_RECORD_KIND = 'expected-build';
 export const OPERATOR_RECORD_SOURCE = 'operator-record';
 
 const COMMIT = /^[0-9a-f]{40}$/;
-const MAX_RECORD_BYTES = 16 * 1024;
-const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const MAX_RECORD_BYTES = 16 * 1024; // rule-map: D36 effect=gate
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000; // rule-map: D36 effect=gate
 const RECORD_KEYS = Object.freeze([
   'kind', 'expected_commit', 'recorded_at', 'recorded_by',
   'source_ref',
@@ -112,7 +112,7 @@ export function readExpectedBuildRecord({
     if (!stat.isFile()) {
       return refuse('expected-build-record-not-regular-file');
     }
-    if (stat.size > MAX_RECORD_BYTES) {
+    if (stat.size > MAX_RECORD_BYTES) { // rule-map: D36 effect=gate
       return refuse('expected-build-record-too-large');
     }
     record = JSON.parse(readFileSync(fd, 'utf8'));
@@ -142,7 +142,7 @@ export function readExpectedBuildRecord({
     return refuse('expected-build-record-invalid');
   }
   if (Number.isFinite(nowMs)
-    && recordedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
+    && recordedAtMs > nowMs + MAX_CLOCK_SKEW_MS) { // rule-map: D36 effect=gate
     return refuse('expected-build-record-from-future');
   }
   return Object.freeze({

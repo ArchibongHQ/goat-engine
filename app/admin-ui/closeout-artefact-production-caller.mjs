@@ -33,7 +33,7 @@ export const CLOSEOUT_ARTEFACT_INPUT_FILES = Object.freeze({
 const KEYS = Object.keys(CLOSEOUT_ARTEFACT_FILES);
 const isObject = (v) => Boolean(v) && typeof v === 'object'
   && !Array.isArray(v);
-const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
+const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
 
 // Real artefact paths for one run folder. Input: the folder, or
 // null when no board run folder exists. Output: one absolute
@@ -136,7 +136,7 @@ export function produceCloseoutArtefactsFromRunFolder({
       refused[key] = 'closeout_artefact_readback_missing';
     }
   }
-  const missing = KEYS.filter((key) => !written[key]);
+  const missing = KEYS.filter((key) => !written[key]); // rule-map: D36 effect=filter
   return {
     ok: missing.length === 0,
     dir,

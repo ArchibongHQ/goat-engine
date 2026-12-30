@@ -53,8 +53,8 @@ test('dashboard surface proves from bound board and isolated store', () => {
   assert.deepEqual(result.user_dashboard.missing, []);
   // Evidence must come from both boardForTier views and a direct
   // createDashboard raw-provider service fence probe.
-  assert.equal(result.checks.featured12_tier_fence, true);
-  assert.equal(result.checks.featured12_service_fence, true);
+  assert.equal(result.checks.featured12_tier_fence, true); // rule-map: D36 effect=gate
+  assert.equal(result.checks.featured12_service_fence, true); // rule-map: D36 effect=gate
   const observed = observeDashboardSource({
     board,
     expectedBoard: {
@@ -94,7 +94,7 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
   });
   assert.equal(staleResult.board_binding.reason, 'board_date_stale');
   assert.equal(staleResult.user_dashboard.ready, false);
-  assert.equal(staleResult.evidence.tier_fence, false);
+  assert.equal(staleResult.evidence.tier_fence, false); // rule-map: D36 effect=gate
 
   const board = loadedBoard(lagosToday(nowMs));
   const withheld = { ...board, status: 'withheld' };
@@ -118,7 +118,7 @@ test('stale, withheld and mismatched boards fail closed by name', () => {
     nowMs,
   });
   assert.equal(mismatch.board_binding.reason, 'board_binding_mismatch');
-  assert.equal(mismatch.checks.tier_fence, false);
+  assert.equal(mismatch.checks.tier_fence, false); // rule-map: D36 effect=gate
 });
 
 test('unbound board earns no dashboard proof at all', () => {
@@ -128,7 +128,7 @@ test('unbound board earns no dashboard proof at all', () => {
   assert.equal(result.board_binding.bound, false);
   assert.equal(result.user_dashboard.ready, false);
   assert.deepEqual(result.user_dashboard.missing, [
-    'tier_fence', 'feeling_lucky_whatsapp_only',
-    'history_rows', 'settings', 'featured12_tier_fence',
+    'tier_fence', 'feeling_lucky_whatsapp_only', // rule-map: D36 effect=gate
+    'history_rows', 'settings', 'featured12_tier_fence', // rule-map: D36 effect=gate
   ]);
 });

@@ -477,7 +477,7 @@ test('tab allowance, showing context and final assignment refuse', () => {
   ['adopted51']);
   assert.deepEqual(parseRenderedSections(plain,
     '#featured12{display:none}'
-    + '@media (max-width:1px){#featured12{display:block}}'),
+    + '@media (max-width:1px){#featured12{display:block}}'), // rule-map: D36 effect=gate
   ['adopted51']);
   assert.deepEqual(parseRenderedSections(plain,
     '#featured12{display:none}'
