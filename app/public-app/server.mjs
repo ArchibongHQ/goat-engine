@@ -138,7 +138,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, serviceUserId = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, buildIdentityRoot = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, serviceUserId = undefined, buildIdentityRoot = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;

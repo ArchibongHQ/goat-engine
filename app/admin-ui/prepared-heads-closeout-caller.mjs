@@ -8,14 +8,14 @@
 // and expected bindings arrive from the owner closeout route, which
 // loads artefacts from server state and bindings from the operator
 // record. Spend is never allowed from readiness alone.
-import { adminPreparedSource } from '../admin-ui/prepared-heads-caller.mjs';
+import { adminPreparedSource } from './prepared-heads-caller.mjs';
 import {
   observeChatsSource,
 } from '../chat-agent/src/prepared-heads-chats-caller.mjs';
-import { observeBackendSource } from './prepared-heads-backend-caller.mjs';
-import { observeDashboardSource } from './prepared-heads-dashboard-caller.mjs';
-import { observeFrontendSource } from './prepared-heads-frontend-caller.mjs';
-import { preparedHeadsFromSources } from './prepared-heads.mjs';
+import { observeBackendSource } from '../public-app/prepared-heads-backend-caller.mjs';
+import { observeDashboardSource } from '../public-app/prepared-heads-dashboard-caller.mjs';
+import { observeFrontendSource } from '../public-app/prepared-heads-frontend-caller.mjs';
+import { preparedHeadsFromSources } from '../public-app/prepared-heads.mjs';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 

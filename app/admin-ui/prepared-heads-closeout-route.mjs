@@ -14,7 +14,7 @@
 // this route; a recorded owner approval is a separate gate.
 import {
   combinedCloseoutPreparedHeads,
-} from '../public-app/prepared-heads-closeout-caller.mjs';
+} from './prepared-heads-closeout-caller.mjs';
 
 export const CLOSEOUT_ROUTE = Object.freeze({
   method: 'POST',

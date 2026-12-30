@@ -49,7 +49,7 @@ const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0; // r
 // owner and returns only exact booleans. Malformed or absent input
 // yields false for that proof, never a pass.
 // An owner audit proof needs a verified chain and at least one real
-// owner action. Sign-in, sign-out, step-up and page views prove only
+// owner action. Sign-in, sign-out, re-authentication and page views prove only
 // that somebody arrived, so they never count on their own.
 const isOwnerAuditAction = (entry) => {
   const e = obj(entry);
