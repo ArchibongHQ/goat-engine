@@ -20,7 +20,7 @@ One account per person; do not share credentials or resell access.
 
 ## 4. Tiers, prices and quotas
 
-Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Daily quotas: Free Trial 0 queries per day and 0 conversions per day; JJC 10 queries per day and 1 conversion per day; Ọbọñg Owo (Pro) 50 queries per day and 10 conversions per day; Òdógwú (Premium) 200 queries per day and 50 conversions per day. The JJC pass can be bought once per identity per 7 days. No tier is unlimited.
+Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Daily quotas: Free Trial 0 queries per day and 0 conversions per day; JJC 10 queries per day and 1 conversion per day; Ọbọñg Owo (Pro) 50 queries per day and 10 conversions per day; Òdógwú (Premium) 200 queries per day and 50 conversions per day. Quotas reset at Lagos midnight and no tier is unlimited. The JJC pass can be bought once per identity per 7 days. Tier benefits: Free Trial has report preview with reasoning and no queries, chat, support, import, split, trim or conversion. JJC has the Punter Report, All Fixtures Report and ticket tools for one day, local payment rails only and 60-second chat delay, with no support and no ads removal. Ọbọñg Owo (Pro) has the reports, analysis, conversion and booking tools, import, split and trim, 10-second chat delay and same-day email support within 4 hours, with no instant chat and no ads removal. Òdógwú (Premium) has everything in Pro with Premium quotas, instant chat, Team Special Daily Picks, report delivery to email, a 2-day grace period after expiration, subscription freeze up to 1 month, priority support, no ads and free merch under terms.
 
 ## 5. Payment and activation
 
@@ -60,7 +60,7 @@ Nothing limits liability that cannot lawfully be limited.
 
 ## 13. Complaints
 
-Contact your in-app support thread (reference shape SUP-YYYYMMDD-0000). Support windows: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, instant acknowledgement all tiers.
+Contact your in-app support thread (reference shape SUP-YYYYMMDD-0000). Support windows: Òdógwú instant and Ọbọñg Owo same day within 4 hours. JJC and Free Trial have no support.
 
 ## 14. Changes to these terms
 
