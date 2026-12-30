@@ -4,10 +4,17 @@ Oracle order restored: Understat, FotMob, Sofascore/FBref merge in
 build_xg_table, Google AI Mode residual last capped 25, src google_ai
 low confidence. Bundle xG validator path is bypassed for xG only.
 """
-import hashlib, json, os, re, subprocess, sys, unicodedata
+import hashlib, json, math, os, re, subprocess, sys, unicodedata
 from pathlib import Path
 TOOLS = Path(__file__).resolve().parent / "oracle_xg"
 CAP = 25
+def _norm(name):
+    try:
+        sys.path.insert(0, str(TOOLS))
+        from scrape_fixtures import normalise
+        return normalise(str(name or ""))
+    except Exception:
+        return None
 def _key(name):
     s = unicodedata.normalize("NFKD", str(name or ""))
     s = "".join(c for c in s if not unicodedata.combining(c))
@@ -25,7 +32,7 @@ def write_teams_file(events, run_dir):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(teams_of(events)) + "\n", encoding="utf-8")
     return p
-def run_oracle_chain(run_dir, runner=subprocess.run):
+def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None):
     """Run verbatim Oracle tools in Oracle order. AI Mode last, cap 25."""
     run_dir = Path(run_dir); teams = run_dir / ".tmp" / "xg" / "teams_today.txt"
     link = run_dir / "tools"
@@ -36,7 +43,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run):
                PYTHONPATH=str(run_dir) + os.pathsep + str(TOOLS))
     cmds = [
         [sys.executable, str(TOOLS / "fetch_xg.py")],
-        [sys.executable, str(TOOLS / "fetch_fotmob_xg.py"), "--teams-file", str(teams),
+        [sys.executable, str(TOOLS / "fetch_fotmob_xg.py"), "--teams-file", str(teams)] + (["--date", str(board_date)] if board_date else []) + [
          "--out", str(run_dir / ".tmp" / "xg" / "fotmob_xg.json")],
         [sys.executable, str(TOOLS / "fetch_sofascore.py"), "--xg-teams",
          ",".join(teams.read_text(encoding="utf-8").splitlines()) if teams.exists() else "",
@@ -48,16 +55,29 @@ def run_oracle_chain(run_dir, runner=subprocess.run):
          "--out", str(run_dir / ".tmp" / "xg" / "ai_mode_xg.json")],
         [sys.executable, str(TOOLS / "build_xg_table.py")],
     ]
-    # Cap 25 enforced in plumbing: fallback teams file sliced.
-    all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
-    capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
-    capped.parent.mkdir(parents=True, exist_ok=True)
-    capped.write_text("\n".join(all_teams[:CAP]) + "\n", encoding="utf-8")
-    cmds[5][cmds[5].index("--teams-file") + 1] = str(capped)
+    (run_dir / ".tmp" / "kaggle").mkdir(parents=True, exist_ok=True)
+    timeouts = {"fetch_fotmob_xg.py": 1500, "fetch_xg_fallback.py": 900,
+                "build_xg_table.py": 180}
     results = []
     for cmd in cmds:
-        r = runner(cmd, cwd=str(run_dir), env=env, capture_output=True, text=True)
-        results.append({"cmd": Path(cmd[1]).name, "returncode": r.returncode})
+        if Path(cmd[1]).name == "fetch_xg_fallback.py":
+            # Cap 25 AFTER residual filter, Oracle order: missing first.
+            table = load_table(run_dir)
+            covered = {_key(k) for k in table} | {_key(_norm(k) or "") for k in table}
+            all_teams = teams.read_text(encoding="utf-8").splitlines() if teams.exists() else []
+            residual = [x for x in all_teams if _key(x) not in covered and _key(_norm(x) or "") not in covered]
+            capped = run_dir / ".tmp" / "xg" / "teams_fallback_capped.txt"
+            capped.parent.mkdir(parents=True, exist_ok=True)
+            capped.write_text("\n".join(residual[:CAP]) + "\n", encoding="utf-8")
+            cmd[cmd.index("--teams-file") + 1] = str(capped)
+        try:
+            r = runner(cmd, cwd=str(run_dir), env=env, capture_output=True,
+                       text=True, timeout=timeouts.get(Path(cmd[1]).name, 900))
+            results.append({"cmd": Path(cmd[1]).name, "returncode": r.returncode,
+                            "stderr_tail": (getattr(r, "stderr", "") or "")[-500:]})
+        except Exception as exc:
+            results.append({"cmd": Path(cmd[1]).name, "returncode": None,
+                            "error": type(exc).__name__})
     return results
 def load_table(run_dir):
     p = Path(run_dir) / ".tmp" / "xg" / "team_xg_table.json"
@@ -66,19 +86,24 @@ def load_table(run_dir):
     return d if isinstance(d, dict) else {}
 def apply_table(events, table):
     """Read team_xg_table into event xg bucket, src preserved."""
-    by_key = {_key(k): v for k, v in (table or {}).items() if isinstance(v, dict)}
+    by_key = {}
+    for k, v in (table or {}).items():
+        if isinstance(v, dict):
+            by_key[_key(k)] = v
+            n = _norm(k)
+            if n: by_key[_key(n)] = v
     counts = {"fixtures": 0, "fixtures_both_sides": 0, "by_src": {}, "missing": []}
     for ev in events or []:
         counts["fixtures"] += 1; pair = dict(ev.get("xg") or {}); filled = 0
         for side in ("home", "away"):
-            row = by_key.get(_key(ev.get(side))) or {}
+            row = by_key.get(_key(ev.get(side))) or by_key.get(_key(_norm(ev.get(side)) or "")) or {}
             xgf, xga = row.get("xgf"), row.get("xga")
-            if isinstance(xgf, (int, float)) and isinstance(xga, (int, float)):
+            if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0 < xgf < 10 and 0 < xga < 10):
                 src = row.get("src") or "unknown"
                 pair[side] = {"xgf": float(xgf), "xga": float(xga),
                               "n": row.get("n"), "src": src,
                               "div": row.get("div"),
-                              "confidence": "low" if src == "google_ai" else "measured"}
+                              "confidence": "low" if src == "google_ai" else ("estimated" if row.get("xga_src") == "estimated" or "proxy" in str(src) else "measured"), "xga_src": row.get("xga_src"), "fetched_at": row.get("fetched_at")}
                 counts["by_src"][src] = counts["by_src"].get(src, 0) + 1; filled += 1
             else:
                 counts["missing"].append({"eventId": ev.get("eventId"),
@@ -91,5 +116,5 @@ def apply_table(events, table):
         if filled == 2: counts["fixtures_both_sides"] += 1
     return counts
 def hash_manifest():
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(TOOLS.glob("*.py"))}
+    return {str(p.relative_to(TOOLS)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(TOOLS.rglob("*.py"))}

@@ -16,3 +16,12 @@ class T(unittest.TestCase):
         self.assertEqual(len(c["missing"]),2)
     def test_cap25(self): self.assertEqual(o.CAP,25)
 if __name__=="__main__": unittest.main()
+class T2(unittest.TestCase):
+    def test_bad_values_rejected(self):
+        ev=[{"eventId":"3","home":"A","away":"B"}]
+        c=o.apply_table(ev,{"A":{"xgf":float("nan"),"xga":1,"src":"x"},"B":{"xgf":99,"xga":-5,"src":"y"}})
+        self.assertEqual(c["fixtures_both_sides"],0)
+    def test_manifest_covers_lib(self):
+        import json,pathlib
+        m=json.loads((pathlib.Path(o.TOOLS)/"HASH_MANIFEST.json").read_text())
+        self.assertEqual(o.hash_manifest(),m)

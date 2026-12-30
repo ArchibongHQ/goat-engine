@@ -116,20 +116,27 @@ def _default_builder(events, board_date, run_dir):
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.
     oracle_xg_plumbing.write_teams_file(events, run_dir)
+    chain_results = None
     if os.environ.get("ORACLE_XG_CHAIN") != "0":
-        oracle_xg_plumbing.run_oracle_chain(run_dir)
-    table = oracle_xg_plumbing.load_table(run_dir)
+        chain_results = oracle_xg_plumbing.run_oracle_chain(
+            run_dir, board_date=board_date)
+        _write_json_atomic(os.path.join(run_dir, "oracle_xg_chain.json"),
+                           chain_results)
+    table = oracle_xg_plumbing.load_table(run_dir) if chain_results else {}
+    counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
     if table:
-        oracle_xg_plumbing.apply_table(events, table)
+        pass
         _write_json_atomic(
             os.path.join(run_dir, "events_oracle_xg_applied.json"),
             events)
     pack = google_ai_mode.build_cloud_query_pack(
         events, board_date, run_dir, structured_xg=table or None)
-    # Bundle xG bypassed: Oracle funnel owns xG, AI Mode last cap25.
-    for tier in pack.get("tiers") or []:
-        if tier.get("tier") == "xg_all_fixtures":
-            tier["entries"] = []
+    # Bundle xG bypassed only when Oracle table actually covers.
+    if counts.get("fixtures_both_sides"):
+        for tier in pack.get("tiers") or []:
+            if tier.get("tier") == "xg_all_fixtures":
+                tier["entries"] = []
+                tier["queries"] = 0
     return pack
 
 
