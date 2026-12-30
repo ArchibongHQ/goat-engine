@@ -405,10 +405,31 @@ def fake_runner_factory(relay_ok=True, nss_fp=FP, ca_fp=FP):
 
 
 class EgressPlumbingTest(unittest.TestCase):
+    # Test-change-reason: the fake runner fakes subprocess, but the
+    # preflight also checks that the relay script and the egress CA
+    # file exist, and those paths only exist on the VM. On a clean
+    # hosted runner both checks failed before the fake runner ran
+    # (hosted main run 52808072646, 30 Dec 2026). The tests now
+    # create the files in a temporary directory and inject the
+    # paths, so the same plumbing is proven on any machine. No
+    # assertion is weakened; the missing-file refusal stays covered
+    # by the relay-failure test below and the production defaults
+    # are unchanged.
+    def _vm_paths(self, tmp):
+        script = Path(tmp) / "ensure-relay.sh"
+        script.write_text("#!/bin/sh\n", encoding="utf-8")
+        ca = Path(tmp) / "hatch-egress-ca.pem"
+        ca.write_text("fake ca\n", encoding="utf-8")
+        return script, ca, Path(tmp) / "nssdb"
+
     def test_preflight_sets_proxy_env_when_relay_and_trust_pass(self):
         env = {"no_proxy": "example.org"}
         runner = fake_runner_factory()
-        record = gam.vm_egress_preflight(env=env, runner=runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            script, ca, nssdb = self._vm_paths(tmp)
+            record = gam.vm_egress_preflight(
+                env=env, runner=runner, relay_script=script,
+                ca_path=ca, nssdb=nssdb)
         self.assertTrue(record["ok"])
         self.assertEqual(record["route"], "env-proxy-relay-nss")
         self.assertEqual(record["ca_trust"]["action"],
@@ -433,7 +454,10 @@ class EgressPlumbingTest(unittest.TestCase):
 
     def test_rotated_ca_replaced_under_named_entry(self):
         runner = fake_runner_factory(nss_fp="11:22:33:44")
-        trust = gam._trust_egress_ca(runner=runner)
+        with tempfile.TemporaryDirectory() as tmp:
+            _script, ca, nssdb = self._vm_paths(tmp)
+            trust = gam._trust_egress_ca(
+                runner=runner, ca_path=ca, nssdb=nssdb)
         # Fingerprint readback still shows the old fake value, so the
         # record honestly reports not-ok; the write path is proven.
         self.assertEqual(trust["action"], "replaced-rotated-ca")

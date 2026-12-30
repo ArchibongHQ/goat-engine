@@ -622,14 +622,22 @@ def _run_cmd(runner, cmd, timeout=90):
     return runner(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def _ensure_relay(runner=subprocess.run) -> dict:
+def _ensure_relay(runner=subprocess.run, script=None) -> dict:
     """Ensure the loopback relay is healthy, real HTTPS check inside
-    the helper script. Returns a plain status record, no secrets."""
-    if not ENSURE_RELAY_SCRIPT.exists():
+    the helper script. Returns a plain status record, no secrets.
+
+    The script path is injectable so tests can prove the plumbing
+    with a fake runner and a temporary script file on any machine,
+    instead of only on the VM that carries the real helper
+    (hosted CI parity, 30 Dec 2026). Production callers pass
+    nothing and get the VM helper path unchanged.
+    """
+    script = ENSURE_RELAY_SCRIPT if script is None else Path(script)
+    if not script.exists():
         return {"ok": False, "detail": "ensure-relay.sh missing at %s"
-                % ENSURE_RELAY_SCRIPT}
+                % script}
     try:
-        proc = _run_cmd(runner, ["bash", str(ENSURE_RELAY_SCRIPT)],
+        proc = _run_cmd(runner, ["bash", str(script)],
                         timeout=120)
     except Exception as exc:  # noqa: BLE001 - named, never hidden
         return {"ok": False, "detail": "%s: %s"
@@ -714,7 +722,9 @@ def _trust_egress_ca(runner=subprocess.run, ca_path: Path = EGRESS_CA_PATH,
             "nickname": nickname, "fingerprint_sha256": want}
 
 
-def vm_egress_preflight(env=None, runner=subprocess.run) -> dict:
+def vm_egress_preflight(env=None, runner=subprocess.run,
+                        relay_script=None, ca_path=None,
+                        nssdb=None) -> dict:
     """Route 1 egress plumbing around verbatim Oracle code.
 
     Ensures relay health, trusts the egress CA in the Chromium NSS
@@ -725,8 +735,11 @@ def vm_egress_preflight(env=None, runner=subprocess.run) -> dict:
     both pass, so a failed preflight never half-routes a query.
     """
     env = os.environ if env is None else env
-    relay = _ensure_relay(runner)
-    trust = _trust_egress_ca(runner)
+    relay = _ensure_relay(runner, script=relay_script)
+    trust = _trust_egress_ca(
+        runner,
+        ca_path=EGRESS_CA_PATH if ca_path is None else ca_path,
+        nssdb=NSSDB_DIR if nssdb is None else nssdb)
     record = {"route": "env-proxy-relay-nss",
               "approved": "Peter 24 Dec 2026 12:59 WAT explicit VM "
                           "egress plumbing around verbatim Oracle "
