@@ -10,6 +10,7 @@ sys.path.insert(0, FILES)
 import three_odds_optimizer as opt
 
 
+# rule-map: D32 effect=rank lines=3
 def leg(eid="A", thin_data=False, slip_eligible=True,
         home_over15_rate=90.0, away_over15_rate=90.0,
         recent_goals_per_match=3.5):

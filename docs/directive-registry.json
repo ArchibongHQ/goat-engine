@@ -804,7 +804,7 @@
       "verbatim_status": "exact",
       "date": "2026-12-30 08:03 Nigerian time",
       "source": "Peter approved all recommendations 30 Dec 2026 08:03 WAT. Approved recommendation: keep split and form bonus narrowed to ranking only, never eligibility, probability, odds, product or joint probability, never rescue outside Option A, combined agreement plus split/form non-probability ranking bonus capped at 2 points total so they cannot stack to 4.",
-      "scope": "Three Odds and Enhanced optimizer leg ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus cap is 2 points. Agreement bonus plus split/form bonus combined cap is 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.",
+      "scope": "Three Odds and Enhanced optimizer leg rank and ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus cap is 2 points. Agreement bonus plus split/form bonus combined cap is 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.",
       "artefact_field": "optimizer leg ranking score and chosen legs, with probability, odds, product and joint fields unchanged by bonus",
       "status": "approved, reflection proof owed in serial slot",
       "owner": "Coordinator, registry serial slot",
