@@ -47,11 +47,13 @@ function payload(extra = {}) {
     categories: CATEGORY_DEFS.map((c) => ({ category: c.category,
       name: c.name,
       status: c.category === 'steady_5' ? 'booked' : 'empty',
-      code: c.category === 'steady_5' ? 'REAL12' : null, legs: 5 })),
+      code: c.category === 'steady_5' ? 'REAL12' : null,
+      legs: c.category === 'steady_5' ? 5 : 0 })),
     codes: { date: DATE, codes: { steady_5: 'REAL12' },
       slips: [{ category: 'steady_5', code: 'REAL12', legs: 5,
         combined_odds: 5.1 }] },
     verdicts: { date: DATE, verdicts: [] },
+    selections: [],
     ...extra,
   };
 }
