@@ -2654,7 +2654,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           };
         }
         audit(session, 'operations.prepared_heads_closeout', 'prepared-heads',
-          'Ran owner prepared-heads closeout',
+          parsedCloseout.reason || 'Ran owner prepared-heads closeout',
           { status: result.status, ready: result.body.ready === true,
             spendAllowed: result.body.spend_allowed === true,
             missing: result.body.missing || null,
