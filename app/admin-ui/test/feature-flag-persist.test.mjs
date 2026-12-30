@@ -93,7 +93,8 @@ test('turning on needs real owner and future expiry; turning off always works', 
     const past = await call(base, '/api/feature-flags/corners-shadow',
       { method: 'POST', token, body: { enabled: true, owner: 'ops-owner',
         expiresAt: '2020-01-01T00:00:00.000Z', reason: 'try on' } });
-    assert.equal(past.status, 422, JSON.stringify(past.body));
+    assert.equal(past.status, 409, JSON.stringify(past.body));
+    assert.equal(past.body.error, 'flag_expired');
     assert.equal(existsSync(path), false, 'refused toggles never write');
     const on = await call(base, '/api/feature-flags/corners-shadow',
       { method: 'POST', token, body: { enabled: true, owner: 'ops-owner',
@@ -134,7 +135,7 @@ test('expired, expiring soon, owner unassigned and store corrupt alerts show', a
     ],
   });
   try {
-    const token = await login(base, 'viewer');
+    const token = await login(base, 'operator');
     const { alerts } = await flagOf(base, token, 'conversion');
     assert.ok(alerts.some((a) => a.flag === 'conversion' && a.kind === 'expired'));
     assert.ok(alerts.some((a) => a.flag === 'challenge' && a.kind === 'expiring_soon'));
