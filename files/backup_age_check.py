@@ -4,8 +4,8 @@
 Reads the last verified upload time from r2_backup_manifest.jsonl,
 falling back to the last clean done line in r2_backup.log. Sends
 nothing: a stale backup appends one ALERT line to the log and exits
-2, an unreadable age appends one ERROR line and exits 3, fresh
-exits 0 quietly. A backup job that never runs cannot check itself,
+2, an unreadable or materially future-dated age appends one ERROR
+line and exits 3, fresh exits 0 quietly. A backup job that never runs cannot check itself,
 so the alert channel for a missed job is still a separate decision.
 """
 import argparse
@@ -20,6 +20,10 @@ HIDDEN = Path(os.environ.get(
     Path.home() / "workspace/goals/daily-oracle-report-pipeline")
 ) / "hidden_files"
 MAX_AGE_HOURS = 25
+# Clock-skew allowance: a timestamp this far ahead of now is still
+# treated as fresh; anything further ahead cannot prove a backup
+# happened, so it fails closed as ERROR instead of fresh.
+FUTURE_TOLERANCE_HOURS = 1
 
 
 def parse_time(text):
@@ -35,12 +39,16 @@ def newest_backup_time(manifest, log):
     try:
         for line in Path(manifest).read_text().splitlines():
             try:
-                when = parse_time(json.loads(line).get("ts", ""))
+                entry = json.loads(line)
+                # A non-object line (for example []) is malformed,
+                # not a crash: it contributes no readable time.
+                when = (parse_time(entry.get("ts", ""))
+                        if isinstance(entry, dict) else None)
             except ValueError:
                 when = None
             if when:
                 times.append(when)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         pass
     if times:
         return max(times)
@@ -50,7 +58,7 @@ def newest_backup_time(manifest, log):
                 when = parse_time(line.split(" ", 1)[0])
                 if when:
                     times.append(when)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         pass
     return max(times) if times else None
 
@@ -74,6 +82,14 @@ def main(argv=None):
         print(line, end="")
         return 3
     age_hours = (now - newest).total_seconds() / 3600
+    if age_hours < -FUTURE_TOLERANCE_HOURS:
+        line = (f"{now.isoformat()} ERROR backup timestamp in future: "
+                f"newest {newest.isoformat()} "
+                f"age_hours={age_hours:.1f} "
+                f"tolerance_hours={FUTURE_TOLERANCE_HOURS:g}\n")
+        _append(args.log, line)
+        print(line, end="")
+        return 3
     if age_hours > args.max_age_hours:
         line = (f"{now.isoformat()} ALERT backup stale: newest "
                 f"{newest.isoformat()} age_hours={age_hours:.1f} "

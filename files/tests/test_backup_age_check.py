@@ -61,6 +61,28 @@ class BackupAgeCheck(unittest.TestCase):
             f"{when.isoformat()} done uploaded=['x'] failed=[]\n")
         self.assertEqual(self.run_check(), 0)
 
+    def test_future_dated_manifest_is_loud(self):
+        # A materially future timestamp cannot prove a fresh backup:
+        # it must fail closed as ERROR (exit 3), never fresh (exit 0).
+        write_manifest(self.manifest, NOW + timedelta(hours=48))
+        self.assertEqual(self.run_check(), 3)
+        self.assertIn("ERROR backup timestamp in future",
+                      self.log.read_text())
+
+    def test_small_clock_skew_still_fresh(self):
+        write_manifest(self.manifest, NOW + timedelta(minutes=5))
+        self.assertEqual(self.run_check(), 0)
+
+    def test_non_object_manifest_line_is_loud_not_crash(self):
+        self.manifest.write_text("[]\n")
+        self.assertEqual(self.run_check(), 3)
+        self.assertIn("ERROR backup age unknown", self.log.read_text())
+
+    def test_invalid_utf8_manifest_is_loud_not_crash(self):
+        self.manifest.write_bytes(b"\xff\xfe not utf-8 \x80\n")
+        self.assertEqual(self.run_check(), 3)
+        self.assertIn("ERROR backup age unknown", self.log.read_text())
+
     def test_cron_wires_check_before_and_after_backup(self):
         cron = Path(ROOT, "crons", "daily",
                     "goat-r2-backup__daily@11:00:00.md").read_text()
