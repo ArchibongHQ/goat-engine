@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { loadBoard } from '../public-app/board-feed.mjs';
 import {
   combinedCloseoutPreparedHeads,
-} from '../public-app/prepared-heads-closeout-caller.mjs';
+} from '../admin-ui/prepared-heads-closeout-caller.mjs';
 import {
   produceMobileMotionProof,
 } from '../public-app/mobile-motion-proof-producer.mjs';
