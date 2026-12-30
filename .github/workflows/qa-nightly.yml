@@ -27,7 +27,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run full test suite (flags off and on)
         run: python3 .qa/qa_enforcement.py check --flag-mode both
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Run website and app tests
