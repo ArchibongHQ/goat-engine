@@ -170,6 +170,8 @@ def classify_xg(source=None, kind=None, mode=None):
     if resolved is None:
         resolved = NONE
     weight = weight_for_kind(resolved, mode)
+    if low_confidence:
+        weight = min(weight, 0.5)  # google_ai never full weight, any mode
     measured = resolved == REAL and not low_confidence
     if low_confidence:
         reason = ("low-confidence AI xG (%s), never measured, "

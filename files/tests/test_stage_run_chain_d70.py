@@ -340,6 +340,39 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(after_t1.returncode, 0, after_t1.stderr)
             self.assertIn("tier1 imports", after_t1.stdout)
 
+    def test_oracle_xg_extras_pyc_symlink_parent_removed_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._fake_files_dir(tmp)
+            run_dir = os.path.join(tmp, "run")
+            xg = os.path.join(run_dir, "oracle_xg")
+            os.makedirs(os.path.join(xg, "lib"))
+            with open(os.path.join(xg, "planted.py"), "w") as fh:
+                fh.write("raise SystemExit(9)")
+            with open(os.path.join(xg, "lib", "x.pyc"), "wb") as fh:
+                fh.write(b"planted")
+            outside = os.path.join(tmp, "outside")
+            os.makedirs(outside)
+            with open(os.path.join(outside, "evil.py"), "w") as fh:
+                fh.write("raise SystemExit(9)")
+            try:
+                os.symlink(outside, os.path.join(xg, "linked"))
+            except (OSError, NotImplementedError):
+                pass
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertFalse(ok)
+            self.assertTrue(any("planted.py" in p for p in problems), problems)
+            self.assertTrue(any("x.pyc" in p for p in problems), problems)
+            self.assertTrue(any("linked" in p for p in problems), problems)
+            with self.assertRaises(ValueError):
+                stage_run_chain.stage_chain(run_dir, src)
+            os.remove(os.path.join(xg, "planted.py"))
+            os.remove(os.path.join(xg, "lib", "x.pyc"))
+            if os.path.lexists(os.path.join(xg, "linked")):
+                os.remove(os.path.join(xg, "linked"))
+            stage_run_chain.stage_chain(run_dir, src)
+            ok, problems = stage_run_chain.check_chain(run_dir, src)
+            self.assertTrue(ok, problems)
+
 
 if __name__ == "__main__":
     unittest.main()

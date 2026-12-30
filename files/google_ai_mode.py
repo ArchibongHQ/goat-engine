@@ -8457,6 +8457,16 @@ def main(argv=None) -> int:
     ap.add_argument("--agent-nonce")
     ap.add_argument("--agent-task-ids", default="")
     args = ap.parse_args(argv)
+    # Single xG AI Mode owner in production: when the Oracle
+    # fallback chain owns live xG queries, this CLI refuses its
+    # own xG mode by name instead of issuing duplicate queries.
+    if args.mode == "xg" and os.environ.get(
+            "ORACLE_XG_AI_MODE_OWNER", "oracle_xg_fallback"
+            ).strip().lower() not in (
+            "oddgx", "oddgx_aimode_owner", "pack", "pack_producer"):
+        print("[google-ai-mode] refused: xG AI Mode queries owned "
+              "by oracle_xg_fallback (single owner)")
+        return 2
 
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)

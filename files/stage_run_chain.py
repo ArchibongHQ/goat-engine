@@ -323,6 +323,8 @@ def stage_chain(run_dir, files_dir=None):
         if os.path.isfile(dst) and _sha256(dst) == want:
             result["already"].append(name)
             continue
+        if os.path.islink(dst):
+            raise ValueError("staged symlink refused: %s" % dst)
         existed = os.path.isfile(dst)
         shutil.copyfile(src, dst)
         if _sha256(dst) != want:
@@ -333,6 +335,27 @@ def stage_chain(run_dir, files_dir=None):
     # Stage the imported Oracle tree byte for byte. Oracle works
     # exactly as imported, so every staged file must hash identical
     # to the imported copy or staging fails before any board runs.
+    for tree in ("oracle_xg", "oracle_imported"):
+        _dst_root = os.path.join(run_dir, tree)
+        _src_root = os.path.join(files_dir, tree)
+        if os.path.islink(_dst_root):
+            raise ValueError("staged tree symlink refused: %s" % _dst_root)
+        if os.path.isdir(_dst_root) and os.path.isdir(_src_root):
+            _expected = set()
+            for _dp, _dn, _fn in os.walk(_src_root):
+                for _f in _fn:
+                    if not _f.endswith(".pyc"):
+                        _expected.add(os.path.relpath(os.path.join(_dp, _f), _src_root))
+            for _dp, _dn, _fn in os.walk(_dst_root):
+                for _d in _dn:
+                    if os.path.islink(os.path.join(_dp, _d)):
+                        raise ValueError("staged dir symlink refused: %s" % os.path.join(_dp, _d))
+                for _f in _fn:
+                    _rel = os.path.relpath(os.path.join(_dp, _f), _dst_root)
+                    if _rel not in _expected:
+                        raise ValueError("staged extra file refused: %s/%s" % (tree, _rel))
+                    if os.path.islink(os.path.join(_dp, _f)):
+                        raise ValueError("staged symlink refused: %s/%s" % (tree, _rel))
     for tree in ("oracle_xg",):
         src_root = os.path.join(files_dir, tree)
         if not os.path.isfile(os.path.join(src_root, "HASH_MANIFEST.json")):
@@ -377,6 +400,13 @@ def stage_chain(run_dir, files_dir=None):
             "oracle_imported/")
     else:
         result["already"].append("oracle_imported/")
+    # Check after staging, before any chain step can run: extras,
+    # bytecode and symlink parents that appeared during staging
+    # refuse the whole stage by name.
+    ok, problems = check_chain(run_dir, files_dir)
+    if not ok:
+        raise ValueError("staged chain failed check: %s"
+                         % "; ".join(problems))
     return result
 
 
@@ -416,6 +446,8 @@ def check_chain(run_dir, files_dir=None):
         dst = os.path.join(os.path.abspath(run_dir), name)
         if not os.path.isfile(src):
             problems.append("%s: missing from files dir %s" % (name, files_dir))
+        elif os.path.islink(dst):
+            problems.append("%s: symlink refused in run folder" % name)
         elif not os.path.isfile(dst):
             problems.append("%s: missing from run folder" % name)
         elif _sha256(dst) != _sha256(src):
@@ -462,15 +494,33 @@ def check_chain(run_dir, files_dir=None):
             for filename in filenames:
                 if not filename.endswith(".pyc"):
                     expected.add(os.path.relpath(os.path.join(dirpath, filename), xg_src))
-        if os.path.isdir(xg_dst):
-            for dirpath, _d, filenames in os.walk(xg_dst):
-                for filename in filenames:
-                    if filename.endswith(".pyc"): continue
-                    rel = os.path.relpath(os.path.join(dirpath, filename), xg_dst)
-                    if rel not in expected:
-                        problems.append("oracle_xg/%s: unexpected extra file in run folder" % rel)
-                    elif os.path.islink(os.path.join(dirpath, filename)):
-                        problems.append("oracle_xg/%s: symlink refused in run folder" % rel)
+        if os.path.islink(xg_dst):
+            problems.append("oracle_xg: symlink refused in run folder")
+        elif os.path.isdir(xg_dst):
+            # scandir recursion that never follows links, so a
+            # symlinked parent directory and planted .pyc files
+            # are named instead of hidden or ignored.
+            stack = [xg_dst]
+            while stack:
+                current = stack.pop()
+                try:
+                    entries = list(os.scandir(current))
+                except OSError:
+                    continue
+                for entry in entries:
+                    rel = os.path.relpath(entry.path, xg_dst)
+                    if entry.is_symlink():
+                        problems.append(
+                            "oracle_xg/%s: symlink refused in run folder" % rel)
+                    elif entry.is_dir(follow_symlinks=False):
+                        if entry.name == "__pycache__":
+                            problems.append(
+                                "oracle_xg/%s: unexpected extra file in run folder" % rel)
+                        else:
+                            stack.append(entry.path)
+                    elif rel not in expected:
+                        problems.append(
+                            "oracle_xg/%s: unexpected extra file in run folder" % rel)
     return (not problems, problems)
 
 

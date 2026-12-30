@@ -73,7 +73,7 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(counts["matched"], 1)
         self.assertEqual(events[0]["xg"]["home"]["src"], "football-data")
         self.assertEqual(events[0]["xg"]["home"]["kind"], "real")
-        self.assertEqual(events[0]["xg"]["home"]["weight"], 1.0)
+        self.assertEqual(events[0]["xg"]["home"]["weight"], 0.5)  # written weight aligns with selector cap
         self.assertTrue(events[0]["xg"]["home"]["measured"])
         self.assertFalse(events[0]["xg"]["home"]["low_confidence"])
 
@@ -135,6 +135,12 @@ class ChainTests(unittest.TestCase):
         o.write_teams_file(
             [{"home": "Team %02d" % i, "away": "Away %02d" % i}
              for i in range(50)], self.run_dir)
+        xgdir = pathlib.Path(self.run_dir) / ".tmp" / "xg"
+        xgdir.mkdir(parents=True, exist_ok=True)
+        (xgdir / "team_xg_table.json").write_text(json.dumps(
+            {"Team 00": {"xgf": 1.5, "xga": 1.1, "src": "understat"}}))
+        (xgdir / "ai_mode_xg.json").write_text(json.dumps(
+            {"Away 00": {"xgf": 1.2, "xga": 1.3, "src": "google_ai"}}))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -161,8 +167,10 @@ class ChainTests(unittest.TestCase):
             return FakeProc(1, stderr="boom exit one")
         results = o.run_oracle_chain(self.run_dir, runner=runner,
                                      retries=0, retry_delay=0)
-        self.assertTrue(all(r["returncode"] == 1 for r in results))
-        self.assertTrue(all(r["ok"] is False for r in results))
+        ran = [r for r in results if not r.get("skipped")]
+        self.assertTrue(all(r["returncode"] == 1 for r in ran))
+        self.assertTrue(all(r["ok"] is False for r in ran))
+        self.assertTrue(any(r.get("skipped") for r in results))
         self.assertIn("boom exit one", results[-1]["stderr"])
         self.assertIn("boom exit one", results[-1]["stderr_tail"])
         status = o.chain_status(results)
@@ -207,10 +215,11 @@ class ChainTests(unittest.TestCase):
                 seen["cmds"].append(name)
                 if seen["env"] is None:
                     seen["env"] = dict(kwargs.get("env") or {})
-                if name == "fetch_xg_fallback.py":
+                if name == "fetch_xg_fallback.py" and seen["capped"] is None:
                     tf = cmd[cmd.index("--teams-file") + 1]
                     seen["capped"] = pathlib.Path(tf).read_text(
                         encoding="utf-8").splitlines()
+                    return FakeProc(0, stdout="1/40 teams matched")
                 return FakeProc(0)
             results = self._run_env_capture(runner)
         finally:
@@ -263,12 +272,23 @@ class ProducerOwnerTests(unittest.TestCase):
             try:
                 os.environ["ORACLE_FOOTBALL_DATA"] = "0"
                 os.environ.pop("ORACLE_XG_AI_MODE_OWNER", None)
+                xgdir = pathlib.Path(tmp) / ".tmp" / "xg"
+                xgdir.mkdir(parents=True, exist_ok=True)
+                (xgdir / "team_xg_table.json").write_text(json.dumps({
+                    "A": {"xgf": 1.5, "xga": 1.1, "src": "understat"},
+                    "B": {"xgf": 1.2, "xga": 1.3, "src": "fotmob"}}))
                 with mock.patch.dict(sys.modules,
                                      {"google_ai_mode": fake_mod}), \
                         mock.patch.object(
                             o, "run_oracle_chain",
-                            return_value=[{"cmd": "build_xg_table.py",
-                                           "returncode": 0, "ok": True}]):
+                            return_value=[
+                                {"cmd": "fetch_xg_fallback.py",
+                                 "returncode": 0, "ok": True,
+                                 "fallback_matched": 1,
+                                 "residual_teams": 1},
+                                {"cmd": "build_xg_table.py",
+                                 "returncode": 0, "ok": True,
+                                 "table_rows": 2}]):
                     pack = producer._default_builder(
                         [dict(e) for e in events], "2026-12-30", tmp)
                 self.assertEqual(pack["xg_ai_mode_owner"],
@@ -289,8 +309,14 @@ class ProducerOwnerTests(unittest.TestCase):
                                      {"google_ai_mode": fake_mod}), \
                         mock.patch.object(
                             o, "run_oracle_chain",
-                            return_value=[{"cmd": "build_xg_table.py",
-                                           "returncode": 0, "ok": True}]):
+                            return_value=[
+                                {"cmd": "fetch_xg_fallback.py",
+                                 "returncode": 0, "ok": True,
+                                 "fallback_matched": 1,
+                                 "residual_teams": 1},
+                                {"cmd": "build_xg_table.py",
+                                 "returncode": 0, "ok": True,
+                                 "table_rows": 2}]):
                     pack = producer._default_builder(
                         [dict(e) for e in events], "2026-12-30", tmp)
                 self.assertEqual(pack["xg_ai_mode_owner"],
@@ -388,6 +414,273 @@ class SecurityPlumbingTests(unittest.TestCase):
         ev=[{"eventId":"1","home":"A","away":"B"}]
         c=o.apply_football_data(ev,{"features":{"1":{"fd_home":"bad","fd_away":[]}}})
         self.assertEqual(c["matched"],1)
+
+class ReviewBlockTests(unittest.TestCase):
+    def _teams(self, tmp, events=None):
+        o.write_teams_file(events or [{"home": "A", "away": "B",
+                                       "league": "League One"}], tmp)
+
+    def test_fresh_no_kaggle_fbref_optional_table_loaded_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            seen = []
+            def runner(cmd, **kw):
+                name = pathlib.Path(cmd[1]).name
+                seen.append(name)
+                if name == "build_xg_table.py":
+                    p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(json.dumps({"A": {"xgf": 1.5, "xga": 1.1,
+                                                   "src": "understat"}}))
+                if name == "fetch_xg_fallback.py":
+                    return FakeProc(0, stdout="1/1 teams matched")
+                return FakeProc(0)
+            results = o.run_oracle_chain(tmp, runner=runner, retries=0,
+                                         retry_delay=0)
+            self.assertNotIn("fetch_fbref.py", seen)
+            fb = [r for r in results if r["cmd"] == "fetch_fbref.py"][0]
+            self.assertTrue(fb.get("optional"))
+            self.assertIn("fbref", fb.get("skipped", ""))
+            status = o.chain_status(results)
+            self.assertTrue(status["ok"], status)
+            self.assertEqual(status["table_rows"], 1)
+            self.assertEqual(status["fallback_matched"], 1)
+            self.assertTrue(status["optional_gaps"])
+
+    def test_build_empty_restores_larger_snapshot_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            local = {"A": {"xgf": 1.5, "xga": 1.1, "src": "understat"},
+                     "B": {"xgf": 1.2, "xga": 1.3, "src": "fotmob"}}
+            p.write_text(json.dumps(local))
+            def runner(cmd, **kw):
+                if pathlib.Path(cmd[1]).name == "build_xg_table.py":
+                    p.write_text("{}")
+                if pathlib.Path(cmd[1]).name == "fetch_xg_fallback.py":
+                    return FakeProc(0, stdout="0/0 teams matched")
+                return FakeProc(0)
+            results = o.run_oracle_chain(tmp, runner=runner, retries=0,
+                                         retry_delay=0)
+            self.assertEqual(json.loads(p.read_text()), local)
+            guards = [r for r in results if r.get("table_guard")]
+            self.assertTrue(guards)
+            self.assertIn("refused", guards[0]["table_guard"]["reason"])
+
+    def test_empty_table_and_zero_fallback_never_plain_ok(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            def runner(cmd, **kw):
+                name = pathlib.Path(cmd[1]).name
+                if name == "build_xg_table.py":
+                    p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text("{}")
+                if name == "fetch_xg_fallback.py":
+                    return FakeProc(0, stdout="0/2 teams matched")
+                return FakeProc(0)
+            results = o.run_oracle_chain(tmp, runner=runner, retries=0,
+                                         retry_delay=0)
+            status = o.chain_status(results)
+            self.assertFalse(status["ok"])
+            self.assertEqual(status["table_rows"], 0)
+            self.assertEqual(status["fallback_matched"], 0)
+            self.assertIn("empty_team_xg_table", status["gaps"])
+            self.assertIn("fallback_zero_matched", status["gaps"])
+
+    def test_football_data_fresh_shrink_restored_and_asof_checked(self):
+        import gzip
+        with tempfile.TemporaryDirectory() as tmp:
+            events = [{"eventId": "1", "home": "A", "away": "B"}]
+            def runner(cmd, **kw):
+                name = pathlib.Path(cmd[1]).name
+                fd = pathlib.Path(tmp) / ".tmp/football_data_uk"
+                if name == "fetch_football_data_uk.py":
+                    with gzip.open(fd / "matches.jsonl.gz", "wt") as fh:
+                        fh.write("{}\n")
+                    return FakeProc(0)
+                out = pathlib.Path(cmd[cmd.index("--out") + 1])
+                out.write_text(json.dumps(
+                    {"as_of": "2026-12-29", "matched": 1, "features": {}}))
+                return FakeProc(0)
+            # Force stale: seeded stamp is old relative to a far future
+            # board is not used for staleness, so age the stamp file.
+            fd = pathlib.Path(tmp) / ".tmp/football_data_uk"
+            fd.mkdir(parents=True)
+            (fd / "last_run.json").write_text(json.dumps(
+                {"at": "2020-01-01T00:00:00Z", "complete": True}))
+            results, payload = o.run_football_data(
+                events, tmp, "2026-12-30", runner=runner)
+            self.assertEqual(payload, {})
+            names = [str(r) for r in results]
+            self.assertTrue(any("restored_shrinking" in n for n in names), names)
+            self.assertTrue(any("as_of_mismatch" in n for n in names), names)
+            with gzip.open(fd / "matches.jsonl.gz", "rt") as fh:
+                self.assertGreater(sum(1 for _ in fh), 1000)
+
+    def test_gapfill_cap_wired_over_60_deferred(self):
+        kept, deferred = o.enforce_gapfill_cap(list(range(61)))
+        self.assertEqual(len(kept), 60)
+        self.assertEqual(deferred, 1)
+        import aimode_pack_producer as producer
+        from unittest import mock
+        fake_mod = types.ModuleType("google_ai_mode")
+        fake_mod.build_cloud_query_pack = lambda e, d, r, structured_xg=None: {
+            "tiers": [{"tier": "xg_all_fixtures", "queries": 61,
+                       "entries": [{"team": "T%d" % i} for i in range(61)]}]}
+        old = {k: os.environ.get(k) for k in
+               ("ORACLE_FOOTBALL_DATA", "ORACLE_XG_CHAIN")}
+        try:
+            os.environ["ORACLE_FOOTBALL_DATA"] = "0"
+            os.environ["ORACLE_XG_CHAIN"] = "0"
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(sys.modules, {"google_ai_mode": fake_mod}):
+                pack = producer._default_builder(
+                    [{"eventId": "1", "home": "A", "away": "B"}],
+                    "2026-12-30", tmp)
+        finally:
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+        tier = pack["tiers"][0]
+        self.assertEqual(len(tier["entries"]), 60)
+        self.assertEqual(tier["queries"], 60)
+        self.assertEqual(tier["gapfill_deferred"], 1)
+
+    def test_lock_busy_named_and_wait_covers_steps(self):
+        self.assertGreaterEqual(o.CHAIN_LOCK_WAIT_S, 5460)
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            with o._chain_lock(tmp, wait_s=1):
+                results = o.run_oracle_chain(
+                    tmp, runner=lambda *a, **k: FakeProc(0),
+                    retries=0, retry_delay=0, lock_wait_s=0.1)
+            self.assertEqual(results[0]["error"], "oracle_xg_chain_busy")
+            self.assertFalse(o.chain_status(results)["ok"])
+
+    def test_fallback_never_retried_and_tmp_marker_narrow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            counts = {}
+            def runner(cmd, **kw):
+                name = pathlib.Path(cmd[1]).name
+                counts[name] = counts.get(name, 0) + 1
+                if name == "fetch_xg_fallback.py":
+                    return FakeProc(1, stderr="[WinError 32] .tmp in use")
+                if name == "fetch_xg.py":
+                    return FakeProc(1, stderr="failed writing .tmp file")
+                if name == "build_xg_table.py":
+                    p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(json.dumps({"A": {"xgf": 1.5, "xga": 1.1}}))
+                return FakeProc(0)
+            results = o.run_oracle_chain(tmp, runner=runner, retry_delay=0)
+            self.assertEqual(counts["fetch_xg_fallback.py"], 1)
+            self.assertEqual(counts["fetch_xg.py"], 1)
+
+    def test_private_staging_and_norm_restores_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._teams(tmp)
+            planted = pathlib.Path(tmp) / "oracle_xg"
+            planted.mkdir()
+            (planted / "scrape_fixtures.py").write_text("raise SystemExit(9)")
+            seen = {}
+            def runner(cmd, **kw):
+                seen.setdefault("cmd", cmd[1])
+                seen.setdefault("env", dict(kw.get("env") or {}))
+                if pathlib.Path(cmd[1]).name == "build_xg_table.py":
+                    p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(json.dumps({"A": {"xgf": 1.5, "xga": 1.1}}))
+                if pathlib.Path(cmd[1]).name == "fetch_xg_fallback.py":
+                    return FakeProc(0, stdout="1/1 teams matched")
+                return FakeProc(0)
+            o.run_oracle_chain(tmp, runner=runner, retries=0, retry_delay=0)
+            self.assertNotIn(str(o.TOOLS), seen["cmd"])
+            self.assertNotIn(str(pathlib.Path(tmp).resolve()), seen["cmd"])
+            for entry in seen["env"]["PYTHONPATH"].split(os.pathsep):
+                self.assertNotEqual(entry, str(o.TOOLS))
+                self.assertNotIn(str(pathlib.Path(tmp).resolve()), entry)
+            before = list(sys.path)
+            self.assertTrue(o._norm("Arsenal FC"))
+            self.assertEqual(sys.path, before)
+            self.assertNotIn(str(o.TOOLS), sys.path)
+
+    def test_teams_file_preserves_league_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = o.write_teams_file([
+                {"home": "A", "away": "B", "league": "League One"},
+                {"home": "A", "away": "C", "league": "Cup"},
+                {"home": "A", "away": "B", "league": "League One"}], tmp)
+            lines = p.read_text().splitlines()
+            self.assertIn("A\tLeague One", lines)
+            self.assertIn("A\tCup", lines)
+            self.assertIn("B\tLeague One", lines)
+            self.assertEqual(lines.count("A\tLeague One"), 1)
+
+    def test_producer_loads_table_despite_optional_and_fallback_failure(self):
+        import aimode_pack_producer as producer
+        from unittest import mock
+        fake_mod = types.ModuleType("google_ai_mode")
+        fake_mod.build_cloud_query_pack = lambda e, d, r, structured_xg=None: {
+            "tiers": [{"tier": "xg_all_fixtures", "queries": 1,
+                       "entries": [{"team": "C", "eventId": "1"}]}]}
+        old = {k: os.environ.get(k) for k in
+               ("ORACLE_FOOTBALL_DATA", "ORACLE_XG_AI_MODE_OWNER")}
+        try:
+            os.environ["ORACLE_FOOTBALL_DATA"] = "0"
+            os.environ.pop("ORACLE_XG_AI_MODE_OWNER", None)
+            with tempfile.TemporaryDirectory() as tmp:
+                p = pathlib.Path(tmp) / ".tmp/xg/team_xg_table.json"
+                p.parent.mkdir(parents=True)
+                p.write_text(json.dumps({
+                    "A": {"xgf": 1.5, "xga": 1.1, "src": "understat"},
+                    "B": {"xgf": 1.2, "xga": 1.3, "src": "fotmob"}}))
+                chain = [
+                    {"cmd": "fetch_fbref.py", "returncode": 0, "ok": True,
+                     "optional": True, "skipped": "optional_fbref_no_kaggle_csv"},
+                    {"cmd": "fetch_xg_fallback.py", "returncode": 1,
+                     "ok": False, "fallback_matched": 0, "residual_teams": 1},
+                    {"cmd": "build_xg_table.py", "returncode": 0, "ok": True,
+                     "table_rows": 2}]
+                events = [{"eventId": "1", "home": "A", "away": "B"}]
+                with mock.patch.dict(sys.modules, {"google_ai_mode": fake_mod}), \
+                        mock.patch.object(o, "run_oracle_chain",
+                                          return_value=chain):
+                    pack = producer._default_builder(events, "2026-12-30", tmp)
+                self.assertEqual(events[0]["xg"]["home"]["src"], "understat")
+                self.assertEqual(len(pack["tiers"][0]["entries"]), 1)
+                self.assertEqual(pack["xg_ai_mode_owner"],
+                                 o.ODDXG_AI_MODE_OWNER)
+                status = json.loads((pathlib.Path(tmp) /
+                                     "oracle_xg_chain_status.json").read_text())
+                self.assertTrue(status["optional_gaps"])
+                self.assertIn("fallback_zero_matched", status["gaps"])
+        finally:
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+
+    def test_requirements_pinned_and_google_cli_owner_gate(self):
+        req = (pathlib.Path(o.TOOLS).parents[1] / "requirements.txt").read_text()
+        self.assertIn("playwright==", req)
+        self.assertIn("pyarrow==", req)
+        self.assertNotIn("playwright>=", req)
+        self.assertNotIn("pyarrow>=", req)
+        import google_ai_mode
+        old = os.environ.get(o.AI_MODE_OWNER_ENV)
+        try:
+            os.environ[o.AI_MODE_OWNER_ENV] = o.ORACLE_AI_MODE_OWNER
+            with tempfile.TemporaryDirectory() as tmp:
+                rc = google_ai_mode.main(
+                    ["--run-dir", tmp, "--date", "2026-12-30",
+                     "--mode", "xg", "--offline"])
+            self.assertEqual(rc, 2)
+        finally:
+            if old is None: os.environ.pop(o.AI_MODE_OWNER_ENV, None)
+            else: os.environ[o.AI_MODE_OWNER_ENV] = old
+
 
 if __name__ == "__main__":
     unittest.main()
