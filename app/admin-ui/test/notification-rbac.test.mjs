@@ -454,7 +454,7 @@ test('Slack action payload strips secret shaped keys and hostile title from a ha
     'subscriberId', 'slipCode', 'secretToken', 'webhookUrl', 'credentialRef']) {
     assert.equal(text.includes(banned), false, banned);
   }
-  assert.equal(payload.stateChange, 'opening??');
+  assert.equal(payload.stateChange, null); // whitelisted, never caller prose
 });
 
 test('escalation payload also carries actionable fields and sanitised stage', async () => {
@@ -475,4 +475,21 @@ test('escalation payload also carries actionable fields and sanitised stage', as
   assert.equal(payload.occurrences, 1);
   assert.equal(payload.severityLabel, 'Board blocking');
   assert.match(payload.deepLink, /^\/#notifications\/alert-1$/);
+});
+
+test('Slack payload whitelists severity, state change, alert id and count', async () => {
+  const mod = await import('../notification-rbac.mjs');
+  const payload = mod.slackPayload({ id: 'alert-1/../../secret-user',
+    severity: 'hostile severity text', at: '2026-12-21T10:00:00.000Z',
+    section: 'operations', stage: 'board', stateChange: 'opened by jdoe',
+    occurrences: -5 });
+  assert.equal(payload.severity, null);
+  assert.equal(payload.stateChange, null);
+  assert.equal(payload.alertId, null);
+  assert.equal(payload.deepLink, '/#notifications');
+  assert.equal(payload.occurrences, 1);
+  const text = JSON.stringify(payload);
+  for (const banned of ['secret-user', 'hostile', 'jdoe']) {
+    assert.equal(text.includes(banned), false, banned);
+  }
 });

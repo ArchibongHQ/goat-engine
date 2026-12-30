@@ -176,6 +176,7 @@ test('a sweep persistence failure is named in health and never silent', async ()
     const health = await res.json();
     assert.ok(health.notificationSweep.lastFailure, 'failure named');
     assert.ok(health.notificationSweep.lastFailure.name.length > 3);
+    assert.equal(health.notificationSweep.lastFailure.name.includes('/'), false, 'no filesystem path in unauthenticated health');
     assert.equal(health.notificationSweep.lastFailure.source, 'interval');
     assert.ok(health.notificationSweep.failureCount >= 1);
   } finally {

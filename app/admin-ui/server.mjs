@@ -1342,18 +1342,30 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     lastFailure: null, failureCount: 0, configError: null,
   };
   const recordSweepFailure = (error, source) => {
+    // Health is unauthenticated, so the failure name is a bounded
+    // code token only, never an error message carrying a path.
+    const code = String(error?.code || error?.name || 'sweep_failed');
     notificationSweep.lastFailure = {
-      name: String(error?.message || error || 'sweep_failed').slice(0, 160),
+      name: /^[A-Za-z][A-Za-z0-9_]{2,63}$/.test(code)
+        ? code : 'sweep_failed',
       at: now().toISOString(), source,
     };
     notificationSweep.failureCount += 1;
   };
+  let sweepInFlight = false;
   const sweepNotifications = async (source = 'request') => {
     if (!effectiveRestrictions(godModeRestrictions, now().getTime())
       .alert_routing.enabled) {
       return { released: [], escalated: [], deadLettered: [],
         skipped: 'alert_routing_disabled' };
     }
+    // One sweep at a time: a slow tool call must not let the timer
+    // and a request escalate or release the same alert twice.
+    if (sweepInFlight) {
+      return { released: [], escalated: [], deadLettered: [],
+        skipped: 'sweep_in_progress' };
+    }
+    sweepInFlight = true;
     try {
       const released = await notificationRouter.releaseQuietQueue();
       const escalated = await notificationRouter.escalateOverdue();
@@ -1368,8 +1380,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       return { released: released.released, escalated: escalated.escalated,
         deadLettered, skipped: null };
     } catch (error) {
+      // Named in health, never silent, and never a 500 on a plain
+      // console view that only asked to read notifications.
       recordSweepFailure(error, source);
-      throw error;
+      return { released: [], escalated: [], deadLettered: [],
+        skipped: null, failure: notificationSweep.lastFailure.name };
+    } finally {
+      sweepInFlight = false;
     }
   };
   const runNotificationSweep = async (source) => {
@@ -1378,11 +1395,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     notificationSweep.lastRunAt = now().toISOString();
     try {
       const result = await sweepNotifications(source);
+      if (result.skipped === 'sweep_in_progress') return result;
       notificationSweep.lastResult = {
         released: [...result.released], escalated: [...result.escalated],
         deadLettered: [...result.deadLettered], skipped: result.skipped,
       };
-      return result;
+      return result.failure ? { ...result } : result;
     } catch (error) {
       notificationSweep.lastResult = { released: [], escalated: [],
         deadLettered: [], skipped: null };

@@ -96,9 +96,13 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
+  const severity = SEVERITIES.includes(alert.severity)
+    ? alert.severity : null;
+  const safe = { severity, title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id, at: alert.at };
+    alertId: typeof alert.id === 'string'
+      && /^alert-\d{1,12}$/.test(alert.id) ? alert.id : null,
+    at: Number.isFinite(Date.parse(alert.at)) ? alert.at : null };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
   return safe;
 }
@@ -175,20 +179,30 @@ const SECRET_SHAPED_KEY = /secret|token|password|passwd|credential|webhook|api[-
 // and secret shaped keys can never ride along. The final strip runs
 // on the built object as a second fence, not as the only fence.
 export function slackPayload(alert) {
+  // Every field is whitelisted, not copied: a persisted or hand
+  // built alert carrying hostile severity, state change or id text
+  // must not ride to Slack. Unknown values read null, never prose.
+  const severity = SEVERITIES.includes(alert.severity)
+    ? alert.severity : null;
+  const alertId = typeof alert.id === 'string'
+    && /^alert-\d{1,12}$/.test(alert.id) ? alert.id : null;
+  const at = watStamp(alert.at) ? alert.at : null;
   const payload = {
-    severity: alert.severity,
-    severityLabel: severityWord(alert.severity),
-    title: fixedAlertTitle(alert.severity),
+    severity,
+    severityLabel: severityWord(severity),
+    title: fixedAlertTitle(severity),
     summary: 'Open the operations console for detail.',
-    alertId: alert.id || null,
-    at: alert.at || null,
+    alertId,
+    at,
     atWat: watStamp(alert.at),
     section: alert.section ? canonicalSection(alert.section) : null,
     stage: safeStage(alert.stage),
-    stateChange: alert.stateChange || null,
-    occurrences: Number.isFinite(alert.occurrences) ? alert.occurrences : 1,
-    deepLink: alert.id
-      ? `/#notifications/${encodeURIComponent(String(alert.id).slice(0, 64))}`
+    stateChange: INCIDENT_STATE_CHANGES.includes(alert.stateChange)
+      ? alert.stateChange : null,
+    occurrences: Number.isFinite(alert.occurrences)
+      ? Math.min(1000000, Math.max(1, Math.floor(alert.occurrences))) : 1,
+    deepLink: alertId
+      ? `/#notifications/${encodeURIComponent(alertId)}`
       : '/#notifications',
   };
   for (const key of Object.keys(payload)) {
