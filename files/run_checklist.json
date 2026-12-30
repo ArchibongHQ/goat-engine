@@ -290,6 +290,14 @@
       "stage": "D. Report & delivery",
       "title": "B1 story line present on every fixture card in report.html",
       "verify": "report.html carries one class='story-line' per story verdict; N/A when story_verdicts.json or report.html is absent."
+    },
+    {
+      "blocking": false,
+      "id": "bundle-publish",
+      "rule": "Q43 bundle publish gate (slice DD, 19 Dec 2026)",
+      "stage": "D. Report & delivery",
+      "title": "Signed bundle published: bundle_publish_record.json gate_result published with key ID, sequence and envelope fingerprint matching",
+      "verify": "bundle_publish_record.json beside bundle_envelope.json: gate_result published, key_id present, sequence valid, envelope Ed25519 signed under the same key ID with matching fingerprint. Missing, rejected, unsigned or no key ID FAILs closed for bundle proof; the board may still ship labelled ungated with the FAIL disclosed."
     }
   ],
   "name": "GOAT AI run checklist",

@@ -11,8 +11,9 @@ Clerk + Headscale in Slice D). Destination: `app/admin/` in goat-engine.
   auth-failure rate limit; security headers; 4 KB body cap.
 - `src/kill-switches.js` — registry (bundle/feature/provider/bookmaker).
   `publisherKillSwitch()` returns the live `{enabled}` object the Slice A
-  publisher reads; `bundleServingAllowed()` gates serving. Unbuilt
-  conversion/payments/LLM/provider surfaces default engaged (fail-closed).
+  publisher reads; `bundleServingAllowed()` gates serving. Names and
+  defaults come from `../support/src/kill-switches.mjs`; built surfaces
+  default open and unknown names read engaged.
 - `src/costs.js` — cost-vs-cap dashboard stub, labelled `stub: true`,
   warn ≥80%, breach ≥100% + alert stub. No provider billing calls.
 - `GET /admin/conversion/pairs` (operator) serves the CP-38 pair

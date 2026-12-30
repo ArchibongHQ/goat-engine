@@ -13,7 +13,8 @@ import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../b
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION, identityHash } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
-import { createDashboard } from './dashboard.mjs';
+import { createDashboard, validateSettings } from './dashboard.mjs';
+import { createNeonSettings } from './remote-settings.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
@@ -22,6 +23,8 @@ import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
+import { killSwitchPath, switchEngaged } from '../support/src/kill-switches.mjs';
+import { announcementsPath, readAnnouncements, visibleAnnouncements } from '../support/src/announcements.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
@@ -135,7 +138,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, buildIdentityRoot = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, serviceUserId = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, buildIdentityRoot = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -165,6 +168,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loadCurrentBoard = () => loadBoard({
     ...(boardDir === undefined ? {} : { dir: boardDir }), env, now: now() });
   const db = createLocalDb({ path: dbPath });
+  // Kill switches: shared file admin writes, read fresh per gated
+  // request. Corrupt file stops every gated surface. Payment
+  // webhooks stay open so a payment already taken still grants.
+  const killPath = killSwitchPath(env)
+    || (dbPath ? `${dbPath}.kill-switches.json` : null);
+  const stopped = (name) => switchEngaged(killPath, name);
+  const stoppedReply = (res, name) => json(res, 503,
+    { ok: false, error: 'surface_stopped', switch: name });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
     bachsEnabled: env.BACHS_STAGED_ENABLED === '1',
@@ -193,7 +204,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
-  const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  const vendors = createVendorClients({ env, database, killSwitchPath: killPath, ...(fetchImpl ? { fetchImpl } : {}) });
   const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
@@ -222,8 +233,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
+  const neonSettings = createNeonSettings({ database: vendors.database,
+    serviceUserId: serviceUserId ?? env.GOAT_SERVICE_USER_ID });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
-  const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
+  const chatTelegram = createChatTelegram({ db, payments, vendors, killSwitchPath: killPath, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
@@ -265,6 +278,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
+  // Announcements: the shared store admin writes, read fresh on each
+  // request so a publish or expire lands on the next load. Missing
+  // or empty store serves the frozen service-fact list; the first
+  // real record replaces it whole. A corrupt store fails safe to
+  // empty, never the frozen list and never a 500. Tier comes from
+  // the live entitlement and founding from a pure read, never from
+  // the request; an invalid token reads as guest.
+  const annPath = announcementsPath(env)
+    || (dbPath ? `${dbPath}.announcements.json` : null);
+  const currentAnnouncements = (req) => {
+    const store = readAnnouncements(annPath);
+    if (store.corrupt) return [];
+    if (!store.announcements.length) return ANNOUNCEMENTS;
+    const user = auth.verify(bearer(req));
+    return visibleAnnouncements(store.announcements, {
+      nowMs: now().getTime(),
+      founding: user ? product.isFounding(user.id) : false,
+      tier: user ? payments.entitlementFor(user.id)?.tier ?? null : null,
+    });
+  };
   const ticketTools = createTicketTools({ boardFor: loadCurrentBoard });
   // Q84/Q86 first-run wiring: onboarding map and push shape.
   // In-memory until Neon
@@ -418,11 +451,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
-      if (path === '/community' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(communityPage()); }
+      if (path === '/community' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(communityPage(currentAnnouncements(req))); }
       if (path === '/never' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(neverPage()); }
       if (path === '/api/community/announcements') {
         if (req.method !== 'GET') return json(res, 405, { error: 'read_only', note: 'Announcements are read only. No posting here yet.' });
-        return json(res, 200, { announcements: ANNOUNCEMENTS, readOnly: true });
+        return json(res, 200, { announcements: currentAnnouncements(req), readOnly: true });
       }
       if (path === '/api/never-list' && req.method === 'GET') return json(res, 200, NEVER_LIST);
       // Q109: OpenAPI contract for this app, behind auth, generated
@@ -488,6 +521,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const extra = unknownFields(body, ['legs', 'targetBookmakers']);
           if (extra.length) return v1Error('unknown_fields', 422,
             `Unknown fields: ${extra.join(', ')}. Send only legs and targetBookmakers.`);
+          if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
           const scope = `${owner.keyId}:${idem}`;
           const fingerprint = fingerprintBody(body);
           const prior = apiIdempotency.lookup(scope, fingerprint);
@@ -788,6 +822,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/payments/checkout' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
+        if (stopped('feature:payments')) return stoppedReply(res, 'feature:payments');
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         // Worldwide except blocked list. Country is optional for API
@@ -887,6 +922,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION, note: 'Beta chats are logged. Accept the draft Terms first.' });
         const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
+        if (r.reason === 'surface_stopped') {
+          return json(res, 503, { ...r, error: 'surface_stopped', switch: 'feature:llm-chat' });
+        }
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Billing and quota checked before AI; tier delay queues the answer. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
       }
       if (path === '/api/chat/status' && req.method === 'GET') {
@@ -999,6 +1037,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        if (stopped('feature:challenge')) return stoppedReply(res, 'feature:challenge');
         // SEC-013: tier is a privilege field. It comes from the
         // server entitlement for the verified session only; any
         // tier named in the body is overwritten, never trusted.
@@ -1052,6 +1091,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        if (stopped('feature:code-hub')) return stoppedReply(res, 'feature:code-hub');
         try { return json(res, 201, { entry: codeHub().submit(a.body) }); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
@@ -1179,6 +1219,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           .update(`${req.socket?.remoteAddress || 'unknown'}|${String(req.headers['user-agent'] || '').slice(0, 200)}`)
           .digest('hex');
         if (req.method === 'GET') return json(res, 200, product.guestStatus(visitorKey));
+        if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['idempotencyKey', 'targetBookmaker', 'legs']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
@@ -1288,7 +1329,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const extra = unknownFields(body, ['sourceBookmaker', 'legs']);
+        const extra = unknownFields(body, ['sourceBookmaker', 'legs', 'slip']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = bestPriceTable(body);
         return json(res, r.ok ? 200 : 422, r);
@@ -1391,6 +1432,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, 200, r);
         }
         if (path === '/api/convert/fan-out/job' && req.method === 'POST') {
+          if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
           const entitlement = payments.entitlementFor(user.id);
           const r = product.startFanOutJob(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
@@ -1401,6 +1443,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, r.ok ? 202 : 422, r);
         }
         if (path === '/api/convert/fan-out' && req.method === 'POST') {
+          if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
           const entitlement = payments.entitlementFor(user.id);
           const r = await product.convertFanOut(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
@@ -1422,7 +1465,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           || path === '/api/dashboard/pause' || path === '/api/dashboard/self-exclude';
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
-        if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
+        if (path === '/api/dashboard' && req.method === 'GET') {
+          const d = dashboard.get(user.id);
+          // Reads follow Neon writes (PR1211+1212): overlay Neon
+          // settings for Clerk users, never present stale local.
+          if (vendors.databaseConfigured) {
+            const identity = auth.identityFor(user.id);
+            if (identity?.clerkId) {
+              const r = await neonSettings.get(identity.clerkId);
+              if (!r.ok) return json(res, 503, { ok: false, reason: 'database_unavailable' });
+              d.settings = r.settings;
+              if (d.profile) d.profile.displayName = r.displayName;
+            }
+          }
+          return json(res, 200, d);
+        }
         // CP-12: bankroll ledger. User-reported codes, stakes and
         // results only. The ledger never holds money.
         if (path === '/api/dashboard/bankroll' && req.method === 'GET')
@@ -1433,6 +1490,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const r = ledger.personalRecords(user.id, {
             from: url.searchParams.get('from'),
             to: url.searchParams.get('to') });
+          return json(res, r.ok ? 200 : 422, r);
+        }
+        // BG-01 and BG-06 signed-in guardrails. Today loss, losing
+        // run and recent bets come from the own ledger and saved
+        // limits. Only a planned stake may be supplied, so typed
+        // history refuses as an unknown field.
+        if (path === '/api/dashboard/guardrails' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const extra = unknownFields(body, ['plannedStakeNaira']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          let settingsOverride;
+          if (vendors.databaseConfigured) {
+            const identity = auth.identityFor(user.id);
+            if (identity?.clerkId) {
+              const nr = await neonSettings.get(identity.clerkId);
+              if (!nr.ok) return json(res, 503, { ok: false, reason: 'database_unavailable' });
+              settingsOverride = nr.settings;
+            }
+          }
+          const r = ledger.guardrails(user.id, body, settingsOverride);
           return json(res, r.ok ? 200 : 422, r);
         }
         if (path === '/api/dashboard/bankroll' && req.method === 'POST') {
@@ -1462,9 +1539,39 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const r = dashboard.buildStrategy(user.id, body);
           return json(res, r.ok ? 201 : r.reason === 'insufficient_research_balance' ? 402 : 422, r);
         }
+        if (path === '/api/dashboard/settings' && req.method === 'GET') {
+          // Identity-scoped authority (Peter gate, 30 Dec 2026): a
+          // Clerk identity reads Neon and a Neon failure is 503,
+          // never stale local. A local identity reads its own local
+          // dashboard record scoped to user.id, database or not.
+          const identity = vendors.databaseConfigured
+            ? auth.identityFor(user.id) : null;
+          if (!identity?.clerkId) {
+            const d = dashboard.get(user.id);
+            return json(res, 200, { ok: true, settings: d.settings,
+              displayName: d.profile.displayName });
+          }
+          const r = await neonSettings.get(identity.clerkId);
+          return json(res, r.ok ? 200 : 503, r);
+        }
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
+          // Identity-scoped authority (Peter gate, 30 Dec 2026): a
+          // Clerk identity writes Neon only, no silent local
+          // fallback and no dual write, and a Neon failure is 503.
+          // A local identity writes its own local dashboard record
+          // scoped to user.id. Validation runs before any database
+          // call, so a body userId is refused with zero calls.
+          const identity = vendors.databaseConfigured
+            ? auth.identityFor(user.id) : null;
+          if (!identity?.clerkId) {
+            const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
+          }
+          const tier = payments.entitlementFor(user.id)?.tier || 'free-trial';
+          const v = validateSettings(body, tier);
+          if (!v.ok) return json(res, 422, v);
+          const r = await neonSettings.update(identity.clerkId, v);
+          return json(res, r.ok ? 200 : 503, r);
         }
         if (path === '/api/dashboard/pause' && req.method === 'POST') return json(res, 200, dashboard.pause(user.id));
         if (path === '/api/dashboard/self-exclude' && req.method === 'POST') return json(res, 200, dashboard.selfExclude(user.id));
@@ -1492,6 +1599,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/billing/audit') return json(res, 200, { events: billing.billingAudit(user.id) });
         if (path === '/api/billing/pending') return json(res, 200, billing.pendingPaymentScreen(url.searchParams.get('reference')));
         if (path === '/api/billing/checkout' && req.method === 'POST') {
+          if (stopped('feature:payments')) return stoppedReply(res, 'feature:payments');
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
           if (body.country !== undefined && !countryGate({ country: body.country }).allowed)

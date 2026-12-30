@@ -237,6 +237,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // Founding: first 50 paid users. Assignment is idempotent and the
   // price lock is a snapshot of the decided prices at assignment, so
   // a later price rise cannot move a founding member.
+  // Pure read for read-only surfaces: foundingFor assigns the badge
+  // for a paid caller under the cap, so a GET must never call it.
+  const isFounding = (userId) => db.data.founding.some((x) => x.userId === userId);
   function foundingFor(userId) {
     const existing = db.data.founding.find((x) => x.userId === userId);
     if (existing) return { founding: true, ...existing };
@@ -765,8 +768,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     'identity_unbound'];
   const LEG_HASH_LIMITS = ['leg_hash_unproven_stripped_slip',
     'registry_leg_hash_absent'];
+  const REFUSAL_STATUSES = [...IDENTITY_STATUSES,
+    'identity_mismatch', 'malformed'];
   const identityRefusal = (reason, boardDate = null, status = null) =>
-    ({ ok: false, recorded: false, status, reason, boardDate,
+    ({ ok: false, recorded: false,
+      status: REFUSAL_STATUSES.includes(status) ? status : null,
+      reason, boardDate,
       mismatch: reason === 'board_identity_mismatch' });
   const tupleLegHash = (tuples) => {
     if (!Array.isArray(tuples) || !tuples.length || tuples.length > 50) {
@@ -1242,7 +1249,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       db.save();
       return { ok: true, giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, friend, referrer };
     },
-    foundingFor,
+    foundingFor, isFounding,
     cancelInfo() {
       return { ok: true, selfServeCancel: false, route: 'support-chat',
         reasons: CANCEL_REASONS, creditReasons: CREDIT_REASONS,

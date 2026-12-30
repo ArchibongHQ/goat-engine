@@ -712,7 +712,10 @@ class ProducerStamps(unittest.TestCase):
         applied = producer.apply_to_verdicts(
             producer_result(), [r], now=NOW)[0]
         self.assertIn("slip_eligible", applied)
-        self.assertIsNone(applied["slip_eligible"])
+        # Derived in one place for selection and No bet rows:
+        # not eligible, never undecided (Jordan against
+        # Lebanon, 30 Dec 2026).
+        self.assertIs(applied["slip_eligible"], False)
         result = verifier.verify_board(
             [applied],
             arbiter_record=record([row()]),

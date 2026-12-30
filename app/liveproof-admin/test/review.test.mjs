@@ -128,7 +128,9 @@ test('RBAC bypass: encoded admin mutation without step-up stays refused upstream
     token: admin, body: { engaged: true, reason: 'encoded probe' },
   });
   assert.equal(r.status, 403, r.text);
-  assert.equal(app.upstreamState.killSwitches.get('feature:payments'), true, 'switch state flipped');
+  // Test-change-reason: built surfaces default open now, so the
+  // unchanged state after a refused toggle is open, not engaged.
+  assert.equal(app.upstreamState.killSwitches.get('feature:payments'), false, 'switch state flipped');
   assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 

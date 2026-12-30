@@ -50,6 +50,7 @@ import re
 from datetime import datetime, timezone
 
 import arbiter_card
+import leg_parity
 import oracle_adapter
 import oracle_bucket_stats
 import oracle_native_plumbing
@@ -827,6 +828,36 @@ def _finish_card(packet, fixture, engine, version, leg, probability,
         "must_pick_one": True,
         "reject_both_allowed": False,
     })
+    # Producer lower bound proof stamp, 30 Dec 2026: Oracle
+    # chosen legs carry no lower bound of their own, and a
+    # recorded pivot clears the GOAT stamp, so both cards
+    # reached the record with no lb_ev and Best 40 emptied
+    # as lb_proof_missing. Stamp the atomic triple here, at
+    # card production, from this exact leg identity, the
+    # card probability and the frozen bucket odds only. A
+    # complete recorded triple is kept. Missing probability
+    # or odds fails closed in the core with the fault named,
+    # never a number borrowed from the other engine.
+    _proof_leg = {
+        "market": leg.get("market_name"),
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg.get("outcome"),
+        "odds": odds, "probability": _clip(probability),
+        "implied_prob": core.get("fair_probability"),
+        "lower_bound_ev": core.get("lower_bound_ev"),
+        "lb_ev": core.get("lb_ev"),
+        "lb_basis": core.get("lb_basis"),
+        "p_push": core.get("p_push"),
+    }
+    _proof_fault = leg_parity.stamp_lb_proof(_proof_leg)
+    for _key in ("lower_bound_ev", "lb_ev", "lb_basis", "p_push",
+                 "p_push_pct", "lb_chance", "lb_sd",
+                 "lb_shrink_weight", "lb_rank_score"):
+        core[_key] = _proof_leg.get(_key)
+    if _proof_fault:
+        core["lb_proof_fault"] = _proof_fault
+    else:
+        core.pop("lb_proof_fault", None)
     if pivot_from is not None:
         core["pivot_record"] = (
             "Banned direction %s %s %s pivoted to offered allowed leg "
@@ -1232,12 +1263,12 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "evidence_ids": evidence_ids,
         # Point EV is never lb_ev: only an explicit lower
         # bound travels, otherwise missing fails closed.
-        "lower_bound_ev": None if pivot_from is not None else
+        "lower_bound_ev": None if recorded_pivot is not None else
         verdict.get("lower_bound_ev")
         if _is_number(verdict.get("lower_bound_ev"))
         else verdict.get("lb_ev")
         if _is_number(verdict.get("lb_ev")) else None,
-        "lb_basis": None if pivot_from is not None else
+        "lb_basis": None if recorded_pivot is not None else
         verdict.get("lb_basis")
         if isinstance(verdict.get("lb_basis"), str) else None,
         "slip_score": slip_score if _is_number(slip_score) else None,
@@ -1247,7 +1278,7 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "no_bet_reason_code": verdict.get("no_bet_reason_code"),
         "slip_eligible": slip_eligible,
         "probability_source": probability_source,
-        "p_push": None if pivot_from is not None else
+        "p_push": None if recorded_pivot is not None else
         verdict.get("p_push")
         if _is_number(verdict.get("p_push")) else None,
         "verdict_odds": pick.get("odds"),

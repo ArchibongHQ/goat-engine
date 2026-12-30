@@ -14,7 +14,7 @@ const ALLOW = {
   reports: ['title','body'],
   scorecard: ['settled','hits'],
 };
-const isStr = v => typeof v === 'string' && v.length > 0;
+const isStr = v => typeof v === 'string' && v.trim().length > 0;
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
 function check(obj, allowed, path, bad) {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) { bad.push(path || '(root)'); return false; }

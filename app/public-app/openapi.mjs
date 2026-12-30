@@ -78,7 +78,9 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/dashboard/bankroll/settle', 'user', 'Record a settled result, profit and ROI follow (CP-12)'],
   ['POST', '/api/dashboard/bankroll/delete', 'user', 'Delete an own bankroll entry (CP-12)'],
   ['GET', '/api/dashboard/personal-records', 'user', 'Personal records from own settled history: profit, return on stakes, best and worst markets, closing line value, sample size, honest empty state (BG-04)'],
+  ['POST', '/api/dashboard/guardrails', 'user', 'Ledger-fed bankroll and tilt guardrails from own settled history and saved limits, caller sends only a planned stake (BG-01, BG-06)'],
   ['POST', '/api/dashboard/strategy-builder', 'user', 'Build strategy slip, charged on research ledger'],
+  ['GET', '/api/dashboard/settings', 'user', 'Read settings'],
   ['POST', '/api/dashboard/settings', 'user', 'Update settings'],
   ['POST', '/api/dashboard/pause', 'user', 'Pause account'],
   ['POST', '/api/dashboard/self-exclude', 'user', 'Self-exclude, cannot be reversed early'],
@@ -146,7 +148,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/slip/fan-out', 'public', 'Tipster fan out pack: share card per listed bookmaker plus Telegram, WhatsApp and X text, no code minted (CP-23)'],
   ['POST', '/api/research/margin', 'public', 'Margin transparency: supplied prices ranked by margin cost per 1,000 naira, method and source stated (CP-26)'],
   ['POST', '/api/slip/popular', 'public', 'Most loaded codes of the day from supplied slips, ranked by supplied loads, labelled other players slips, no code minted (CP-25)'],
-  ['POST', '/api/slip/best-price', 'user', 'Best price before booking: per book table from bundle or conversion data only, best flagged, stale labelled, break even move, signed in only (BG-03)'],
+  ['POST', '/api/slip/best-price', 'user', 'Best price before booking: per book table from the slip on screen or pasted bundle or conversion data only, best flagged, stale labelled, break even move, signed in only (BG-03)'],
   ['POST', '/api/bonus/real-value', 'public', 'Bonus real value calculator: supplied terms, turnover, expected clearing cost and terms that cut the value (BG-05)'],
   ['POST', '/api/guardrail/tilt-check', 'public', 'Tilt warning: supplied recent stakes and results, stake jump and loss chase check with a pause prompt, nothing stored (BG-06)'],
   ['POST', '/api/guardrail/bankroll', 'public', 'Bankroll guardrail: supplied bankroll, unit size, daily loss limit and cool off prompt, nothing stored (BG-01)'],
@@ -186,7 +188,7 @@ function boardIdentityOperation() {
       + 'from the secure vault through the environment at deploy '
       + 'and is never documented, logged, or returned. Deployed '
       + 'mode with the secret unset refuses every call.',
-    schema: { type: 'string' },
+    schema: { type: 'string', minLength: 1 },
   }],
   requestBody: {
     required: true,
@@ -196,7 +198,9 @@ function boardIdentityOperation() {
         'codeHash', 'legIdentityHash', 'legIdentityHashLimit',
         'legCount', 'combinedOdds'],
       properties: {
-        boardDate: { type: 'string', format: 'date' },
+        boardDate: { type: 'string', format: 'date',
+          pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+          minLength: 10, maxLength: 10 },
         status: { type: 'string',
           enum: ['coded', 'withheld', 'empty', 'unknown',
             'identity_unbound'] },
@@ -277,11 +281,37 @@ function boardIdentityOperation() {
   responses: {
     200: { description: 'Identity recorded, or exact republication '
       + 'with recorded false. Body carries ok, recorded, status, '
-      + 'reason, boardDate, and mismatch false. No code is returned.' },
+      + 'reason, boardDate, and mismatch false. No code is returned.',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'recorded', 'status', 'reason',
+          'boardDate', 'mismatch'],
+        properties: {
+          ok: { const: true },
+          recorded: { type: 'boolean' },
+          status: { type: 'string', enum: ['coded', 'withheld',
+            'empty', 'unknown', 'identity_unbound'] },
+          reason: { type: ['string', 'null'], enum: [null,
+            'board_withheld', 'three_odds_empty',
+            'board_unavailable', 'board_identity_unbound'] },
+          boardDate: { type: 'string', format: 'date',
+            pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+            minLength: 10, maxLength: 10 },
+          mismatch: { const: false },
+        } } } } },
     400: { description: 'invalid_json: body is not valid JSON, or '
-      + 'body is over 65536 characters' },
+      + 'body is over 65536 characters',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['error'],
+        properties: { error: { const: 'invalid_json' } } } } } },
     401: { description: 'board_identity_auth_required: secret '
-      + 'header missing or wrong, or secret unset in deployed mode' },
+      + 'header missing or wrong, or secret unset in deployed mode',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'error'],
+        properties: { ok: { const: false },
+          error: { const: 'board_identity_auth_required' } } } } } },
     422: { description: 'Refused and nothing recorded, plain '
       + 'reason named. An empty body parses as an empty object '
       + 'and reaches this refusal as board_identity_malformed. '
@@ -290,7 +320,31 @@ function boardIdentityOperation() {
       + 'board_malformed, board_unavailable, '
       + 'board_publication_future_date, '
       + 'board_publication_out_of_order, b8_store_corrupt, '
-      + 'board_record_failed' },
+      + 'board_record_failed',
+      content: { 'application/json': { schema: {
+        type: 'object', additionalProperties: false,
+        required: ['ok', 'recorded', 'status', 'reason',
+          'boardDate', 'mismatch'],
+        properties: {
+          ok: { const: false },
+          recorded: { const: false },
+          status: { type: ['string', 'null'], enum: [null, 'coded',
+            'withheld', 'empty', 'unknown', 'identity_unbound',
+            'identity_mismatch', 'malformed'] },
+          reason: { type: 'string', enum: [
+            'board_identity_code_forbidden',
+            'board_identity_malformed', 'board_identity_mismatch',
+            'board_malformed', 'board_unavailable',
+            'board_publication_future_date',
+            'board_publication_out_of_order', 'b8_store_corrupt',
+            'board_record_failed'] },
+          boardDate: { anyOf: [
+            { type: 'string', format: 'date',
+              pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+              minLength: 10, maxLength: 10 },
+            { type: 'null' } ] },
+          mismatch: { type: 'boolean' },
+        } } } } },
   },
   };
 }
