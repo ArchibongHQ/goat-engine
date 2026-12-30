@@ -30,8 +30,8 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-combined registry branch fix/registry-gaps1-2-20261230, registry hash beginning 281491a7 and checker hash
-beginning f0a181d3, Peter D31 Option A confirmation 30 Dec 2026. A different production registry is stale and
+combined registry branch fix/registry-gaps1-2-20261230, registry hash beginning 81e8e7e7 and checker hash
+beginning 741097de, Peter D32 approval 30 Dec 2026. A different production registry is stale and
 refuses. A checker hash beginning 18aba4ac, f4413348, bedea786 or 23cefd3f is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
@@ -138,11 +138,11 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED_REGISTRY_LINT = os.path.join(_REPO_ROOT, "scripts", "brief_lint.py")
 PINNED_REGISTRY_JSON = os.path.join(
     _REPO_ROOT, "docs", "directive-registry.json")
-# Pair re-pinned 30 Dec 2026 for Peter D31 Option A confirmation.
+# Pair re-pinned 30 Dec 2026 for Peter D32 approval.
 PINNED_REGISTRY_SHA256 = (
-    "281491a7cbcfdf8181377da822b77b4367574274e4ca3b9fbb56719bcd455824")
+    "81e8e7e7483057573bb105dc38dcddaa6437d8efd60a3d83755571fd0d316cce")
 PINNED_REGISTRY_CHECKER_SHA256 = (
-    "f0a181d3734393ebb058153c6e8a8a6ac50a287a4526dc739a407a6fbcce3991")
+    "741097de09ceae084fba8b74f18c98c8a98490d2d8f65d7eefc41c6eca0e8d0e")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786", "23cefd3f")
 # Backwards-compatible names for importers; values are the pinned paths.
 DEFAULT_REGISTRY_LINT = PINNED_REGISTRY_LINT
