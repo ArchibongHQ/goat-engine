@@ -88,6 +88,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         : s.includes('code-hub') ? 'seed-code'
         : s.includes('self-exclusions') ? 'seed-excl'
         : s.includes('milestones') ? 'audio'
+        : s.includes('announcements') ? 'seed-ann'
         : 'seed-user');
     const body = {
       reason: 'manifest probe', engaged: true, enabled: true, decision: 'approve',
@@ -109,6 +110,13 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       body: { userId: 'seed-user', endsAt: new Date(Date.now() + 7 * 864e5).toISOString(), reason: 'seed exclusion' },
     });
     assert.equal(excl.status, 201, JSON.stringify(excl.body));
+    // Seed an announcement through the API so its expire route probes
+    // a real id, the same pattern as the self-exclusion above.
+    const ann = await app.call('/api/announcements', {
+      method: 'POST', token: admin,
+      body: { title: 'Manifest probe', text: 'Probe announcement', reason: 'seed announcement' },
+    });
+    assert.equal(ann.status, 201, JSON.stringify(ann.body));
     // Canonical God Mode access is assigned by the owner, never
     // automatic for an admin. Grant only the two sensitive
     // operations permissions this manifest probe exercises.
@@ -130,7 +138,8 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     assert.equal(seededRepair.status, 201, JSON.stringify(seededRepair.body));
     body.queueId = seededRepair.body.queued[0].id;
     for (const route of ROUTES) {
-      const path = fill(route.path).replace('seed-excl', excl.body.exclusion.id);
+      const path = fill(route.path).replace('seed-excl', excl.body.exclusion.id)
+        .replace('seed-ann', ann.body.announcement.id);
       const routeBody = route.path === '/api/agents/auto-repair/execute'
         ? { ...body, action: 'retry' } : body;
       const anon = await app.call(path, { method: route.method, body: route.method === 'POST' ? body : undefined });

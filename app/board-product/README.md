@@ -7,6 +7,11 @@ labelled as such, and never bookable.
 
 What is built here:
 
+- This envelope is the canonical Q43 bundle contract. Its publish
+  path is src/publish-gate.js with the thin src/publish-cli.js
+  entry. The bundle-bridge contract and the daily ledger are
+  separate shapes, named in their own docs, not this gate.
+
 - Signed bundle consumer (Q43, Q10): Ed25519 verify, SHA-256 fingerprint,
   sequence and anti-replay, bundle expiry, key validity windows with
   overlap for rotation. Missing rationale or an empty booked code rejects.

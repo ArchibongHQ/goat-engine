@@ -7,3 +7,6 @@ Local only, foundations waiver scope. No accounts, spend, subscriber data.
 Dev keypair: generate locally, never commit (*.pem gitignored). Production
 private key stays core-zone; app holds BUNDLE_SIGNING_PUBLIC_KEY only.
 Run: node --test
+
+This is the api allowlist contract, not the Q43 publish gate.
+The canonical Q43 contract is the board-product envelope.
