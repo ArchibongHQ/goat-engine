@@ -2915,7 +2915,6 @@ def apply_to_verdicts(result, rows, now=None):
                     # repriced values prove. At the signed
                     # odds already, the row stands unchanged.
                     try:
-                        import leg_parity
                         _restamped = leg_parity.\
                             restamp_signed_final_claims(
                                 new, final,
@@ -3763,7 +3762,6 @@ def _repository_leg_projection(leg, finals_by_id=None):
     restamped = False
     if exact:
         try:
-            import leg_parity
             signed = leg_parity.signed_final_pick(source)
             if signed is not None:
                 restamped = leg_parity.\
