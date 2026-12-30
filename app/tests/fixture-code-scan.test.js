@@ -19,6 +19,10 @@ test('uppercase category identifier segments are not booking codes', () => {
   assert.equal(findBookingCodes(`slip_${realLooking}_today`).length, 1);
   assert.equal(findBookingCodes(`CODE_${realLooking}`).length, 1);
   assert.equal(findBookingCodes(`SLIP_${realLooking}`).length, 1);
+  assert.equal(findBookingCodes(`OTHER_${realLooking}`).length, 1);
+  assert.equal(findBookingCodes('XLADDER_' + 'OVER' + '15').length, 1);
+  assert.equal(findBookingCodes('FOO_LADDER_' + 'OVER' + '15').length, 1);
+  assert.equal(findBookingCodes('LADDER_' + 'OVER' + '15_EXTRA').length, 1);
 });
 
 test('real-looking booking code is rejected in fixture, test and README text', () => {
