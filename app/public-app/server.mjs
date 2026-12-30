@@ -1216,7 +1216,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // account, nothing stored, no bookmaker call, no code minted.
       if (path === '/api/slip/view' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const extra = unknownFields(body, ['code', 'bookmaker', 'legs']);
+        const extra = unknownFields(body, ['code', 'bookmaker', 'legs', 'referenceId', 'codeIssuedAt']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = viewSlip(body);
         return json(res, r.ok ? 200 : 422, r);
