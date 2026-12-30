@@ -66,7 +66,11 @@ def apply_table(events, table):
             else:
                 counts["missing"].append({"eventId": ev.get("eventId"),
                                           "side": side, "team": ev.get(side)})
-        if pair: ev["xg"] = pair
+        if pair:
+            ev["xg"] = pair
+            if filled == 2:
+                ev["oracle_xg"] = pair
+                ev.setdefault("statscoverage", {})["xg_present"] = True
         if filled == 2: counts["fixtures_both_sides"] += 1
     return counts
 def hash_manifest():
