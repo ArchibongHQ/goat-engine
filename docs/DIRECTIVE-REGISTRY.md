@@ -784,7 +784,7 @@ Verbatim source: original Peter message, recorded in source field
 
 Verbatim sha256: cc857067402616880ffb275cf722ab90f3e12d0e72f78efb57297055a2e25070
 
-Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: landed on main as D24 on 30 Dec 2026 and renumbered D33 when rows D24 to D32 landed, so identifiers stay unique.
+Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, when it passes the ordinary Lottery fence. Never a clean slip. Superseded in part by D37: a signed final also failing the Lottery fence is a named exception, never forced. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: landed on main as D24 on 30 Dec 2026 and renumbered D33 when rows D24 to D32 landed, so identifiers stay unique.
 
 Artefact field (D33): lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered
 
@@ -855,5 +855,27 @@ Scope (non-authoritative summary): Keep the local flawless proof machinery rules
 Artefact field (D36): prepared-heads and closeout proof producers and callers, build identity checks, mobile motion proof checks
 
 Status: approved, implemented on local flawless PR1239 stack, reflection proof owed at landing. Owner: Local flawless PR1239 closeout.
+
+Superseded by: none. Supersedes: none.
+
+## D37
+
+Summary (non-authoritative): Signed final also failing the Lottery fence is a named exception, never forced, board ships if other gates pass, Arbiter record preserved
+
+> [D37 exact] "proceed with recmmendations"
+
+Date: 2026-12-30 23:02 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter approved the recommendation in OddxG chat 30 Dec 2026 23:02 WAT. Recommendation approved: named exception, never force, board ships if every other gate passes, Arbiter record preserved.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: 2b4eefe5e63b5480ce1e9da6a34c542eeaf0b1c1488010c1fb7fe356918e46af
+
+Scope (non-authoritative summary): Exact Arbiter signed final below the clean floor routes Lottery only labelled when it passes the Lottery fence on odds band, confidence and Lottery lower-bound floor. If it also fails that fence, it is not forced into Lottery and never placed clean; it is recorded as signed_final_lottery_fence_exception with the fence reasons, the Arbiter record is preserved, exact-final coverage counts it as a named exception not an uncovered fault, and the board ships if every other gate passes. This supersedes the D33 scope sentence that such a final reached Lottery even when it failed the fence. Rule classes authorised here: exclusion from Lottery and clean slips for this named exception only, eligibility and gate.
+
+Artefact field (D37): exact_final_coverage exact_named_exceptions, verifier exact_exception_finals
+
+Status: implemented, board reflection proof owed. Owner: Board lane.
 
 Superseded by: none. Supersedes: none.
