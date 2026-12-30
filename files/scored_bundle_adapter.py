@@ -39,6 +39,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import historical_scoring_guard as _guard  # noqa: E402
@@ -308,11 +309,23 @@ def main(argv=None):
     except (OSError, ValueError, AdapterRefusal) as exc:
         print("REFUSED: %s" % exc, file=sys.stderr)
         return 2
-    tmp = args.out + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(bundle, fh, indent=2)
-        fh.write("\n")
-    os.replace(tmp, args.out)
+    # Unique temp name in the destination folder: a fixed
+    # suffix would collide between concurrent writers and is
+    # refused by the fixed temp census ratchet.
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    fd, tmp = tempfile.mkstemp(
+        dir=out_dir, prefix=".scored-bundle-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(bundle, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp, args.out)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     print("consumer bundle written: latest %s, scored_days %d, "
           "wins %d, losses %d, pushes %d"
           % (bundle["latest_scored_date"], bundle["scored_days"],
