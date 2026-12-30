@@ -74,6 +74,34 @@ class WorkerLogDirTest(unittest.TestCase):
             shutil.rmtree(second)
 
 
+class WorkerDetailsTest(unittest.TestCase):
+    def test_failure_traceback_travels_with_result(self):
+        # Hosted CI discards worker logs; the aggregate result must
+        # carry the traceback or a failure is a name with no cause.
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = os.path.join(tmp, "test_detail_probe.py")
+            with open(mod, "w", encoding="utf-8") as fh:
+                fh.write("import unittest\n"
+                         "class T(unittest.TestCase):\n"
+                         "    def test_boom(self):\n"
+                         "        raise RuntimeError('probe-cause')\n")
+            sys.path.insert(0, tmp)
+            try:
+                result_path = os.path.join(tmp, "result.json")
+                code = run_tests._worker(["test_detail_probe"],
+                                         result_path)
+            finally:
+                sys.path.remove(tmp)
+                sys.modules.pop("test_detail_probe", None)
+            self.assertEqual(code, 1)
+            with open(result_path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            self.assertEqual(len(payload["errors"]), 1)
+            self.assertIn("probe-cause", payload["details"][0])
+
+
 class SuiteLockTest(unittest.TestCase):
     def test_second_suite_queues_behind_first(self):
         import tempfile

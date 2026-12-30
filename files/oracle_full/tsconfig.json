@@ -1,0 +1,49 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@oracle/engine": [
+        "packages/engine/src/index.ts"
+      ],
+      "@oracle/llm": [
+        "packages/llm/src/index.ts"
+      ],
+      "@oracle/notify": [
+        "packages/notify/src/index.ts"
+      ],
+      "@oracle/research": [
+        "packages/research/src/index.ts"
+      ],
+      "@oracle/runtime": [
+        "packages/runtime/src/index.ts"
+      ],
+      "@oracle/storage": [
+        "packages/storage/src/index.ts"
+      ],
+      "@oracle/booking": [
+        "apps/booking/src/index.ts"
+      ],
+      "@oracle/bot": [
+        "apps/bot/src/index.ts"
+      ],
+      "@oracle/cli": [
+        "apps/cli/src/cli.ts"
+      ],
+      "@oracle/web": [
+        "apps/web/src/server.ts"
+      ],
+      "@oracle/worker": [
+        "apps/worker/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "apps/*/src/**/*.ts"
+  ]
+}
