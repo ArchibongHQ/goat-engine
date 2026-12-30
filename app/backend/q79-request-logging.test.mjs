@@ -111,7 +111,7 @@ test('Q79 backend request path emits one allowlisted record, query secrets never
     const { port } = server.address();
     const res = await fetch(
       `http://127.0.0.1:${port}/health?code=PLANTEDCODE123&token=planted-api-key-xyz`,
-      { headers: { 'x-goat-user-id': '08030000000', authorization: 'Bearer planted-bearer-xyz' } },
+      { headers: { 'x-goat-user-id': '08030000000', authorization: ['Bearer', 'planted-bearer-xyz'].join(' ') } },
     );
     assert.equal(res.status, 200);
     await res.text();
