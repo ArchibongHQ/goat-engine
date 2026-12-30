@@ -44,3 +44,27 @@ workflow is manual-only and is not the nightly of record.
   queue duplicate full suites on the same ref.
 - Local proof files and logs are git-ignored. They are evidence in
   the pull request, not source.
+
+## Temporary public window (30 Dec 2026)
+
+While the repository is temporarily public, hosted runners are
+available again and ci.yml runs the canonical exact suite on every
+pull request: the Python regression suite in four hosted shards
+and the Node app suite once, all checked out at the exact pull
+request head commit,
+followed by one aggregate job named canonical-gate that passes only
+when both suites pass. The cheap gates in ci-gates.yml keep running
+on every pull request as before. Merge on canonical-gate plus the
+cheap gates green at the exact head; a new commit needs a new run,
+and a newer push cancels the older run for the same branch.
+
+Do not dispatch qa.yml or app-ci.yml for a head that ci.yml already
+ran during the drain. qa.yml runs the Python suite twice and
+app-ci.yml repeats the Node suite, and one canonical exact suite
+per exact head is the rule while stacks drain in parallel.
+
+When the repository returns to private, decide in the same change:
+if hosted minutes are not restored, remove the pull_request and
+merge_group triggers from ci.yml again, because a billing-blocked
+run instant-fails with zero steps on every pull request. The local
+gate above is the merge road again from that point.

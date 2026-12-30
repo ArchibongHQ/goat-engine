@@ -64,7 +64,27 @@ class WorkflowWiringTests(unittest.TestCase):
             "never self-hosted", ""))
         self.assertIn("GOAT_SUITE_SHARD: ${{ matrix.shard }}/4", text)
         self.assertIn('GOAT_SUITE_JOBS: "2"', text)
-        self.assertIn("GOAT_EXPECTED_HEAD: ${{ github.sha }}", text)
+        self.assertIn(
+            "GOAT_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha "
+            "|| github.sha }}", text)
+        self.assertIn(
+            "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+            text)
+
+    def test_ci_is_the_one_canonical_python_and_node_route(self):
+        text = CI_YML.read_text(encoding="utf-8")
+        self.assertIn("\n  app:\n", text)
+        self.assertIn("node scripts/scan-fixture-codes.mjs", text)
+        self.assertIn("npm test", text)
+        self.assertIn("\n  canonical-gate:\n", text)
+        self.assertIn("needs: [test, app]", text)
+        self.assertIn("needs.test.result", text)
+        self.assertIn("needs.app.result", text)
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == "
+            "github.repository", text)
+        self.assertIn("permissions:\n  contents: read", text)
+        self.assertNotIn("secrets.", text)
 
     def test_ci_triggers_on_pull_requests_without_selection(self):
         text = CI_YML.read_text(encoding="utf-8")

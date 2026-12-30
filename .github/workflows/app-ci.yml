@@ -1,10 +1,12 @@
 # GOAT AI app CI (P1-07). Code only: GitHub is never a release target.
 name: App CI
 # Manual dispatch, plus merge_group if a merge queue is ever enabled
-# in repository settings. No push, pull request or schedule trigger:
-# Actions minutes are exhausted, so a hosted run instant-fails until
-# the owner restores minutes or settings. The local gate
-# (docs/local-ci-gate.md) is the merge road until then.
+# in repository settings. No push, pull request or schedule trigger.
+# The canonical Node suite runs on pull requests inside ci.yml
+# during the temporary public window, with these same steps; do not
+# dispatch this workflow for a head ci.yml already ran. This file
+# stays as the manual form for when hosted minutes are gone and
+# the local gate (docs/local-ci-gate.md) is the merge road again.
 on:
   workflow_dispatch:
   merge_group:
