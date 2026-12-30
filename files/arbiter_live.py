@@ -47,7 +47,7 @@ CORE_FIELDS = (
     "ev_pct", "raw_edge_points", "claim_mismatch_points", "story_code",
     "story_alignment", "coherence", "honesty_prior", "pick_stable",
     "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
-    "probability_source", "p_push", "oracle_imported_revision", "oracle_status",
+    "probability_source", "p_push", "lb_basis", "oracle_imported_revision", "oracle_status",
     "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
     "oracle_stats_src", "oracle_fixture_class",
     "oracle_data_tier", "oracle_story_family", "oracle_story_strength",
