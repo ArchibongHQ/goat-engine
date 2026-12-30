@@ -8,7 +8,10 @@ import { principalFromClaims } from './index.js';
 const SLOTS = ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET', 'CLERK_ISSUER_URL'];
 
 export function authReadiness(env = process.env) {
-  const missing = SLOTS.filter((n) => !env[n]);
+  // CLERK_ISSUER_URL is optional when the publishable key is set,
+  // because issuerFrom decodes the issuer host from that key.
+  const missing = SLOTS.filter((n) => !env[n] // rule-map: D34 effect=filter
+    && !(n === 'CLERK_ISSUER_URL' && env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY));
   return {
     mode: missing.length === 0 ? 'configured' : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
     slots: SLOTS, missing,

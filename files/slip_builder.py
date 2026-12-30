@@ -1487,7 +1487,9 @@ def rollover_guard_build(name, cfg=None):
             return build if build.get("rollover_guard") else None
     # No config supplied: the named categories are guarded by
     # definition at the shipped band.
-    return {"target": 3.0, "ceiling": 4.0, "cap": 5}
+    # rule-map: D31 effect=floor lines=2
+    return {"target": 3.0, "ceiling": 4.0, "cap": 5,
+            "optimizer": {"booked_min_legs": 3}}
 STORY_WEAK_DATA_TIER = 50.0
 STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
@@ -2363,7 +2365,11 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
                    if l.get("thin_data")
                    or l.get("market") != "Over/Under"
                    or l.get("outcome") != "Over 1.5"]
-            if bad or not (2 <= len(kept) <= cap) \
+            # rule-map: D31 effect=floor
+            booked_min = int((guard.get("optimizer") or {}).get(
+                "booked_min_legs") or 3)
+            # rule-map: D31 effect=floor
+            if bad or not (booked_min <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"
                        if bad else
@@ -6315,6 +6321,7 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         # excluded every Algeria Ligue 2 fixture today, including
         # two green-evidence legs that complete the 3.00 band,
         # and emptied 3 odds and the Free Trial code with it.
+        # rule-map: D31 effect=label
         if not r.get("league_below_floor_label"):
             r["league_below_floor_label"] = True
             r["tier1_penalty_pts"] = (
@@ -7101,22 +7108,47 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             ranked, _excluded, reasons, build,
             qualified=qualified,
             parity_checked=_parity is not None))
-    if lawful_pool_sink is not None and cat["name"] == "three_odds":
+    if lawful_pool_sink is not None and cat["name"] in (
+            "three_odds", "three_odds_enhanced"):
         # Freeze the admitted Tier 1 pool before ranking choices
         # or allocation. The empty-majority gate
         # recomputes Three Odds feasibility from this record and
         # the lawful selected-leg fallback pool, never from the
         # builder reason text.
+        # Carry c_hat, p_model and p_implied as their own percent
+        # fields, plus every guard and identity field the
+        # optimizer reads. No probability is copied into another
+        # probability field and no fraction is rescaled, so the
+        # gate recomputes the same pool the builder searched.
         lawful_pool_sink[:] = [{
             "eventId": row.get("eventId"),
             "odds": _num(row.get("ft_over15_odds")),
-            "p_model_pct": (_num(row.get("p_model_pct"))
-                            if _num(row.get("p_model_pct")) is not None
-                            else ((_num(row.get("p_model")) or 0) * 100.0
-                                  if _num(row.get("p_model")) is not None
-                                  and _num(row.get("p_model")) <= 1.0
-                                  else _num(row.get("p_model")))),
-            "confidence": _num(row.get("c_hat")),
+            "c_hat": _num(row.get("c_hat")),
+            "confidence": _num(row.get("confidence")),
+            "p_model": _num(row.get("p_model_pct")),
+            "p_model_pct": _num(row.get("p_model_pct")),
+            "p_implied": (_num(row.get("p_market_pct"))
+                          if _num(row.get("p_market_pct")) is not None
+                          else _num(row.get("implied_prob"))),
+            "p_market_pct": _num(row.get("p_market_pct")),
+            "thin_data": row.get("thin_data"),
+            "slip_eligible": row.get("slip_eligible"),
+            "board_slip_eligible": row.get("board_slip_eligible"),
+            # rule-map: D27 effect=fence
+            "gate_blocked": row.get("gate_blocked"),
+            "audit_verdict": audit_verdict(row),
+            "audit_blocked": row.get("audit_blocked"),
+            "tier1_penalty_pts": row.get("tier1_penalty_pts"),
+            "tier1_labels": list(row.get("tier1_labels") or []),
+            "kickoff_wat": row.get("kickoff_wat"),
+            "league": row.get("league"),
+            "market": row.get("market"),
+            "specifier": row.get("specifier"),
+            "outcome": row.get("outcome"),
+            "arbiter_final": row.get("arbiter_final"),
+            "source": row.get("source"),
+            "blend": _num(row.get("blend")),
+            "shadow_score": _num(row.get("shadow_score")),
         } for row in ranked]
     # Named-list goal-rich: shadow logs would-be accumulate, shipped
     # ranking unchanged; promoted (shadow=false, post-proof + Peter
@@ -7165,14 +7197,16 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 notes, run_dir=run_dir)
             ranked = _shadow_ranked
 
-    def _optimizer_acc(pool_ranked, label):
+    def _optimizer_acc(pool_ranked, label, objective_key=None):
         """Hit-rate optimizer acc for three_odds / Enhanced.
 
-        Same clean pool and guard for both; Enhanced ranks its pool
-        by the A-D blend first, then the same combination search
-        judges it, so the paired comparison stays honest. Arbiter
-        agreement is read shadow-safe from verdict stamps when
-        present; absent stamps change nothing.
+        Same clean pool and guard for both. Enhanced maximises
+        the product of the A-D shadow score (blend, boosts and
+        demotion) instead of c_hat, so the blend really chooses
+        the combination while the band, joint floor and guard
+        stay identical and the paired comparison stays honest.
+        Arbiter agreement is read shadow-safe from verdict stamps
+        when present; absent stamps change nothing.
         """
         import three_odds_optimizer as _opt
         agreement = set()
@@ -7182,8 +7216,14 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                     or _v.get("oracle_agreement")
                     or (_v.get("arbiter") or {}).get("agreement")):
                 agreement.add(str(_eid))
+        _build = build
+        if objective_key:
+            _build = dict(build)
+            _optimizer_cfg = dict(build.get("optimizer") or {})
+            _optimizer_cfg["objective_key"] = objective_key
+            _build["optimizer"] = _optimizer_cfg
         acc = _opt.optimize(
-            pool_ranked, build, agreement_ids=agreement or None,
+            pool_ranked, _build, agreement_ids=agreement or None,
             priority_fn=(_goals_rich.priority
                          if _goals_rich is not None else None),
             bonus_fn=(lambda r: _goals_rich.bonus("three_odds", r)
@@ -7204,7 +7244,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             acc = _optimizer_acc(
                 _eranked,
                 "3.0 Odds Enhanced: blend rank A-D, then hit-rate "
-                "optimizer, same guard as 3 odds, paired comparison")
+                "optimizer on the blend objective, same guard as "
+                "3 odds, paired comparison",
+                objective_key="shadow_score")
             ranked = _eranked
             _eacc = None
         else:
@@ -10965,6 +11007,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
              "confidence": _num(leg.get("confidence"))}
             for leg in _pool if isinstance(leg, dict)]
     _tier1_lawful_pool = []
+    _tier1_lawful_pool_enhanced = []
 
     # F-260 (10 Dec 2026): the Overnight slip is a RECORD of the
     # already-booked early-pass code, not a fresh build — resolve the
@@ -11379,9 +11422,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     sharp_missing_reason=sharp_missing_reason,
                     sharp_include_raw_close=sharp_include_raw_close,
                     run_dir=run_dir,
-                    lawful_pool_sink=(_tier1_lawful_pool
-                                      if name == "three_odds"
-                                      else None),
+                    lawful_pool_sink=(
+                        _tier1_lawful_pool
+                        if name == "three_odds"
+                        else (_tier1_lawful_pool_enhanced
+                              if name == "three_odds_enhanced"
+                              else None)),
                     tier1_proof_sink=_tier1_proof)
                 _record(name, legs, qualified, shortfall, notes)
                 if _tier1_proof:
@@ -11454,6 +11500,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
     _lawful_core_pool["three_odds"] = list(_tier1_lawful_pool)
+    _lawful_core_pool["three_odds_enhanced"] = list(
+        _tier1_lawful_pool_enhanced)
     _gate_record = _empty_gate.frozen_record(
         board_type, len(eligible), _lawful_core_pool)
     for _info in out.values():

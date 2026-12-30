@@ -172,20 +172,23 @@ test('clerk webhook refuses password-only users, accepts social, phone and usern
   assert.equal(rows.get('u_phone').tier, 'jjc');
 });
 
-test('entitlement grace keeps tier 7 days past expiry, then downgrades', () => {
+test('entitlement grace is premium 2 days only, then downgrades', () => {
   let t = 1_800_000_000_000;
   const db = createLocalDb({ now: () => t });
   const payments = createLocalPayments({
     db, prices: { jjc: [{ days: 1, naira: 200 }] }, now: () => t,
   });
+  // Test-change-reason: website benefits govern (Peter 30 Dec 2026);
+  // grace is Premium 2 days, JJC holds none. Old 7-day all-tier
+  // dunning grace leaked board codes past expiry.
   db.data.entitlements.push({
-    userId: 'u1', tier: 'jjc', reference: 'r1', grantedAt: t, expiresAt: t + 86400e3,
+    userId: 'u1', tier: 'odogwu', reference: 'r1', grantedAt: t, expiresAt: t + 86400e3,
   });
-  t += 86400e3 + 3 * 86400e3;
+  t += 86400e3 + 1 * 86400e3;
   const grace = payments.entitlementFor('u1');
-  assert.equal(grace.tier, 'jjc');
+  assert.equal(grace.tier, 'odogwu');
   assert.equal(grace.grace, true);
-  t += 5 * 86400e3;
+  t += 2 * 86400e3;
   assert.equal(payments.entitlementFor('u1'), null, 'past grace downgrades to free');
 });
 

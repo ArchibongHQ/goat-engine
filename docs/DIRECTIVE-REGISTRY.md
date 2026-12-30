@@ -574,9 +574,207 @@ Superseded by: none. Supersedes: none.
 
 ## D24
 
+Summary (non-authoritative): Free Trial: signup, next day 3 odds code once ever on signed-in dashboard, expires after 24 hours
+
+> [D24 exact] "Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: b54308acbde37658be09ec2df9307b05a3697c3e739cf676cf654a3796e4ffe1
+
+Scope (non-authoritative summary): Free Trial is signup, next day 3 odds code sent automatically once to a trial user who never received it, once ever, signed-in dashboard, expires after 24 hours.
+
+Artefact field (D24): Free Trial reveal record and dashboard trial state
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D25
+
+Summary (non-authoritative): Three Odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code
+
+> [D25 exact] "Three-odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: bbbc8a5d56c5128e937d620884e0415bbd90d4e19192cb048855230c91cdaab3
+
+Scope (non-authoritative summary): Three-odds and Enhanced are adopted categories in the 51, thin ships short, never padded, identical sets alias one code.
+
+Artefact field (D25): slips.json three_odds and enhanced legs, population trace and booking code alias
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D26
+
+Summary (non-authoritative): No real-looking fixture codes in tests, synthetic codes only
+
+> [D26 exact] "No real-looking fixture codes in tests, synthetic codes only."
+
+Date: 2026-12-29 21:23 Nigerian time Date ISO: 2026-12-29.
+
+Source: Peter approved registry entries with his exact words as quoted, 29 Dec 2026 21:23 Nigerian time, main chat options answer.
+
+Verbatim source: Peter approval message 29 Dec 2026 21:23 Nigerian time, recorded in source field
+
+Verbatim sha256: 6f2dcee7f8dd4fe06d758d3f732b40badd9cdee8c7f78534deaa420238d71779
+
+Scope (non-authoritative summary): No real-looking fixture codes in tests, synthetic codes only.
+
+Artefact field (D26): app fixture-code scan result over test fixtures
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D27
+
+Summary (non-authoritative): Guard and pool parity, signed final wins, no probability copied
+
+> [D27 exact] "Guard and pool parity: guard fields travel unchanged, dedupe never merges guard-differing rows, one leg per fixture, duplicate alternatives stay visible and never combine, a signed final wins and is never split, watchlisted or erased, and no probability is copied into another field."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 1c2a02fed6be3bfa85ba1e0ec8ac8d52c55bbeb7d29567dc596f647ca9d3927f
+
+Scope (non-authoritative summary): Gate and builder pool parity for Three Odds and Enhanced population: guard fence fields travel unchanged, dedupe keeps guard-differing options, one leg per fixture, duplicate alternatives stay visible and never combine, signed final finality, eligibility and exclusion of guard-blocked legs, reject counts naming the guard reason, and no probability copied into another field. Optimizer parameters are recorded separately in D31.
+
+Artefact field (D27): population trace, lawful pool sink, frozen record and signed final identity in slips
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D28
+
+Summary (non-authoritative): Invalid price and probability refused by name, unscored Enhanced after scored
+
+> [D28 exact] "Invalid price and probability shapes are refused by name, never invented; unscored Enhanced legs rank after scored legs."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 479212e0e07237a008e7f4439e30fd9b7d8e83917e939975b019a7b39a02c459
+
+Scope (non-authoritative summary): Invalid price or probability shape reject, fence, gate and threshold checks in Enhanced scoring and gate feasibility, plus rank ordering where unscored legs stay after scored legs. No invented value replaces a refused shape. Scored-leg disagreement ordering is not in this row.
+
+Artefact field (D28): Enhanced rank order, demoted flag and named refusal reasons
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D29
+
+Summary (non-authoritative): No odds ceiling selects legs, no 2.10 cap
+
+> [D29 exact] "No odds ceiling selects legs, and there is no 2.10 cap."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 47686095210e563c0636abb83faf4316f754cf97958e6135498117b7b3ad198b
+
+Scope (non-authoritative summary): No odds ceiling or cap filter, exclusion, gate or fence selects or removes a leg in Three Odds and Enhanced feasibility or population. A leg above 2.10 stays lawful where every other adopted rule passes.
+
+Artefact field (D29): feasibility proof for a leg priced above 2.10
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D30
+
+Summary (non-authoritative): Dashboard codes enumeration bound fail-closed
+
+> [D30 exact] "Dashboard codes enumeration is bound fail-closed."
+
+Date: 2026-12-30 07:33 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter adopted rows 2 to 5 exact words packet, 30 Dec 2026 07:33 WAT, options answer: Adopt rows 2 to 5 exact words packet.
+
+Verbatim source: Peter adoption message 30 Dec 2026 07:33 WAT, recorded in source field
+
+Verbatim sha256: 59c6613c13686cf3489ab5ceed49334e8d5e73646e83d8ed966af03d95c8a95e
+
+Scope (non-authoritative summary): Dashboard codes enumeration limit and cap: enumeration stops at the named bound, excess codes reject by name, and the gate fence fails closed instead of silently shrinking the codes map.
+
+Artefact field (D30): dashboard codes refusal naming too many codes
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, pull request 1177 serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D31
+
+Summary (non-authoritative): Option A 3 odds and Enhanced optimizer parameters, league base rate label and penalty rank only
+
+> [D31 exact] "Yes, that was my directive. Record Option A with league label and penalty-rank"
+
+Date: 2026-12-30 07:36 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter confirmed in this chat that the setup handed to DeepSeek was his directive, and ordered Option A recorded with league label and penalty-rank. Confirmed packet: ~/workspace/plans/2026-12-29-deepseek-reference/ADOPTED-SLIPS-CATEGORIES.md sha256 1fb55e1717c8ce5ee06c768d67b65a2619eea65795a6c45f8a07647f9f91e38a, inside ~/workspace/plans/2026-12-29-deepseek-v23-packet/deepseek-package-v23.zip sha256 247c86f866887a9c9f1c6c64e1c0bc08682256d9c91e35d791cf9eb47bbc8393.
+
+Verbatim source: Peter message 30 Dec 2026 07:36 Nigerian time, recorded in source field
+
+Verbatim sha256: ead583f4c2ecf724a8ffc2cfd58c487355d1a875896fd572a1f945988017f884
+
+Scope (non-authoritative summary): Option A optimizer eligibility, cap, ceiling, floor, rank, label, demotion, reject, log and booking rules for 3 odds and 3.0 Odds Enhanced: Tier 1 Over 1.5 pool; search 2 to 5 leg combinations from search pool 24, highest joint hit probability inside the band wins; booked slip 3 to 5 legs; combined odds at least 3.00 and below 4.00; joint model probability at least 25 percent; fifth leg model probability at least 70 percent; agreement bonus 2 points; maximum price gap 25 points; no separate positive expected value gate; outside the band, below 3 booked legs, or joint below 25 percent means no slip and no code, never padded and never renamed short. Enhanced rank blends 65 percent market probability and 35 percent estimated chance; Both Teams To Score implied at least 50 percent soft boost; first half Over 0.5 implied at least 65 percent soft boost; model over market disagreement above 5 points demoted; band fit swap capped to top half of pool. League base rate is label and penalty rank only, never exclusion. Old target 2.50, ceiling 3.50, fifth leg 75 percent and book product 2.00 are retired.
+
+Artefact field (D31): slips.json three_odds and three_odds_enhanced legs, optimizer proof fields, rejected counts and booking code
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot with rows 2 to 5 lane.
+
+Superseded by: none. Supersedes: none.
+
+## D32
+
+Summary (non-authoritative): Split and form bonus kept narrowed, ranking only, combined agreement plus split/form cap 2 points
+
+> [D32 exact] "Approve all recommendations"
+
+Date: 2026-12-30 08:03 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter approved all recommendations 30 Dec 2026 08:03 WAT. Approved recommendation: keep split and form bonus narrowed to ranking only, never eligibility, probability, odds, product or joint probability, never rescue outside Option A, combined agreement plus split/form non-probability ranking bonus capped at 2 points total so they cannot stack to 4.
+
+Verbatim source: Peter message 30 Dec 2026 08:03 Nigerian time, recorded in source field
+
+Verbatim sha256: 26f988ec750ce21fdb81e718117e4117ef1ad7d2708595ef20f40dad3ea9ccf9
+
+Scope (non-authoritative summary): Three Odds and Enhanced optimizer leg rank and ranking only: home, away or team Over 1.5 split rate at least 75 percent adds 1 ranking point, at least 65 percent adds 0.5; recent goals per match at least 3.0 adds 1, at least 2.7 adds 0.5; split/form bonus cap is 2 points. Agreement bonus plus split/form bonus combined cap is 2 points total. Neither bonus decides eligibility, changes probability, odds, product or joint probability, or rescues a leg outside Option A.
+
+Artefact field (D32): optimizer leg ranking score and chosen legs, with probability, odds, product and joint fields unchanged by bonus
+
+Status: approved, reflection proof owed in serial slot. Owner: Coordinator, registry serial slot.
+
+Superseded by: none. Supersedes: none.
+
+## D33
+
 Summary (non-authoritative): Arbiter signed final below the clean floor routes to Lottery only, labelled, never clean and never dropped.
 
-> [D24 exact] "Signed final below clean floor goes Lottery only, labelled"
+> [D33 exact] "Signed final below clean floor goes Lottery only, labelled"
 
 Date: 2026-12-30 10:15 Nigerian time Date ISO: 2026-12-30.
 
@@ -586,10 +784,54 @@ Verbatim source: original Peter message, recorded in source field
 
 Verbatim sha256: cc857067402616880ffb275cf722ab90f3e12d0e72f78efb57297055a2e25070
 
-Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: rows D24 to D32 also exist on the separate registry branch; renumber this row when that branch lands so identifiers stay unique.
+Scope (non-authoritative summary): Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs keep every fence; a copied stamp on a different identity gains nothing where a verdict or parity record judges it, and the verdict-less copied-stamp named limit in exact_signed_leg stands. Banned direction, kickoff, market gone, coherence and contract fences still refuse by name; audit fences unsigned legs and labels the exact signed final, never erasing it. Favourable bound-price drift never drops the signed final from Lottery. Registry note: landed on main as D24 on 30 Dec 2026 and renumbered D33 when rows D24 to D32 landed, so identifiers stay unique.
 
-Artefact field (D24): lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered
+Artefact field (D33): lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered
 
 Status: implemented on board stack PR1195, board reflection proof owed. Owner: Board stack lane.
+
+Superseded by: none. Supersedes: none.
+
+## D34
+
+Summary (non-authoritative): Product rules approved: Premium grace, freeze and merch, Clerk fail-closed, Q79 allowlist logging, with their built bounds
+
+> [D34 exact] "Approve Option A registry rows product rules"
+
+Date: 2026-12-30 20:45 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter tapped Approve Option A registry rows product rules 30 Dec 2026 20:45 WAT. Approved recommendation: new registry rows for the product rules covering built quotas, Premium grace, freeze and merch, Clerk fail-closed and Q79 allowlist logging, and accept the one mechanical backtrack warning; annotate all 109 orphan blocks to those rows, update the registry pin in the same commit, rerun the audit to zero blocks, restack, hosted exact suite green, merge in parallel, deploy drift zero, close superseded originals. No invented rules beyond this approval scope, quotas unchanged, processor names checkout only.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: b4631e43bc5be56b8e4dd40161488f289302f045f5451d609eb6370db437c9ac
+
+Scope (non-authoritative summary): Premium benefits as built: grace 2 days, freeze up to 30 days total per entitlement epoch, free merch once per entitlement with size at most 16 characters and tracking reference at most 128 characters, ads removed and Team Special booked categories excluding lottery for Premium only. Payment entitlement record bounds as built: references at most 128 characters, keep last 64 references, entitlement span at most 62 days, shadow merge stamp at most 366 days. Clerk fails closed when required environment names are missing: no provider, middleware pass-through, no key value rendered or logged, live keys remain Peter gated. Q79 request logging is allowlist only: banned fields and shapes inside allowed fields are dropped by name, observability field shapes are bounded as built, log retention between 14 and 30 days, query and headers never logged, logging failure never breaks a request. Support due-window filters follow the tier support windows in D35. The mechanical backtrack warning on used_events.remove in the Three Odds search is accepted as not a rule. Rule classes authorised here: cap, limit, filter, gate, logging, eligibility and exclusion for these product surfaces.
+
+Artefact field (D34): tier benefits, Premium freeze and merch records, Clerk unconfigured behaviour, Q79 allowlist log records
+
+Status: approved, implemented on lane B stack, reflection proof owed at landing. Owner: Lane B PR1230 closeout.
+
+Superseded by: none. Supersedes: none.
+
+## D35
+
+Summary (non-authoritative): Built daily quotas kept: Free 0/0, JJC 10/1, Pro 50/10, Premium 200/50, Lagos midnight reset, no tier unlimited
+
+> [D35 exact] "Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50"
+
+Date: 2026-12-30 07:59 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter tapped Adopt website benefits but keep built quotas 0, 10/1, 50/10, 200/50 on 30 Dec 2026. Reconfirmed inside the Option A product rows approval 30 Dec 2026 20:45 WAT, quotas unchanged.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: 5f94ef1ae2a0ed60bab4f8db048933e9aa5509155de14d66c531d9489611acff
+
+Scope (non-authoritative summary): Daily query and conversion quotas exactly Free Trial 0 and 0, JJC 10 and 1, Pro 50 and 10, Premium 200 and 50, resetting at Lagos midnight, no tier unlimited, printed per day wherever quota numbers print, governing table app/backend/chat-tiers/index.js with dashboard duplicate kept equal and the unwired guardrails placeholder fenced in writing and imported by no user path. Tier support windows and benefits beside the quotas follow the adopted website benefits. Processor names appear only on the checkout or payment page, never on the website, and both processor implementations remain. Rule classes authorised here: quota, cap, limit, filter and gate for tier quotas and support windows.
+
+Artefact field (D35): tier quotas queriesPerDay and conversionsPerDay, printed quota copy, support windows
+
+Status: approved, implemented on lane B stack, reflection proof owed at landing. Owner: Lane B PR1230 closeout.
 
 Superseded by: none. Supersedes: none.

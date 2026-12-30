@@ -127,7 +127,7 @@ def leg(eid, odds):
 # Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
 # (post-backfill gate, 14 Dec audit): its legs live on their own
 # events so the gate keeps them.
-for _i, _odds in ((7, 1.50), (8, 2.00)):
+for _i, _odds in ((7, 1.50), (8, 1.40), (9, 1.43)):
     EVENTS[f"sr:match:{_i}"] = {
         "eventId": f"sr:match:{_i}", "gameId": f"g{_i}",
         "estimateStartTime": future_ms(), "matchStatus": "Not start",
@@ -254,11 +254,15 @@ class BookKeyingCase(unittest.TestCase):
         return booking, codes
 
     def _keying_slips(self):
+        # Test-change-reason: D31 booked minimum is 3 legs, so the
+        # keying fixture carries three Tier 1 legs at combined
+        # 3.003 instead of two legs at 3.00. Assertions unchanged.
         return [
             {"name": "3 odds", "category": "three_odds",
              "combined_odds": 3.00,
              "legs": [leg_over("sr:match:7", 1.50),
-                      leg_over("sr:match:8", 2.00)]},
+                      leg_over("sr:match:8", 1.40),
+                      leg_over("sr:match:9", 1.43)]},
             {"name": "100 odds", "category": "hundred_odds",
              "combined_odds": 88.77, "legs": _five_at_two()},
         ]
