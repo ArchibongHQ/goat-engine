@@ -725,3 +725,19 @@ test('client ok binds reason and lawful identity', async () => {
       [true, true, status, reason]);
   }
 });
+
+test('lane2550 refusal never echoes unlisted caller status', () => {
+  const board = coded('2026-12-26', synthetic());
+  const r = rig(board);
+  const forbidden = r.product.publishBoardIdentity(
+    { boardDate: board.date, status: 'banana', code: 'x' }, board);
+  assert.equal(forbidden.reason, 'board_identity_code_forbidden');
+  assert.equal(forbidden.status, null);
+  const malformed = r.product.publishBoardIdentity(
+    { boardDate: board.date, status: 'banana' }, board);
+  assert.equal(malformed.reason, 'board_identity_malformed');
+  assert.equal(malformed.status, null);
+  const listed = r.product.publishBoardIdentity(
+    { boardDate: board.date, status: 'withheld', code: 'x' }, board);
+  assert.equal(listed.status, 'withheld');
+});
