@@ -371,8 +371,11 @@ def _three_odds_feasible(legs, build=None):
         return True, result.get("product")
     build = build or {}
     opt_cfg = build.get("optimizer") or {}
+    # rule-map: D31 effect=floor
     minimum = int(opt_cfg.get("min_legs") or build.get("min_legs") or 2)
+    # rule-map: D31 effect=cap
     maximum = int(build.get("cap") or opt_cfg.get("cap") or 5)
+    # rule-map: D31 effect=cap
     return False, _best_product(legs, minimum, maximum)
 
 def _feasibility(category, raw_pool, config):

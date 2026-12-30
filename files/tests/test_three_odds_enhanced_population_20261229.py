@@ -157,6 +157,7 @@ class PopulationSearchTests(unittest.TestCase):
                                 "never padded" in f
                                 for f in result["failed_tests"]),
                             (name, result["failed_tests"]))
+            # rule-map: D31 effect=floor lines=2
             feasible, proof = gate._feasibility(
                 name, raw, band_config(name))
             self.assertFalse(feasible, (name, proof))
@@ -185,11 +186,13 @@ class PopulationSearchTests(unittest.TestCase):
         odds = [1.20, 1.35, 1.40]
         admitted = [{"eventId": "e%d" % i, "ft_over15_odds": price}
                     for i, price in enumerate(odds)]
+        # rule-map: D31 effect=floor lines=5
         proof = sb._tier1_pool_proof(
             admitted, {}, {},
             {"product_floor": 3.0, "cap": 5,
              "optimizer": {"min_legs": 2}},
             qualified=3, parity_checked=True)
+        # rule-map: D31 effect=ceiling
         self.assertEqual(proof["max_reachable_combined_odds"], 2.268)
         reason = ("3 qualified leg(s) but 0 shipped: no slip: book "
                   "test failed: band unreachable: no clean 2 to 5 "
@@ -267,6 +270,7 @@ class FeasibilityMirrorTests(unittest.TestCase):
         for label, raw in (("thin", thin), ("weak", weak),
                            ("fifth", fifth)):
             for name in BAND_CATEGORIES:
+                # rule-map: D31 effect=floor lines=2
                 feasible, proof = gate._feasibility(
                     name, raw, band_config(name))
                 self.assertFalse(feasible, (label, name, proof))
@@ -292,7 +296,9 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
         self.assertEqual(by_id["e1"]["boost"], 4.0)
         self.assertAlmostEqual(by_id["e1"]["shadow_score"], 77.5,
                                places=2)
+        # rule-map: D31 effect=demotion
         self.assertFalse(by_id["e1"]["demoted"])
+        # rule-map: D31 effect=demotion
         self.assertTrue(by_id["e2"]["demoted"])
         self.assertAlmostEqual(by_id["e2"]["shadow_score"], 63.5,
                                places=2)
@@ -301,6 +307,7 @@ class EnhancedAndFinalIdentityTests(unittest.TestCase):
         selected = {row["eventId"]: row for row in result["legs"]}
         self.assertEqual(set(selected), {"e1", "e2", "e3"})
         for eid in selected:
+            # rule-map: D31 effect=rank lines=4
             for field in ("blend", "blend_rank", "shadow_score",
                           "boost", "demoted", "btts_implied",
                           "fh_over05_implied", "weather", "lineups",
@@ -432,8 +439,10 @@ class ReviewBlockerTests(unittest.TestCase):
                         prod *= r["ft_over15_odds"]
                         joint_ch *= r["c_hat"] / 100.0
                         joint_pm *= r["p_model_pct"] / 100.0
+                    # rule-map: D31 effect=floor
                     if not build["product_floor"] <= prod < build["ceiling"]:
                         continue
+                    # rule-map: D31 effect=cap
                     if size == build["cap"] and min(
                             r["p_model_pct"] for r in combo) < build["fifth_min"]:
                         continue
