@@ -94,6 +94,11 @@ test('snapshot conversion preserves local database and payments state with owner
     adminAudit: [{ id: 'audit-1', actor: 'admin_1', action: 'support.reply' }],
     adminRecords: { queue: ['thread_1'] },
     adminControls: { paused: false },
+    adminAccess: { version: 1, grants: [] },
+    adminAgentRepair: { version: 1, seq: 0, queue: [] },
+    adminIncidentQueue: { version: 1, seq: 0, queue: [] },
+    adminAutonomousOps: { version: 1, seq: 0, tasks: [], digests: {} },
+    adminPaperclipMappings: { version: 1, mappings: [] },
   };
   const collections = snapshotCollections({ localDb, paymentsState, adminState });
   assert.equal(collections.users[0].ownerId, 'usr_1');
@@ -248,6 +253,9 @@ test('local development storage is explicit, atomic in shape and version guarded
       localDb: {}, paymentsState: null,
       adminState: {
         adminAudit: [], adminRecords: null, adminControls: null,
+        adminAccess: null, adminAgentRepair: null,
+        adminIncidentQueue: null, adminAutonomousOps: null,
+        adminPaperclipMappings: null,
       },
     },
   });

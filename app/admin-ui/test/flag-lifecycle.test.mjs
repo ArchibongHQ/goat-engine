@@ -4,6 +4,11 @@ import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
 const NOW = new Date('2026-12-21T02:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
+const EXPIRED_FLAG_EXPIRY = relative(-26 * 3600e3);
+const LIVE_FLAG_EXPIRY = relative(41 * DAY + 22 * 3600e3);
+const PAST_EXPIRY = relative(-20 * DAY - 2 * 3600e3);
 
 async function start(seed = {}) {
   const server = createApp({
@@ -42,11 +47,11 @@ const seed = {
   featureFlags: [
     {
       name: 'conversion', enabled: true, owner: 'local-owner',
-      expiresAt: '2026-12-20T00:00:00.000Z', cohort: 'beta', rolloutPercent: 50,
+      expiresAt: EXPIRED_FLAG_EXPIRY, cohort: 'beta', rolloutPercent: 50,
     },
     {
       name: 'payments', enabled: true, owner: 'local-owner',
-      expiresAt: '2027-02-01T00:00:00.000Z', cohort: 'all', rolloutPercent: 100,
+      expiresAt: LIVE_FLAG_EXPIRY, cohort: 'all', rolloutPercent: 100,
     },
   ],
 };
@@ -76,11 +81,11 @@ test('enabling an expired flag is refused and audited until its expiry is extend
     });
     assert.equal(refused.status, 409, JSON.stringify(refused.body));
     assert.equal(refused.body.error, 'flag_expired');
-    assert.equal(refused.body.expiresAt, '2026-12-20T00:00:00.000Z');
+    assert.equal(refused.body.expiresAt, EXPIRED_FLAG_EXPIRY);
     const past = await app.call('/api/feature-flags/payments', {
       method: 'POST', token: app.token,
       body: {
-        enabled: true, expiresAt: '2026-12-01T00:00:00.000Z',
+        enabled: true, expiresAt: PAST_EXPIRY,
         reason: 'move the expiry into the past while enabled',
       },
     });
@@ -90,7 +95,7 @@ test('enabling an expired flag is refused and audited until its expiry is extend
     assert.equal(audit.body.entries.length, 2);
     const flags = await app.call('/api/feature-flags', { token: app.token });
     const payments = flags.body.flags.find((f) => f.name === 'payments');
-    assert.equal(payments.expiresAt, '2027-02-01T00:00:00.000Z');
+    assert.equal(payments.expiresAt, LIVE_FLAG_EXPIRY);
     assert.equal(payments.effectiveEnabled, true);
   } finally {
     await new Promise((resolve) => app.server.close(resolve));
@@ -103,7 +108,7 @@ test('extending the expiry in the same change re-enables the flag, and disabling
     const renewed = await app.call('/api/feature-flags/conversion', {
       method: 'POST', token: app.token,
       body: {
-        enabled: true, expiresAt: '2027-03-01T00:00:00.000Z',
+        enabled: true, expiresAt: relative(69 * DAY + 22 * 3600e3),
         reason: 'owner extended the flag for another rollout window',
       },
     });
@@ -113,7 +118,7 @@ test('extending the expiry in the same change re-enables the flag, and disabling
     const ended = await app.call('/api/feature-flags/payments', {
       method: 'POST', token: app.token,
       body: {
-        enabled: false, expiresAt: '2026-12-01T00:00:00.000Z',
+        enabled: false, expiresAt: PAST_EXPIRY,
         reason: 'retire the flag and record the ended date',
       },
     });

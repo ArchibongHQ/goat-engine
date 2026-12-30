@@ -347,16 +347,20 @@ the public application. Staging and production refuse local or memory
 administrator storage. Local development storage keeps an explicit
 local development label in health. Named local audit, controls,
 records, public database and payments paths refuse beside snapshot
-storage because they would split truth. Health reports mode, label,
-version, cutover counts and the single-writer limit. One active writer
-only is allowed across public and administrator processes until
+storage because they would split truth. Access, agent repair, incident
+queue, autonomous operations and Paperclip mappings load through the
+same snapshot as singleton store documents, and their local paths
+refuse beside any snapshot mode. Health reports mode, label, version,
+cutover counts, the five snapshot stores, zero durable memory stores
+when the snapshot itself is durable and all five counted as memory in
+local development memory mode, and the single-writer limit. One active
+writer only is allowed across public and administrator processes until
 per-record updates land. A second writer fails closed on version
-conflict and must restart to reload stored state. Deployed Neon boot
-also refuses local paths for access, agent repair, incident queue,
-autonomous operations and Paperclip mappings, because those stores are
-not yet snapshot wired. Health names them and fails closed when one is
-corrupt. Administrator sessions are the one named memory exception,
-because restart ending sessions is a safe failure.
+conflict and must restart to reload stored state. A corrupt store
+document fails health closed and is never reset to empty by an
+unrelated commit. Administrator sessions are the one named memory
+exception, with expiry and revocation, because restart ending
+sessions is a safe failure.
 
 ## Operations and accountability console
 

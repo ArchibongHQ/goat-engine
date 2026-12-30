@@ -218,17 +218,47 @@ service and administrator snapshot contexts remain the write path and
 direct user-role reads stay closed. Rollback exports and recounts
 `identity_map` before the compensating script drops it.
 
-Deployed Neon administrator boot also refuses the administrator state
-directory and the access, agent repair, incident queue, autonomous
-operations and Paperclip mappings local paths. Those stores are not yet
-wired through the snapshot, so a local path would split truth and a
-memory store can reset on restart. Health names each remaining local
-or memory store and fails closed when one is corrupt. Administrator
-sessions are the one named memory exception, because restart ending
-sessions is a safe failure. Access grants, God Mode restrictions,
-agent repair, incident queue, autonomous operations and Paperclip
-mappings still need their own durable wiring before a full deployed
-administrator durability claim.
+Administrator boot refuses the administrator state directory and the
+access, agent repair, incident queue, autonomous operations and
+Paperclip mappings local paths beside any snapshot mode, because a
+local path would split truth. Those five stores load through the
+snapshot as singleton collections in the existing subscriber records
+table, so they need no new table and no new migration. Every mutation
+marks the snapshot dirty and commits at the expected version with
+audit, controls and records. A corrupt or poisoned store document
+fails health closed, blocks its own mutations, and keeps its exact
+document through unrelated commits instead of resetting to empty.
+Health names the five snapshot stores and reports zero durable memory
+stores when the snapshot itself is durable, meaning Neon or the
+labelled local development file. In local development memory mode
+health counts all five stores as memory, because all five reset on
+restart in that mode. Administrator sessions are the one
+named memory exception, with expiry and revocation, because restart
+ending sessions is a safe failure. Paperclip mapping durability here
+proves the mapping record only. It is not a real Paperclip connection
+and claims none. Live branch apply and live row security proof still
+gate a deployed administrator durability claim.
+
+Cutover import carries the five stores only when their local files
+are named: `--admin-access`, `--admin-agent-repair`,
+`--admin-incident-queue`, `--admin-autonomous-ops` and
+`--admin-paperclip-mappings`, beside `--admin-records` and
+`--admin-controls` where those files hold real state. The dry run
+must show one row for each named administrator collection before
+apply. An unnamed store starts empty, so name every file that holds
+real state or record in writing that no such data exists to carry
+over. Administrator audit history is not imported by this command.
+
+Rollback to code from before these five collections needs one extra
+compensating step. The older loader refuses unknown collections, so
+after the first commit writes the five new collections the older
+code cannot boot until they are handled. Export the five collections
+from `subscriber_records` first and verify the export, stop the
+writer, then delete only the rows whose collection is
+`adminAccess`, `adminAgentRepair`, `adminIncidentQueue`,
+`adminAutonomousOps` or `adminPaperclipMappings`. That delete loses
+administrator store state written after cutover, so rolling forward
+is the preferred path and the export is the recovery record.
 
 Two snapshot limits stay plain. Each dirty response rewrites the named
 collections, and a failed sign-in appends audit, so repeated failed

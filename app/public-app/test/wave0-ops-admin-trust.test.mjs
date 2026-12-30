@@ -122,7 +122,9 @@ async function withServer(server, fn) {
 }
 
 test('W0-05 placeholder register, login and simulate are unreachable in staging', async () => {
-  const server = createPublicApp({ env: { GOAT_ENV: 'staging' },
+  const server = createPublicApp({ env: { GOAT_ENV: 'staging',
+      GOAT_KILL_SWITCH_PATH: '/tmp/wave0-kill.json',
+      GOAT_ANNOUNCEMENTS_PATH: '/tmp/wave0-announcements.json' },
     boardDir: boardDir(),
     subscriberStorage: {
       mode: 'neon', label: 'Neon subscriber storage', version: 0,
@@ -171,6 +173,8 @@ test('W0-05 admin placeholder auth is unreachable in deployed mode', async () =>
   // enrolment is required, and with it sign in works.
   const fakeTotpValue = 'JBSWY3DPEHPK3PXP';
   const baseEnv = { GOAT_ENV: 'staging', GOAT_DAILY_RUNS_DIR: '/tmp/wave0-empty',
+    GOAT_KILL_SWITCH_PATH: '/tmp/wave0-kill.json',
+    GOAT_ANNOUNCEMENTS_PATH: '/tmp/wave0-announcements.json',
     ADMIN_UI_LOCAL_PASSWORD_HASH: hashLocalPassword('fake-owner-password-1') };
   // Deployed administrator storage is Neon only since referral
   // slice 2, so the auth assertions run against a fake Neon
