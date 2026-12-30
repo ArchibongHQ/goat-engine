@@ -1489,8 +1489,7 @@ def verify_board(rows, arbiter_record=None, slips=None,
                        or final.get("eventId") or "")
         reached = fixture_categories.get(final_id) or []
         reasons = _builder_refusal_reasons(
-            slips, record, final_id, final,
-                row_by_event.get(final_id))
+            slips, record, final_id)
         overnight_sentence = ""
         if any(canonical.get(reached_name) == "overnight"
                for reached_name in reached):
