@@ -137,7 +137,7 @@ function snapRow(entry) {
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
-function resolveDef(entry) {
+export function resolveDef(entry) {
   const snap = snapRow(entry);
   const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
@@ -1121,16 +1121,68 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export const fingerprint = (payload) =>
   createHash('sha256').update(canonicalJson(payload)).digest('hex');
 
+const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+// Strict time parse: garbage must reject, never pass as NaN comparisons.
+const parseTime = (v, field) => {
+  const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+  if (Number.isNaN(ms)) throw new Error(`${field} is not a valid time`);
+  return ms;
+};
+function checkRow(c) {
+  if (c.status === 'booked') {
+    if (!isText(c.code)) throw new Error(`booked category ${c.name} has empty code`);
+    if (!Number.isInteger(c.legs) || c.legs < 1)
+      throw new Error(`booked category ${c.name} has no legs`);
+  } else if (c.status === 'empty') {
+    if (c.code !== null || c.legs !== 0)
+      throw new Error(`empty category ${c.name} must carry code null and legs 0`);
+  } else {
+    throw new Error(`category ${c.name} has unknown status ${c.status}`);
+  }
+}
 function validatePayload(p) {
-  if (!p?.date || !Array.isArray(p.categories)) throw new Error('bundle payload needs date and categories');
-  for (const s of p.selections ?? []) if (!s.rationale?.trim()) throw new Error('selection missing rationale');
-  for (const c of p.categories) if (c.status === 'booked' && !c.code) throw new Error(`booked category ${c.name} has empty code`);
+  if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.date ?? '')
+      || Number.isNaN(Date.parse(p.date))
+      || new Date(p.date).toISOString().slice(0, 10) !== p.date)
+    throw new Error('bundle payload needs a real YYYY-MM-DD date');
+  if (!Array.isArray(p.categories)) throw new Error('bundle payload needs categories');
+  if (!Array.isArray(p.selections)) throw new Error('bundle payload needs selections array');
+  for (const s of p.selections)
+    if (!isText(s?.rationale)) throw new Error('selection missing rationale');
+  const ids = p.categories.map((c) => c.category);
+  const approved = CATEGORY_DEFS.map((c) => c.category);
+  if (ids.length !== approved.length
+      || approved.some((id) => ids.filter((x) => x === id).length !== 1))
+    throw new Error('bundle payload must carry the approved 13 categories, each once');
+  for (const c of p.categories) checkRow(c);
+  if (p.earlyOvernight) checkRow(p.earlyOvernight);
+  if (p.feelingLucky?.code != null && !isText(p.feelingLucky.code))
+    throw new Error('feeling lucky code is empty');
 }
 
-export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt }) {
+export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt, now }) {
+  // Refuse a raw booked row with a missing or whitespace code by name
+  // before sanitising can turn it into an empty row and hide the fault.
+  const rawRows = [
+    ...(Array.isArray(payload?.categories) ? payload.categories : []),
+    ...(payload?.earlyOvernight ? [payload.earlyOvernight] : []),
+  ];
+  for (const c of rawRows) {
+    if (c?.status === 'booked' && !isText(c.code))
+      throw new Error(`booked category ${c?.name} has empty code`);
+  }
   payload = sanitizeBoardPayload(payload);
   validatePayload(payload);
   if (!Number.isInteger(sequence) || sequence < 1) throw new Error('sequence must be a positive integer');
+  if (!isText(keyId)) throw new Error('keyId required');
+  const issuedMs = parseTime(issuedAt, 'issuedAt');
+  const expiresMs = parseTime(expiresAt, 'expiresAt');
+  if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+  // Expired-at-sign is enforced when the caller supplies sign time.
+  // The publish gate always does. Direct test signers with fixture
+  // dates omit it, so frozen tests stay date independent.
+  if (now !== undefined && expiresMs <= parseTime(now, 'now'))
+    throw new Error('bundle already expired at sign time');
   const envelope = { keyId, sequence, issuedAt, expiresAt, fingerprint: fingerprint(payload), payload: structuredClone(payload) };
   envelope.signature = sign(null, Buffer.from(canonicalJson(envelope)), privateKeyPem).toString('base64');
   envelope.algorithm = 'Ed25519';
@@ -1144,13 +1196,18 @@ export function createBundleConsumer({ keyring }) {
   return {
     get lastSequence() { return lastSequence; },
     consume(envelope, { now = new Date().toISOString() } = {}) {
-      const nowMs = Date.parse(now);
+      const nowMs = parseTime(now, 'now');
       if (!envelope?.payload || !envelope.signature) throw new Error('missing envelope/signature');
       if (envelope.algorithm !== 'Ed25519') throw new Error('unsupported signature algorithm');
-      if (Date.parse(envelope.expiresAt) <= nowMs) throw new Error('bundle expired');
+      const issuedMs = parseTime(envelope.issuedAt, 'issuedAt');
+      const expiresMs = parseTime(envelope.expiresAt, 'expiresAt');
+      if (expiresMs <= issuedMs) throw new Error('expiresAt must be after issuedAt');
+      if (issuedMs > nowMs + 5 * 60e3) throw new Error('bundle issued in the future');
+      if (expiresMs <= nowMs) throw new Error('bundle expired');
       const key = keyring.find((k) => k.keyId === envelope.keyId);
       if (!key) throw new Error(`unknown key ${envelope.keyId}`);
-      if (nowMs < Date.parse(key.notBefore) || nowMs > Date.parse(key.notAfter))
+      if (nowMs < parseTime(key.notBefore, 'key notBefore')
+          || nowMs > parseTime(key.notAfter, 'key notAfter'))
         throw new Error(`key ${key.keyId} outside its validity window`);
       if (!Number.isInteger(envelope.sequence) || envelope.sequence <= lastSequence)
         throw new Error(`replay or out-of-order sequence ${envelope.sequence}`);
