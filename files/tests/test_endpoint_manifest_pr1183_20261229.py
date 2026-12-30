@@ -67,9 +67,10 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertNotIn(REASONS_NAME, closure)
         self.assertTrue((FILES / REASONS_NAME).is_file())
         self.assertEqual(len(core), 61)
-        self.assertEqual(len(closure), 384)
+        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 840/901.
+        self.assertEqual(len(closure), 840)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 445)
+        self.assertEqual(len(set(core + closure)), 901)
 
 
 if __name__ == "__main__":

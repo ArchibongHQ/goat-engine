@@ -347,7 +347,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       endpoint_notes[-1])
         # Test-change-reason: sharp binding note is the last
         # manifest note after restacking onto the booking landing;
-        # union recount is 61 core plus 384 closure equals 445.
+        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 840/901.
+        # union recount is 61 core plus 840 closure equals 901.
         booking_notes = [note for note in manifest["notes"]
                          if note.startswith("Booking production")]
         self.assertTrue(booking_notes)
@@ -355,13 +356,13 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       booking_notes[-1])
         note = manifest["notes"][-1]
         self.assertIn("sharp_record.py", note)
-        self.assertIn("61 core plus 384 import closure equals 445",
+        self.assertIn("61 core plus 840 import closure equals 901",
                       note)
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 384)
+        self.assertEqual(len(manifest["import_closure"]), 840)
 
 
 if __name__ == "__main__":

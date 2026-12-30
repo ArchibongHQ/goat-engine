@@ -2,16 +2,19 @@
   "name": "oracle-full-verbatim-plumbing",
   "private": true,
   "version": "0.0.0",
-  "description": "Plumbing only: declares TypeScript dependencies of the verbatim Oracle 409 tree. Oracle source files are unmodified; workspace packages resolve to the copied apps/packages trees, never published substitutes.",
+  "description": "Plumbing only: workspace and TypeScript dependencies of the verbatim Oracle 409 tree. Oracle source files unmodified; @oracle/* resolve through workspaces and tsconfig paths to copied trees.",
   "oracleWorkspacePackages": {
     "@oracle/engine": "packages/engine",
-    "@oracle/storage": "packages/storage",
-    "@oracle/runtime": "packages/runtime",
-    "@oracle/notify": "packages/notify",
     "@oracle/llm": "packages/llm",
+    "@oracle/notify": "packages/notify",
     "@oracle/research": "packages/research",
+    "@oracle/runtime": "packages/runtime",
+    "@oracle/storage": "packages/storage",
     "@oracle/booking": "apps/booking",
-    "@oracle/bot": "apps/bot"
+    "@oracle/bot": "apps/bot",
+    "@oracle/cli": "apps/cli",
+    "@oracle/web": "apps/web",
+    "@oracle/worker": "apps/worker"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",
@@ -23,5 +26,12 @@
     "node-cron": "^3.0.3",
     "pg": "^8.13.0",
     "playwright": "^1.40.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "devDependencies": {
+    "typescript": "^5.7.0"
   }
 }

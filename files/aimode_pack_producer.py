@@ -113,6 +113,7 @@ def _default_builder(events, board_date, run_dir):
     import google_ai_mode
     import oracle_full_plumbing
     import oracle_xg_plumbing
+    oracle_full_plumbing.install_import_roots()
 
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.

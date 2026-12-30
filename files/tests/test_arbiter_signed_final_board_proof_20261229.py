@@ -665,9 +665,10 @@ class SignedFinalBoardProofTests(unittest.TestCase):
         self.assertIn("arbiter_signed_final_proof.py",
                       manifest["modules"])
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 384)
+        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 840/901.
+        self.assertEqual(len(manifest["import_closure"]), 840)
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 445)
+        self.assertEqual(len(unique), 901)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),

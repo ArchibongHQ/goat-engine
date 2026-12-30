@@ -308,8 +308,9 @@ def stage_chain(run_dir, files_dir=None):
             )
         sources[name] = src
 
-    if not os.path.isfile(os.path.join(files_dir, "oracle_xg", "HASH_MANIFEST.json")):
-        raise FileNotFoundError("oracle_xg tree missing from files dir %s" % files_dir)
+    for tree in ("oracle_xg", "oracle_full"):
+        if not os.path.isfile(os.path.join(files_dir, tree, "HASH_MANIFEST.json")):
+            raise FileNotFoundError("%s tree missing from files dir %s" % (tree, files_dir))
     oracle_src = os.path.join(files_dir, "oracle_imported")
     if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
         raise FileNotFoundError(

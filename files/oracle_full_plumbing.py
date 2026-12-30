@@ -15,6 +15,8 @@ import ast
 import collections
 import hashlib
 import importlib
+import importlib.util
+import math
 import json
 import pathlib
 import sys
@@ -48,6 +50,13 @@ FENCED_MISSING = {
     "oracle_settlement": "oracle_engine settlement module absent from every copied tree",
     "test_render_ste": "ste_report_debt test helper absent from every copied tree",
     "pytest": "test-only dependency, conftest files only, never production import",
+    "evidence_engine": "relative import target absent from oracle_full oracle_engine package",
+    "doctrine": "relative import target absent from oracle_full oracle_engine package",
+    "devig": "relative import target absent from oracle_full oracle_verify package",
+    "grid": "relative import target absent from oracle_full oracle_verify package",
+    "sources": "relative import target absent from oracle_full fixture_intel package",
+    "search_llm": "relative import target absent from oracle_full fixture_intel package",
+    "VERIFIER_METHOD_VERSION": "oracle_verify package init absent, export unsupplied",
 }
 
 # Third-party imports supplied by requirements.txt, by import name.
@@ -128,22 +137,56 @@ def missing_modules() -> dict:
         for path in (FULL / "tools" / "oracle_engine").glob("*.py")
     }
     imported: set[str] = set()
+    relative_missing: set[str] = set()
+    syntax_errors = []
     for path in FULL.rglob("*.py"):
         try:
             tree = ast.parse(path.read_text(errors="ignore"))
         except SyntaxError:
+            syntax_errors.append(path.relative_to(FULL).as_posix())
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imported |= {alias.name.split(".")[0] for alias in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 imported.add(node.module.split(".")[0])
-    missing = imported - available
+            elif isinstance(node, ast.ImportFrom) and node.level >= 1:
+                base = path.parent
+                for _ in range(node.level - 1):
+                    base = base.parent
+                names = ([node.module.split(".")[0]] if node.module
+                         else [alias.name.split(".")[0] for alias in node.names])
+                for name in names:
+                    if (base / (name + ".py")).exists() or (base / name).is_dir():
+                        continue
+                    init = base / "__init__.py"
+                    if init.exists() and name in init.read_text(errors="ignore"):
+                        continue
+                    relative_missing.add(name)
+    missing = (imported - available) | relative_missing
     return {
         "fenced": {name: FENCED_MISSING[name] for name in sorted(missing & FENCED_MISSING.keys())},
         "supplied_explicit_root": sorted(missing & explicit),
+        "syntax_errors": sorted(syntax_errors),
         "unfenced": sorted(missing - FENCED_MISSING.keys() - explicit),
     }
+
+
+def load_explicit(name: str):
+    """Supply an oracle_engine module by explicit path, never global.
+
+    Generic stems such as core stay off sys.path; the module loads
+    under a namespaced name so it cannot shadow anything.
+    """
+    path = FULL / "tools" / "oracle_engine" / (name + ".py")
+    if not path.exists():
+        raise ImportError(f"explicit Oracle module absent: {name}")
+    spec = importlib.util.spec_from_file_location(
+        "oracle_engine_explicit." + name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def import_smoke(names=("hfpts_engine_v6", "xg_funnel",
@@ -163,6 +206,10 @@ def import_smoke(names=("hfpts_engine_v6", "xg_funnel",
             if "oracle_xg" in origin and name in (
                     "football_data_features", "stats_sidecar_features"):
                 failed[name] = "shadowed by oracle_xg copy: " + origin
+            if name == "hfpts_engine_v6" and "oracle_imported" not in origin:
+                failed[name] = "hfpts not authoritative copy: " + origin
+            if name == "xg_funnel" and "oracle_imported" not in origin:
+                failed[name] = "xg_funnel not authoritative copy: " + origin
         except Exception as exc:  # named failure, smoke must report it
             failed[name] = f"{type(exc).__name__}: {exc}"
     return {"ok": ok, "failed": failed}
@@ -178,11 +225,18 @@ def wire_hfpts_inputs(events) -> tuple[list, dict]:
     """
     wired, census = [], {"fixtures": 0, "xg_both_sides": 0,
                          "football_data": 0, "by_src": {}}
+    def _valid(side):
+        if not isinstance(side, dict):
+            return False
+        xgf, xga = side.get("xgf"), side.get("xga")
+        return all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                   and math.isfinite(v) and 0.05 <= v <= 3.75
+                   for v in (xgf, xga))
     for event in events or []:
-        row = dict(event or {})
+        row = dict(event) if isinstance(event, dict) else {"malformed_event": repr(event)[:200]}
         census["fixtures"] += 1
-        pair = row.get("xg") or {}
-        if isinstance(pair.get("home"), dict) and isinstance(pair.get("away"), dict):
+        pair = row.get("xg") if isinstance(row.get("xg"), dict) else {}
+        if _valid(pair.get("home")) and _valid(pair.get("away")):
             row["oracle_xg"] = pair
             census["xg_both_sides"] += 1
             for side in ("home", "away"):

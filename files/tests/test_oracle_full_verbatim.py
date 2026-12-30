@@ -13,8 +13,6 @@ class OracleFullVerbatimTest(unittest.TestCase):
     def test_roots_exist(self):
         for root in import_roots():
             self.assertTrue(pathlib.Path(root).exists(), root)
-if __name__ == "__main__":
-    unittest.main()
 
 class Oracle409ReviewBlocksTest(unittest.TestCase):
     def test_gate_manifest_syncs_oracle_full_and_plumbing(self):
@@ -24,7 +22,12 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         manifest = json.loads((FULL / "HASH_MANIFEST.json").read_text())
         want = {"oracle_full/" + e["path"] for e in manifest["files"]}
         want |= {"oracle_full/HASH_MANIFEST.json", "oracle_full_plumbing.py",
-                 "oracle_full/package.json"}
+                 "oracle_full/package.json", "oracle_full/tsconfig.json"}
+        want |= {f"oracle_full/{rel}/package.json" for rel in
+                 ("packages/engine", "packages/llm", "packages/notify",
+                  "packages/research", "packages/runtime", "packages/storage",
+                  "apps/booking", "apps/bot", "apps/cli", "apps/web",
+                  "apps/worker")}
         self.assertEqual(sorted(want - synced), [])
         self.assertEqual(len(gate["modules"]) + len(gate["import_closure"]),
                          len(synced))
@@ -43,8 +46,13 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         from oracle_full_plumbing import missing_modules
         report = missing_modules()
         self.assertEqual(report["unfenced"], [])
-        for name in ("xg_source", "oracle_settlement", "test_render_ste"):
+        for name in ("xg_source", "oracle_settlement", "test_render_ste",
+                     "evidence_engine", "doctrine", "devig", "grid"):
             self.assertIn(name, report["fenced"])
+        self.assertEqual(report["syntax_errors"],
+                         ["tools/build_ste_inventory.py"])
+        from oracle_full_plumbing import load_explicit
+        self.assertIsNotNone(load_explicit("intel_contract"))
         for name in ("core", "oracle_indep_hygiene", "intel_contract"):
             self.assertIn(name, report["supplied_explicit_root"])
     def test_ts_deps_declared(self):
@@ -60,6 +68,13 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
                      "@oracle/notify", "@oracle/llm", "@oracle/booking",
                      "@oracle/bot", "@oracle/research"):
             self.assertIn(name, pkg["oracleWorkspacePackages"])
+            rel = pkg["oracleWorkspacePackages"][name]
+            sub = json.loads((FULL / rel / "package.json").read_text())
+            self.assertEqual(sub["name"], name)
+        self.assertEqual(pkg["workspaces"], ["packages/*", "apps/*"])
+        self.assertIn("typescript", pkg["devDependencies"])
+        tsconfig = json.loads((FULL / "tsconfig.json").read_text())
+        self.assertIn("@oracle/engine", tsconfig["compilerOptions"]["paths"])
     def test_import_smoke_hfpts_xg_football_data(self):
         from oracle_full_plumbing import import_smoke
         result = import_smoke()
@@ -78,3 +93,17 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
         self.assertEqual(wired[0]["oracle_football_data"]["fd_home"]["elo"], 1500)
         self.assertEqual(census, {"fixtures": 1, "xg_both_sides": 1,
                                   "football_data": 1, "by_src": {"fotmob": 1, "google_ai": 1}})
+
+    def test_wire_rejects_invalid_and_malformed(self):
+        from oracle_full_plumbing import wire_hfpts_inputs
+        wired, census = wire_hfpts_inputs([
+            {"eventId": "1", "xg": "bad"},
+            {"eventId": "2", "xg": {"home": {}, "away": {"xgf": "x", "xga": 1}}},
+            "not-a-dict",
+        ])
+        self.assertEqual(census["xg_both_sides"], 0)
+        self.assertNotIn("oracle_xg", wired[0])
+        self.assertNotIn("oracle_xg", wired[1])
+
+if __name__ == "__main__":
+    unittest.main()
