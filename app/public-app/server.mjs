@@ -1535,32 +1535,36 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, r.ok ? 201 : r.reason === 'insufficient_research_balance' ? 402 : 422, r);
         }
         if (path === '/api/dashboard/settings' && req.method === 'GET') {
-          if (!vendors.databaseConfigured) {
+          // Identity-scoped authority (Peter gate, 30 Dec 2026): a
+          // Clerk identity reads Neon and a Neon failure is 503,
+          // never stale local. A local identity reads its own local
+          // dashboard record scoped to user.id, database or not.
+          const identity = vendors.databaseConfigured
+            ? auth.identityFor(user.id) : null;
+          if (!identity?.clerkId) {
             const d = dashboard.get(user.id);
             return json(res, 200, { ok: true, settings: d.settings,
               displayName: d.profile.displayName });
           }
-          const identity = auth.identityFor(user.id);
-          if (!identity?.clerkId)
-            return json(res, 503, { ok: false, reason: 'neon_identity_unmapped' });
           const r = await neonSettings.get(identity.clerkId);
           return json(res, r.ok ? 200 : 503, r);
         }
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          if (!vendors.databaseConfigured) {
+          // Identity-scoped authority (Peter gate, 30 Dec 2026): a
+          // Clerk identity writes Neon only, no silent local
+          // fallback and no dual write, and a Neon failure is 503.
+          // A local identity writes its own local dashboard record
+          // scoped to user.id. Validation runs before any database
+          // call, so a body userId is refused with zero calls.
+          const identity = vendors.databaseConfigured
+            ? auth.identityFor(user.id) : null;
+          if (!identity?.clerkId) {
             const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
           }
-          // Neon is authoritative when a client is injected: no
-          // silent local fallback, no dual write. Validation and
-          // the identity check run before any database call, so a
-          // body userId is refused with zero calls.
           const tier = payments.entitlementFor(user.id)?.tier || 'free-trial';
           const v = validateSettings(body, tier);
           if (!v.ok) return json(res, 422, v);
-          const identity = auth.identityFor(user.id);
-          if (!identity?.clerkId)
-            return json(res, 503, { ok: false, reason: 'neon_identity_unmapped' });
           const r = await neonSettings.update(identity.clerkId, v);
           return json(res, r.ok ? 200 : 503, r);
         }

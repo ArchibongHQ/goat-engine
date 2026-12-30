@@ -144,20 +144,30 @@ test('settings POST database failure is 503 and saves nothing local', async () =
   });
 });
 
-test('settings POST for local password user with database is 503 unmapped', async () => {
+test('settings for local password user with database use local record scoped to user', async () => {
   const calls = [];
   await withServer(neonOpts(calls), async (call) => {
     const reg = await call('/api/auth/register', { method: 'POST',
       body: { email: 'local@example.com', password: 'password123', ...consent } });
     assert.equal(reg.status, 201);
     const r = await call('/api/dashboard/settings', { method: 'POST',
-      token: reg.body.token, body: { notifications: false } });
-    assert.equal(r.status, 503);
-    assert.deepEqual(r.body, { ok: false, reason: 'neon_identity_unmapped' });
-    assert.equal(calls.length, 0);
+      token: reg.body.token, body: { displayName: 'Local Name', notifications: false } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.displayName, 'Local Name');
+    assert.equal(r.body.settings.notifications, false);
+    assert.equal(calls.length, 0, 'local identity makes no Neon call');
     const g = await call('/api/dashboard/settings', { token: reg.body.token });
-    assert.equal(g.status, 503);
-    assert.equal(g.body.reason, 'neon_identity_unmapped');
+    assert.equal(g.status, 200);
+    assert.equal(g.body.displayName, 'Local Name');
+    assert.equal(g.body.settings.notifications, false);
+    assert.equal(calls.length, 0);
+    // A second local user sees only their own record.
+    const reg2 = await call('/api/auth/register', { method: 'POST',
+      body: { email: 'local2@example.com', password: 'password123', ...consent } });
+    assert.equal(reg2.status, 201);
+    const g2 = await call('/api/dashboard/settings', { token: reg2.body.token });
+    assert.equal(g2.status, 200);
+    assert.notEqual(g2.body.displayName, 'Local Name');
     assert.equal(calls.length, 0);
   });
 });
