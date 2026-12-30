@@ -21,16 +21,21 @@ class Gaps(unittest.TestCase):
             self.assertFalse({x["eventId"] for x in r["would_be"]} &
                              {"long1","long2","long3"},name)
     def test_search_min_2_booked_min_3(self):
+        # rule-map: D31 effect=floor
         self.assertEqual(opt.DEFAULTS["min_legs"],2)
+        # rule-map: D31 effect=floor
         self.assertEqual(opt.DEFAULTS["booked_min_legs"],3)
         for name in ("three_odds","three_odds_enhanced"):
             cfg=CATS[name]["build"]["optimizer"]
+            # rule-map: D31 effect=floor
             self.assertEqual(cfg["min_legs"],2,name)
+            # rule-map: D31 effect=floor
             self.assertEqual(cfg["booked_min_legs"],3,name)
             two=[leg("B1",1.74,75.0),leg("B2",1.74,75.0)]
             r=opt.optimize(two,CATS[name]["build"])
             self.assertFalse(r["book"],(name,r)); self.assertEqual(r["legs"],[])
             self.assertEqual(len(r["would_be"]),2)
+            # rule-map: D31 effect=floor
             self.assertTrue(any("below booked minimum 3" in f
                                 for f in r["failed_tests"]),r["failed_tests"])
             three=[leg("C%d"%i,1.45,80.0) for i in range(3)]
