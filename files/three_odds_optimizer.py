@@ -175,7 +175,6 @@ def _split_form_bonus(leg):
                 "team_over15_rate"):
         rate = _num(leg.get(key))
         if rate is not None and 0 < rate <= 100.0:
-            # rule-map: none-not-a-rule effect=rank reviewer=registry-option-a reason=split form ranking bonus only
             rate = rate * 100.0 if rate <= 1 else rate
             if rate >= 75.0:
                 bonus += 1.0

@@ -210,7 +210,7 @@ candidate head cd28acb7:
 
     run orphan-rule-audit python3 files/orphan_rule_audit.py \
         --registry docs/directive-registry.json \
-        --registry-sha256 23ce351ea7d4e23b74839a10bf737a81dbbd337cdb0242a9b4f3610f6d52b791 \
+        --registry-sha256 3da20b963086af325dd722d6b6f3e0027730d0ee5c85d0d48288e4910f3acd83 \
         --base "$BASE" --head HEAD
 
 Serial order puts the S1 registry slot before the S4 slot, so at
