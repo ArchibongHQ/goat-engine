@@ -9898,6 +9898,10 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                 and _is_exact_signed_leg(leg, verdict))
         exact_leg["exact_final_identity"] = \
             _exact_identity_record(verdict)
+        if _parity is not None:
+            _parity.ensure_lb_fields(exact_leg)
+            _parity.stamp_signed_final_lottery_only(
+                exact_leg, verdict)
         exact_leg["exact_completion"] = {
             "category": name, "action": action}
         info["legs"] = proposed

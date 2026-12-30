@@ -892,13 +892,24 @@ def _lb_ev(leg):
     return lb + (_prob(leg.get("p_push")) or 0.0)
 
 
-def _band_violations(category, leg, t, lb=None, odds=None):
+def _band_violations(category, leg, t, lb=None, odds=None,
+                     verdict=None):
     """Category band from config. Clean floor minus 21.8
     percent. Lottery below that only when
     lottery_below_clean_floor is set, and then only inside the
-    Lottery floor, confidence minimum and odds band."""
+    Lottery floor, confidence minimum and odds band. One
+    exception, Peter 30 Dec 2026: an exact Arbiter signed
+    final below the clean floor goes Lottery only, labelled,
+    so the band never drops it."""
     lb = _lb_ev(leg) if lb is None else lb
     odds = _num(leg.get("odds")) if odds is None else odds
+    if str(category or "").lower() in LOTTERY_CATEGORIES:
+        try:
+            import leg_parity as _parity
+            if _parity.signed_final_lottery_only(leg, verdict):
+                return []
+        except Exception:  # noqa: BLE001 - fence stands
+            pass
     if str(category or "").lower() not in LOTTERY_CATEGORIES:
         # Peter discarded the clean floor as a fence on
         # 24 Dec 2026. Below minus 21.8 percent is a ranking
@@ -963,7 +974,7 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
         out.append("coherence_gap")
     # Drift is flag-only (Peter, 24 Dec 2026): bind_drift_flag
     # records it, no violation is raised for its magnitude.
-    out.extend(_band_violations(category, leg, t))
+    out.extend(_band_violations(category, leg, t, verdict=verdict))
     return list(dict.fromkeys(out))
 
 

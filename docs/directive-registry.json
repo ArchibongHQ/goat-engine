@@ -595,6 +595,31 @@
       "recovery_places_checked": [],
       "date_iso": "2026-12-25",
       "verbatim_source": "original Peter message, recorded in source field"
+    },
+    {
+      "id": "D24",
+      "directive_summary": "Arbiter signed final below the clean floor routes to Lottery only, labelled, never clean and never dropped.",
+      "exact_peter_words": "Signed final below clean floor goes Lottery only, labelled",
+      "verbatim_sha256": "cc857067402616880ffb275cf722ab90f3e12d0e72f78efb57297055a2e25070",
+      "verbatim_status": "exact",
+      "date": "2026-12-30 10:15 Nigerian time",
+      "source": "Peter option tap in OddxG chat, relayed in coordinator brief 30 Dec 2026.",
+      "scope": "Exact Arbiter signed final with lower-bound EV below minus 21.8 percent reaches the Lottery ticket as itself, labelled below_clean_floor with ranking penalty, even when it fails the ordinary Lottery fence on odds band, confidence, Lottery lower-bound floor or thin data. Never a clean slip. Unsigned legs and copied stamps keep every fence. Banned direction, kickoff, market gone, coherence, audit and contract fences still refuse by name. Registry note: rows D24 to D32 also exist on the separate registry branch; renumber this row when that branch lands so identifiers stay unique.",
+      "artefact_field": "lottery_ticket leg signed_final_lottery_only, below_clean_floor and clean_floor_penalty_pts, exact_final_coverage exact_covered",
+      "status": "implemented on board stack PR1195, board reflection proof owed",
+      "owner": "Board stack lane",
+      "superseded_by": null,
+      "supersedes": [],
+      "summary_authoritative": false,
+      "verbatim_note": "Exact words recorded. Quote them character for character.",
+      "scope_source": "Coordinator brief scope. The exact quote governs.",
+      "board_reflection_evidence": "Ramtha exact final test places the signed final in lottery_ticket labelled. Fresh board reflection owed.",
+      "acceptance_test_replay": "Failing-first Ramtha test: exact_covered 0 before, 1 in lottery_ticket labelled after. Unsigned and copied-stamp legs still refuse the Lottery fence.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-30",
+      "verbatim_source": "original Peter message, recorded in source field"
     }
   ]
 }

@@ -144,6 +144,46 @@ class TestLotteryFenceUnits(unittest.TestCase):
             self.assertFalse(ok, reason)
             self.assertIn(reason, reasons)
 
+    def test_signed_final_below_clean_floor_lottery_only(self):
+        # Peter, 30 Dec 2026 10:15 WAT: signed final below
+        # clean floor goes Lottery only, labelled. Odds,
+        # confidence and Lottery lb floor all fail here.
+        v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
+        v["arbiter_final"] = True
+        self.assertEqual(parity.lottery_fence(v), (True, []))
+        self.assertTrue(
+            parity.slip_admission_ok("lottery_ticket", v))
+        self.assertFalse(parity.slip_admission_ok("steady_2", v))
+        self.assertIn(
+            "below_clean_floor_lottery_only",
+            parity.admission_reasons("steady_2", v))
+        self.assertTrue(
+            parity.stamp_signed_final_lottery_only(v))
+        self.assertTrue(v["signed_final_lottery_only"])
+        self.assertTrue(v["below_clean_floor"])
+        self.assertGreater(v["clean_floor_penalty_pts"], 0)
+        self.assertIsNone(parity.bound_admission_reason(
+            "lottery_ticket", v, 4.57))
+
+    def test_unsigned_below_clean_floor_keeps_lottery_fence(self):
+        v = leg(odds=4.57, conf=17.4, implied=16.6, lb_ev=-0.60)
+        ok, reasons = parity.lottery_fence(v)
+        self.assertFalse(ok)
+        self.assertIn("lottery_odds_out_of_band", reasons)
+        self.assertFalse(
+            parity.slip_admission_ok("lottery_ticket", v))
+
+    def test_copied_stamp_other_outcome_gains_nothing(self):
+        verdict = leg(odds=4.57, conf=17.4, implied=16.6,
+                      lb_ev=-0.60)
+        verdict["arbiter_final"] = True
+        copied = dict(verdict, outcome="Under 2.5")
+        ok, _reasons = parity.lottery_fence(
+            copied, verdict=verdict)
+        self.assertFalse(ok)
+        self.assertFalse(parity.signed_final_lottery_only(
+            copied, verdict))
+
     def test_missing_story_is_label_not_fence(self):
         v = leg(aligned=False)
         del v["story_pick"]

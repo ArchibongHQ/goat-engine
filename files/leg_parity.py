@@ -933,6 +933,35 @@ def clean_floor_penalty_pts(leg):
     return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
 
 
+def signed_final_lottery_only(leg, verdict=None):
+    """True for an exact Arbiter signed final below the clean
+    floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below
+    clean floor goes Lottery only, labelled". Such a final
+    reaches the Lottery ticket as itself even when it fails
+    the ordinary Lottery fence on odds band, confidence,
+    Lottery lower-bound floor or thin data. It never sits on
+    a clean slip and is never dropped for those fence values.
+    Identity is the exact signed leg definition, so a copied
+    stamp on a different market, outcome or line gains
+    nothing. Banned direction, kickoff, market gone,
+    coherence, audit and contract fences still refuse by
+    their own names in their own homes."""
+    return bool(below_clean_floor(leg)
+                and exact_signed_leg(leg, verdict))
+
+
+def stamp_signed_final_lottery_only(leg, verdict=None):
+    """Stamp the Lottery-only label fields on a signed final
+    below the clean floor. Returns True when stamped."""
+    if not isinstance(leg, dict) or not signed_final_lottery_only(
+            leg, verdict):
+        return False
+    leg["signed_final_lottery_only"] = True
+    leg["below_clean_floor"] = True
+    leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
+    return True
+
+
 def clean_lb_ok(category, leg):
     """True when a leg may sit on this category under the clean
     floor (Peter, 29 Dec 2026): clean slips admit lower-bound
@@ -999,13 +1028,19 @@ def story_aligned(leg):
             str(sp.get("outcome") or "").strip().lower()
 
 
-def lottery_fence(leg, odds=None):
+def lottery_fence(leg, odds=None, verdict=None):
     """(ok, reasons) for the Lottery sanity fence at one price.
 
     odds defaults to the leg's analysed odds; at booking the
     bound price is judged, with lb_ev already repriced at that
     price by the caller. Missing odds, confidence, story or
-    lb_ev fails closed: the fence admits only proven legs."""
+    lb_ev fails closed: the fence admits only proven legs.
+    One exception, Peter 30 Dec 2026: an exact Arbiter signed
+    final below the clean floor goes Lottery only, labelled,
+    so this fence never drops it for odds band, confidence,
+    Lottery lower-bound floor or thin data."""
+    if signed_final_lottery_only(leg, verdict):
+        return True, []
     reasons = []
     price = _num(odds) if odds is not None else _num(
         (leg or {}).get("odds"))
