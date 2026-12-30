@@ -328,25 +328,67 @@ export function createFakePaperclipClient({ mode = 'up' } = {}) {
 
 function normaliseMappings(data) {
   if (!data) return [];
+  // Strict shape. Coercing a poisoned mapping, for example an
+  // unknown status becoming failed, would reopen the duplicate
+  // dispatch path the pending claim exists to block. Any malformed
+  // field makes the whole store corrupt and blocks dispatch.
+  if (typeof data !== 'object' || Array.isArray(data)) return null;
+  if (data.version !== 1) return null;
   if (!Array.isArray(data.mappings)) return null;
+  const allowedKeys = new Set(['incidentId', 'status', 'issueId',
+    'runId', 'attempts', 'trigger', 'breakClass', 'createdAt',
+    'updatedAt', 'lastError', 'taskStatus']);
   const mappings = [];
+  const seen = new Set();
   for (const item of data.mappings) {
-    const incidentId = cleanId(item?.incidentId);
-    if (!incidentId) return null;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return null;
+    }
+    if (Object.keys(item).some((key) => !allowedKeys.has(key))) {
+      return null;
+    }
+    const incidentId = cleanId(item.incidentId);
+    if (!incidentId || incidentId !== item.incidentId
+      || seen.has(incidentId)) return null;
+    seen.add(incidentId);
+    if (!['pending', 'dispatched', 'failed'].includes(item.status)) {
+      return null;
+    }
+    if (!Number.isSafeInteger(item.attempts) || item.attempts < 1
+      || item.attempts >= Number.MAX_SAFE_INTEGER) {
+      return null;
+    }
+    for (const key of ['issueId', 'runId']) {
+      if (item[key] !== null && item[key] !== undefined
+        && cleanId(item[key]) !== item[key]) return null;
+    }
+    for (const key of ['trigger', 'breakClass']) {
+      if (typeof item[key] !== 'string' || !item[key]
+        || item[key].length > 80) return null;
+    }
+    for (const key of ['createdAt', 'updatedAt']) {
+      if (item[key] !== null && item[key] !== undefined
+        && (typeof item[key] !== 'string'
+          || Number.isNaN(Date.parse(item[key])))) return null;
+    }
+    for (const key of ['lastError', 'taskStatus']) {
+      if (item[key] !== null && item[key] !== undefined
+        && (typeof item[key] !== 'string' || item[key].length > 200)) {
+        return null;
+      }
+    }
     mappings.push({
       incidentId,
-      status: ['pending', 'dispatched', 'failed'].includes(item.status)
-        ? item.status : 'failed',
-      issueId: cleanId(item.issueId),
-      runId: cleanId(item.runId),
-      attempts: Number.isSafeInteger(item.attempts) && item.attempts > 0
-        ? item.attempts : 1,
-      trigger: cleanLabel(item.trigger, 'unknown'),
-      breakClass: cleanLabel(item.breakClass, 'unknown'),
-      createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
-      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null,
-      lastError: cleanLabel(item.lastError, null),
-      taskStatus: cleanLabel(item.taskStatus, null),
+      status: item.status,
+      issueId: item.issueId ?? null,
+      runId: item.runId ?? null,
+      attempts: item.attempts,
+      trigger: item.trigger,
+      breakClass: item.breakClass,
+      createdAt: item.createdAt ?? null,
+      updatedAt: item.updatedAt ?? null,
+      lastError: item.lastError ?? null,
+      taskStatus: item.taskStatus ?? null,
     });
   }
   return mappings;
@@ -356,20 +398,42 @@ function normaliseMappings(data) {
 // before Paperclip is called. If the process stops after Paperclip creates
 // an issue but before completion is recorded, the pending claim blocks a
 // duplicate and waits for reconciliation against the external reference.
-export function createPaperclipMappingStore({ path = null } = {}) {
-  const loaded = loadControlsFile(path);
+export function createPaperclipMappingStore({
+  path = null, initialState = null, onChange = null,
+  snapshotStatus = null,
+} = {}) {
+  // Snapshot backing works as in the agent repair store: load once
+  // through the seam, mark dirty on mutation, corrupt blocks all.
+  // This proves mapping durability only. It is not a real Paperclip
+  // connection and claims none.
+  const snapshotBacked = typeof onChange === 'function';
+  const loaded = snapshotBacked ? { status: 'empty', data: null }
+    : loadControlsFile(path);
+  const initial = snapshotBacked ? initialState : loaded.data;
   let mappings = loaded.status === 'corrupt'
-    ? null : normaliseMappings(loaded.data);
-  if (loaded.data && mappings === null) mappings = null;
-  if (!loaded.data && loaded.status !== 'corrupt') mappings = [];
+    ? null : normaliseMappings(initial);
+  if (initial && mappings === null) mappings = null;
+  if (!initial && loaded.status !== 'corrupt') mappings = [];
+  const status = mappings === null ? 'corrupt'
+    : snapshotBacked ? (snapshotStatus || 'snapshot')
+      : path ? 'durable' : 'memory';
 
   const persist = () => {
+    if (snapshotBacked) {
+      onChange(structuredClone({ version: 1, mappings }));
+      return;
+    }
     if (path) saveControlsFile(path, { version: 1, mappings });
   };
   const copy = (mapping) => (mapping ? { ...mapping } : null);
 
   return {
     get corrupt() { return mappings === null; },
+    get status() { return status; },
+    snapshot() {
+      return mappings === null ? null
+        : structuredClone({ version: 1, mappings });
+    },
     get(incidentId) {
       if (mappings === null) return null;
       return copy(mappings.find((item) => item.incidentId === incidentId));
@@ -389,6 +453,10 @@ export function createPaperclipMappingStore({ path = null } = {}) {
         return { ok: true, claimed: false, mapping: copy(existing) };
       }
       if (existing) {
+        if (existing.attempts >= Number.MAX_SAFE_INTEGER - 1) {
+          return { ok: false,
+            error: 'paperclip_mapping_attempts_exhausted' };
+        }
         existing.status = 'pending';
         existing.issueId = null;
         existing.runId = null;
@@ -589,6 +657,7 @@ export async function dispatchRepairViaPaperclip(event = {}, {
   ceoAgentId = null,
   auditStore = null,
   notify = null,
+  claimBarrier = null,
   now = Date.now(),
 } = {}) {
   const assignment = classifyRepair(event);
@@ -650,6 +719,24 @@ export async function dispatchRepairViaPaperclip(event = {}, {
       mapping: claim.mapping, stage: 'duplicate_refused' };
   }
 
+  // Durable claim barrier. In snapshot mode the claim only marks
+  // the snapshot dirty, so the caller awaits the version guarded
+  // commit here, before any external call. A failed commit refuses
+  // dispatch and the client is never called, because an external
+  // issue without a durable pending claim could dispatch twice
+  // after a crash. The pending claim stays in memory and blocks a
+  // duplicate in this process.
+  if (typeof claimBarrier === 'function') {
+    try {
+      await claimBarrier(claim.mapping);
+    } catch (error) {
+      audit('agents.paperclip_dispatch_refused',
+        { error: 'paperclip_claim_commit_failed' });
+      return { ok: false, driver, assignment,
+        error: 'paperclip_claim_commit_failed',
+        mapping: claim.mapping, stage: 'claim_commit_failed' };
+    }
+  }
   const issue = buildPaperclipIssue(event, { assignment, ceoAgentId });
   const created = await client.createIssue(issue);
   if (!created?.ok) {

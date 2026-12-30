@@ -54,7 +54,8 @@ function localEntitlementView(entry, nowMs, source = 'public_app_store') {
     throw new AccountStoreCorrupt('public app entitlement record shape is wrong');
   }
   const expiresAtMs = finite(entry.expiresAt);
-  const graceEndsAtMs = expiresAtMs === null ? null : expiresAtMs + 7 * DAY_MS;
+  const graceEndsAtMs = expiresAtMs === null || entry.tier !== 'odogwu' || entry.noGrace
+    ? null : expiresAtMs + 2 * DAY_MS;
   const status = entry.revoked
     ? 'revoked'
     : expiresAtMs !== null && nowMs < expiresAtMs

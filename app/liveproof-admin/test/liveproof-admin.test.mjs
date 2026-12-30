@@ -8,6 +8,8 @@ import {
 
 const PASSWORD = 'local-admin-placeholder';
 const NOW = new Date('2026-12-16T00:30:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 let app; let base;
 
 const seed = {
@@ -44,7 +46,7 @@ const seed = {
   // Ended exclusion, still marked active: reverse may close it out.
   // An unended one can never be reversed early, by anyone.
   selfExclusions: [
-    { id: 'ex1', userId: 'u2', status: 'active', endsAt: '2026-12-15T00:00:00.000Z' },
+    { id: 'ex1', userId: 'u2', status: 'active', endsAt: relative(-DAY - 1800e3) },
   ],
   trinityModelVersions: [
     { route: 'coding', resolvedModel: 'glm-5.4', resolvedVersion: '5.4', source: 'latest' },
@@ -127,7 +129,7 @@ const CALLS = {
   'abuse-rule.apply': ['/api/abuse-rules/trial-farming/apply', { userId: 'u1', observed: 3 }],
   'abuse-rule.update': ['/api/abuse-rules/scrapers', { threshold: 100 }],
   'harm.controls': ['/api/harm/controls', { coolingOffHours: 24 }],
-  'harm.self-exclusion-start': ['/api/harm/self-exclusions', { userId: 'u2', endsAt: '2027-01-16T00:00:00.000Z' }],
+  'harm.self-exclusion-start': ['/api/harm/self-exclusions', { userId: 'u2', endsAt: relative(30 * DAY) }],
   'harm.self-exclusion-reverse': ['/api/harm/self-exclusions/ex1/reverse', {}],
   'announcement.publish': ['/api/announcements', { title: 'Beta note', text: 'Local rehearsal announcement.' }],
   // Expire names the announcement publish just created. In the
@@ -342,10 +344,10 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
   assert.ok(flags.body.flags.every((f) => f.owner === 'unassigned' && f.expiry === null
     && f.expired === null && f.alerts.includes('owner_unassigned')
     && f.alerts.includes('expiry_missing')), 'flag owner and expiry gaps alert, not invented');
-  const expired = enrichFlag({ name: 'old', enabled: true }, { owner: 'ops', expiry: '2026-01-01', cohort: 'beta' }, NOW);
+  const expired = enrichFlag({ name: 'old', enabled: true }, { owner: 'ops', expiry: relative(-30 * DAY), cohort: 'beta' }, NOW);
   assert.equal(expired.expired, true);
   assert.ok(expired.alerts.includes('expired_flag'));
-  const soon = enrichFlag({ name: 'soon', enabled: false }, { owner: 'ops', expiry: '2026-12-25' }, NOW);
+  const soon = enrichFlag({ name: 'soon', enabled: false }, { owner: 'ops', expiry: relative(9 * DAY) }, NOW);
   assert.ok(soon.alerts.includes('expiring_within_14_days'));
 
   const abuse = await call('/liveproof/abuse-rules', { token: await login('operator') });
