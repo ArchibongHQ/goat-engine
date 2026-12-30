@@ -118,12 +118,13 @@ class TestStageRunChainD70(unittest.TestCase):
         os.makedirs(oracle)
         with open(os.path.join(oracle, "MANIFEST.json"), "wb") as fh:
             fh.write(b'{"fake": true}\n')
-        # Test-change-reason: PR1220 staging also requires the verbatim
-        # oracle_xg tree; fake one-file tree keeps assertions exact.
-        xg = os.path.join(src, "oracle_xg")
-        os.makedirs(xg)
-        with open(os.path.join(xg, "HASH_MANIFEST.json"), "wb") as fh:
-            fh.write(b'{}\n')
+        # Test-change-reason: staging also requires the verbatim
+        # oracle_xg and oracle_full trees and fails closed without
+        # them; fake one-file trees keep flat-file assertions exact.
+        for tree in ("oracle_xg", "oracle_full"):
+            os.makedirs(os.path.join(src, tree))
+            with open(os.path.join(src, tree, "HASH_MANIFEST.json"), "wb") as fh:
+                fh.write(b'{"fake": true}\n')
         return src
 
     def test_stages_all_four_files_byte_identical(self):
@@ -135,7 +136,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["staged"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/", "oracle_xg/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
             self.assertEqual(result["already"], [])
             self.assertEqual(result["replaced"], [])
@@ -159,7 +160,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["already"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/", "oracle_xg/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
             self.assertEqual(result["staged"], [])
             self.assertEqual(result["replaced"], [])
@@ -204,10 +205,10 @@ class TestStageRunChainD70(unittest.TestCase):
             run_dir = os.path.join(tmp, "run")
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertFalse(ok)
-            # One problem per flat file plus one each for the single
-            # files in the fake Oracle trees.
+            # One problem per flat file plus one for the single
+            # file in each fake Oracle tree (imported, xg, full).
             self.assertEqual(len(problems),
-                             len(stage_run_chain.STAGE_FILES) + 2)
+                             len(stage_run_chain.STAGE_FILES) + 3)
             stage_run_chain.stage_chain(run_dir, src)
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok)
@@ -325,7 +326,7 @@ class TestStageRunChainD70(unittest.TestCase):
             self.assertEqual(
                 sorted(result["staged"]),
                 sorted(list(stage_run_chain.STAGE_FILES)
-                       + ["oracle_imported/", "oracle_xg/"]),
+                       + ["oracle_imported/", "oracle_xg/", "oracle_full/"]),
             )
 
             after = _import_in_dir(
@@ -384,11 +385,11 @@ class BytecodeStagingTests(unittest.TestCase):
     staged in a different folder, is an unexpected extra file and
     is refused. A symlinked cache entry is refused even when its
     name is valid, so a link can never stand in for staged code.
-    Both staged trees (oracle_xg and oracle_imported) follow the
-    same rule in stage_chain and check_chain.
+    All staged trees (oracle_xg, oracle_imported and oracle_full)
+    follow the same rule in stage_chain and check_chain.
     """
 
-    TREES = ("oracle_xg", "oracle_imported")
+    TREES = ("oracle_xg", "oracle_imported", "oracle_full")
 
     def _src_with_modules(self, tmp):
         src = TestStageRunChainD70._fake_files_dir(self, tmp)
@@ -399,6 +400,29 @@ class BytecodeStagingTests(unittest.TestCase):
             os.makedirs(os.path.join(root, "lib"))
             with open(os.path.join(root, "lib", "nested.py"), "w") as fh:
                 fh.write("VALUE = 2\n")
+        # Test-change-reason: empty-manifest refusal means a fake
+        # tree holding real modules needs a truthful hash manifest,
+        # in each tree shape, or staging rightly refuses it.
+        for tree in ("oracle_xg", "oracle_full"):
+            root = os.path.join(src, tree)
+            entries = {}
+            for dirpath, _dn, filenames in os.walk(root):
+                for filename in filenames:
+                    if filename == "HASH_MANIFEST.json":
+                        continue
+                    path = os.path.join(dirpath, filename)
+                    with open(path, "rb") as fh:
+                        entries[os.path.relpath(path, root)] = \
+                            hashlib.sha256(fh.read()).hexdigest()
+            if tree == "oracle_xg":
+                manifest = entries
+            else:
+                manifest = {"files": [
+                    {"path": path, "sha256": digest,
+                     "bytes": os.path.getsize(os.path.join(root, path))}
+                    for path, digest in sorted(entries.items())]}
+            with open(os.path.join(root, "HASH_MANIFEST.json"), "w") as fh:
+                json.dump(manifest, fh)
         return src
 
     def _pyc_name(self, stem):
@@ -417,7 +441,7 @@ class BytecodeStagingTests(unittest.TestCase):
         with open(path, "wb") as fh:
             fh.write(b"cached-bytecode")
 
-    def test_valid_bytecode_accepted_both_trees(self):
+    def test_valid_bytecode_accepted_all_trees(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self._src_with_modules(tmp)
             run_dir = os.path.join(tmp, "run")
@@ -437,7 +461,7 @@ class BytecodeStagingTests(unittest.TestCase):
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok, problems)
 
-    def test_evil_pyc_in_pycache_refused_both_trees(self):
+    def test_evil_pyc_in_pycache_refused_all_trees(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self._src_with_modules(tmp)
             run_dir = os.path.join(tmp, "run")
@@ -471,7 +495,7 @@ class BytecodeStagingTests(unittest.TestCase):
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok, problems)
 
-    def test_symlinked_valid_pyc_refused_both_trees(self):
+    def test_symlinked_valid_pyc_refused_all_trees(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self._src_with_modules(tmp)
             run_dir = os.path.join(tmp, "run")
@@ -507,6 +531,29 @@ class BytecodeStagingTests(unittest.TestCase):
                 self.assertEqual(fh.read(), b"victim-bytecode")
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok, problems)
+
+
+class EmptyManifestRefusalTests(unittest.TestCase):
+    """Main empty-manifest refusal kept in the merge union."""
+
+    def test_empty_manifest_refused_both_hash_trees(self):
+        for tree in ("oracle_xg", "oracle_full"):
+            with self.subTest(tree=tree), \
+                    tempfile.TemporaryDirectory() as tmp:
+                src = TestStageRunChainD70._fake_files_dir(self, tmp)
+                with open(os.path.join(src, tree, "HASH_MANIFEST.json"),
+                          "w") as fh:
+                    fh.write("{}")
+                with self.assertRaises(ValueError) as caught:
+                    stage_run_chain.stage_chain(
+                        os.path.join(tmp, "run"), src)
+                self.assertIn("empty or truncated manifest",
+                              str(caught.exception))
+                ok, problems = stage_run_chain.check_chain(
+                    os.path.join(tmp, "run"), src)
+                self.assertFalse(ok)
+                self.assertTrue(any("empty or truncated manifest" in p
+                                    for p in problems), problems)
 
 
 if __name__ == "__main__":

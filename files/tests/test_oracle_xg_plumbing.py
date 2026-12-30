@@ -57,6 +57,39 @@ class T2(unittest.TestCase):
         self.assertEqual(o.hash_manifest(),m)
 
 
+class T3Malformed(unittest.TestCase):
+    """Main malformed-shape tests kept in the merge union.
+
+    Test-change-reason: main cap 25 is superseded by PR 1220 cap
+    parity 40 acquire and 60 gapfill, already asserted by
+    test_cap_parity; the malformed-shape tests below are main-only
+    and stay verbatim in intent.
+    """
+    def test_apply_table_unhashable_src(self):
+        ev=[{"eventId":"1","home":"Arsenal","away":"Chelsea"}]
+        c=o.apply_table(ev,{"Arsenal":{"xgf":2.1,"xga":.9,"src":["fotmob"]},
+                            "Chelsea":{"xgf":1.4,"xga":1.2,"src":{"x":1}}})
+        self.assertEqual(c["by_src"],{"unknown":2})
+    def test_apply_fd_malformed_shapes(self):
+        ev=[{"eventId":"1","home":"A","away":"B"},"bad"]
+        c=o.apply_football_data(ev,{"features":{"1":{"fd_home":["bad"],"fd_away":{}}}})
+        self.assertEqual(c["matched"],0)
+        self.assertNotIn("oracle_football_data",ev[0])
+        self.assertEqual(o.apply_football_data(ev,["bad"])["matched"],0)
+        self.assertEqual(o.apply_football_data(ev,{"features":["bad"]})["matched"],0)
+    def test_empty_hash_manifest_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = pathlib.Path(tmp)
+            (tools / "HASH_MANIFEST.json").write_text("{}")
+            old = o.TOOLS
+            try:
+                o.TOOLS = tools
+                with self.assertRaises(ValueError):
+                    o.hash_manifest()
+            finally:
+                o.TOOLS = old
+
+
 class FootballDataTests(unittest.TestCase):
     def test_stale_catchup_mirrors_oracle(self):
         import time
@@ -413,7 +446,11 @@ class SecurityPlumbingTests(unittest.TestCase):
             self.assertEqual(payload,{}); self.assertTrue(any("date" in str(r).lower() for r in results))
         ev=[{"eventId":"1","home":"A","away":"B"}]
         c=o.apply_football_data(ev,{"features":{"1":{"fd_home":"bad","fd_away":[]}}})
-        self.assertEqual(c["matched"],1)
+        # Test-change-reason: main malformed-shape refusal counts a
+        # block matched only with a validated side; both sides here
+        # are malformed, so matched is zero, never one.
+        self.assertEqual(c["matched"],0)
+        self.assertEqual(c["malformed"],2)
 
 class ReviewBlockTests(unittest.TestCase):
     def _teams(self, tmp, events=None):

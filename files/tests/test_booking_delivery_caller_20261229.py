@@ -1681,10 +1681,9 @@ class ManifestWiringTest(unittest.TestCase):
         joined = " ".join(manifest["notes"])
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 61)
-        # Test-change-reason: PR 1220 oracle_xg closure recount,
-        # 61 core plus 418 import closure equals 479 unique names.
-        self.assertEqual(len(manifest["import_closure"]), 418)
-        self.assertEqual(len(names), 479)
+        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 842/903.
+        self.assertEqual(len(manifest["import_closure"]), 842)
+        self.assertEqual(len(names), 903)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

@@ -40,6 +40,7 @@ sys.path.insert(0, STAGING)
 sys.path.insert(0, HERE)
 
 import acceptance  # noqa: E402
+from ci_skip import copy_json_fixture, has_path, materialize_json_file  # noqa: E402
 
 # Never let tempfile land on the 512 MB /tmp tmpfs: point it at ./tmp
 # (large filesystem) unless the caller already set TMPDIR.
@@ -248,10 +249,13 @@ class MutantV2Test(unittest.TestCase):
 
     def setUp(self):
         for p in (VERDICTS, SLIPS, EVENTS, VALIDATOR):
-            if not os.path.exists(p):
+            if not has_path(p):  # archived .json.gz counts present
                 self.skipTest(f"missing fixture: {p}")
         self.td = tempfile.mkdtemp(prefix="a3rat_", dir=SCRATCH)
         self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
+        # Validator subprocess needs a plain events path; materialise
+        # the archived sibling into the temp dir, never the run folder.
+        self.events_plain = materialize_json_file(EVENTS, self.td)
 
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
@@ -271,7 +275,8 @@ class MutantV2Test(unittest.TestCase):
         acceptance.rebaseline_c1_weights(
             os.path.join(self.td, "verdicts_mutant_r11.json"))
         rc, out = run_validator(
-            os.path.join(self.td, "verdicts_mutant_r11.json"), SLIPS, EVENTS)
+            os.path.join(self.td, "verdicts_mutant_r11.json"), SLIPS,
+            self.events_plain)
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
@@ -295,7 +300,8 @@ class MutantV2Test(unittest.TestCase):
         acceptance.rebaseline_c1_weights(
             os.path.join(self.td, "verdicts_mutant_r21.json"))
         rc, out = run_validator(
-            os.path.join(self.td, "verdicts_mutant_r21.json"), SLIPS, EVENTS)
+            os.path.join(self.td, "verdicts_mutant_r21.json"), SLIPS,
+            self.events_plain)
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
@@ -355,7 +361,7 @@ class ChecklistDateDirTest(unittest.TestCase):
 
     def test_manifest_written_in_date_named_dir(self):
         for p in (VERDICTS, SLIPS, EVENTS, CHECKLIST):
-            if not os.path.exists(p):
+            if not has_path(p):  # archived .json.gz counts present
                 self.skipTest(f"missing fixture: {p}")
         run = os.path.join(self.td, "2026-12-01")
         os.makedirs(run)
@@ -364,8 +370,12 @@ class ChecklistDateDirTest(unittest.TestCase):
                      "events.json", "fixtures.json", "coverage.json",
                      "report.html"):
             src = os.path.join(RUN_DIR, name)
-            if os.path.exists(src):
-                shutil.copyfile(src, os.path.join(run, name))
+            if has_path(src):
+                # JSON fixtures may survive only archived (.json.gz).
+                if name.endswith(".json"):
+                    copy_json_fixture(src, os.path.join(run, name))
+                else:
+                    shutil.copyfile(src, os.path.join(run, name))
         r = subprocess.run(
             [sys.executable, CHECKLIST, run,
              "--verdicts", "verdicts_v6_corrected.json",

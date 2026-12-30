@@ -670,15 +670,21 @@ def apply_table(events, table):
     """Read team_xg_table into event xg bucket, src + provenance preserved."""
     import xg_provenance
     by_key = {}
-    for k, v in (table or {}).items():
+    if not isinstance(table, dict):
+        table = {}
+    for k, v in table.items():
         if isinstance(v, dict):
             by_key[_key(k)] = v
             n = _norm(k)
             if n: by_key[_key(n)] = v
     counts = {"fixtures": 0, "fixtures_both_sides": 0, "by_src": {},
-              "by_kind": {}, "missing": []}
+              "by_kind": {}, "missing": [], "malformed": 0}
     for ev in events or []:
-        counts["fixtures"] += 1; pair = dict(ev.get("xg") or {}); filled = 0
+        counts["fixtures"] += 1
+        if not isinstance(ev, dict):
+            counts["malformed"] += 1; continue
+        pair = dict(ev.get("xg") or {}) if isinstance(ev.get("xg"), dict) else {}
+        filled = 0
         for side in ("home", "away"):
             row = by_key.get(_key(ev.get(side))) or by_key.get(_key(_norm(ev.get(side)) or "")) or {}
             xgf, xga = row.get("xgf"), row.get("xga")
@@ -716,7 +722,9 @@ def apply_table(events, table):
             ev["xg"] = pair
             if filled == 2:
                 ev["oracle_xg"] = pair
-                ev.setdefault("statscoverage", {})["xg_present"] = True
+                if not isinstance(ev.get("statscoverage"), dict):
+                    ev["statscoverage"] = {}
+                ev["statscoverage"]["xg_present"] = True
         if filled == 2: counts["fixtures_both_sides"] += 1
     return counts
 
@@ -732,8 +740,12 @@ def hash_manifest():
     """
     try:
         expected_map = _read_json_bounded(TOOLS / "HASH_MANIFEST.json")
-    except Exception:
-        expected_map = {}
+    except Exception as exc:
+        raise ValueError("oracle_xg hash manifest unreadable, "
+                         "refused: %s" % type(exc).__name__) from exc
+    if not isinstance(expected_map, dict) or not expected_map:
+        raise ValueError("empty or malformed oracle_xg hash "
+                         "manifest refused")
     out = {}
     for p in sorted(TOOLS.rglob("*.py")):
         raw = p.read_bytes()
@@ -929,28 +941,64 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         shutil.rmtree(staging, ignore_errors=True)
 
 def apply_football_data(events, payload):
-    """Merge fd blocks into events, source football-data preserved."""
+    """Merge fd blocks into events, source football-data preserved.
+
+    Malformed payload, features, event and side shapes are rejected
+    by name in counts and never crash; matched counts only a block
+    with at least one validated side, so a malformed block never
+    stamps oracle_football_data or coverage on the event.
+    """
     import xg_provenance
-    feats = (payload or {}).get("features") if isinstance(payload, dict) else {}
-    if not isinstance(feats, dict): feats = {}
-    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {}}
+    feats = payload.get("features") if isinstance(payload, dict) else None
+    if not isinstance(feats, dict):
+        feats = {}
+    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
+              "malformed": 0}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
+        if not isinstance(ev, dict):
+            counts["malformed"] += 1; continue
         block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
-        if not isinstance(block, dict): continue
-        ev["oracle_football_data"] = {k: v for k, v in block.items() if isinstance(k, str) and (isinstance(v, (str, int, float, bool)) or v is None or (isinstance(v, dict) and len(v) <= 64))}
-        ev.setdefault("statscoverage", {})["football_data"] = True
-        counts["matched"] += 1; counts["by_src"]["football-data"] = counts["by_src"].get("football-data", 0) + 1
+        if not isinstance(block, dict):
+            if block is not None: counts["malformed"] += 1
+            continue
+        validated = {}
         for side in ("home", "away"):
-            fd_side = block.get("fd_" + side) if isinstance(block.get("fd_" + side), dict) else {}
+            fd_side = block.get("fd_" + side)
+            if not isinstance(fd_side, dict):
+                if fd_side is not None: counts["malformed"] += 1
+                continue
             xgf, xga = fd_side.get("xg_for"), fd_side.get("xg_against")
-            pair = ev.setdefault("xg", {})
-            if side not in pair and isinstance(xgf, (int, float)) and not isinstance(xgf, bool) and isinstance(xga, (int, float)) and not isinstance(xga, bool) and math.isfinite(xgf) and math.isfinite(xga) and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75:
-                pair[side] = {"xgf": float(xgf), "xga": float(xga), "src": "football-data",
-                              "confidence": "measured", "elo": fd_side.get("elo"),
-                              "kind": fd_cls["kind"], "xg_kind": fd_cls["kind"],
-                              "weight": min(fd_cls["weight"], 0.5),
-                              "measured": bool(fd_cls.get("measured")),
-                              "low_confidence": bool(fd_cls.get("low_confidence")),
-                              "provenance_reason": fd_cls["reason"]}
+            if (isinstance(xgf, (int, float)) and not isinstance(xgf, bool)
+                    and isinstance(xga, (int, float))
+                    and not isinstance(xga, bool)
+                    and math.isfinite(xgf) and math.isfinite(xga)
+                    and 0.05 <= xgf <= 3.75 and 0.05 <= xga <= 3.75):
+                validated[side] = (float(xgf), float(xga), fd_side.get("elo"))
+        if not validated:
+            continue
+        ev["oracle_football_data"] = {
+            k: v for k, v in block.items()
+            if isinstance(k, str) and (isinstance(v, (str, int, float, bool))
+                                       or v is None
+                                       or (isinstance(v, dict) and len(v) <= 64))}
+        if not isinstance(ev.get("statscoverage"), dict):
+            ev["statscoverage"] = {}
+        ev["statscoverage"]["football_data"] = True
+        counts["matched"] += 1
+        counts["by_src"]["football-data"] = \
+            counts["by_src"].get("football-data", 0) + 1
+        if not isinstance(ev.get("xg"), dict):
+            ev["xg"] = {}
+        for side, (xgf, xga, elo) in validated.items():
+            if side not in ev["xg"]:
+                ev["xg"][side] = {"xgf": xgf, "xga": xga,
+                                  "src": "football-data",
+                                  "confidence": "measured", "elo": elo,
+                                  "kind": fd_cls["kind"],
+                                  "xg_kind": fd_cls["kind"],
+                                  "weight": min(fd_cls["weight"], 0.5),
+                                  "measured": bool(fd_cls["measured"]),
+                                  "low_confidence": bool(fd_cls["low_confidence"]),
+                                  "provenance_reason": fd_cls["reason"]}
     return counts

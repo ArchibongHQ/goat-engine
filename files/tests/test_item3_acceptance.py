@@ -23,6 +23,9 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ITEM3 = os.path.dirname(HERE)
 sys.path.insert(0, ITEM3)
+sys.path.insert(0, HERE)
+
+from ci_skip import copy_json_fixture, has_path  # noqa: E402
 
 import acceptance  # noqa: E402
 
@@ -84,7 +87,9 @@ class MutantBoardTest(unittest.TestCase):
 
     def setUp(self):
         for p in (VERDICTS, SLIPS, EVENTS, VALIDATOR):
-            if not os.path.exists(p):
+            # Archived 1 Dec events.json survives only as .json.gz;
+            # has_path counts that sibling present (30 Dec 2026).
+            if not has_path(p):
                 self.skipTest(f"missing fixture: {p}")
         self.td = tempfile.mkdtemp(prefix="item3_test_")
         self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
@@ -93,13 +98,16 @@ class MutantBoardTest(unittest.TestCase):
         self.e = os.path.join(self.td, "events.json")
         for src, dst in ((VERDICTS, self.v), (SLIPS, self.s),
                          (EVENTS, self.e)):
-            shutil.copyfile(src, dst)
+            # Decompresses the archived .json.gz sibling into the
+            # temp copy; the run folder is never written.
+            copy_json_fixture(src, dst)
         # F-212 (5 Dec 2026): the frozen board carries old-weight
         # combined_scores; re-baseline the test copy to C1 so R22 noise
         # does not drown out the rules these mutants pin (R11, R21,
         # R25). The frozen file itself is never touched.
         acceptance.rebaseline_c1_weights(self.v)
-        self.before = {p: sha256(p) for p in (VERDICTS, SLIPS, EVENTS)}
+        self.before = {p: sha256(p if os.path.exists(p) else p + ".gz")
+                       for p in (VERDICTS, SLIPS, EVENTS)}
 
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
@@ -162,7 +170,8 @@ class MutantBoardTest(unittest.TestCase):
         out_dir = os.path.join(self.td, "mutant")
         acceptance.build_mutant_board(self.v, self.s, out_dir)
         for p in (VERDICTS, SLIPS, EVENTS):
-            self.assertEqual(sha256(p), self.before[p])
+            self.assertEqual(sha256(p if os.path.exists(p) else p + ".gz"),
+                             self.before[p])
 
     def test_not_lose_edge_arithmetic(self):
         """Unit check on the Concordia numbers, independent of any file."""

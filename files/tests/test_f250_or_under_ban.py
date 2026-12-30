@@ -31,6 +31,9 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
+sys.path.insert(0, HERE)
+
+from ci_skip import has_path, load_json_file  # noqa: E402
 
 import goat_merge as gm  # noqa: E402
 import goat_scoring as gs  # noqa: E402
@@ -118,11 +121,10 @@ class TestF250OrUnderBan(unittest.TestCase):
                  "outcome": outcome}), (market, outcome))
 
     @unittest.skipUnless(
-        os.path.exists(os.path.join(RUN_9DEC, "verdicts.json")),
+        has_path(os.path.join(RUN_9DEC, "verdicts.json")),
         "VM-only: 9 Dec 2026 run folder absent")
     def test_nine_dec_verdicts_carry_exactly_five(self):
-        with open(os.path.join(RUN_9DEC, "verdicts.json")) as f:
-            data = json.load(f)
+        data = load_json_file(os.path.join(RUN_9DEC, "verdicts.json"))
         found = []
         for v in data["verdicts"]:
             if v.get("verdict") == "SELECTION" and _is_or_under_pick(
@@ -139,7 +141,7 @@ class TestF250OrUnderBan(unittest.TestCase):
             self.assertTrue(mm.is_under_direction(v), v["home"])
 
     @unittest.skipUnless(
-        os.path.exists(CANDS_9DEC),
+        has_path(CANDS_9DEC),
         "VM-only: 9 Dec 2026 batch-4 candidates absent")
     def test_nine_dec_replay_repicks_all_five(self):
         """decide_pick over the persisted batch-4 candidates.
@@ -149,8 +151,7 @@ class TestF250OrUnderBan(unittest.TestCase):
         Under combo; after the merge recompute it is also non-Under
         and the pool is non-empty (no fallback onto the combo).
         """
-        with open(CANDS_9DEC) as f:
-            data = json.load(f)
+        data = load_json_file(CANDS_9DEC)
         for eid, (home, market) in EVENT_IDS.items():
             entry = data[eid]
             dp, _ = gm.normalise_candidates(entry)
@@ -172,15 +173,14 @@ class TestF250OrUnderBan(unittest.TestCase):
                 (pick_after.get("ref") or {}).get("family"))), home)
 
     @unittest.skipUnless(
-        os.path.exists(CANDS_9DEC),
+        has_path(CANDS_9DEC),
         "VM-only: 9 Dec 2026 batch-4 candidates absent")
     def test_nine_dec_replay_changes_only_or_under_picks(self):
         """Blast radius: decide_pick bans Under itself, so recomputing
         eligibility can only move picks within the non-Under pool;
         every changed pick lands non-Under.
         """
-        with open(CANDS_9DEC) as f:
-            data = json.load(f)
+        data = load_json_file(CANDS_9DEC)
         changed = {}
         for eid, entry in data.items():
             dp, _ = gm.normalise_candidates(entry)
@@ -202,11 +202,10 @@ class TestF250OrUnderBan(unittest.TestCase):
                              pick_after.get("market") or "", eid)
 
     @unittest.skipUnless(
-        os.path.exists(os.path.join(RUN_10DEC, "verdicts.json")),
+        has_path(os.path.join(RUN_10DEC, "verdicts.json")),
         "VM-only: 10 Dec 2026 run folder absent")
     def test_ten_dec_board_carries_zero_and_passes_r17(self):
-        with open(os.path.join(RUN_10DEC, "verdicts.json")) as f:
-            data = json.load(f)
+        data = load_json_file(os.path.join(RUN_10DEC, "verdicts.json"))
         picks = [v for v in data["verdicts"]
                  if v.get("verdict") == "SELECTION"]
         or_under = [v for v in picks

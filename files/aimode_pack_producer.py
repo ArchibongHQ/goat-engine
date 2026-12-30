@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import tempfile
 
 from aimode_owner_pipeline import tasks_from_tiers
@@ -104,14 +105,16 @@ def _load_events(events_path):
         sorted(fixture_ids)
 
 
-def _default_builder(events, board_date, run_dir):
+def _default_builder_inner(events, board_date, run_dir):
     """Real pack from the supplied builder, imported lazily.
 
     Lazy so importing this producer never drags the full backfill
     module into a gate or test that only checks provenance.
     """
     import google_ai_mode
+    import oracle_full_plumbing
     import oracle_xg_plumbing
+    oracle_full_plumbing.install_import_roots()
 
     # Oracle funnel first: structured table covers teams, bundle
     # xG only residual. Plumbing only, Oracle tools verbatim.
@@ -154,7 +157,13 @@ def _default_builder(events, board_date, run_dir):
     table = (oracle_xg_plumbing.load_table(run_dir)
              if _table_fresh else {})
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
-    if table or any(e.get("oracle_football_data") for e in events):
+    # Wire hfpts inputs: xG pair plus football-data block, src kept.
+    wired, hfpts_census = oracle_full_plumbing.wire_hfpts_inputs(events)
+    events[:] = wired
+    _write_json_atomic(os.path.join(run_dir, "hfpts_inputs.json"),
+                       {"census": hfpts_census, "xg_counts": counts})
+    if table or any(isinstance(e, dict) and e.get("oracle_football_data")
+                    for e in events):
         _write_json_atomic(
             os.path.join(run_dir, "events_oracle_xg_applied.json"),
             events)
@@ -239,6 +248,22 @@ def _default_builder(events, board_date, run_dir):
                     oracle_xg_plumbing.ODDXG_AI_MODE_OWNER)
     return pack
 
+
+
+def _default_builder(events, board_date, run_dir):
+    """Default builder with import roots scoped to the call.
+
+    Main installs the anti-shadow import roots (oracle_imported
+    first, then oracle_xg and oracle_full) so hfpts wiring resolves
+    the authoritative copies. PR 1220 private staging requires the
+    writable oracle_xg tree never stay on sys.path afterwards, so
+    the caller's sys.path is restored exactly on return or error.
+    """
+    before_path = list(sys.path)
+    try:
+        return _default_builder_inner(events, board_date, run_dir)
+    finally:
+        sys.path[:] = before_path
 
 
 def produce_pack(run_dir, board_date, generation, events_path=None,

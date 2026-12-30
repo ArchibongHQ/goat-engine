@@ -345,25 +345,46 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       endpoint_notes[-1])
         self.assertIn("60 core plus 383 import closure equals 443",
                       endpoint_notes[-1])
-        # Test-change-reason: PR 1220 oracle_xg note is the last
-        # manifest note; union recount is 61 core plus 418 closure
-        # equals 479. The sharp binding note stays by name.
+        # Test-change-reason: sharp binding note is the last
+        # manifest note after restacking onto the booking landing;
+        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 842/903.
+        # union recount is 61 core plus 842 closure equals 903.
         booking_notes = [note for note in manifest["notes"]
                          if note.startswith("Booking production")]
         self.assertTrue(booking_notes)
         self.assertIn("booking_production_caller.py",
                       booking_notes[-1])
-        self.assertTrue(any("sharp_record.py" in n
-                            for n in manifest["notes"]))
+        sharp_notes = [note for note in manifest["notes"]
+                       if note.startswith("Sharp canonical")]
+        self.assertTrue(sharp_notes)
+        self.assertIn("sharp_record.py", sharp_notes[-1])
+        self.assertIn("61 core plus 384 import closure equals 445",
+                      sharp_notes[-1])
+        # Test-change-reason: merge union keeps the PR 1220 oracle_xg
+        # note, the main Oracle 409 note and a merge recount note;
+        # assert each by name, never by position alone.
+        xg_notes = [note for note in manifest["notes"]
+                    if note.startswith("Oracle xG funnel restore")]
+        self.assertTrue(xg_notes)
+        self.assertIn("oracle_xg_plumbing.py", xg_notes[-1])
+        full_notes = [note for note in manifest["notes"]
+                      if note.startswith("Oracle 409 verbatim")]
+        self.assertTrue(full_notes)
+        self.assertIn("61 core plus 842 import closure equals 903",
+                      full_notes[-1])
         note = manifest["notes"][-1]
-        self.assertIn("oracle_xg_plumbing.py", note)
-        self.assertIn("61 core plus 418 import closure equals 479",
+        self.assertIn("Merge of PR 1220 with main Oracle 409", note)
+        self.assertIn("61 core plus 842 import closure equals 903",
                       note)
+        self.assertIn("oracle_xg_plumbing.py",
+                      manifest["import_closure"])
+        self.assertIn("oracle_full_plumbing.py",
+                      manifest["import_closure"])
         self.assertIn("historical_scoring_guard.py",
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 418)
+        self.assertEqual(len(manifest["import_closure"]), 842)
 
 
 if __name__ == "__main__":

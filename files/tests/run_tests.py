@@ -251,7 +251,8 @@ def _worker(modules, result_path):
     """
     loader = unittest.TestLoader()
     totals = {"testsRun": 0, "failures": [], "errors": [],
-              "skipped": 0, "unexpectedSuccesses": [], "durations": {}}
+              "skipped": 0, "unexpectedSuccesses": [], "durations": {},
+              "details": []}
     for mod in modules:
         suite = unittest.TestSuite()
         try:
@@ -266,6 +267,10 @@ def _worker(modules, result_path):
         totals["testsRun"] += result.testsRun
         totals["failures"] += [str(t) for t, _ in result.failures]
         totals["errors"] += [str(t) for t, _ in result.errors]
+        # Hosted CI keeps only the aggregate log, so tracebacks must
+        # travel with the result or a failure is a name with no cause.
+        totals["details"] += [tb for _, tb in
+                              result.failures + result.errors]
         totals["skipped"] += len(result.skipped)
         totals["unexpectedSuccesses"] += [
             str(t) for t in result.unexpectedSuccesses]
@@ -462,11 +467,19 @@ def main():
             for mod, seconds in (payload.get("durations") or {}).items():
                 if isinstance(seconds, (int, float)) and seconds > 0:
                     measured[mod] = seconds
-            # Surface failure headers for CI grep; full detail in logs.
-            with open(log_path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if line.startswith(("FAIL: ", "ERROR: ")):
-                        print(line, end="")
+            # Surface failure headers for CI grep, then the full
+            # tracebacks: hosted CI discards worker logs, so the
+            # aggregate log is the only place a cause can be read.
+            # Headers come from the payload, never a worker-log scan:
+            # a nested probe failure inside a passing test prints an
+            # ERROR header in its worker log and must not count.
+            for name in payload["failures"]:
+                print("FAIL: " + name)
+            for name in payload["errors"]:
+                print("ERROR: " + name)
+            for detail in payload.get("details") or []:
+                for line in detail.splitlines():
+                    print("detail: " + line)
         elapsed = time.time() - started
         if measured:
             cache_path = os.environ.get("GOAT_SUITE_DURATIONS") or \

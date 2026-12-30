@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "bundle_id": "synthetic-2026-12-26-001",
+  "generated_at": "2026-12-26T00:30:00+01:00",
+  "latest_scored_date": "2026-12-25",
+  "scored_days": 21,
+  "target_days": 30,
+  "wins": 12,
+  "losses": 8,
+  "pushes": 1,
+  "metrics": {
+    "hit_rate_pct": {
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
+    },
+    "claimed_confidence_pct": {
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
+    },
+    "mean_clv_pct": {
+      "status": "unavailable",
+      "value": null,
+      "denominator": null,
+      "reason": "not publicly available"
+    }
+  },
+  "signature": {
+    "alg": "HMAC-SHA256",
+    "value": "a4103dfc974f825caab3409ddb462e1e84b61b23c32aa7ca72fb2a4fcb9efaec"
+  },
+  "claims_evidence": {
+    "per_bin_min_resolved": 0,
+    "hit_rate_ci95_pct": null,
+    "clv_coverage_pct": null,
+    "clv_close_source": null
+  }
+}
