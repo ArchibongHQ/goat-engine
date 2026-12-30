@@ -4992,7 +4992,13 @@ def main():
                 signed_final_exceptions={
                     _parity_mod.signed_leg_identity(_drop)
                     for _drop in all_drop_instances
-                    if isinstance(_drop, dict)})
+                    if isinstance(_drop, dict) and str(
+                        _drop.get("reason") or "").startswith((
+                            "already_started", "kickoff",
+                            "BOOK_AS_NOT_OFFERED", "not_offered",
+                            "suspended", "repriced_",
+                            "market_gone", "event_not_listed",
+                            "unlisted"))})
         except Exception as _prod_exc:  # noqa: BLE001
             _prod = {"refused": True, "rows": [], "counts": {},
                      "minted": 0, "verified": 0,

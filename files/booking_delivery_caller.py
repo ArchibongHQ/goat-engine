@@ -55,6 +55,7 @@ import fcntl
 import hashlib
 import math
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -521,9 +522,11 @@ def _safe_error(value, fallback):
     booker code with no credential in the prefix.
     """
     text = str(value or "")
-    for prefix in ("E3 POST ambiguous", "AMBIGUITY:"):
-        if text.startswith(prefix):
-            return text[:160]
+    if re.match(r"^E3 POST ambiguous: (timed out|curl rc=\d+|"
+                r"unparseable response)\b", text) or text.startswith(
+            "AMBIGUITY: success response carried an invalid "
+            "share code"):
+        return text[:160]
     return fallback
 
 
@@ -972,6 +975,7 @@ def _load_journal(path):
                 journal = booking_journal.strict_json_load(fh)
             slips_doc = journal.get("slips") \
                 if type(journal) is dict else None
+            booking_journal.validate_tombstones(journal)
             if type(slips_doc) is not dict or not all(
                     type(record) is dict
                     and type(record.get("code")) is str
@@ -1561,8 +1565,26 @@ def _book_goat_entries(entries, journal_path, mint, reload=None,
                     and type(record.get("code")) is str:
                 # Legacy journal record, code recorded by an
                 # older booker with no leg identity hash: trust
-                # the recorded code, never re-mint beside it,
-                # verified stays false without hash proof.
+                # the recorded code only when its shape and
+                # status are sound, never re-mint beside it,
+                # verified stays false without hash proof. Seed
+                # canonical so an identical twin aliases this
+                # code instead of minting a second one.
+                try:
+                    booking_links.validate_share_code(record["code"])
+                    _sound = record.get("status") in (
+                        None, "", "booked")
+                except Exception:  # noqa: BLE001
+                    _sound = False
+                if not _sound:
+                    rows[index] = _goat_row(
+                        kind, name, "held",
+                        "journal entry corrupt, booking blocked",
+                        legs=count)
+                    continue
+                canonical.setdefault(shared_hash, {
+                    "source": "goat", "category": kind,
+                    "journal_code": record["code"]})
                 rows[index] = _goat_row(
                     kind, name, "booked",
                     "already journaled; recorded code kept",
