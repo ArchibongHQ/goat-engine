@@ -59,7 +59,7 @@ PROXY_XG_ENV_VAR = "GOAT_PROXY_XG"
 
 # Source names that publish measured (model) xG.
 _REAL_SOURCES = {
-    "fotmob", "footystats", "understat", "fbref", "fbref.com",
+    "fotmob", "footystats", "understat", "fbref", "fbref.com", "sofascore",
     "football-data", "football_data", "football-data.co.uk", "gismo",
     # Validated gap-fill measured expected goals (Peter 24 Dec 2026):
     # accepted data is used at full weight, no tag penalty downstream.
