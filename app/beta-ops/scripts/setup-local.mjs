@@ -71,7 +71,7 @@ for (let i = 0; i < 50 && !health && !exited; i++) {
     if (res.ok) {
       const body = await res.json();
       await new Promise((r) => setTimeout(r, 250));
-      if (!exited && body.ok === true && body.mode === "local-beta"
+      if (!exited && body.ok === true && body.mode === "local-development"
         && body.envMode === "local" && body.money === false) health = body;
       else break;
     }

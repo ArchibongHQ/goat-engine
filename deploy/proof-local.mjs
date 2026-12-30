@@ -101,10 +101,10 @@ async function boot(db, payments = paymentsPath, mode = 'local') {
 }
 
 // A corrupt restored copy must exit, never serve an empty database.
-async function bootRefused(db, payments) {
+async function bootRefused(db, payments, mode = 'local') {
   const child = spawn('node', ['app/main.mjs'], {
     cwd: root,
-    env: proofEnv(db, payments),
+    env: proofEnv(db, payments, mode),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';
@@ -148,18 +148,14 @@ const call = async (path, { method = 'GET', body, token } = {}) => {
 
 let child;
 try {
-  const staging = await boot(dbPath, paymentsPath, 'staging');
-  child = staging.child;
-  const stagingReg = await call('/api/auth/register', {
-    method: 'POST',
-    body: { email, password, ageDeclared18: true, legalVersion: '2026-12-draft' },
-  });
-  step('staging placeholder register refused', staging.health.envMode === 'staging'
-    && stagingReg.status === 403, `status=${stagingReg.status}`);
-  const stagingStop = await stopGracefully(child);
-  step('graceful stop after staging refusal', stagingStop.code === 0,
-    `exit=${stagingStop.code} ms=${stagingStop.ms}`);
-  child = null;
+  // Staging is deployed mode. Without Neon subscriber storage it
+  // must refuse to boot by name, so placeholder auth can never
+  // serve there. A healthy staging boot on local files is a fail.
+  const staging = await bootRefused(dbPath, paymentsPath, 'staging');
+  step('staging boot refused without Neon storage',
+    staging.code !== 0 && staging.code !== 'still-running'
+      && /subscriber_storage|local_path_forbidden/.test(staging.err),
+    `exit=${staging.code}`);
   const first = await boot(dbPath);
   child = first.child;
   step('fresh boot health', first.health.ok === true, `mode=${first.health.mode} db=${first.health.database}`);

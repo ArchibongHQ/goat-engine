@@ -134,6 +134,7 @@ No step is skipped because a migration looks small.
    Main is never the place a migration is debugged.
 
 Compensating order for a full teardown is reverse apply order:
+`compensating/0005_subscriber_records.down.sql`, then
 `compensating/0004_clerk_email_nullable.down.sql`, then
 `compensating/0003_durable_collections.down.sql`, then
 `compensating/0002_auth_data_expand.down.sql`, then
@@ -144,3 +145,38 @@ real database: the 0004 guard refuses for exactly that reason, and
 if a real email cannot be resolved, stop instead of writing one.
 The 0001 script drops every 0001 table and both enum types, so it runs
 last and only on a branch unless Peter approves the exact main write.
+## Migration 0005 subscriber records
+
+Apply `0003_durable_collections.sql` and
+`0005_subscriber_records.sql` in filename order on a branch first.
+Verify both new tables have row security enabled and forced, the
+state version row exists at version 0, the owner index exists, and
+the application role can select, insert, update and delete records
+only under the service or administrator role. A user context must not
+read another owner record. No context must read nothing.
+
+Before the first Neon boot, stop the local writer, copy the local
+database and payments files, and dry-run the cutover import with
+`node app/db/scripts/import-local-subscriber-state.mjs --local-db
+<path> --payments <path>`. The dry run writes nothing and prints
+collection counts only. Compare those counts with the copied files.
+Apply only after owner approval, with `--apply
+--confirm-empty-neon`. The import refuses a non-empty target, commits
+once, reloads, and verifies counts. Only then set
+`GOAT_STORAGE_MODE=neon`, pooled `DATABASE_URL` and
+`GOAT_DB_SERVICE_USER_ID` in Coolify secrets or the approved secret
+store. Remove `GOAT_LOCAL_DB`, `GOAT_PAYMENTS_STORE_PATH` and
+`GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH` from the deployed environment.
+The application refuses to start when those local paths ride beside
+Neon mode, and staging or production refuses local development mode.
+Keep the copied local files read-only as cutover evidence. An old
+image that reads only local files is not a safe rollback after Neon
+writes, because it would hide newer Neon registrations and payments.
+
+Rollback starts from the pre-migration Neon branch. If the
+compensating script must run, export `subscriber_records` and
+`subscriber_state_meta`, verify row counts and the state version,
+stop the writer, run
+`app/db/migrations/compensating/0005_subscriber_records.down.sql`,
+then prove the restored branch or export can reload registration,
+entitlement, support and audit records before traffic returns.

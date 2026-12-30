@@ -147,20 +147,33 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // and webhook dedupe memory while health stays green, and the first
 // save would overwrite the evidence. Only a missing file starts empty.
 // Unknown keys survive, so a backup from a newer build still restores.
-const DB_COLLECTIONS = Object.freeze([
+export const LOCAL_DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
   'bankrollEntries', 'canaryRecords', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
+const DB_COLLECTIONS = LOCAL_DB_COLLECTIONS;
 const corruptDb = (detail) => {
   const e = new Error(`local_db_corrupt: ${detail}`);
   e.code = 'local_db_corrupt';
   return e;
 };
-export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 30000 } = {}) {
+export function createLocalDb({
+  path = null, initialData = null, onSave = null, mode = null,
+  lockWaitMs = 10000, lockStaleMs = 30000,
+} = {}) {
   let data = emptyDb();
+  if (initialData !== null) {
+    if (!initialData || typeof initialData !== 'object' || Array.isArray(initialData))
+      throw corruptDb('initial database shape is not an object');
+    for (const key of DB_COLLECTIONS) {
+      if (key in initialData && !Array.isArray(initialData[key]))
+        throw corruptDb(`db collection ${key} is not an array`);
+    }
+    data = { ...emptyDb(), ...structuredClone(initialData) };
+  }
   if (path) {
     let raw = null;
     try { raw = readFileSync(path, 'utf8'); } catch (e) {
@@ -330,7 +343,15 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     }
     return true;
   };
-  const save = () => { saveInternal(); };
+  const save = ({ transient = false } = {}) => {
+    saveInternal();
+    // Production storage is asynchronous. The composition root marks
+    // the snapshot dirty here and the HTTP response gate waits for the
+    // Neon transaction before it sends a success response. A transient
+    // save, such as a session last-seen touch, rides with the next
+    // real commit instead of rewriting the whole snapshot on a read.
+    if (onSave && !transient) onSave(data);
+  };
   // B8 claim transaction. One cross-process exclusive lock file is
   // held across reload, evaluate, draft mutation, audit append, one
   // save, fsync, rename, and directory fsync, so stale process
@@ -363,6 +384,7 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
       try {
         const result = mutator(data);
         if (result?.commit === false) data = snapshot;
+        else if (onSave) onSave(data);
         return result;
       } catch (e) { data = snapshot; throw e; }
     }
@@ -518,7 +540,12 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
         throw err;
       }
       let landed = false;
-      try { saveInternal(() => { landed = true; }); }
+      try {
+        saveInternal(() => { landed = true; });
+        // A committed claim must also mark the production snapshot
+        // dirty, or it would land only in local memory and file.
+        if (onSave) onSave(data);
+      }
       catch (e) {
         data = snapshot;
         // The rename is the commit point. Failure before it rolls
@@ -540,7 +567,7 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
   };
   return {
     get data() { return data; },
-    mode: path ? 'local-file' : 'local-memory',
+    mode: mode || (path ? 'local-development-file' : 'local-development-memory'),
     save,
     transact,
     // The admin support queue writes staff replies into this same
@@ -814,7 +841,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
       if (!s || now() >= s.expiresAt || now() - (s.lastSeenAt ?? s.issuedAt) >= idleTtlMs) return null;
-      s.lastSeenAt = now(); db.save();
+      s.lastSeenAt = now(); db.save({ transient: true });
       const user = db.data.users.find((u) => u.id === s.userId);
       if (!user || user.paused || user.excluded) return null;
       return publicUser(user);

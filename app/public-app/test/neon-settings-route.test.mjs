@@ -225,6 +225,7 @@ test('boot guard: production DATABASE_URL without service uuid fails by name', (
     () => createMainApp({ env: { ...base, GOAT_SERVICE_USER_ID: SERVICE_UUID } }),
     (e) => !/GOAT_SERVICE_USER_ID/.test(e.message));
   const server = createMainApp({ env: { DATABASE_URL: base.DATABASE_URL,
-    GOAT_SERVICE_USER_ID: SERVICE_UUID } });
+    GOAT_SERVICE_USER_ID: SERVICE_UUID,
+    GOAT_STORAGE_MODE: 'local-development' } });
   server.close();
 });
