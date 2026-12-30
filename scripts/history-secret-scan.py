@@ -12,6 +12,7 @@ Usage:
   python3 scripts/history-secret-scan.py --repo PATH --all
 """
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -46,8 +47,23 @@ def is_placeholder(line):
     return bool(match and PLACEHOLDER.search(match.group(1)))
 
 
+def _value_hash(rule, match):
+    """Short hash of the matched value, never the value itself.
+
+    Baseline entries may carry this hash as a fourth field, so an
+    entry covers exactly the classified fixture value in that
+    commit and file, not any other secret shape added beside it.
+    """
+    value = match.group(0)
+    if rule == "generic-assignment":
+        quoted = re.search(r"[:=]\s*['\"]([^'\"]+)['\"]", value)
+        if quoted:
+            value = quoted.group(1)
+    return hashlib.sha256(value.encode()).hexdigest()[:12]
+
+
 def scan_patch(lines, commit="unknown"):
-    """Yield (commit, file, rule) for added lines in a git patch."""
+    """Yield (commit, file, rule, value_hash) for added lines."""
     path = "unknown"
     for line in lines:
         if line.startswith("commit "):
@@ -57,8 +73,9 @@ def scan_patch(lines, commit="unknown"):
         elif line.startswith("+") and not line.startswith("+++"):
             added = line[1:]
             for rule, pattern in RULES:
-                if pattern.search(added) and not is_placeholder(added):
-                    yield commit, path, rule
+                match = pattern.search(added)
+                if match and not is_placeholder(added):
+                    yield commit, path, rule, _value_hash(rule, match)
 
 
 def main(argv=None):
@@ -66,7 +83,8 @@ def main(argv=None):
     parser.add_argument("--repo", default=".", help="git repository path")
     parser.add_argument("--baseline", default=None,
                         help="baseline file of known fixture findings, "
-                             "one 'commit file rule' per line; default is "
+                             "one 'commit file rule [value-hash]' per "
+                             "line; default is "
                              "history-secret-baseline.txt beside this script")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--all", action="store_true", help="scan all refs")
@@ -110,7 +128,7 @@ def main(argv=None):
         with open(baseline_path, encoding="utf-8") as fh:
             for raw in fh:
                 parts = raw.split("#", 1)[0].split()
-                if len(parts) == 3:
+                if len(parts) in (3, 4):
                     baseline.add(tuple(parts))
     elif args.baseline:
         print(f"FAIL history-secret-scan: baseline not found: {baseline_path}",
@@ -119,9 +137,10 @@ def main(argv=None):
         return 2
     count = 0
     baselined = 0
-    for commit, path, rule in scan_patch(
+    for commit, path, rule, value_hash in scan_patch(
             proc.stdout, commit="staged" if args.staged else "unknown"):
-        if (commit, path, rule) in baseline:
+        if ((commit, path, rule) in baseline
+                or (commit, path, rule, value_hash) in baseline):
             baselined += 1
             continue
         print(f"finding commit={commit} file={path} rule={rule}", flush=True)
