@@ -488,7 +488,7 @@ export const legalShell = (ageConfirmed) => ({ // 27
 export const supportRoutes = () => ({ // 28: no placeholder links
   routes: ["/support", "/sign-in", "/account"], placeholderLinks: false, status: "gated",
   label: "Routes exist locally. Real inboxes and staffed tier response windows are still gated.",
-  responseWindows: { odogwu: "instant", obong_owo: "4h", jjc: "24h" } });
+  responseWindows: { odogwu: "instant", obong_owo: "4h", jjc: "none" } });
 
 // --- The 28, one line each: ready means contract plus tests on fixtures;
 // gated means the named blocker must clear before live proof. Nothing here

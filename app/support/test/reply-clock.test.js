@@ -68,9 +68,9 @@ test('top tier unanswered threads surface first in the reply queue', () => {
   q.recordFirstReply(b.id, { at: lagos('2026-12-21T10:00:00'), role: 'owner' });
   const queue = q.replyQueue(lagos('2026-12-21T11:00:00'));
   // Answered thread leaves the queue; odogwu first despite arriving later.
-  assert.deepEqual(queue.map((r) => r.ticketId), [c.id, d.id, a.id]);
+  assert.deepEqual(queue.map((r) => r.ticketId), [c.id]); // JJC no support, not queued
   assert.equal(queue[0].status, 'breached'); // instant tier, 90 working minutes, no reply
-  assert.equal(queue[1].status, 'waiting');
+
 });
 
 test('instant tier answered at once is inside window', () => {
