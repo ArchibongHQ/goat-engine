@@ -153,6 +153,14 @@ def _read_scores(runs_dir, date_iso):
             % date_iso)
     plain = os.path.join(folder, "scores.json")
     packed = plain + ".gz"
+    # Confine the resolved files too: a symlink inside the dated
+    # folder must not read a record outside the runs directory.
+    for candidate in (plain, packed):
+        resolved = os.path.realpath(candidate)
+        if os.path.commonpath([runs_root, resolved]) != runs_root:
+            raise ProducerRefusal(
+                "scores file for %s resolves outside the runs "
+                "directory" % date_iso)
     plain_raw = packed_raw = None
     if os.path.isfile(plain):
         with open(plain, "rb") as fh:
@@ -245,17 +253,17 @@ def _day_counts(date_iso, doc):
     # 10-point confidence bands the scorecard prints. Recomputed
     # from rows because by_confidence_band win and loss counts
     # include half grades, which the decisive denominator excludes.
-    bands = {}
+    # All ten confidence bands start at zero so an empty band
+    # reports a per-bin minimum of zero, never the smallest
+    # populated band. Missing confidence is not a confidence bin.
+    bands = {"%d-%d%%" % (lo, lo + 10): 0 for lo in range(0, 100, 10)}
     for pick in head:
         if _outcome(pick) not in DECISIVE:
             continue
         conf_value = pick.get("confidence")
         if _is_number(conf_value) and 0 <= conf_value <= 100:
             lo = min(int(conf_value // 10) * 10, 90)
-            band = "%d-%d%%" % (lo, lo + 10)
-        else:
-            band = "unknown"
-        bands[band] = bands.get(band, 0) + 1
+            bands["%d-%d%%" % (lo, lo + 10)] += 1
     return {
         "counts": counts, "head": head,
         "conf_sum": sum(conf), "conf_n": len(conf),

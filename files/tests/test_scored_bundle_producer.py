@@ -235,3 +235,21 @@ class ProducerReviewBlockTests(ProducerTests):
         with self.assertRaises(producer.ProducerRefusal) as ctx:
             self.build()
         self.assertIn("2026-12-27", str(ctx.exception))
+
+    def test_empty_confidence_bin_reports_zero_per_bin_minimum(self):
+        self.seed()
+        bundle = self.build()
+        self.assertEqual(
+            bundle["calibration"]["per_bin_min_resolved"], 0)
+
+    def test_symlinked_scores_file_outside_runs_refuses(self):
+        self.seed()
+        folder = os.path.join(self.runs, "2026-12-24")
+        os.remove(os.path.join(folder, "scores.json"))
+        outside = os.path.join(self.tmp.name, "outside.json")
+        with open(outside, "w") as fh:
+            json.dump(scores_doc("2026-12-24", [pick("W")]), fh)
+        os.symlink(outside, os.path.join(folder, "scores.json"))
+        with self.assertRaises(producer.ProducerRefusal) as ctx:
+            self.build()
+        self.assertIn("outside the runs directory", str(ctx.exception))
