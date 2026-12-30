@@ -362,10 +362,10 @@ class ProductionCallerCheckTest(unittest.TestCase):
         core = manifest["modules"]
         closure = manifest["import_closure"]
         self.assertIn("booking_production_caller.py", core)
-        self.assertEqual(len(core), 61)
-        # Test-change-reason: Oracle 409 verbatim tree joined gate closure 30 Dec 2026, recount 842/903.
-        self.assertEqual(len(closure), 842)
-        self.assertEqual(len(set(core + closure)), 903)
+        self.assertEqual(len(core), 64)
+        # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
+        self.assertEqual(len(closure), 845)
+        self.assertEqual(len(set(core + closure)), 909)
         self.assertTrue(any(
             "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))

@@ -29,6 +29,7 @@ import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
+import { securityHeaders } from '../beta-ops/src/security-headers.mjs';
 import { cspWithClerkHost, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore } from './first-run.mjs';
 import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
@@ -425,16 +426,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const apiIdempotency = createIdempotencyStore({ now: () => now().getTime() });
 
   const server = createServer(async (req, res) => {
-    // Security headers on every response. HSTS only in production,
-    // where TLS is terminated at the edge; sending it from a plain
-    // HTTP localhost would pin a broken scheme in the browser.
-    res.setHeader('content-security-policy', csp);
-    res.setHeader('x-content-type-options', 'nosniff');
-    res.setHeader('x-frame-options', 'DENY');
-    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
-    res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
-    res.setHeader('cross-origin-opener-policy', 'same-origin');
-    if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    // Security headers on every response, from the one Q56 source of
+    // truth in beta-ops. This app supplies only its CSP (Clerk host
+    // widening lives in refill2) and HSTS only in production, where
+    // TLS is terminated at the edge; sending it from a plain HTTP
+    // localhost would pin a broken scheme in the browser.
+    for (const [name, value] of Object.entries(securityHeaders({ csp, hsts: production }))) {
+      res.setHeader(name.toLowerCase(), value);
+    }
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     // CP-35: every v1 reply carries a request id the caller can
@@ -774,7 +773,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!verified.ok) return json(res,
           verified.reason === 'clerk_not_configured' ? 503 : 401,
           { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
-        const r = auth.provisionClerk(verified.principal, body);
+        // Second factor state comes only from the verified token,
+        // as a separate argument the client body cannot reach.
+        const r = auth.provisionClerk(verified.principal, body,
+          { mfaVerified: verified.mfaVerified, mfaAgeMin: verified.mfaAgeMin });
         if (!r.ok) return json(res, 422, r);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.

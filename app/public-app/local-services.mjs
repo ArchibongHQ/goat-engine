@@ -149,8 +149,9 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Unknown keys survive, so a backup from a newer build still restores.
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
-  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
+  'bankrollEntries', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
 const corruptDb = (detail) => {
@@ -263,10 +264,40 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
     }
     data.challengeEntries = [...byId.values()];
   };
+  // Admin-owned collections (cost feed, vendor call records) live in
+  // the same shared file. A save from stale public app memory must
+  // never clobber them: disk fills an empty memory copy, and when
+  // both hold rows the newer updated stamp wins.
+  const mergeAdminCollections = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')); } catch { return; }
+    if (!disk || typeof disk !== 'object' || Array.isArray(disk)) return;
+    for (const name of ['costFeed', 'vendorCalls']) {
+      const diskRows = disk[name];
+      if (!Array.isArray(diskRows)) continue;
+      const memRows = Array.isArray(data[name]) ? data[name] : [];
+      if (memRows.length === 0 && diskRows.length > 0) {
+        data[name] = diskRows;
+        const stamp = disk[`${name}UpdatedAt`];
+        if (stamp !== undefined) data[`${name}UpdatedAt`] = stamp;
+        continue;
+      }
+      if (memRows.length > 0 && diskRows.length > 0) {
+        const at = String(data[`${name}UpdatedAt`] || '');
+        const bt = String(disk[`${name}UpdatedAt`] || '');
+        if (bt > at) {
+          data[name] = diskRows;
+          data[`${name}UpdatedAt`] = disk[`${name}UpdatedAt`];
+        }
+      }
+    }
+  };
   // Returns true once the rename has landed. A failure after that
   // point is an unknown commit outcome, never a clean rollback.
   const saveInternal = (onRenamed = null) => {
     if (!path) return false;
+    mergeAdminCollections();
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
@@ -612,10 +643,20 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
   db.data.dsrRequests = db.data.dsrRequests || [];
   db.data.exclusionHashes = db.data.exclusionHashes || [];
   const failures = new Map(); // email -> { count, lockedUntil }
-  const issue = (user) => {
+  // MFA state from a verified Clerk exchange, strict shape only:
+  // verified exactly true with a finite age at least 0, anything
+  // else reads false with a null age. Recorded on the session row
+  // so a later second factor check has evidence to read. No route
+  // reads it yet, so behaviour is unchanged.
+  const mfaRecord = (meta) => meta?.mfaVerified === true
+    && Number.isFinite(meta.mfaAgeMin) && meta.mfaAgeMin >= 0
+    ? { mfaVerified: true, mfaAgeMin: meta.mfaAgeMin }
+    : { mfaVerified: false, mfaAgeMin: null };
+  const issue = (user, mfaMeta) => {
     const token = randomBytes(32).toString('hex');
     const t = now();
-    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs });
+    const mfa = mfaMeta === undefined ? {} : { ...mfaRecord(mfaMeta), mfaRecordedAt: t };
+    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs, ...mfa });
     db.save();
     return token;
   };
@@ -667,7 +708,10 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     // from the signed payment webhook, Free Trial from the trial
     // start the server runs after this returns. No password is ever
     // stored for a Clerk user, and no email is trusted from claims.
-    provisionClerk(principal, { ageDeclared18, legalVersion } = {}) {
+    provisionClerk(principal, { ageDeclared18, legalVersion } = {}, mfaMeta = null) {
+      // mfaMeta is a separate argument from the client body on
+      // purpose: only the server exchange route may pass the
+      // verifier result fields, a body field can never forge them.
       if (!principal?.id || typeof principal.id !== 'string')
         return { ok: false, reason: 'missing_subject' };
       let user = db.data.users.find((u) => u.clerkId === principal.id);
@@ -689,13 +733,13 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
         db.data.users.push(user);
         db.audit('auth.clerk_provisioned', { userId: user.id }, now());
         return { ok: true, provisioned: true, trialAlreadyUsed: Boolean(tomb?.trialUsed),
-          user: publicUser(user), token: issue(user) };
+          user: publicUser(user), token: issue(user, mfaMeta) };
       }
       if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
       user.roles = roles;
       user.clerkTier = principal.tier || null;
       db.audit('auth.clerk_login', { userId: user.id }, now());
-      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user) };
+      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user, mfaMeta) };
     },
     acceptLegal(userId, legalVersion) {
       const user = db.data.users.find((u) => u.id === userId);

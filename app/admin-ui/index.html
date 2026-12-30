@@ -362,15 +362,16 @@ const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind 
 
 const RENDER = {
   overview(d) {
-    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + esc(v ?? 'unknown') + '</b><span>' + esc(k) + '</span></div>').join('');
+    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + (v === null ? 'not joined' : esc(v ?? 'unknown')) + '</b><span>' + esc(k) + '</span></div>').join('');
+    const tiles = (d.tiles || []).map((t) => '<div class="card"><b>' + (t.count === null ? 'not joined' : esc(t.count)) + '</b><span>' + esc(t.label) + ' (' + esc(t.screen) + ', ' + esc(t.asOfWAT) + ')</span></div>').join('');
     const latest = d.boardHistory && d.boardHistory.latestRun;
     const boardNote = '<p class="sub">' + esc(d.note || '') + '</p>' +
       (latest ? '<p class="sub">Latest board run: ' + esc(latest.date) + ', status ' + esc(latest.status) +
         ', fixtures ' + esc(latest.fixtures ?? 'unknown') + ', selections ' + esc(latest.selections ?? 'unknown') +
         ', booked slips ' + esc(latest.bookedSlips ?? 'unknown') + '. Open withheld incidents: ' +
         esc(d.boardHistory.openIncidents) + '.</p>' : '<p class="sub">No board run history is available yet.</p>');
-    return boardNote + '<div class="cards">' + cards + '</div>' +
-      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
+    return boardNote + '<div class="cards">' + tiles + cards + '</div>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users === null ? 'not joined' : t.users])) +
       table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
   },
 
@@ -647,14 +648,16 @@ const RENDER = {
         [[esc((d.grants || []).length), esc((d.deniedAttempts || []).length)]]);
   },
   users(d) {
-    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+    const userTable = (rows) => table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], rows.map((u) => [
+      esc(u.id) + (u.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(u.email || 'not recorded'), esc(u.tier || 'none'), esc(u.accountState || u.status || 'active'),
+      esc(u.betaCohort || 'none'), u.foundingBadge === true ? badge('founding', 'ok') : esc(u.foundingBadge || 'no'), sourceLabel(u),
+      u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '" data-suspended="' + String((u.accountState || u.status) === 'suspended') + '">' + ((u.accountState || u.status) === 'suspended' ? 'Restore access' : 'Suspend') + '</button>',
+    ]));
+    return '<p class="sub">' + esc(d.note || '') + (d.asOfWAT ? ' As of ' + esc(d.asOfWAT) + '.' : '') + '</p>' +
       table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
-      '<p class="sub">Beta cohort: ' + d.betaCohort.founding + ' founding of ' + d.betaCohort.target + ' target. Consent records: ' + d.consentRecords.length + '.</p>' +
-      table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], d.users.map((u) => [
-        esc(u.id), esc(u.email || 'not recorded'), esc(u.tier), esc(u.status || 'active'),
-        esc(u.betaCohort || 'none'), u.foundingBadge ? badge('founding', 'ok') : 'no', sourceLabel(u),
-        u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '" data-suspended="' + String(u.status === 'suspended') + '">' + (u.status === 'suspended' ? 'Restore access' : 'Suspend') + '</button>',
-      ]));
+      '<p class="sub">Beta target: ' + d.betaCohort.target + ' (a target, not a measurement). Founding on real rows: ' + esc(d.betaCohort.foundingNote || d.betaCohort.founding) + '. Seeded founding rehearsal rows: ' + (d.betaCohort.seededFounding ?? 'not recorded') + '. Consent records: ' + d.consentRecords.length + '.</p>' +
+      userTable(d.users) +
+      (d.joined && d.seededUsers && d.seededUsers.length ? '<h3>Seeded rehearsal users (uncounted)</h3>' + userTable(d.seededUsers) : '');
   },
   entitlements(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p>' +
@@ -668,17 +671,19 @@ const RENDER = {
   },
   payments(d) {
     const r = d.reconciliation;
-    return '<p class="sub">' + esc(d.note || '') + '</p>' +
-      '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
-      '<div class="card"><b>' + r.mismatches + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + '</p>' +
-      table(['Payment', 'User', 'Tier', 'Amount', 'Provider', 'Status', 'Reconciled', 'Source', 'Actions'], d.payments.map((p) => [
-        esc(p.id), esc(p.userId), esc(p.tier || 'not recorded'),
-        esc(p.amount ?? 'unknown') + ' ' + esc(p.currency || 'NGN'), esc(p.provider || 'not recorded'), esc(p.status),
-        p.reconciled ? badge('yes', 'ok') : badge(p.reconciliationStatus || 'no', 'bad'), sourceLabel(p),
-        p.readOnly ? badge('read only')
-          : (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
-            (SETTLED_PAYMENT_STATUSES.includes(p.status) ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '" data-confirm="Record credit for payment ' + esc(p.id) + '">Record credit</button>' : ''),
-      ])) +
+    const payTable = (rows) => table(['Payment', 'User', 'Tier', 'Amount', 'Provider', 'Status', 'Reconciled', 'Source', 'Actions'], rows.map((p) => [
+      esc(p.reference || p.id) + (p.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(p.userId), esc(p.tier || 'not recorded'),
+      esc(p.amountNaira ?? p.amount ?? 'unknown') + ' ' + esc(p.currency || 'NGN'), esc(p.provider || 'not recorded'), esc(p.status),
+      p.reconciled ? badge('yes', 'ok') : badge(p.reconciliationStatus || 'no', 'bad'), sourceLabel(p),
+      p.readOnly ? badge('read only')
+        : (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
+          (SETTLED_PAYMENT_STATUSES.includes(p.status) ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '" data-confirm="Record credit for payment ' + esc(p.id) + '">Record credit</button>' : ''),
+    ]));
+    return '<p class="sub">' + esc(d.note || '') + (d.asOfWAT ? ' As of ' + esc(d.asOfWAT) + '.' : '') + '</p>' +
+      '<div class="cards"><div class="card"><b>' + (r.total === null ? 'not joined' : r.total) + '</b><span>payments</span></div>' +
+      '<div class="card"><b>' + (r.mismatches === null ? 'not joined' : r.mismatches) + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + ' Amount mismatch: ' + esc(r.amountMismatch || 'not recorded locally') + '.</p>' +
+      payTable(d.payments) +
+      (d.joined && d.seededPayments && d.seededPayments.length ? '<h3>Seeded rehearsal payments (uncounted)</h3>' + payTable(d.seededPayments) : '') +
       (r.mismatchQueue?.length
         ? '<h3>Mismatch queue</h3>' + table(['Reference', 'Reason', 'At'], r.mismatchQueue.map((m) => [
           esc(m.reference || 'not recorded'), esc(m.reason), esc(m.at || 'unknown'),
@@ -743,11 +748,11 @@ const RENDER = {
       table(['Tier', 'Window', 'Route', 'Staffed by'], d.routes.map((r, i) => [esc(r.tier), esc(r.window), esc(r.route), esc(d.rota[i].staffedBy || 'unassigned until beta')]));
   },
   costs(d) {
-    return '<p class="sub">' + esc(d.note) + '</p>' +
+    return '<p class="sub">' + esc(d.note) + ' Paid users: ' + (d.paidUsers === null || d.paidUsers === undefined ? 'not joined' : d.paidUsers) + '.</p>' +
       (d.alerts.length ? '<p class="sub">Alerts: ' + d.alerts.map((a) => esc(a.vendor) + ' ' + esc(a.kind) + ' at ' + a.pctOfCap + '%').join('; ') + '</p>' : '') +
       table(['Vendor', 'Spent', 'Cap', 'Currency', 'Percent of cap', 'Status'], d.rows.map((r) => [esc(r.vendor),
         r.spent === null ? 'unknown' : r.spent, r.cap === null ? 'not set' : r.cap, esc(r.currency || 'unknown'),
-        r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'warn' ? '' : 'ok')]));
+        r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'ok' ? 'ok' : '')]));
   },
   trinity(d) {
     const a = d.allowance;
@@ -848,7 +853,14 @@ const RENDER = {
       table(['When', 'Actor', 'Role', 'Action', 'Reference', 'Reason', 'Hash'], d.entries.map((e) => [esc(e.at), esc(e.actor), esc(e.role), esc(e.action), esc(e.reference), esc(e.reason), esc(String(e.hash || '').slice(0, 12))]));
   },
   vendors(d) {
-    return '<p class="sub">' + esc(d.note) + '</p>' + table(['Vendor', 'Purpose', 'Env var', 'Configured', 'Status', 'Health', 'Last feed report', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', v.configured ? 'yes' : 'no', badge(v.status), esc(v.health), esc(v.lastFeedReport || 'unknown'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
+    const visible = (v) => (v.configuredVisible === undefined ? Boolean(v.configured) : v.configuredVisible);
+    return '<p class="sub">' + esc(d.note) + '</p>' + table(['Vendor', 'Purpose', 'Env var', 'Configured', 'Status', 'Health', 'Last feed report', 'Last successful call', 'Last failure', 'Cap headroom'], d.vendors.map((v) => [
+      esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', visible(v) ? 'yes' : 'no',
+      badge(v.status, v.status === 'placeholder_not_configured' ? '' : v.configuredVisible === undefined ? undefined : (visible(v) ? 'ok' : '')),
+      badge(v.health, v.health === 'success_recorded' || v.health === 'reporting' ? 'ok' : v.health === 'failure_recorded' ? 'bad' : v.health === 'not_configured' ? 'bad' : ''),
+      esc(v.lastFeedReport || 'unknown'), esc(v.lastSuccessfulCall || v.callNote || 'unknown'),
+      esc(v.lastFailureClass || 'none recorded'), v.capHeadroom === null || v.capHeadroom === undefined ? 'unknown' : v.capHeadroom,
+    ]));
   },
   flags(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +
