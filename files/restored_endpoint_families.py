@@ -960,7 +960,10 @@ def attach_restored_context(events, records_by_family=None,
         total = 0.0
         block = event.get("restored_endpoint_context") or {}
         for family_id, spec in REGISTRY.items():
-            if spec["group"] not in DECISION_GROUPS:
+            # Only decision makers are read into the signal. Audit
+            # and context families stay present but unread, so
+            # presence is never reported as consumption.
+            if spec["role"] != "decision_maker":
                 continue
             row = block.get(family_id) or {}
             if row.get("status") != "present":
@@ -991,7 +994,7 @@ def attach_restored_context(events, records_by_family=None,
     census_consumed = census_affected = 0
     for family_id, spec in REGISTRY.items():
         counts = family_counts[family_id]
-        if spec["group"] in DECISION_GROUPS:
+        if spec["role"] == "decision_maker":
             consumed = consumed_counts[family_id]
             affected = affected_counts[family_id]
             unread = counts["present"] - consumed
@@ -1010,7 +1013,7 @@ def attach_restored_context(events, records_by_family=None,
         if affected > consumed:
             raise CensusError("affected exceeds consumed for %s"
                               % family_id)
-        if spec["group"] not in DECISION_GROUPS and (consumed or affected):
+        if spec["role"] != "decision_maker" and (consumed or affected):
             raise CensusError("audit-only family %s counted as consumed"
                               % family_id)
         census_consumed += consumed
@@ -1027,7 +1030,7 @@ def attach_restored_context(events, records_by_family=None,
             "unread": unread, "simulated": len(simulated_events),
             "consumed_basis": (
                 "rows read into decision contributions"
-                if spec["group"] in DECISION_GROUPS
+                if spec["role"] == "decision_maker"
                 else "audit-only family, no downstream read counted"),
             "honest_gap": None if counts["present"] else (
                 "no lawful record acquired yet, family reads "

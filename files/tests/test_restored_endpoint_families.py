@@ -153,7 +153,13 @@ class TestAttach(unittest.TestCase):
                                     retrieved_at=NOW)
         signal = events[0]["restored_decision_signal"]
         self.assertTrue(signal["affects_selections"])
-        self.assertEqual(len(signal["contributions"]), 6)
+        # Four decision makers contribute. The two audit families
+        # stay present but unread, never counted as consumed.
+        self.assertEqual(len(signal["contributions"]), 4)
+        self.assertEqual(
+            {c["family"] for c in signal["contributions"]},
+            {"betfair_exchange", "live_odds_consensus",
+             "fixture_intel_panel", "google_ai_mode"})
         self.assertLessEqual(signal["score"], ref.DECISION_SIGNAL_CAP)
         self.assertGreater(signal["score"], 0.0)
 
