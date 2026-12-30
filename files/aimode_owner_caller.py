@@ -220,8 +220,13 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     # never retried inside this call until the day runs out. Absent
     # evidence is not a shard attempt, so no retry cap applies here
     # and repeated no-evidence runs can never terminalise a task
-    # unavailable or open the gate with zero consumed.
-    max_batches = max(1, -(-len(tasks) // batch_size))
+    # unavailable or open the gate with zero consumed. The stage
+    # enforces the one attempt by excluding attempted tasks from
+    # later batches in this call, so missing tasks at the front of
+    # the queue cannot starve later tasks holding verbatim
+    # evidence, which the validator record may already name
+    # accepted. That starvation stalled the 30 Dec 2026 board at
+    # 464 answered with the accepted record naming a pending task.
     job_path = os.path.join(run_dir, JOB_NAME)
     claim = claim_job_file(job_path, pack, board_date, generation_id,
                            agent_id, now, pace_seconds=0,
@@ -240,6 +245,12 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                 "census": job.census(),
                 "gate": job.analysis_gate(now)}
     job = claim["job"]
+    # Enough batches for one pass over every saved task at the
+    # saved job batch size, which a resumed job keeps even when
+    # this caller was handed a different size. Sizing from the
+    # caller argument alone could stop the pass before the tail
+    # of the queue, where verbatim evidence may be waiting.
+    max_batches = max(1, -(-len(job.tasks) // job.batch_size))
     result = run_owner_stage(pack, board_date, generation_id,
                              agent_id, runner, now,
                              pace_seconds=0, batch_size=batch_size,
@@ -251,7 +262,8 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                              # driving agent. Ingest spends no new
                              # cloud queries, so it never inflates
                              # the efficiency measure.
-                             count_queries=False)
+                             count_queries=False,
+                             one_attempt_per_task=True)
     if not result["claimed"]:
         return {"exit_code": 3, "claimed": False,
                 "owner": result["owner"],

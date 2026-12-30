@@ -237,12 +237,25 @@ class AcquisitionJob:
         return {"queries_sent_total": self.queries_sent_total,
                 "batches_total": self.batches_total}
 
-    def next_batch(self, agent_id, now):
-        """Return the next paced batch, expected goals first."""
+    def next_batch(self, agent_id, now, exclude_task_ids=None):
+        """Return the next paced batch, expected goals first.
+
+        Inputs: the lease holder, the clock, and optionally task
+        ids to leave pending for this call. Evidence ingest names
+        the tasks it already attempted in the same call, so a
+        missing-evidence task at the front of the queue cannot be
+        reclaimed batch after batch while later tasks holding
+        verbatim evidence starve behind it. Excluded tasks keep
+        their state, attempts and reason untouched. Live shard
+        driving passes no exclusions and keeps its retry route.
+        """
         self._require_owner(agent_id, now)
         if self.next_allowed_at is not None and now < self.next_allowed_at:
             return {"tasks": [], "next_allowed_at": self.next_allowed_at}
-        pending = [t for t in self.tasks.values() if t["state"] == "pending"]
+        excluded = set(exclude_task_ids or ())
+        pending = [t for t in self.tasks.values()
+                   if t["state"] == "pending"
+                   and t["task_id"] not in excluded]
         # Stable sort keeps queue order inside one field.
         pending.sort(key=lambda t: FIELD_ORDER.get(t["field"], 9))
         batch = pending[: self.batch_size]

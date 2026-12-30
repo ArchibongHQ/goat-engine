@@ -28,6 +28,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from aimode_enrichment_owner import CENSUS_NAME  # noqa: E402
+from aimode_enrichment_owner import run_enrichment_owner  # noqa: E402
 from aimode_owner_caller import run_caller  # noqa: E402
 from aimode_owner_pipeline import tasks_from_tiers  # noqa: E402
 
@@ -99,6 +101,45 @@ class IngestStarvationTest(unittest.TestCase):
         tasks = self.job_tasks()
         self.assertEqual(tasks[rate_id]["state"], "consumed")
         self.assertEqual(tasks[rate_id]["attempts"], 1)
+
+    def test_enrichment_owner_writes_census_with_gaps_named(self):
+        # The enrichment owner claims at batch size 50, so the
+        # fault shape needs a full first batch with no evidence
+        # and the evidence task behind it. Before the fix this
+        # raised and the census file was never written, which is
+        # what blocked analysis on 30 Dec 2026.
+        entries = [{"eventId": "e%d" % index, "side": "home",
+                    "field": "xg", "query": "xg %d" % index}
+                   for index in range(50)]
+        big_pack = {
+            "producer": {"board_date": "2026-12-30",
+                         "generation": "main", "fixture_count": 51,
+                         "total_queries": 51, "task_count": 51},
+            "excluded_fixtures": [],
+            "tiers": [
+                {"tier": "xg_all_fixtures", "queries": 50,
+                 "entries": entries},
+                {"tier": "rate_fields", "queries": 1, "entries": [
+                    {"eventId": "e99", "side": "home",
+                     "field": "big_chances_for_against",
+                     "query": "big chances home"}]}]}
+        rate_id = [t["task_id"] for t in tasks_from_tiers(big_pack)
+                   if t["field"] == "big_chances_for_against"][0]
+        result = run_enrichment_owner(
+            self.dir, "2026-12-30", "main", big_pack, "agent-one",
+            evidence={"big chances home": "verbatim reply"},
+            now=1000.0, accepted_ids=[rate_id],
+            joined_ids=[rate_id], consumed_ids=[rate_id])
+        census_path = os.path.join(self.dir, CENSUS_NAME)
+        self.assertTrue(os.path.exists(census_path))
+        with open(census_path, encoding="utf-8") as handle:
+            census = json.load(handle)
+        self.assertEqual(census["pending"], 50)
+        self.assertEqual(census["answered"], 1)
+        self.assertEqual(census["accepted"], 1)
+        self.assertEqual(census["joined"], 1)
+        self.assertEqual(census["consumed"], 1)
+        self.assertEqual(result["census"]["pending"], 50)
 
     def test_accepted_without_verbatim_evidence_still_refuses(self):
         rate_id = rate_task_id()
