@@ -362,11 +362,11 @@ class ProductionCallerCheckTest(unittest.TestCase):
         core = manifest["modules"]
         closure = manifest["import_closure"]
         self.assertIn("booking_production_caller.py", core)
-        self.assertEqual(len(core), 57)
-        self.assertEqual(len(closure), 365)
-        self.assertEqual(len(set(core + closure)), 422)
+        self.assertEqual(len(core), 61)
+        self.assertEqual(len(closure), 383)
+        self.assertEqual(len(set(core + closure)), 444)
         self.assertTrue(any(
-            "57 core plus 365 import closure equals 422" in note
+            "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))
 
 
