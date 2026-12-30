@@ -1920,6 +1920,89 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     };
     return { item, thread, persist };
   };
+  // PR 834 join extensions: one extra reader over the same shared
+  // local store with per-collection shape checks, plus allowlist
+  // projections for the five account screens. Main's account-records
+  // reader stays the source of truth for the joined account rows;
+  // these helpers only add fields the PR screens read. One reader,
+  // re-read per request, never writes on a read screen.
+  const readLocalData = (collections = []) => {
+    if (!supportStorePath) return null;
+    if (!existsSync(supportStorePath)) return {};
+    let data;
+    try { data = JSON.parse(readFileSync(supportStorePath, 'utf8')); }
+    catch { throw new SupportStoreCorrupt('local store is not readable JSON'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new SupportStoreCorrupt('local store shape is wrong');
+    for (const name of collections) {
+      if (data[name] !== undefined && !Array.isArray(data[name]))
+        throw new SupportStoreCorrupt(`local store collection ${name} is not an array`);
+    }
+    return data;
+  };
+  const storeColl = (data, name) => (data && Array.isArray(data[name]) ? data[name] : []);
+  const wat = (value) => {
+    const ms = typeof value === 'number' ? value : new Date(value ?? '').getTime();
+    if (!Number.isFinite(ms)) return null;
+    return `${new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(new Date(ms))} WAT`;
+  };
+  const isoTime = (value) => {
+    const ms = typeof value === 'number' ? value : new Date(value ?? '').getTime();
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  const lagosDay = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
+  // Email is whole for the owner only. Every other role, admin and
+  // operator included, sees a masked address, keeping main's rule
+  // that identity stays masked on the server for every non-owner.
+  const maskEmail = (email, role) => {
+    if (!email || typeof email !== 'string') return null;
+    if (role === 'owner') return email;
+    const [local, domain] = email.split('@');
+    return domain ? `${(local || '?').slice(0, 1)}***@${domain}` : '***';
+  };
+  // References are whole for operator and above, masked below, so a
+  // granted viewer never sees a whole payment reference.
+  const maskReference = (reference, role) => {
+    if (!reference || typeof reference !== 'string') return null;
+    if ((RANK[role] || 0) >= RANK.operator) return reference;
+    return `...${reference.slice(-6)}`;
+  };
+  // Entitlement state from the record alone: active inside the
+  // paid window, grace for 7 days past expiry, then expired.
+  const entitlementStateFor = (ent) => {
+    if (!ent) return { status: 'none', grace: false, expiresAt: null };
+    const expiresMs = typeof ent.expiresAt === 'number'
+      ? ent.expiresAt : new Date(ent.expiresAt ?? '').getTime();
+    if (ent.status === 'revoked' || ent.revoked === true)
+      return { status: 'revoked', grace: false, expiresAt: isoTime(ent.expiresAt) };
+    if (!Number.isFinite(expiresMs))
+      return { status: 'unknown', grace: false, expiresAt: null };
+    const t = now().getTime();
+    if (t < expiresMs) return { status: 'active', grace: false, expiresAt: isoTime(expiresMs) };
+    if (t < expiresMs + 7 * 24 * 3600e3)
+      return { status: 'grace', grace: true, expiresAt: isoTime(expiresMs) };
+    return { status: 'expired', grace: false, expiresAt: isoTime(expiresMs) };
+  };
+  const paidUserCount = (data) => {
+    if (!data) return null;
+    const ids = new Set();
+    for (const ent of storeColl(data, 'entitlements')) {
+      if (!ent?.userId || !ent.tier || ent.tier === 'free-trial') continue;
+      if (entitlementStateFor(ent).status === 'active') ids.add(ent.userId);
+    }
+    return ids.size;
+  };
+  const paymentMismatchCount = (records, payments) => {
+    const attached = new Set(
+      payments.filter((p) => p.mismatchReasons?.length).map((p) => p.id),
+    );
+    const unattached = records.mismatchQueue
+      .filter((m) => !m.reference || !attached.has(m.reference)).length;
+    return payments.filter((p) => p.reconciled === false).length + unattached;
+  };
   // Account record join: real users, entitlements, and checkouts are
   // read from the public app store and the billing store. The join is
   // read only. The public app does not yet merge account collections
@@ -1941,8 +2024,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     displayName: user.displayName || '',
     source: 'local_placeholder',
     placeholder: true,
+    seededLocal: true,
     readOnly: false,
   });
+  // Seeded rehearsal user row for the joined screen: allowlist only
+  // and identity masked for every non-owner role.
+  const seedUserFor = (user, role) => {
+    const view = seedUserView(user);
+    return {
+      ...view,
+      email: maskEmail(view.email, role),
+      displayName: role === 'owner' ? view.displayName : (view.displayName ? 'hidden' : view.displayName),
+      createdAtWAT: wat(view.createdAt),
+    };
+  };
   // A local entitlement whose end date has passed is expired,
   // whatever status was stored when it was granted. Real public
   // app and billing entitlements already derive expired from the
@@ -1960,14 +2055,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     status: entitlementStatus(entitlement),
     source: entitlement.source || 'local_placeholder',
     placeholder: true,
+    seededLocal: true,
     readOnly: false,
   });
   const seedPaymentView = (payment) => ({
     ...payment,
+    reference: payment.reference ?? payment.id ?? null,
     amountMinor: payment.amountMinor ?? (Number.isFinite(payment.amount) ? Math.round(payment.amount * 100) : null),
+    amountNaira: Number.isFinite(payment.amountMinor) ? payment.amountMinor / 100
+      : (Number.isFinite(payment.amount) ? payment.amount : null),
     currency: payment.currency || 'NGN',
+    createdAtWAT: wat(payment.createdAt),
     source: payment.source || 'local_placeholder',
     placeholder: true,
+    seededLocal: true,
     readOnly: false,
   });
   const mergedUsers = (records) => {
@@ -2082,22 +2183,32 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     );
   };
   // Q83 FinOps feed shape: one line per vendor with spent, cap, currency,
-  // period, source and asOf. Invalid lines are reported, never guessed.
-  // Warn at 80 percent of cap, breach at 100 percent.
-  const costReport = () => {
+  // period, source and asOf. Invalid lines are reported with capped
+  // fields only, never guessed and never echoed whole. Warn at 80
+  // percent of cap, breach at 100 percent.
+  const costReportWith = (feedLines, paidUsers, joined) => {
     const valid = []; const invalidFeedLines = [];
-    for (const line of state.costFeed) {
+    for (const line of feedLines || []) {
       const ok = line && typeof line.vendor === 'string' && line.vendor
         && Number.isFinite(line.spent) && line.spent >= 0
         && Number.isFinite(line.cap) && line.cap > 0
         && /^[A-Z]{3}$/.test(line.currency ?? '');
-      if (ok) valid.push(line); else invalidFeedLines.push({ line, why: 'vendor, spent >= 0, cap > 0 and a 3-letter currency are required' });
+      if (ok) valid.push(line);
+      else invalidFeedLines.push({
+        line: {
+          vendor: typeof line?.vendor === 'string' ? line.vendor.slice(0, 80) : null,
+          spent: Number.isFinite(line?.spent) ? line.spent : null,
+          cap: Number.isFinite(line?.cap) ? line.cap : null,
+          currency: typeof line?.currency === 'string' ? line.currency.slice(0, 8) : null,
+        },
+        why: 'vendor, spent >= 0, cap > 0 and a 3-letter currency are required',
+      });
     }
     const byVendor = new Map(valid.map((l) => [l.vendor, l]));
     const rows = VENDORS.map((v) => {
       const line = byVendor.get(v.name);
       if (!line) {
-        return { vendor: v.name, spent: null, cap: null, currency: null, status: 'not_configured', warnAtPercent: 80, breachAtPercent: 100, source: null, asOf: null };
+        return { vendor: v.name, spent: null, cap: null, currency: null, status: joined ? 'unknown' : 'not_configured', warnAtPercent: 80, breachAtPercent: 100, source: null, asOf: null, period: null };
       }
       const pctOfCap = Math.round((line.spent / line.cap) * 1000) / 10;
       return {
@@ -2110,17 +2221,153 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     });
     const alerts = rows.filter((r) => ['warn', 'breach'].includes(r.status))
       .map((r) => ({ vendor: r.vendor, kind: r.status, pctOfCap: r.pctOfCap, currency: r.currency }));
-    const records = safeAccountRecords();
-    const paidUsers = records
-      ? mergedUsers(records).filter((u) => u.tier && u.tier !== 'free-trial').length
-      : null;
     const totalsByCurrency = {};
-    for (const line of valid) totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
+    const totalsMap = new Map();
+    for (const line of valid) {
+      totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
+      const key = `${line.currency}|${line.period ?? ''}|${line.source ?? 'unlabelled'}`;
+      const row = totalsMap.get(key) || {
+        currency: line.currency, period: line.period ?? null,
+        source: line.source ?? 'unlabelled', total: 0,
+      };
+      row.total += line.spent;
+      totalsMap.set(key, row);
+    }
     const costPerPaidUser = {};
     for (const [currency, total] of Object.entries(totalsByCurrency)) {
       costPerPaidUser[currency] = paidUsers > 0 ? Math.round((total / paidUsers) * 100) / 100 : null;
     }
-    return { rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency, costPerPaidUser, feedShape: 'vendor, spent, cap, currency, period, source, asOf' };
+    return {
+      rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency,
+      totals: [...totalsMap.values()], costPerPaidUser,
+      feedShape: 'vendor, spent, cap, currency, period, source, asOf',
+    };
+  };
+  // Unjoined: the existing local seed feed and seeded paid-user count
+  // stay as main ships them; with no seeded paid rows the count is
+  // unknown (null), never an invented zero.
+  const costReport = () => {
+    const seededPaid = state.users.filter((u) => u.tier && u.tier !== 'free-trial').length;
+    return costReportWith(state.costFeed, seededPaid > 0 ? seededPaid : null, false);
+  };
+  // Joined: the stored feed is the only feed, and paid users count
+  // real active non-trial entitlements, never rehearsal rows.
+  const joinedCosts = (data) => costReportWith(
+    storeColl(data, 'costFeed'), paidUserCount(data), true,
+  );
+  // Real user projection: main's joined row plus the PR fields the
+  // screens read. Email is masked for every non-owner role, telegram
+  // is a boolean, clerk shows last 4 characters at most, and no
+  // password, salt, session hash or exclusion hash leaves here.
+  const realUserViews = (records, data, role) => {
+    const rawUsers = new Map(storeColl(data, 'users')
+      .filter((u) => u?.id).map((u) => [u.id, u]));
+    const today = lagosDay(now().getTime());
+    const usage = new Map(storeColl(data, 'usage')
+      .filter((x) => x?.userId && x.day === today).map((x) => [x.userId, x]));
+    const entsByUser = new Map();
+    const tierRank = { 'free-trial': 0, jjc: 1, 'obong-owo': 2, odogwu: 3 };
+    for (const ent of records.entitlements) {
+      if (!ent?.userId || !['active', 'grace'].includes(ent.status)) continue;
+      const current = entsByUser.get(ent.userId);
+      const rank = tierRank[ent.tier] ?? 0;
+      const currentRank = current ? (tierRank[current.tier] ?? 0) : -1;
+      if (!current || rank > currentRank
+        || (rank === currentRank && String(ent.expiresAt || '') > String(current.expiresAt || ''))) {
+        entsByUser.set(ent.userId, ent);
+      }
+    }
+    return records.users.map((user) => {
+      const raw = rawUsers.get(user.id);
+      const ent = entsByUser.get(user.id) || null;
+      const row = usage.get(user.id) || null;
+      const founded = user.betaCohort === 'founding' || user.foundingBadge === true;
+      return {
+        ...user,
+        accountState: user.status,
+        entitlementStatus: ent?.status ?? 'none',
+        entitlementExpiresAt: ent?.expiresAt ?? null,
+        entitlementGrace: ent?.status === 'grace',
+        telegramLinked: Boolean(raw?.telegramId),
+        clerkIdLast4: typeof raw?.clerkId === 'string' && raw.clerkId
+          ? raw.clerkId.slice(-4) : null,
+        queriesToday: row ? (row.queries ?? null) : null,
+        conversionsToday: row ? (row.conversions ?? null) : null,
+        betaCohort: founded ? 'founding' : 'not recorded',
+        foundingBadge: founded ? true : 'not recorded',
+        email: maskEmail(user.email, role),
+        displayName: role === 'owner' ? user.displayName
+          : (user.displayName ? 'hidden' : user.displayName),
+        createdAtWAT: wat(user.createdAt),
+      };
+    });
+  };
+  // PR reconciliation extras derived from the raw local store only.
+  // Every reference is masked for roles below operator before it
+  // leaves the server.
+  const rawCheckoutViews = (records, data, role) => {
+    if (!data) return {
+      paidWithoutEntitlement: null,
+      entitlementsWithoutPaidCheckout: null,
+      stalePending: null,
+      stalePendingWindowMinutes: 10,
+      amountMismatch: 'not recorded locally',
+      underpaid: 'not recorded locally',
+      webhookEventCount: null,
+    };
+    const checkouts = storeColl(data, 'checkouts').filter((c) => c?.reference);
+    const ents = storeColl(data, 'entitlements').filter((e) => e?.userId);
+    const entRefs = new Set(ents.map((e) => e.reference).filter(Boolean));
+    const paidRefs = new Set(checkouts
+      .filter((c) => c.status === 'paid').map((c) => c.reference));
+    const staleBefore = now().getTime() - 10 * 60e3;
+    return {
+      paidWithoutEntitlement: checkouts
+        .filter((c) => c.status === 'paid' && !entRefs.has(c.reference))
+        .map((c) => maskReference(c.reference, role)),
+      entitlementsWithoutPaidCheckout: ents
+        .filter((e) => !e.reference || !paidRefs.has(e.reference))
+        .map((e) => ({
+          userId: e.userId, tier: e.tier ?? null,
+          reference: maskReference(e.reference, role),
+        })),
+      stalePending: checkouts
+        .filter((c) => c.status === 'pending'
+          && Number.isFinite(c.createdAt) && c.createdAt < staleBefore)
+        .map((c) => maskReference(c.reference, role)),
+      stalePendingWindowMinutes: 10,
+      amountMismatch: 'not recorded locally',
+      underpaid: 'not recorded locally',
+      webhookEventCount: storeColl(data, 'webhookEvents').length,
+    };
+  };
+  // Payment rows: main's merged row plus the PR fields, with real
+  // references masked for roles below operator so a granted viewer
+  // never sees a whole reference. Seeded rows stay labelled.
+  const paymentRowsFor = (records, role) => {
+    const entRefs = new Set(records.entitlements
+      .map((e) => e.reference).filter(Boolean));
+    const raw = mergedPayments(records);
+    const mismatches = paymentMismatchCount(records, raw);
+    const payments = raw.map((p) => {
+      const realRow = p.placeholder !== true;
+      const reference = p.reference ?? p.id;
+      const row = {
+        ...p,
+        reference,
+        amountNaira: Number.isFinite(p.amountMinor) ? p.amountMinor / 100
+          : (Number.isFinite(p.amount) ? p.amount : null),
+        entitlementLinked: realRow ? entRefs.has(p.id) : null,
+        createdAtWAT: wat(p.createdAt),
+      };
+      if (!realRow) row.seededLocal = true;
+      if ((RANK[role] || 0) < RANK.operator) {
+        row.id = maskReference(p.id, role);
+        row.reference = maskReference(reference, role);
+      }
+      return row;
+    });
+    return { payments, mismatches };
   };
   const vendorReport = () => {
     const costs = Object.fromEntries(costReport().rows.map((r) => [r.vendor, r]));
@@ -2155,6 +2402,67 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             : 'The named setting is absent. It plugs in through the secure vault at deploy.'),
       };
     });
+  };
+  // Joined vendor view: env presence in the admin process only, call
+  // records from the store vendorCalls collection when present, and
+  // cap headroom from the joined cost feed only. Absent here means
+  // not visible to admin, not proof the vendor is unconfigured, and
+  // unknown health never renders green. No ping is invented.
+  const joinedVendorReport = (data) => {
+    const costRows = joinedCosts(data).rows;
+    const costs = Object.fromEntries(costRows.map((r) => [r.vendor, r]));
+    const calls = new Map(storeColl(data, 'vendorCalls')
+      .filter((c) => c?.vendor || c?.name)
+      .map((c) => [c.vendor || c.name, c]));
+    const vendors = VENDORS.map((v) => {
+      const configuredVisible = typeof env[v.envVar] === 'string' && env[v.envVar].trim().length > 0;
+      const cost = costs[v.name] ?? null;
+      const call = calls.get(v.name);
+      const lastSuccessfulCall = call
+        ? isoTime(call.lastSuccessfulCall ?? call.lastSuccessAt) : null;
+      const lastFailureAt = call ? isoTime(call.lastFailureAt) : null;
+      const lastFailureClass = call
+        ? (call.lastFailureClass ?? call.errorClass ?? call.failureClass ?? null) : null;
+      const health = !call ? 'unknown'
+        : lastFailureAt && (!lastSuccessfulCall || lastFailureAt > lastSuccessfulCall)
+          ? 'failure_recorded'
+          : lastSuccessfulCall ? 'success_recorded' : 'unknown';
+      const feedAt = cost?.asOf ? new Date(cost.asOf).getTime() : NaN;
+      const feedValid = Number.isFinite(feedAt);
+      const ageHours = feedValid ? Math.round(((now().getTime() - feedAt) / 3600e3) * 10) / 10 : null;
+      return {
+        name: v.name, purpose: v.purpose, envVar: v.envVar,
+        configured: configuredVisible, configuredVisible,
+        status: configuredVisible ? 'visible_to_admin' : 'not_visible_to_admin',
+        health, lastSuccessfulCall, lastFailureAt, lastFailureClass,
+        lastFeedReport: feedValid ? cost.asOf : null,
+        feedAgeHours: ageHours,
+        feedSource: feedValid ? (cost.source ?? 'unlabelled') : null,
+        capHeadroom: cost?.headroom ?? null,
+        costStatus: cost?.status ?? 'unknown',
+        callNote: call
+          ? 'Call state from the local store vendorCalls record.'
+          : 'Never called or not recorded. No call writer has landed for this vendor yet.',
+        note: configuredVisible
+          ? 'Env var present in the admin process. The value is never shown or logged here.'
+          : 'Not visible to admin: the env var is absent in the admin process. That is not proof the vendor is unconfigured, because keys may live in the secure vault.',
+      };
+    });
+    return {
+      vendors,
+      summary: {
+        total: vendors.length,
+        configured: vendors.filter((v) => v.configured).length,
+        reporting: vendors.filter((v) => v.health === 'reporting').length,
+        stale: vendors.filter((v) => v.health === 'stale').length,
+        unknown: vendors.filter((v) => v.health === 'unknown').length,
+      },
+      counts: {
+        vendors: vendors.length,
+        notVisibleToAdmin: vendors.filter((v) => !v.configuredVisible).length,
+        withRecordedFailure: vendors.filter((v) => v.health === 'failure_recorded').length,
+      },
+    };
   };
   // A feature flag whose expiry has passed is expired, whatever the
   // stored switch says, so the screen never shows an ended flag as
@@ -2478,12 +2786,74 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         catch { return fail(res, 503, 'account_store_corrupt'); }
         const history = boardHistory();
         const users = mergedUsers(records);
+        const role = session.account.role;
+        const joined = records.joined;
+        let data = null; let costs = null; let vendors = null;
+        if (joined) {
+          try {
+            data = readLocalData(['users', 'entitlements', 'usage', 'checkouts',
+              'webhookEvents', 'costFeed', 'vendorCalls', 'supportThreads',
+              'challengeEntries', 'codeHubEntries']);
+          } catch { return fail(res, 503, 'account_store_corrupt'); }
+          costs = joinedCosts(data);
+          vendors = joinedVendorReport(data);
+        }
+        const today = lagosDay(now().getTime());
+        const asOf = now().toISOString();
+        const asOfWAT = wat(now().getTime());
+        const tile = (id, label, count, source, screen) => ({
+          id, label, count: joined ? count : null, source, screen,
+          asOf, asOfWAT,
+          note: joined ? null : 'Not joined: GOAT_LOCAL_DB is not set for admin.',
+        });
+        const pendingQueues = (real, seeded, statuses) => (joined
+          ? [...seeded, ...real].filter((x) => statuses.includes(x.status)).length
+          : null);
+        const tiles = [
+          tile('users', 'Users', joined ? records.users.length : null,
+            'local store users', 'users'),
+          tile('payments-today', 'Payments today', joined
+            ? storeColl(data, 'checkouts').filter((c) => Number.isFinite(c?.createdAt)
+              && lagosDay(c.createdAt) === today).length : null,
+            'local store checkouts', 'payments'),
+          tile('payment-mismatches', 'Payment mismatches', joined
+            ? paymentMismatchCount(records, mergedPayments(records)) : null,
+            'local store checkouts and entitlements', 'payments'),
+          tile('cost-alerts', 'Cost warn or breach', joined ? costs.alerts.length : null,
+            'local store costFeed', 'costs'),
+          tile('vendors-not-visible', 'Vendors not visible to admin', joined
+            ? vendors.counts.notVisibleToAdmin : null,
+            'admin process env visibility', 'vendors'),
+          tile('vendors-failed', 'Vendors with a recorded failure', joined
+            ? vendors.counts.withRecordedFailure : null,
+            'local store vendorCalls', 'vendors'),
+          tile('support-pending', 'Open support', joined
+            ? pendingQueues(
+              storeColl(data, 'supportThreads').filter(isQueueThread).map(threadItem),
+              state.supportQueue, ['pending', 'draft_prepared']) : null,
+            'local store supportThreads', 'support'),
+          tile('challenge-pending', 'Challenge pending', joined
+            ? pendingQueues(
+              storeColl(data, 'challengeEntries')
+                .filter((e) => e?.id && e?.category).map(challengeItem),
+              state.challengeQueue, ['pending']) : null,
+            'local store challengeEntries', 'challenge'),
+          tile('code-hub-pending', 'Code Hub pending', joined
+            ? pendingQueues(
+              storeColl(data, 'codeHubEntries')
+                .filter((e) => e?.id && e?.code).map(codeHubItem),
+              state.codeHubQueue, ['pending']) : null,
+            'local store codeHubEntries', 'codehub'),
+        ];
         return json(res, 200, {
           ok: true, mode: 'local admin with real board and account records',
           joined: records.joined,
           billingJoined: records.billingJoined,
+          source: joined ? 'local store' : null,
+          asOf, asOfWAT,
           note: `${records.note} Board history below comes from the local daily run records. Vendor status joins setting presence and the labelled cost feed, and it never shows a setting value.`,
           counts: counts(),
+          tiles,
           boardHistory: {
             status: history.status,
             note: history.note,
@@ -2496,7 +2866,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           },
           tiers: TIERS.map((t) => ({ ...t, users: users.filter((u) => u.tier === t.code).length })),
           killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
-          vendorsNotConfigured: vendorReport().filter((v) => !v.configured).length,
+          ...(joined ? {} : { vendorsNotConfigured: vendorReport().filter((v) => !v.configured).length }),
         });
       }
       if (path === '/api/users' && req.method === 'GET') {
@@ -2504,14 +2874,38 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         let records;
         try { records = accountRecords(); }
         catch { return fail(res, 503, 'account_store_corrupt'); }
-        const users = mergedUsers(records);
+        const role = session.account.role;
+        const joined = records.joined;
+        let data = null;
+        if (joined) {
+          try { data = readLocalData(['users', 'usage']); }
+          catch { return fail(res, 503, 'account_store_corrupt'); }
+        }
+        const realViewIds = new Set(records.users.map((u) => u.id));
+        const realViews = joined ? realUserViews(records, data, role) : [];
+        const seedViews = state.users
+          .filter((u) => !joined || !realViewIds.has(u.id))
+          .map((u) => seedUserFor(u, role));
+        const users = joined ? realViews : seedViews;
+        const note = joined && records.users.length === 0
+          ? `${records.note} The store holds no user records yet.`
+          : records.note;
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
-          note: records.note, tiers: TIERS,
-          users: maskIdentity(users, session), identityHidden: !isOwner(session.account.role), consentRecords: maskIdentity(mergedConsentRecords(records), session),
+          source: joined ? 'local store' : null,
+          asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+          note, tiers: TIERS,
+          users, seededUsers: seedViews,
+          counts: {
+            users: joined ? realViews.length : null,
+            seededUsers: seedViews.length,
+          },
+          identityHidden: !isOwner(role),
+          consentRecords: maskIdentity(mergedConsentRecords(records), session),
           betaCohort: {
             target: records.betaCohort.target,
-            founding: users.filter((u) => u.betaCohort === 'founding').length,
+            founding: joined ? records.betaCohort.founding : null,
+            seededFounding: state.users.filter((u) => u.betaCohort === 'founding').length,
           },
         });
       }
@@ -2520,9 +2914,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         let records;
         try { records = accountRecords(); }
         catch { return fail(res, 503, 'account_store_corrupt'); }
+        const seededEntitlements = state.entitlements.map(seedEntitlementView);
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
-          note: records.note, entitlements: maskIdentity(mergedEntitlements(records), session), identityHidden: !isOwner(session.account.role),
+          source: records.joined ? 'local store' : null,
+          asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+          note: records.note,
+          entitlements: maskIdentity(mergedEntitlements(records), session),
+          seededEntitlements,
+          counts: {
+            entitlements: records.joined ? records.entitlements.length : null,
+            seededEntitlements: seededEntitlements.length,
+          },
+          identityHidden: !isOwner(session.account.role),
         });
       }
       if (path === '/api/payments' && req.method === 'GET') {
@@ -2530,21 +2934,28 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         let records;
         try { records = accountRecords(); }
         catch { return fail(res, 503, 'account_store_corrupt'); }
-        const payments = mergedPayments(records);
+        const role = session.account.role;
+        let data = null;
+        if (records.joined) {
+          try { data = readLocalData(['checkouts', 'entitlements', 'webhookEvents']); }
+          catch { return fail(res, 503, 'account_store_corrupt'); }
+        }
+        const { payments, mismatches } = paymentRowsFor(records, role);
         const byStatus = {};
         for (const p of payments) byStatus[p.status || 'unknown'] = (byStatus[p.status || 'unknown'] || 0) + 1;
-        const attachedMismatchReferences = new Set(
-          payments.filter((p) => p.mismatchReasons?.length).map((p) => p.id),
-        );
-        const unattachedMismatches = records.mismatchQueue
-          .filter((mismatch) => !mismatch.reference || !attachedMismatchReferences.has(mismatch.reference))
-          .length;
+        const extras = rawCheckoutViews(records, data, role);
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
-          note: records.note, payments: maskIdentity(payments, session), identityHidden: !isOwner(session.account.role),
+          source: records.joined ? 'local store' : null,
+          asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+          note: data
+            ? `${records.note} Local placeholder checkout rows: no money moves on the local rail.`
+            : records.note,
+          payments, identityHidden: !isOwner(role),
           reconciliation: {
-            total: payments.length, byStatus,
-            mismatches: payments.filter((p) => p.reconciled === false).length + unattachedMismatches,
+            total: payments.length, byStatus, mismatches,
+            seededTotal: state.payments.length,
+            ...extras,
             mismatchQueue: maskIdentity(records.mismatchQueue, session),
             rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
           },
@@ -3649,12 +4060,29 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/costs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, {
-          ok: true,
-          note: 'Spend comes only from the labelled FinOps feed shape. No feed line means unknown, never guessed. Warn at 80 percent of cap, breach at 100 percent.',
-          controlsStore: controlsStatus,
-          ...costReport(),
-        });
+        if (!supportStorePath) {
+          return json(res, 200, {
+            ok: true, joined: false, source: null,
+            note: 'Spend comes only from the labelled FinOps feed shape. No feed line means unknown, never guessed. Warn at 80 percent of cap, breach at 100 percent.',
+            controlsStore: controlsStatus,
+            ...costReport(),
+          });
+        }
+        let data;
+        try {
+          data = readLocalData(['costFeed', 'entitlements', 'users']);
+          const report = joinedCosts(data);
+          return json(res, 200, {
+            ok: true, joined: true, source: 'local store',
+            asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+            note: 'Spend comes only from the labelled FinOps feed shape stored in the shared local store. No feed line means unknown, never guessed. Paid users are real active paid entitlements. Warn at 80 percent of cap, breach at 100 percent.',
+            controlsStore: controlsStatus,
+            ...report,
+          });
+        } catch (e) {
+          if (e instanceof SupportStoreCorrupt) return fail(res, 503, 'account_store_corrupt');
+          throw e;
+        }
       }
       if (path === '/api/trinity' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'admin', permission: 'agents:view' }); if (!session) return;
@@ -3706,19 +4134,34 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        const vendors = vendorReport();
-        return json(res, 200, {
-          ok: true,
-          note: 'Configured means only that the named setting is present. Its value is never read into this response. Health comes from the labelled cost feed report time, so a fresh feed proves reporting, not a live vendor call.',
-          summary: {
-            total: vendors.length,
-            configured: vendors.filter((v) => v.configured).length,
-            reporting: vendors.filter((v) => v.health === 'reporting').length,
-            stale: vendors.filter((v) => v.health === 'stale').length,
-            unknown: vendors.filter((v) => v.health === 'unknown').length,
-          },
-          vendors,
-        });
+        if (!supportStorePath) {
+          const vendors = vendorReport();
+          return json(res, 200, {
+            ok: true, joined: false,
+            note: 'Configured means only that the named setting is present. Its value is never read into this response. Health comes from the labelled cost feed report time, so a fresh feed proves reporting, not a live vendor call.',
+            summary: {
+              total: vendors.length,
+              configured: vendors.filter((v) => v.configured).length,
+              reporting: vendors.filter((v) => v.health === 'reporting').length,
+              stale: vendors.filter((v) => v.health === 'stale').length,
+              unknown: vendors.filter((v) => v.health === 'unknown').length,
+            },
+            vendors,
+          });
+        }
+        try {
+          const data = readLocalData(['vendorCalls', 'costFeed', 'entitlements']);
+          const report = joinedVendorReport(data);
+          return json(res, 200, {
+            ok: true, joined: true,
+            asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+            note: 'Env presence is a boolean for the admin process only; its value is never read into this response. Health comes from the local store vendorCalls record and labelled cost feed. Unknown health is never shown green, and no live ping is invented.',
+            ...report,
+          });
+        } catch (e) {
+          if (e instanceof SupportStoreCorrupt) return fail(res, 503, 'account_store_corrupt');
+          throw e;
+        }
       }
       if (path === '/api/feature-flags' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -4520,6 +4963,26 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const beforeFeed = state.costFeed;
           state.costFeed = structuredClone(body.lines);
           if (!commitControls(res, () => { state.costFeed = beforeFeed; })) return;
+          if (supportStorePath) {
+            try {
+              const data = readLocalData(['costFeed', 'vendorCalls']);
+              const next = { ...data, costFeed: structuredClone(body.lines), costFeedUpdatedAt: now().toISOString() };
+              writeSupportStore(next);
+            } catch (e) {
+              state.costFeed = beforeFeed;
+              if (e instanceof SupportStoreCorrupt) return fail(res, 503, 'account_store_corrupt');
+              throw e;
+            }
+            let data;
+            try { data = readLocalData(['costFeed', 'entitlements', 'users']); }
+            catch { return fail(res, 503, 'account_store_corrupt'); }
+            const report = joinedCosts(data);
+            const entry = audit(session, 'costs.feed_ingest', 'cost-feed', reason, {
+              lines: body.lines.length, invalid: report.invalidFeedLines.length,
+              alerts: report.alerts.map((a) => `${a.vendor}:${a.kind}`),
+            });
+            return json(res, 200, { ok: true, joined: true, ...report, auditId: entry.id });
+          }
           const report = costReport();
           const entry = audit(session, 'costs.feed_ingest', 'cost-feed', reason, {
             lines: body.lines.length, invalid: report.invalidFeedLines.length,
