@@ -133,8 +133,7 @@ def _default_builder(events, board_date, run_dir):
     final_ok = bool(chain_results) and chain_results[-1].get("returncode") == 0
     table = oracle_xg_plumbing.load_table(run_dir) if final_ok else {}
     counts = oracle_xg_plumbing.apply_table(events, table) if table else {}
-    if table:
-        pass
+    if table or any(e.get("oracle_football_data") for e in events):
         _write_json_atomic(
             os.path.join(run_dir, "events_oracle_xg_applied.json"),
             events)
