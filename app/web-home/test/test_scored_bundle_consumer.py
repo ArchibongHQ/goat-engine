@@ -196,25 +196,25 @@ class TestConsumer(unittest.TestCase):
 
     def test_denominator_labels_match_each_metric(self):
         data = fixture()
-        data["scored_days"] = 30
+        data.update(scored_days=30, wins=1800, losses=1200, pushes=0)
         data["claims_evidence"] = {
             "per_bin_min_resolved": 300,
             "hit_rate_ci95_pct": [50.0, 70.0],
             "clv_coverage_pct": 90.0,
             "clv_close_source": "SportyBet close"}
         data["metrics"]["hit_rate_pct"] = {
-            "status": "available", "value": 60.0, "denominator": 20}
+            "status": "available", "value": 60.0, "denominator": 3000}
         data["metrics"]["claimed_confidence_pct"] = {
             "status": "available", "value": 55.0, "denominator": 15}
         data["metrics"]["mean_clv_pct"] = {
-            "status": "available", "value": 2.5, "denominator": 18}
+            "status": "available", "value": 2.5, "denominator": 2700}
         data["signature"] = sign(data, KEY)
         html = render_section(load(data))
-        self.assertIn("over 20 decisive picks.", html)
+        self.assertIn("over 3000 decisive picks.", html)
         self.assertIn(
             "over 15 decisive picks with a signed claimed confidence.",
             html)
-        self.assertIn("over 18 picks with a closing price.", html)
+        self.assertIn("over 2700 picks with a closing price.", html)
 
     def test_absurd_denominator_and_clv_value_refuse(self):
         data = fixture()
@@ -278,6 +278,25 @@ class TestConsumer(unittest.TestCase):
         data = fixture()
         data["claims_evidence"].update(
             clv_coverage_pct=80.0, clv_close_source="SportyBet close")
+        data["metrics"]["mean_clv_pct"] = {
+            "status": "available", "value": 2.5, "denominator": 18}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+
+    def test_claims_evidence_must_tie_to_counts(self):
+        data = fixture()
+        data["scored_days"] = 30
+        data["claims_evidence"].update(
+            per_bin_min_resolved=300, hit_rate_ci95_pct=[50.0, 70.0])
+        data["metrics"]["hit_rate_pct"] = {
+            "status": "available", "value": 60.0, "denominator": 20}
+        data["signature"] = sign(data, KEY)
+        with self.assertRaises(Refused):
+            load(data)
+        data = fixture()
+        data["claims_evidence"].update(
+            clv_coverage_pct=90.0, clv_close_source="SportyBet close")
         data["metrics"]["mean_clv_pct"] = {
             "status": "available", "value": 2.5, "denominator": 18}
         data["signature"] = sign(data, KEY)

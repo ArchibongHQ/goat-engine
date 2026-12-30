@@ -229,6 +229,18 @@ def _validate_shape(data):
                     f"{name} available without a confidence interval")
     if hit["status"] == "available" and not ci[0] <= hit["value"] <= ci[1]:
         raise Refused("hit rate outside its confidence interval")
+    # Evidence must tie to the bundle counts: ten bands each holding
+    # at least the per-bin minimum cannot exceed decisive picks, and
+    # CLV coverage recomputes from its denominator over graded picks.
+    if per_bin * 10 > decisive:
+        raise Refused(
+            "per-bin minimum exceeds decisive picks across ten bands")
+    if coverage is not None and clv["status"] == "available":
+        recomputed_coverage = clv["denominator"] * 100.0 / graded
+        if abs(recomputed_coverage - coverage) > 0.05:
+            raise Refused(
+                "closing line value coverage does not recompute "
+                "from its denominator")
     if clv["status"] == "available":
         if coverage is None or coverage <= 80:
             raise Refused(
