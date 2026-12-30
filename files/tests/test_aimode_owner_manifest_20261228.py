@@ -76,12 +76,14 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # scored_record.py to closure: recount 367 closure, 423 unique.
         # Halt body joined core (57); endpoints reattach, census caller
         # and reasons producer joined core (60) with sixteen closure
-        # modules: recount 384 closure, 445 unique.
-        self.assertEqual(len(closure), 384)
+        # modules: recount 384 closure, 445 unique. PR 1220 added
+        # oracle_xg_plumbing.py plus 33 oracle_xg files: recount
+        # 418 closure, 479 unique.
+        self.assertEqual(len(closure), 418)
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 445)
+        self.assertEqual(len(set(core + closure)), 479)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:

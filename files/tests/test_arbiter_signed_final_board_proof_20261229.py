@@ -665,9 +665,9 @@ class SignedFinalBoardProofTests(unittest.TestCase):
         self.assertIn("arbiter_signed_final_proof.py",
                       manifest["modules"])
         self.assertEqual(len(manifest["modules"]), 61)
-        self.assertEqual(len(manifest["import_closure"]), 384)
+        self.assertEqual(len(manifest["import_closure"]), 418)  # Test-change-reason: PR 1220 oracle_xg closure recount
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 445)
+        self.assertEqual(len(unique), 479)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),

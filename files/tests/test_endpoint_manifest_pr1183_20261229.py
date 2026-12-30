@@ -67,9 +67,9 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertNotIn(REASONS_NAME, closure)
         self.assertTrue((FILES / REASONS_NAME).is_file())
         self.assertEqual(len(core), 61)
-        self.assertEqual(len(closure), 384)
+        self.assertEqual(len(closure), 418)  # Test-change-reason: PR 1220 oracle_xg closure recount
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 445)
+        self.assertEqual(len(set(core + closure)), 479)
 
 
 if __name__ == "__main__":
