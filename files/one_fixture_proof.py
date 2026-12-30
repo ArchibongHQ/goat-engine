@@ -16,6 +16,7 @@ Failure behaviour: never raises on bad input, never books, never
 mints a code, never touches the network.
 """
 from copy import deepcopy
+import math
 import re
 
 import build_report
@@ -29,11 +30,26 @@ ACCEPTED_STATES = ("accepted","joined","consumed","measured","available","ok")
 def _norm_market(m):
     return re.sub(r"[^a-z0-9.]+"," ",str(m).lower()).strip()
 
-def _is_banned(market):
-    m=_norm_market(market)
-    if "both halves under 1.5 no" in m: return False
-    if "both halves under 1.5 yes" in m: return True
+def _is_banned(market, outcome=""):
+    """True when the signed selection itself is a banned form.
+
+    The canonical final identity is market, specifier and outcome,
+    so the check runs over market plus outcome: a banned selection
+    carried only in the outcome, such as Both Teams To Score with
+    outcome No, must refuse exactly like the same words in the
+    market name. Both Halves Under 1.5 No stays allowed and the
+    Yes form stays banned.
+    """
+    m = _norm_market(str(market) + " " + str(outcome))
+    if "both halves under 1.5 no" in m:
+        return False
+    if "both halves under 1.5 yes" in m:
+        return True
     return any(b in m for b in BANNED_MARKETS)
+
+
+# Sportradar fixture identity, the only fixture universe.
+EVENT_ID_RE = re.compile(r"^sr:match:\d+$")
 
 
 def _refusal(reasons):
@@ -112,6 +128,8 @@ def run_one_fixture_proof(fixture, census, final):
                    or "")
     if not event_id:
         reasons.append("fixture_event_id_missing")
+    elif not EVENT_ID_RE.match(event_id):
+        reasons.append("fixture_event_id_invalid")
     if fixture.get("simulated") or fixture.get("srl"):
         reasons.append("simulated_fixture_banned")
 
@@ -124,8 +142,17 @@ def run_one_fixture_proof(fixture, census, final):
         reasons.append("census_event_id_missing")
     elif census_event and event_id and census_event != event_id:
         reasons.append("census_fixture_mismatch")
-    if census and not census.get("enrichment_ran", True):
-        reasons.append("enrichment_not_run")
+    if census:
+        # An empty census is a fabricated producer shape, not proof:
+        # enrichment must be explicitly recorded as run and the
+        # census must carry at least one field record.
+        if "enrichment_ran" not in census:
+            reasons.append("enrichment_ran_missing")
+        elif census.get("enrichment_ran") is not True:
+            reasons.append("enrichment_not_run")
+        fields = census.get("fields")
+        if not isinstance(fields, (dict, list)) or not fields:
+            reasons.append("census_fields_missing")
 
     if not isinstance(final, dict) or not final:
         reasons.append("signed_final_missing")
@@ -142,10 +169,26 @@ def run_one_fixture_proof(fixture, census, final):
         if not final.get("signed"):
             reasons.append("final_not_signed")
         market = str(final.get("market") or "").strip().lower()
+        outcome = final.get("outcome")
+        if not isinstance(outcome, str) or not outcome.strip():
+            reasons.append("final_outcome_missing")
+            outcome = ""
+        # Specifier must be present as part of the canonical
+        # identity; an empty string is lawful for markets with
+        # no line, a missing or non-string specifier is not.
+        specifier = final.get("specifier")
+        if not isinstance(specifier, str):
+            reasons.append("final_specifier_missing")
+        odds = final.get("odds")
+        if (isinstance(odds, bool)
+                or not isinstance(odds, (int, float))
+                or not math.isfinite(odds) or odds <= 1):
+            reasons.append("final_odds_invalid")
         if not market:
             reasons.append("final_market_missing")
-        elif _is_banned(market):
-            reasons.append("banned_market:" + market)
+        elif _is_banned(market, outcome):
+            reasons.append("banned_market:"
+                           + (market + " " + outcome.strip().lower()).strip())
 
     if reasons:
         return _refusal(reasons)
@@ -163,7 +206,10 @@ def run_one_fixture_proof(fixture, census, final):
     adopted = build_report.ensure_report51_slips([])
     if not no_bet:
         leg = {"event_id": event_id, "eventId": event_id,
-               "market": final.get("market"), "odds": final.get("odds"),
+               "market": final.get("market"),
+               "specifier": final.get("specifier"),
+               "outcome": final.get("outcome"),
+               "odds": final.get("odds"),
                "signed": True, "source": "signed_final"}
         # Place signed final into rows: first adopted row carries it.
         if adopted:
