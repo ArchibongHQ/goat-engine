@@ -1283,7 +1283,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const extra = unknownFields(body, ['sourceBookmaker', 'legs']);
+        const extra = unknownFields(body, ['sourceBookmaker', 'legs', 'slip']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = bestPriceTable(body);
         return json(res, r.ok ? 200 : 422, r);

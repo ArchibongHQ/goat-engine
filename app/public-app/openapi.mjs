@@ -146,7 +146,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/slip/fan-out', 'public', 'Tipster fan out pack: share card per listed bookmaker plus Telegram, WhatsApp and X text, no code minted (CP-23)'],
   ['POST', '/api/research/margin', 'public', 'Margin transparency: supplied prices ranked by margin cost per 1,000 naira, method and source stated (CP-26)'],
   ['POST', '/api/slip/popular', 'public', 'Most loaded codes of the day from supplied slips, ranked by supplied loads, labelled other players slips, no code minted (CP-25)'],
-  ['POST', '/api/slip/best-price', 'user', 'Best price before booking: per book table from bundle or conversion data only, best flagged, stale labelled, break even move, signed in only (BG-03)'],
+  ['POST', '/api/slip/best-price', 'user', 'Best price before booking: per book table from the slip on screen or pasted bundle or conversion data only, best flagged, stale labelled, break even move, signed in only (BG-03)'],
   ['POST', '/api/bonus/real-value', 'public', 'Bonus real value calculator: supplied terms, turnover, expected clearing cost and terms that cut the value (BG-05)'],
   ['POST', '/api/guardrail/tilt-check', 'public', 'Tilt warning: supplied recent stakes and results, stake jump and loss chase check with a pause prompt, nothing stored (BG-06)'],
   ['POST', '/api/guardrail/bankroll', 'public', 'Bankroll guardrail: supplied bankroll, unit size, daily loss limit and cool off prompt, nothing stored (BG-01)'],
