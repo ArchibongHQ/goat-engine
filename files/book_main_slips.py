@@ -224,6 +224,117 @@ SLIPS_JSON_MD5 = "a62cfdd3655f07fd761569d894a5c951"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
+def _valid_booked_at_utc(value):
+    """Strict mint stamp with an explicit zone, or None. Local
+    copy: this script also runs copied into a run folder."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    if not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"
+            r"(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:[0-5]\d)",
+            value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    offset = parsed.utcoffset()
+    if offset is None or not timedelta(hours=-12) <= offset <= timedelta(hours=14):
+        return None
+    return value
+
+
+def stamp_for_code(source, code):
+    """Mint stamp only from a record carrying this exact code."""
+    if not code or not isinstance(source, dict):
+        return None
+    if source.get("code") != code:
+        return None
+    return _valid_booked_at_utc(source.get("booked_at_utc"))
+
+
+def codes_leg_detail(booked_legs):
+    """Bound booked leg detail, same shape as the API booker.
+    Local copy for the copied-script surface. Bound identity
+    only, percent-scale confidence only, at most 50 legs."""
+    def text(value, limit=200):
+        return value[:limit] if isinstance(value, str) and value else None
+    detail = []
+    for leg in (booked_legs or [])[:50]:
+        if not isinstance(leg, dict):
+            continue
+        confidence_pct = None
+        for key in ("c_hat", "confidence", "confidencePct"):
+            value = leg.get(key)
+            if isinstance(value, (int, float)) \
+                    and not isinstance(value, bool) and 1 < value <= 100:
+                confidence_pct = float(value)
+                break
+        outcome = text(leg.get("bound_outcome"))
+        bound_odds = leg.get("bound_odds")
+        analysed_odds = leg.get("analysed_odds")
+        detail.append({
+            "eventId": text(leg.get("eventId"), 128),
+            "game": text(leg.get("match") or leg.get("game")),
+            "home": text(leg.get("home")), "away": text(leg.get("away")),
+            "market": text(leg.get("bound_market")),
+            "specifier": text(leg.get("bound_specifier"), 60)
+                if isinstance(leg.get("bound_specifier"), str)
+                else leg.get("bound_specifier")
+                if isinstance(leg.get("bound_specifier"), (int, float))
+                and not isinstance(leg.get("bound_specifier"), bool)
+                else None,
+            "outcome": outcome, "selection": outcome,
+            "odds": float(bound_odds)
+                if isinstance(bound_odds, (int, float))
+                and not isinstance(bound_odds, bool)
+                and 1 < bound_odds <= 1000000 else None,
+            "analysed_odds": float(analysed_odds)
+                if isinstance(analysed_odds, (int, float))
+                and not isinstance(analysed_odds, bool)
+                and 1 < analysed_odds <= 1000000 else None,
+            "bound_market_id": text(
+                str(leg["bound_market_id"])
+                if leg.get("bound_market_id") is not None else None, 64),
+            "bound_outcome_id": text(
+                str(leg["bound_outcome_id"])
+                if leg.get("bound_outcome_id") is not None else None, 64),
+            "c_hat": confidence_pct, "confidence": confidence_pct,
+            "confidencePct": confidence_pct})
+    return detail
+
+
 def atomic_write_json(path, obj):
     """Shared durable writer: unique staging, owner-only
     permissions, file and folder sync (booking_journal)."""
@@ -804,13 +915,21 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
                 name in by_cat or category in by_cat
                 or disp in by_cat):
             continue  # existing never_rebook entry stands verbatim
+        _detail = codes_leg_detail(s.get("booked_legs"))
+        _stamp = _valid_booked_at_utc(s.get("booked_at_utc"))
         entry = {"category": category, "display_name": disp,
                  "code": s["code"],
                  "status": ("alias" if s.get("code_claim") is False
                             else "booked"),
                  "loadUrl": s.get("loadUrl"),
-                 "legs": s.get("booked"),
+                 "legs": _detail if _detail else s.get("booked"),
+                 "leg_count": len(_detail) if _detail else s.get("booked"),
+                 "booked_legs": len(_detail) if _detail else s.get("booked"),
+                 "leg_detail": _detail,
                  "combined_odds": s.get("totalOdds"),
+                 # codeIssuedAt origin: per-slip mint stamp verbatim,
+                 # legacy absent stays absent.
+                 **({"booked_at_utc": _stamp} if _stamp else {}),
                  "alias_of": s.get("alias_of"),
                  "canonical_category": s.get("canonical_category"),
                  "alias_categories": s.get("alias_categories") or [],
@@ -1937,6 +2056,7 @@ def _main():
                 booked_legs, category=category)
         journal["slips"][name] = entry
         atomic_write_json(JOURNAL, journal)
+        return entry["booked_at_utc"]
 
     def book_slip(name, legs):
         if name == "singles_basket":
@@ -2015,6 +2135,10 @@ def _main():
                                           j["code"], j.get("loadUrl")),
                                       "requested": len(legs), "booked": j["booked"],
                                       "totalOdds": j["totalOdds"],
+                                      **({"booked_at_utc":
+                                          j["booked_at_utc"]}
+                                         if j.get("booked_at_utc")
+                                         else {}),
                                       "verified": bool(_proof),
                                       # D-21: re-derive from the journaled
                                       # booked odds (old journals carry no
@@ -2040,6 +2164,10 @@ def _main():
                                       j["code"], j.get("loadUrl")),
                                   "requested": len(legs), "booked": j["booked"],
                                   "totalOdds": j["totalOdds"],
+                                  **({"booked_at_utc":
+                                      j["booked_at_utc"]}
+                                     if j.get("booked_at_utc")
+                                     else {}),
                                   # D-21: re-derive from the journaled
                                   # booked odds (old journals carry no
                                   # display_name) so the code still
@@ -2268,7 +2396,7 @@ def _main():
         jkey = display.get(name, name)
         _cat = ("singles_basket" if name.startswith(
             "singles_basket_") else name)
-        journal_code(
+        _issued = journal_code(
             jkey, code_info, len(sels), total, disp_name,
             category=_cat,
             booked_legs=[{"eventId": s["eventId"],
@@ -2279,6 +2407,7 @@ def _main():
         _idx = _require_contract()._singles_index_of(name) \
             if _cat == "singles_basket" else None
         log["slips"][name] = {
+            "booked_at_utc": _issued,
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "category": _cat,
             "slip_id": _require_contract().stable_slip_id(
@@ -2350,6 +2479,8 @@ def _main():
                         e["code"], e.get("loadUrl"))
                      if e and e.get("code") else None),
                     "requested": 0, "booked": 0, "totalOdds": None,
+                    **({"booked_at_utc": e["booked_at_utc"]}
+                       if (e or {}).get("booked_at_utc") else {}),
                     "display_name": _display_name_for(name, None),
                     "booked_legs": [], "unmatched": [],
                     "error": "skipped: pool empty — early fixtures kicked "
@@ -2379,6 +2510,8 @@ def _main():
             eb = (early_booking_by_cat.get(display.get(name))
                   or early_booking_by_cat.get(name)
                   or early_booking_by_cat.get("all_early"))
+            _stamp = (stamp_for_code(eb, e.get("code"))
+                      or stamp_for_code(e, e.get("code")))
             eb_legs = (eb or {}).get("booked_legs") or []
             eb_unmatched = (eb or {}).get("unmatched") or []
             if eb_legs:
@@ -2393,6 +2526,8 @@ def _main():
                                       "requested": len(eb_legs),
                                       "booked": len(eb_legs),
                                       "totalOdds": e.get("combined_odds"),
+                                      **({"booked_at_utc": _stamp}
+                                         if _stamp else {}),
                                       "display_name": _display_name_for(
                                           name, e.get("combined_odds")),
                                       "booked_legs": eb_legs,
@@ -2407,9 +2542,11 @@ def _main():
                 log["slips"][name] = {"code": e["code"],
                                       "loadUrl": booking_links.load_url(
                                           e["code"], e.get("loadUrl")),
-                                      "requested": e.get("legs") or len(cats[name]),
-                                      "booked": e.get("legs") or len(cats[name]),
+                                      "requested": codes_leg_count(e) or len(cats[name]),
+                                      "booked": codes_leg_count(e) or len(cats[name]),
                                       "totalOdds": e.get("combined_odds"),
+                                      **({"booked_at_utc": _stamp}
+                                         if _stamp else {}),
                                       "display_name": _display_name_for(
                                           name, e.get("combined_odds")),
                                       "booked_legs": [], "unmatched": [],

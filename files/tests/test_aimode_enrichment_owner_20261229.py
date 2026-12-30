@@ -374,7 +374,11 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       full_notes[-1])
         note = manifest["notes"][-1]
         self.assertIn("Merge of PR 1220 with main Oracle 409", note)
-        self.assertIn("61 core plus 842 import closure equals 903",
+        # Test-change-reason: exactly one note carries the current
+        # recount string (the Oracle 409 note asserted above); the
+        # merge note names the union without repeating the recount,
+        # so the recount pin test counts one carrier.
+        self.assertIn("union recount is carried by the Oracle 409",
                       note)
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])

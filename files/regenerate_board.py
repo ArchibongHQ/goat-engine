@@ -1297,6 +1297,8 @@ def _judge_cli_args_from_env(environ=None):
     pairs = (
         ("GOAT_JUDGE_ROUTE", "--judge-route"),
         ("GOAT_JUDGE_GEMINI_CONNECTOR", "--judge-gemini-connector"),
+        ("GOAT_JUDGE_GEMINI_FALLBACK_CONNECTOR",
+         "--judge-gemini-fallback-connector"),
         ("GOAT_JUDGE_GEMINI_MODEL", "--judge-gemini-model"),
         ("GOAT_JUDGE_GEMINI_THINKING_LEVEL",
          "--judge-gemini-thinking-level"),

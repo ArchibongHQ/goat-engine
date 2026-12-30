@@ -95,6 +95,27 @@ probability travels in the allowlist so coherence can be
 judged at all. Without a predicate the ranked pool passes
 untouched, so replay of a recorded row stays exact.
 
+Proof carry, 30 Dec 2026 board blockers: every output leg
+carries its exact identity, probability, odds, source and the
+atomic lower bound triple in both spellings, lb_ev and
+lower_bound_ev with lb_basis and the push snapshot, so no
+consumer reads a missing proof where the pool leg held one.
+Admission may return named reasons beside its verdict; the
+census counts them and an empty row names them, lawful only
+when truly no eligible leg remains after the fences. Missing
+proof reasons stay named as proof missing, never dressed as a
+lawful fence removal. Defect empty wording, fresh review
+block 2, 30 Dec 2026: an empty row reads lawful only when
+every admission removal carries a named standing fence
+reason, or the pool is truly empty with no defect exclusion.
+A leg excluded for an unknown origin, a booking identity
+fault, a malformed shape or missing Oracle rank proof is a
+defect exclusion, named with its count in the shortfall of
+all five categories, so the funnel census alarms it as a
+defect empty and never as a lawful fence empty. An admission
+removal with no named fence reason is admission unproven,
+named the same way.
+
 Pure and deterministic: no file, network or clock reads. A leg
 whose origin is unknown, whose identity is incomplete, or
 whose booking identity fault is named is excluded and counted
@@ -548,13 +569,25 @@ def _clean_leg(leg, engine, census):
         chosen = leg["chosen_engine"]
         if type(chosen) is str and chosen in ("goat", "oracle"):
             out["chosen_engine"] = chosen
-    # Signed final provenance travels on Arbiter legs only,
-    # exact text, so no engine leg can dress itself as a
-    # signed final on the row.
-    if engine == "arbiter" \
+    # Source travels on every leg, 30 Dec 2026: the engine
+    # origin proven by the pool for GOAT and Oracle legs, and
+    # signed final provenance on Arbiter legs only, exact
+    # text, so no engine leg can dress itself as a signed
+    # final on the row. Agreement legs restamp their source
+    # where the exact pair is built.
+    if engine in ("goat", "oracle"):
+        out["source"] = engine
+    elif engine == "arbiter" \
             and type(leg.get("source")) is str \
             and leg["source"] == "arbiter_final":
         out["source"] = "arbiter_final"
+    # Both lower bound spellings travel together, 30 Dec
+    # 2026. Engine legs persist lower_bound_ev and verdict
+    # legs read lb_ev; carrying one spelling only made the
+    # other consumer read missing proof and refuse or clear
+    # the basis. The value is the same recorded number.
+    if "lower_bound_ev" in out:
+        out["lb_ev"] = out["lower_bound_ev"]
     return out
 
 
@@ -693,32 +726,161 @@ def _row(category, legs, qualified, census, shortfall, notes):
             "leg_identities": [_identity(leg) for leg in legs]}
 
 
+# Census exclusions that empty a pool by defect, fresh review
+# block 2, 30 Dec 2026. No bet, a near agreement and a
+# duplicate copy are not defect exclusions: the first two are
+# a truly empty pool and a duplicate still leaves its kept
+# copy to judge. Unrankable is missing Oracle rank proof, the
+# same defect family as missing lower bound proof.
+DEFECT_EXCLUSION_KEYS = ("unknown_origin", "identity_fault",
+                         "malformed", "unrankable")
+
+# Admission reasons that prove a standing fence removed the
+# leg, the leg_parity admission vocabulary. Every other named
+# reason, proof missing included, and every removal with no
+# named reason at all leaves the empty unproven as lawful.
+LAWFUL_ADMISSION_REASONS = frozenset((
+    "below_clean_floor_lottery_only", "thin_data",
+    "coherence_quarantine", "audit_not_supported",
+    "edge_suppressed", "lottery_odds_out_of_band",
+    "lottery_confidence_below_50", "lottery_lb_ev_below_floor",
+    "lottery_thin_data"))
+
+
+def _defect_counts(*censuses):
+    """Positive defect exclusion counts summed over censuses."""
+    counts = {}
+    for census in censuses:
+        for key in DEFECT_EXCLUSION_KEYS:
+            amount = (census or {}).get(key)
+            if type(amount) is int and amount > 0:
+                counts[key] = counts.get(key, 0) + amount
+    return counts
+
+
+def _defect_admission_reason(reason):
+    """True where a named admission reason is itself a defect.
+
+    Missing proof is the named family; a defect exclusion
+    name returned by a predicate reads the same way."""
+    return reason.endswith("proof_missing") \
+        or reason in DEFECT_EXCLUSION_KEYS \
+        or reason == "admission_unproven"
+
+
 def _admitted(category, ranked, admit):
-    """Ranked legs admission allows, in rank order, plus count
-    removed. Admission is judged before the take, lane 5996
-    child B, so a lawful removal refills from the next ranked
-    qualified leg instead of shipping short or empty. With no
-    predicate the ranked pool passes untouched, which keeps
-    replay of a recorded row exact. The predicate owns the
-    gate law; this builder never weakens it."""
+    """Ranked legs admission allows, in rank order, count
+    removed, named removal reasons and removals no named
+    fence or defect reason proves. Admission is judged
+    before the take, lane 5996 child B, so a lawful removal
+    refills from the next ranked qualified leg instead of
+    shipping short or empty. With no predicate the ranked
+    pool passes untouched, which keeps replay of a recorded
+    row exact. The predicate owns the gate law and may return
+    a plain verdict or a verdict with named reasons; this
+    builder never weakens it and never invents a reason. A
+    removal judged leg by leg, never from the aggregate
+    reason counts, so two fence reasons on one leg cannot
+    dress a second unexplained removal as lawful."""
     if admit is None:
-        return list(ranked), 0
-    kept = [leg for leg in ranked if admit(category, leg)]
-    return kept, len(ranked) - len(kept)
+        return list(ranked), 0, {}, 0
+    kept, reasons, unproven = [], {}, 0
+    for leg in ranked:
+        verdict = admit(category, leg)
+        if isinstance(verdict, tuple):
+            allowed = bool(verdict[0])
+            named = verdict[1] if len(verdict) > 1 else []
+        else:
+            allowed, named = bool(verdict), []
+        if allowed:
+            kept.append(leg)
+        else:
+            named = [reason for reason in named or []
+                     if type(reason) is str and reason]
+            for reason in named:
+                reasons[reason] = reasons.get(reason, 0) + 1
+            if not any(reason in LAWFUL_ADMISSION_REASONS
+                       or _defect_admission_reason(reason)
+                       for reason in named):
+                unproven += 1
+    return kept, len(ranked) - len(kept), reasons, unproven
 
 
-def _admission_note(removed):
+def _reasons_text(reasons):
+    """Named admission reasons as reason=count, or empty."""
+    if not reasons:
+        return ""
+    return " (" + ", ".join(
+        "%s=%d" % item for item in sorted(reasons.items())) + ")"
+
+
+def _admission_note(removed, reasons=None):
     return ("%d leg(s) removed by slip admission before the "
-            "take, refilled in rank order from the qualified "
-            "pool, never padded" % removed)
+            "take%s, refilled in rank order from the qualified "
+            "pool, never padded"
+            % (removed, _reasons_text(reasons or {})))
 
 
-def _shortfall(name, legs, pool_label, pool_count):
+def _merged_reasons(reasons, defects, unproven=0):
+    """Admission reasons, defect exclusions and unproven
+    removals as one named count map for the shortfall."""
+    merged = dict(reasons or {})
+    for key, amount in (defects or {}).items():
+        merged[key] = merged.get(key, 0) + amount
+    if unproven:
+        merged["admission_unproven"] = \
+            merged.get("admission_unproven", 0) + unproven
+    return merged
+
+
+def _empty_is_defect(pool_count, reasons, defects, unproven,
+                     removed):
+    """True where an empty row must not read lawful.
+
+    Lawful is exactly two shapes, fresh review block 2,
+    30 Dec 2026: the pool is truly empty with no defect
+    exclusion, or admission removed pool legs and every
+    removal carries a named standing fence reason. A defect
+    exclusion, a missing proof or other non fence admission
+    reason, an unproven removal, or a pool that vanished
+    with no admission removal recorded is a defect empty."""
+    if defects or unproven:
+        return True
+    if any(reason not in LAWFUL_ADMISSION_REASONS
+           for reason in (reasons or {})):
+        return True
+    return pool_count > 0 and not removed
+
+
+def _shortfall(name, legs, pool_label, pool_count, reasons=None,
+               defects=None, unproven=0, removed=0):
+    """Short or empty reason, lawful only as proven above.
+
+    A lawful empty row states that no eligible leg remains
+    after admission fences and names the fence reasons. A
+    defect empty row names the defect exclusions and never
+    borrows the lawful wording, so a reader and the funnel
+    census can tell the two apart in all five categories.
+    A short row keeps the cap is never a quota wording and
+    names defect exclusions beside the admission reasons."""
     if len(legs) >= CAP:
         return None
-    return ("%s short: %d leg(s) from %s %d, cap %d is never "
+    merged = _merged_reasons(reasons, defects, unproven)
+    if not legs:
+        if _empty_is_defect(pool_count, reasons, defects,
+                            unproven, removed):
+            return ("%s empty: defect exclusions emptied the "
+                    "pool%s; %s %d, none padded"
+                    % (name, _reasons_text(merged),
+                       pool_label, pool_count))
+        return ("%s empty: no eligible leg after admission "
+                "fences%s; %s %d, none padded"
+                % (name, _reasons_text(merged),
+                   pool_label, pool_count))
+    return ("%s short: %d leg(s) from %s %d%s, cap %d is never "
             "a quota, none padded"
-            % (name, len(legs), pool_label, pool_count, CAP))
+            % (name, len(legs), pool_label, pool_count,
+               _reasons_text(merged), CAP))
 
 
 def build_best40(engine_legs_by_fixture, final_picks, admit=None):
@@ -763,9 +925,13 @@ def build_best40(engine_legs_by_fixture, final_picks, admit=None):
     ranked_oracle = _ranked_oracle(oracle_legs, oracle_census)
 
     out = {}
-    admitted_oracle, oracle_removed = _admitted(
-        "oracle_best_40", ranked_oracle, admit)
+    admitted_oracle, oracle_removed, oracle_reasons, \
+        oracle_unproven = _admitted(
+            "oracle_best_40", ranked_oracle, admit)
     oracle_census["admission_removed"] = oracle_removed
+    oracle_census["admission_reasons"] = oracle_reasons
+    oracle_census["defect_exclusions"] = _defect_counts(
+        oracle_census)
     legs = admitted_oracle[:CAP]
     notes = []
     if oracle_census["unrankable"]:
@@ -773,23 +939,34 @@ def build_best40(engine_legs_by_fixture, final_picks, admit=None):
                      "the reason named, never ranked on probability"
                      % oracle_census["unrankable"])
     if oracle_removed:
-        notes.append(_admission_note(oracle_removed))
+        notes.append(_admission_note(oracle_removed,
+                                     oracle_reasons))
     out["oracle_best_40"] = _row(
         "oracle_best_40",
         legs, len(ranked_oracle), dict(oracle_census),
         _shortfall("Oracle only Best 40", legs, "oracle pool",
-                   len(ranked_oracle)), notes)
+                   len(ranked_oracle), oracle_reasons,
+                   defects=oracle_census["defect_exclusions"],
+                   unproven=oracle_unproven,
+                   removed=oracle_removed), notes)
 
-    admitted_goat, goat_removed = _admitted(
-        "goat_best_40", ranked_goat, admit)
+    admitted_goat, goat_removed, goat_reasons, \
+        goat_unproven = _admitted(
+            "goat_best_40", ranked_goat, admit)
     goat_census["admission_removed"] = goat_removed
+    goat_census["admission_reasons"] = goat_reasons
+    goat_census["defect_exclusions"] = _defect_counts(goat_census)
     legs = admitted_goat[:CAP]
     out["goat_best_40"] = _row(
         "goat_best_40",
         legs, len(ranked_goat), dict(goat_census),
         _shortfall("GOAT only Best 40", legs, "goat pool",
-                   len(ranked_goat)),
-        [_admission_note(goat_removed)] if goat_removed else [])
+                   len(ranked_goat), goat_reasons,
+                   defects=goat_census["defect_exclusions"],
+                   unproven=goat_unproven,
+                   removed=goat_removed),
+        [_admission_note(goat_removed, goat_reasons)]
+        if goat_removed else [])
 
     out["oracle_goat_best_40"] = _combined(
         ranked_oracle, ranked_goat, oracle_census, goat_census,
@@ -814,10 +991,18 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
     from the other engine.
     """
     oracle_pool, goat_pool = len(ranked_oracle), len(ranked_goat)
-    ranked_oracle, oracle_removed = _admitted(
-        "oracle_goat_best_40", ranked_oracle, admit)
-    ranked_goat, goat_removed = _admitted(
-        "oracle_goat_best_40", ranked_goat, admit)
+    ranked_oracle, oracle_removed, oracle_reasons, \
+        oracle_unproven = _admitted(
+            "oracle_goat_best_40", ranked_oracle, admit)
+    ranked_goat, goat_removed, goat_reasons, \
+        goat_unproven = _admitted(
+            "oracle_goat_best_40", ranked_goat, admit)
+    defects = _defect_counts(oracle_census, goat_census)
+    unproven = oracle_unproven + goat_unproven
+    combined_reasons = dict(oracle_reasons)
+    for _reason, _count in goat_reasons.items():
+        combined_reasons[_reason] = \
+            combined_reasons.get(_reason, 0) + _count
     oracle_rank = {leg["event_id"]: i
                    for i, leg in enumerate(ranked_oracle)}
     goat_rank = {leg["event_id"]: i
@@ -869,6 +1054,7 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
               "goat_pool": goat_pool,
               "admission_removed": {"oracle": oracle_removed,
                                     "goat": goat_removed},
+              "admission_reasons": combined_reasons,
               "oracle_half": len(oracle_half),
               "goat_half": len(goat_half),
               "shared_fixtures": len(
@@ -881,6 +1067,7 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
               "refills": refills,
               "collisions_skipped": collisions,
               "duplicate_fixtures": duplicate_fixtures,
+              "defect_exclusions": defects,
               "oracle_unrankable": oracle_census["unrankable"]}
     short_parts = []
     if len(oracle_half) < HALF:
@@ -891,15 +1078,42 @@ def _combined(ranked_oracle, ranked_goat, oracle_census,
         short_parts.append(
             "goat half short: %d of %d from goat pool %d"
             % (len(goat_half), HALF, goat_pool))
-    shortfall = ("Oracle and GOAT Best 40 short: "
-                 + "; ".join(short_parts)
-                 + ", none padded across engines"
-                 if short_parts else None)
     removed = oracle_removed + goat_removed
+    if not legs and short_parts:
+        # Empty combined row: lawful only as proven for the
+        # single pool rows, with both pools named and no
+        # half count phrasing the funnel reads as a defect
+        # marker on a truly empty lawful row.
+        merged = _merged_reasons(combined_reasons, defects,
+                                 unproven)
+        if _empty_is_defect(oracle_pool + goat_pool,
+                            combined_reasons, defects,
+                            unproven, removed):
+            shortfall = ("Oracle and GOAT Best 40 empty: "
+                         "defect exclusions emptied the pool%s; "
+                         "oracle pool %d, goat pool %d, none "
+                         "padded across engines"
+                         % (_reasons_text(merged),
+                            oracle_pool, goat_pool))
+        else:
+            shortfall = ("Oracle and GOAT Best 40 empty: no "
+                         "eligible leg after admission fences%s; "
+                         "oracle pool %d, goat pool %d, none "
+                         "padded across engines"
+                         % (_reasons_text(merged),
+                            oracle_pool, goat_pool))
+    else:
+        shortfall = ("Oracle and GOAT Best 40 short: "
+                     + "; ".join(short_parts)
+                     + _reasons_text(_merged_reasons(
+                         combined_reasons, defects, unproven))
+                     + ", none padded across engines"
+                     if short_parts else None)
     return _row("oracle_goat_best_40", legs,
                 oracle_pool + goat_pool,
                 census, shortfall,
-                [_admission_note(removed)] if removed else [])
+                [_admission_note(removed, combined_reasons)]
+                if removed else [])
 
 
 def _agreement(fixtures, duplicate_fixtures=0, admit=None):
@@ -949,6 +1163,7 @@ def _agreement(fixtures, duplicate_fixtures=0, admit=None):
             detail = {}
         leg = dict(oracle)
         leg["engine"] = "agreement"
+        leg["source"] = "agreement"
         leg["goat_probability"] = goat["probability"]
         leg["oracle_probability"] = oracle["probability"]
         leg["agreement_gap"] = abs(goat["probability"]
@@ -974,13 +1189,15 @@ def _agreement(fixtures, duplicate_fixtures=0, admit=None):
         return (-weaker, -mean, -_edge(leg), _kickoff(leg),
                 leg["event_id"], _identity(leg))
 
-    admitted, removed = _admitted(
+    admitted, removed, reasons, unproven = _admitted(
         "agreement_best_40", sorted(legs, key=key), admit)
     census["admission_removed"] = removed
+    census["admission_reasons"] = reasons
+    census["defect_exclusions"] = _defect_counts(census)
     legs = admitted[:CAP]
     notes = []
     if removed:
-        notes.append(_admission_note(removed))
+        notes.append(_admission_note(removed, reasons))
     if census["near_excluded"]:
         notes.append("%d near agreement fixture(s) excluded, "
                      "exact identity only, never padded"
@@ -988,7 +1205,9 @@ def _agreement(fixtures, duplicate_fixtures=0, admit=None):
     return _row("agreement_best_40", legs, census["exact"], census,
                 _shortfall("Oracle and GOAT Agreement 40", legs,
                            "exact agreement pool from oracle pool",
-                           census["exact"]),
+                           census["exact"], reasons,
+                           defects=census["defect_exclusions"],
+                           unproven=unproven, removed=removed),
                 notes)
 
 
@@ -1020,9 +1239,11 @@ def _arbiter(final_picks, admit=None):
         if clean:
             legs.append(clean)
     pool = len(legs)
-    admitted, removed = _admitted(
+    admitted, removed, reasons, unproven = _admitted(
         "arbiter_best_40", _ranked_probability(legs), admit)
     census["admission_removed"] = removed
+    census["admission_reasons"] = reasons
+    census["defect_exclusions"] = _defect_counts(census)
     legs = admitted[:CAP]
     for leg in legs:
         chosen = leg.get("chosen_engine")
@@ -1031,5 +1252,8 @@ def _arbiter(final_picks, admit=None):
             census["chosen_engine_split"][chosen] += 1
     return _row("arbiter_best_40", legs, pool, census,
                 _shortfall("Arbiter Best 40", legs,
-                           "arbiter final pool", pool),
-                [_admission_note(removed)] if removed else [])
+                           "arbiter final pool", pool, reasons,
+                           defects=census["defect_exclusions"],
+                           unproven=unproven, removed=removed),
+                [_admission_note(removed, reasons)]
+                if removed else [])

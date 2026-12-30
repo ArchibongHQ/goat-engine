@@ -12,6 +12,27 @@ import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, cleanServedRow, da
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
+import { codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
+
+// Mint stamp origin: strict timestamp with explicit zone only.
+// A stamp more than five minutes in the future is absent, never
+// fresh, so it cannot hide expiry.
+function issuedStamp(slip, code, mapCode = null,
+  slipCode = validBookingCode(field(slip, 'code'))) {
+  const stamp = field(slip, 'booked_at_utc');
+  const bound = slipCode && slipCode === code
+    && (!mapCode || slipCode === mapCode);
+  const issuedMs = bound && typeof stamp === 'string'
+    ? parseStrictTimestampMs(stamp) : NaN;
+  if (Number.isNaN(issuedMs) || issuedMs > Date.now() + 5 * 60e3) {
+    return { booked_at_utc: null, codeIssuedAt: null, codeExpired: false };
+  }
+  return {
+    booked_at_utc: stamp,
+    codeIssuedAt: new Date(issuedMs).toISOString(),
+    codeExpired: codeFreshness(issuedMs, Date.now()).expired,
+  };
+}
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
@@ -254,8 +275,9 @@ function buildBoard(codes, verdictsDoc, dir, source) {
   // from a recorded link.
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
-    const code = validBookingCode(field(slip, 'code'))
-      ?? validBookingCode(codeById.get(category));
+    const slipCode = validBookingCode(field(slip, 'code'));
+    const mapCode = validBookingCode(codeById.get(category));
+    const code = slipCode ?? mapCode;
     // Lane 4826: every recorded source is checked, so a
     // canonical slip link cannot mask a forged codes map link.
     // Lane 4848: forward the slip own recordedLinks too.
@@ -264,22 +286,30 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     const recorded = [...recordedLinkSources(slip),
       field(field(codes, 'loadUrls'), category),
       field(field(codes, 'load_urls'), category)];
-    return cleanServedRow({
-      category,
-      name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
-      code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
-      recordedLinks: recorded,
-      linkStatus: field(slip, 'linkStatus'),
-      legs: field(slip, 'legs'),
-      combinedOdds: field(slip, 'combined_odds')
-        ?? field(slip, 'combinedOdds'),
-      shortfall: code ? clean(field(slip, 'shortfall') || null)
-        : ((field(slip, 'code') || codeById.get(category))
-          ? INVALID_CODE_LABEL
-          : 'empty: below floor or no clean legs, never padded'),
-      label: category === 'lottery_ticket'
-        ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
-    }, { category, name: approvedName });
+    // codeIssuedAt is the per-slip mint stamp only. No fallback to
+    // the document generatedAt: merge writes refresh that stamp,
+    // so it would hide exactly the expired codes. Absent or
+    // unparseable stays null and never flags expired.
+    const issued = issuedStamp(slip, code, mapCode, slipCode);
+    return {
+      ...cleanServedRow({
+        category,
+        name: clean(field(slip, 'display_name') || field(slip, 'name') || null),
+        code: code ?? field(slip, 'code') ?? codeById.get(category) ?? null,
+        recordedLinks: recorded,
+        linkStatus: field(slip, 'linkStatus'),
+        legs: field(slip, 'legs'),
+        combinedOdds: field(slip, 'combined_odds')
+          ?? field(slip, 'combinedOdds'),
+        shortfall: code ? clean(field(slip, 'shortfall') || null)
+          : ((field(slip, 'code') || codeById.get(category))
+            ? INVALID_CODE_LABEL
+            : 'empty: below floor or no clean legs, never padded'),
+        label: category === 'lottery_ticket'
+          ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
+      }, { category, name: approvedName }),
+      ...issued,
+    };
   };
   const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   // The 3 odds slip is the one Free Trial code, shown one time only
@@ -335,6 +365,8 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     kickoffWat: v.kickoff_wat || null,
     decision: v.verdict === 'SELECTION' ? 'selection' : 'no_bet',
     pick: v.verdict === 'SELECTION' ? clean([v.market, v.outcome].filter(Boolean).join(' ') || null) : null,
+    market: v.verdict === 'SELECTION' ? clean(v.market || null) : null,
+    selection: v.verdict === 'SELECTION' ? clean(v.outcome || null) : null,
     odds: num(v.odds), confidencePct: num(v.c_hat),
     marketShrunkPct: num(v.confidence_market_shrunk_pct),
     lbEv: num(v.lb_ev), thinData: Boolean(v.thin_data),
@@ -497,6 +529,8 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
             status: validBookingCode(x.code) ? 'booked'
               : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
+            codeIssuedAt: field(x, 'codeIssuedAt') ?? null,
+            codeExpired: field(x, 'codeExpired') === true,
             locked: false })),
     note: preview
       ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
@@ -661,8 +695,17 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // that never went through buildBoard.
   const cleanSlip = (slip) => {
     const def = resolveDef(slip);
-    return cleanServedRow(slip,
+    const cleaned = cleanServedRow(slip,
       { category: def?.[0] ?? null, name: def?.[1] ?? null });
+    // codeIssuedAt is the per-slip mint stamp only. A board row
+    // from buildBoard carries booked_at_utc itself; a hand built
+    // board carrying only codeIssuedAt exposes null. Never
+    // fall back to the document generatedAt. Absent or
+    // unparseable stays null and never flags expired.
+    return {
+      ...cleaned,
+      ...issuedStamp(slip, cleaned.code),
+    };
   };
   const boardSlips = snapshotRows(field(safe, 'slips'), 512)
     .map(cleanSlip);
