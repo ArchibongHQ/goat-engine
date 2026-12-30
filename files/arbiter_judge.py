@@ -73,13 +73,17 @@ class JudgeUnavailable(RuntimeError):
 
     def __init__(self, kind="unavailable", message=None, retryable=False,
                  latency_ms=None, transport_attempts=None,
-                 retry_after_s=None, attempted=None):
+                 retry_after_s=None, attempted=None,
+                 connector=None):
         self.kind = kind if kind in ERROR_KINDS else "unavailable"
         self.retryable = bool(retryable)
         self.latency_ms = latency_ms
         self.transport_attempts = transport_attempts
         self.retry_after_s = retry_after_s
         self.attempted = attempted
+        # Registered connector name that actually served or
+        # last failed, when known. A name only, never a secret.
+        self.connector = connector
         super().__init__(message or self.kind)
 
 
@@ -710,7 +714,7 @@ class GeminiTestingTransport:
 
     def __init__(self, model="gemini-3.5-flash",
                  credential_applier=None, opener=None, timeout_s=75.0,
-                 thinking_level="MINIMAL"):
+                 thinking_level="MINIMAL", connector_name=None):
         if not _MODEL_RE.match(str(model or "")):
             raise ValueError("invalid Gemini model name")
         self.model = str(model)
@@ -723,10 +727,16 @@ class GeminiTestingTransport:
         if thinking_level not in ("MINIMAL", "LOW", "MEDIUM", "HIGH"):
             raise ValueError("invalid Gemini thinking level")
         self.thinking_level = thinking_level
+        # Operator configuration name only. Recorded on the
+        # reply so the stamp names the connector that actually
+        # answered, primary or fallback, never a guess.
+        self.connector_name = connector_name
 
     def __call__(self, request):
         if self.credential_applier is None:
-            raise JudgeUnavailable("credential_route_not_configured")
+            raise JudgeUnavailable(
+                "credential_route_not_configured",
+                connector=self.connector_name)
         prompt = (
             "Fact check candidates A and B in the JSON request. "
             "Reply with one JSON object matching response_schema. "
@@ -763,7 +773,24 @@ class GeminiTestingTransport:
         except urllib.error.HTTPError as error:
             status = int(error.code or 0)
             if status in (401, 403):
-                raise JudgeUnavailable("authentication_failed")
+                raise JudgeUnavailable(
+                    "authentication_failed",
+                    connector=self.connector_name)
+            if status == 400:
+                # Gemini answers an invalid API key with 400,
+                # not 401. That is a credential fault, so a
+                # fallback connector may serve. The body is
+                # read bounded and never recorded.
+                try:
+                    detail = error.read(4096).decode(
+                        "utf-8", "replace").lower()
+                except Exception:
+                    detail = ""
+                if "api key not valid" in detail \
+                        or "api_key_invalid" in detail:
+                    raise JudgeUnavailable(
+                        "authentication_failed",
+                        connector=self.connector_name)
             if status == 404:
                 raise JudgeUnavailable("model_not_found")
             if status == 429:
@@ -839,6 +866,7 @@ class GeminiTestingTransport:
             "model": payload.get("modelVersion"),
             "provider": self.provider,
             "route": self.route,
+            "connector": self.connector_name,
             "usage": {
                 "tokens_in": token_count("promptTokenCount"),
                 "tokens_out": token_count("candidatesTokenCount"),
@@ -1132,6 +1160,66 @@ def dynamic_credential_applier(connector_name, environ=None,
     return apply
 
 
+# Fallback between two registered Gemini connectors is allowed
+# only for credential, quota, provider, network and timeout
+# faults. A malformed, blocked, truncated or misconfigured
+# primary answer is a verdict fault, not a route fault, and
+# must never be retried under another connector label.
+GEMINI_FALLBACK_KINDS = frozenset((
+    "credential_route_not_configured",
+    "credential_route_unavailable", "authentication_failed",
+    "rate_limited", "out_of_token", "provider_unavailable",
+    "network_unavailable", "timeout"))
+
+
+class GeminiFallbackSender:
+    """Primary Gemini sender with one lawful fallback sender.
+
+    Both senders call the same model through different
+    registered connectors. The reply connector stamp always
+    names the sender that actually answered. When both fail,
+    the fallback failure is raised with its connector named,
+    so degraded naming stays exact and never reads as judge
+    approval.
+    """
+
+    provider = "gemini_testing"
+    route = "gemini_testing"
+
+    def __init__(self, primary, fallback, primary_connector=None,
+                 fallback_connector=None, model=None):
+        self.primary = primary
+        self.fallback = fallback
+        self.primary_connector = primary_connector
+        self.fallback_connector = fallback_connector
+        self.model = model or getattr(primary, "model", None)
+
+    def __call__(self, request):
+        try:
+            reply = self.primary(request)
+        except JudgeUnavailable as error:
+            if error.kind not in GEMINI_FALLBACK_KINDS:
+                if error.connector is None:
+                    error.connector = self.primary_connector
+                raise
+            try:
+                reply = self.fallback(request)
+            except JudgeUnavailable as fallback_error:
+                if fallback_error.connector is None:
+                    fallback_error.connector = \
+                        self.fallback_connector
+                raise
+            if isinstance(reply, dict) and not reply.get(
+                    "connector"):
+                reply = dict(reply)
+                reply["connector"] = self.fallback_connector
+            return reply
+        if isinstance(reply, dict) and not reply.get("connector"):
+            reply = dict(reply)
+            reply["connector"] = self.primary_connector
+        return reply
+
+
 def _sender_checker(sender, provider, route_name, intended_model,
                     max_transport_attempts=2, retry_backoff_s=0.25,
                     circuit_failure_threshold=3,
@@ -1345,6 +1433,18 @@ def _sender_checker(sender, provider, route_name, intended_model,
         # provider and route.
         meta["provider"] = provider
         meta["route"] = route_name
+        # Actual registered connector that answered, bounded to
+        # a plain configuration name. Anything else stamps None
+        # rather than a guessed or hostile value.
+        _connector = None
+        if isinstance(reply, dict):
+            _connector = reply.get("connector")
+            if not _connector and isinstance(
+                    reply.get("_meta"), dict):
+                _connector = reply["_meta"].get("connector")
+        meta["connector"] = (
+            _connector if isinstance(_connector, str)
+            and _CONNECTOR_RE.match(_connector) else None)
         meta["transport_attempts"] = attempts
         meta["latency_ms"] = round(
             (time.perf_counter() - started) * 1000.0, 3)
@@ -1857,6 +1957,11 @@ def default_judge_checker(environ=None):
                 None, max_transport_attempts=1))
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
+        # Optional second registered connector, same model,
+        # used only on credential, quota, provider, network or
+        # timeout faults. Names only, never a credential value.
+        fallback_connector = str(environ.get(
+            "GOAT_JUDGE_GEMINI_FALLBACK_CONNECTOR") or "").strip()
         model = str(environ.get("GOAT_JUDGE_GEMINI_MODEL")
                     or "gemini-3.5-flash").strip()
         if not connector:
@@ -1873,14 +1978,32 @@ def default_judge_checker(environ=None):
                 _unavailable_sender("judge_route_misconfigured"),
                 "gemini_testing", "gemini_testing", None,
                 max_transport_attempts=1))
+        thinking_level = str(environ.get(
+            "GOAT_JUDGE_GEMINI_THINKING_LEVEL") or "MINIMAL")
         try:
             sender = GeminiTestingTransport(
                 model=model,
                 credential_applier=dynamic_credential_applier(
                     connector, environ=environ),
                 timeout_s=timeout_s,
-                thinking_level=str(environ.get(
-                    "GOAT_JUDGE_GEMINI_THINKING_LEVEL") or "MINIMAL"))
+                thinking_level=thinking_level,
+                connector_name=connector)
+            if fallback_connector \
+                    and fallback_connector != connector:
+                sender = GeminiFallbackSender(
+                    sender,
+                    GeminiTestingTransport(
+                        model=model,
+                        credential_applier=(
+                            dynamic_credential_applier(
+                                fallback_connector,
+                                environ=environ)),
+                        timeout_s=timeout_s,
+                        thinking_level=thinking_level,
+                        connector_name=fallback_connector),
+                    primary_connector=connector,
+                    fallback_connector=fallback_connector,
+                    model=model)
         except ValueError:
             return _stamp_gate_metadata(_sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),

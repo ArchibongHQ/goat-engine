@@ -351,6 +351,32 @@ def _parse_suite_log(log_path):
     return ran_line, result_line
 
 
+_SUITE_HEAD_RE = re.compile(
+    r"^(?:suite head|repo_head|repo head)[:= ]+([0-9a-f]{40})$",
+    re.IGNORECASE)
+
+
+def _log_head(log_path):
+    """Exact head a suite log binds itself to, or None.
+
+    A runner that stamps ``suite head: <full sha>`` binds its
+    green result to that head. Recording such a log beside a
+    checkout at another head must never stamp the other head
+    as proven. Logs without the marker keep the existing
+    record-time provenance rule.
+    """
+    try:
+        with open(log_path, encoding="utf-8",
+                  errors="replace") as f:
+            for ln in f:
+                match = _SUITE_HEAD_RE.match(ln.strip())
+                if match:
+                    return match.group(1).lower()
+    except OSError:
+        return None
+    return None
+
+
 def _log_state(log_path):
     """(state, detail) for one suite log, parsed as the recorder
     parses it. A log with no result line after its last Ran line
@@ -539,6 +565,14 @@ def evaluate_suite_gate(run_dir, now=None,
                     "suite log hash does not match the recorded "
                     "suite_log_sha256; the recorded green log was "
                     "replaced or removed, re-run and record it")
+    if rec.get("suite_log_head") and rec.get(
+            "suite_log_head") != rec.get("repo_head"):
+        reasons.append(
+            "suite log head %s != recorded repo HEAD %s; the "
+            "green log proved another head, re-run and record "
+            "it on this head"
+            % (str(rec.get("suite_log_head"))[:12],
+               str(rec.get("repo_head"))[:12]))
     run_date = run_date or os.path.basename(
         os.path.abspath(run_dir))
     if (len(run_date) == 10 and rec.get("run_date")
@@ -667,6 +701,18 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
            "repo_head": provenance.get("repo_head"),
            "manifest_digest": provenance.get("manifest_digest"),
            "suite_log_sha256": log_hash}
+    log_head = _log_head(log_path)
+    if log_head is not None:
+        rec["suite_log_head"] = log_head
+        if log_head != rec.get("repo_head"):
+            rec["suite_log_head_error"] = (
+                "suite log binds itself to head %s, not the "
+                "suite directory head %s; a green log from "
+                "another head never records as exact-head PASS"
+                % (log_head[:12],
+                   str(rec.get("repo_head"))[:12]))
+            if rec["status"] == "PASS":
+                rec["status"] = "FAIL"
     if freshness_error:
         rec["suite_log_freshness_error"] = freshness_error
     # One suite record file serves both passes in a dated folder.

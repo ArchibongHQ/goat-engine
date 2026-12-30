@@ -3974,6 +3974,12 @@ def _build_parser():
         "--judge-gemini-connector", default=None,
         help="registered connector name for Gemini testing; this is "
              "configuration, never a credential value")
+    parser.add_argument(
+        "--judge-gemini-fallback-connector", default=None,
+        help="second registered connector name for Gemini "
+             "testing, used only on credential, quota, "
+             "provider, network or timeout faults; "
+             "configuration, never a credential value")
     parser.add_argument("--judge-gemini-model", default=None)
     parser.add_argument(
         "--judge-gemini-thinking-level", default=None)
@@ -4024,6 +4030,8 @@ def _judge_environ_from_args(args, environ=None):
     pairs = (
         ("judge_route", "GOAT_JUDGE_ROUTE"),
         ("judge_gemini_connector", "GOAT_JUDGE_GEMINI_CONNECTOR"),
+        ("judge_gemini_fallback_connector",
+         "GOAT_JUDGE_GEMINI_FALLBACK_CONNECTOR"),
         ("judge_gemini_model", "GOAT_JUDGE_GEMINI_MODEL"),
         ("judge_gemini_thinking_level",
          "GOAT_JUDGE_GEMINI_THINKING_LEVEL"),
