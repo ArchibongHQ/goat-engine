@@ -30,8 +30,8 @@ state, not a workaround.
 Registry and checker pair: the brief carries Registry sha256 and
 Registry checker sha256 lines. Both must equal the exact bytes the
 checker actually ran. Production also pins the S1 pair reviewed at
-combined registry branch restack/pr1203-registry-combine-20261230, registry hash beginning e7126228 and checker hash
-beginning beabb7db, Peter D34 Option A approval 30 Dec 2026 20:45 WAT and D35 built quotas. A different production registry is stale and
+combined registry branch restack/pr1203-registry-combine-20261230, registry hash beginning 3715ab36 and checker hash
+beginning 649a716d, Peter D34 Option A approval 30 Dec 2026 20:45 WAT and D35 built quotas and D36 engineering proof row. A different production registry is stale and
 refuses. A checker hash beginning 18aba4ac, f4413348, bedea786, 23cefd3f or 741097de is superseded
 and refuses by name. Each cited row also carries an Exact words
 sha256 line: the recomputed hash for an exact row, the registry
@@ -143,7 +143,7 @@ PINNED_REGISTRY_JSON = os.path.join(
 PINNED_REGISTRY_SHA256 = (
     "3715ab3667a84ed44412eaa03efd529b79eefc7c74052a31ba5d358f31e08aab")
 PINNED_REGISTRY_CHECKER_SHA256 = (
-    "beabb7dbf0a83fc749588d07566038514a237a92660ed1811c710be6ace56f0f")
+    "649a716d816e35bec9ed32098b7b6da7e5ec4df9a1049a1a80faa0755f19e87a")
 SUPERSEDED_CHECKER_PREFIXES = ("18aba4ac", "f4413348", "bedea786",
                                "23cefd3f", "741097de")
 # Backwards-compatible names for importers; values are the pinned paths.
