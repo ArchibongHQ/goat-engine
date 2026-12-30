@@ -6491,6 +6491,7 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
            "model": _initial["judge_model"],
            "provider": _initial["judge_provider"],
            "route": _initial["judge_route"],
+           "connector": None,
            "attempts": 0, "transport_attempts": 0,
            "model_attempted": False, "model_response_received": False,
            "latency_ms": None, "failure_kind": None,
@@ -6552,6 +6553,11 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
                 log["model_attempted"] = True
                 log["model_response_received"] = True
                 log["attempts"] = attempt
+            _failed_connector = _safe_attr("connector")
+            if isinstance(_failed_connector, str) and re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                    _failed_connector):
+                log["connector"] = _failed_connector
             attempts = _safe_attr("transport_attempts")
             if isinstance(attempts, int) and not isinstance(
                     attempts, bool) and 0 <= attempts <= 100:
@@ -6585,6 +6591,14 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
         log["model"] = _meta_get("model") or log["model"]
         log["provider"] = _meta_get("provider") or log["provider"]
         log["route"] = _meta_get("route") or log["route"]
+        _connector = _meta_get("connector")
+        # Actual registered connector that answered, bounded
+        # to a plain configuration name; never a credential.
+        log["connector"] = (
+            _connector if isinstance(_connector, str)
+            and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+                _connector) else None)
         def _has_deepseek(value, depth=0, budget=None):
             if budget is None:
                 budget = [500]
