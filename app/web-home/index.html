@@ -1982,10 +1982,10 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <h2>No proven edge yet.</h2>
 <p id="calClaim">Confidence is interim judgement, checked against results daily. Fitted calibration after about 30 scored days.</p>
 <ul>
-<li>Scored days: <a href="ledger.html#scored-days"><strong id="calDays">17 of 30</strong></a></li>
-<li>Hit rate vs claimed confidence: <strong id="calHit">not printed yet, sample bars not met</strong> (<a href="ledger.html#decisive-picks"><span id="calDecisive">2,620</span> decisive picks so far</a>)</li>
+<li>Scored days: <a href="ledger.html#scored-days"><strong id="calDays">18 of 30</strong></a></li>
+<li>Hit rate vs claimed confidence: <strong id="calHit">not printed yet, sample bars not met</strong> (<a href="ledger.html#decisive-picks"><span id="calDecisive">2,641</span> decisive picks so far</a>)</li>
 <li>Closing-line value: <strong id="calClv">not printed yet</strong>, coverage under the 80 percent bar, mean <strong id="calMean">withheld</strong> until coverage passes and the figure is labelled soft</li>
-<li>Latest scored date: <strong id="calDate">2026-12-17</strong>. Updated <span id="calUpdated">2026-12-18</span> from scored records, auto-updated after daily scoring.</li>
+<li>Latest scored date: <strong id="calDate">2026-12-18</strong>. Updated <span id="calUpdated">2026-12-19</span> from scored records, auto-updated after daily scoring.</li>
 </ul></div></section>
 <script>fetch('calibration.json').then(r=>r.json()).then(c=>{calDays.textContent=c.scored_days+' of '+c.target_days;calDecisive.textContent=c.decisive_picks.toLocaleString('en-US');if(c.scored_days>=30&&c.per_bin_min_resolved>=300&&c.hit_rate_ci){calHit.textContent=c.hit_rate_pct+'% hit, '+c.claimed_confidence_pct+'% claimed, interval '+c.hit_rate_ci}else{calHit.textContent='not printed yet, sample bars not met'}if(c.clv_coverage_pct>=80){calClv.textContent=c.clv_coverage_pct+'% (SportyBet close)';calMean.textContent=c.mean_clv_pct+'% (SportyBet close)'}else{calClv.textContent='not printed yet';calMean.textContent='withheld'}calDate.textContent=c.latest_scored_date;calUpdated.textContent=c.updated_at.slice(0,10);calClaim.textContent=c.claim}).catch(()=>{})</script>
 </main>
