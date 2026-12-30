@@ -246,7 +246,7 @@ test('client builds identity stripping code, retry bounded', async () => {
   const flakyFetch = async (url, opts) => {
     calls += 1;
     bodies.push(opts.body);
-    assert.equal(opts.headers['x-board-identity-secret'], 's3cret-test');
+    assert.equal(opts.headers['x-board-identity-secret'], 'test-placeholder-one');
     if (calls < 3) return { status: 503,
       json: async () => ({ ok: false, reason: 'board_record_failed' }) };
     // Lane892: agreeing own-server success shape, status and
@@ -258,7 +258,7 @@ test('client builds identity stripping code, retry bounded', async () => {
         mismatch: false }) };
   };
   const res = await publishBoardIdentity({ identity,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: flakyFetch, retries: 3, delayMs: 0 });
   assert.deepEqual([res.ok, res.attempts], [true, 3]);
   assert.equal(bodies.every((b) => !b.includes(code)), true);
@@ -269,7 +269,7 @@ test('client builds identity stripping code, retry bounded', async () => {
       json: async () => ({ ok: false,
         reason: 'board_identity_mismatch' }) }; };
   const no = await publishBoardIdentity({ identity,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: refuseFetch, retries: 3, delayMs: 0 });
   assert.deepEqual([no.ok, no.attempts, refused], [false, 1, 1]);
 
@@ -280,7 +280,7 @@ test('client builds identity stripping code, retry bounded', async () => {
     [false, 'board_identity_secret_missing']);
   const withCode = await publishBoardIdentity({
     identity: { ...identity, code },
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: refuseFetch, delayMs: 0 });
   assert.deepEqual([withCode.ok, withCode.reason],
     [false, 'board_identity_code_forbidden']);
@@ -301,7 +301,7 @@ test('internal route auth, records identity, response has no code', async () => 
   const board = coded('2026-12-26', code, 'gen-route');
   const identity = identityFor(board);
   const server = createApp({
-    env: { GOAT_BOARD_IDENTITY_SECRET: 'route-secret-test' },
+    env: { GOAT_BOARD_IDENTITY_SECRET: 'test-placeholder-two' },
     boardDir: dir, now: () => new Date(at('2026-12-26')) });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -317,12 +317,12 @@ test('internal route auth, records identity, response has no code', async () => 
     assert.equal((await post(
       { 'x-board-identity-secret': 'wrong' })).status, 401);
     const ok = await post(
-      { 'x-board-identity-secret': 'route-secret-test' });
+      { 'x-board-identity-secret': 'test-placeholder-two' });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.deepEqual([ok.body.ok, ok.body.recorded], [true, true]);
     assert.equal(JSON.stringify(ok.body).includes(code), false);
     const again = await post(
-      { 'x-board-identity-secret': 'route-secret-test' });
+      { 'x-board-identity-secret': 'test-placeholder-two' });
     assert.deepEqual([again.body.ok, again.body.recorded], [true, false]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -378,7 +378,7 @@ test('client whitelists result, stringifies generation once', async () => {
       reason: null, boardDate: '2026-12-26', mismatch: false,
       code, shareCode: code, extra: 'drop-me' }) });
   const res = await publishBoardIdentity({ identity,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl, retries: 1, delayMs: 0 });
   assert.equal(JSON.stringify(res).includes(code), false);
   assert.deepEqual(Object.keys(res).sort(),
@@ -395,7 +395,7 @@ test('client whitelists result, stringifies generation once', async () => {
     json: async () => ({ ok: false, recorded: false, status: code,
       reason: code, boardDate: code, mismatch: 'yes', code }) });
   const no = await publishBoardIdentity({ identity,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: poisoned, retries: 1, delayMs: 0 });
   assert.equal(JSON.stringify(no).includes(code), false);
   assert.deepEqual([no.ok, no.status, no.reason, no.boardDate,
@@ -416,7 +416,7 @@ test('internal route throwing loader refuses board_malformed', async () => {
   writeFileSync(join(dir, 'verdicts.json'), '{}');
   const board = coded('2026-12-26', synthetic(), 'gen-throw');
   const server = createApp({
-    env: { GOAT_BOARD_IDENTITY_SECRET: 'route-secret-test' },
+    env: { GOAT_BOARD_IDENTITY_SECRET: 'test-placeholder-two' },
     boardDir: dir, now: () => new Date(at('2026-12-26')) });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
@@ -424,7 +424,7 @@ test('internal route throwing loader refuses board_malformed', async () => {
       `http://127.0.0.1:${server.address().port}/api/internal/board-identity`,
       { method: 'POST',
         headers: { 'content-type': 'application/json',
-          'x-board-identity-secret': 'route-secret-test' },
+          'x-board-identity-secret': 'test-placeholder-two' },
         body: JSON.stringify(identityFor(board)) });
     const body = await res.json();
     assert.deepEqual([res.status, body.ok, body.reason],
@@ -444,7 +444,7 @@ test('client ok binds http 200, strict true, boolean recorded',
     const code = synthetic();
     const identity = buildBoardIdentity(coded('2026-12-26', code));
     const run = (status, body) => publishBoardIdentity({ identity,
-      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
       fetchImpl: async () => ({ status, json: async () => body }),
       retries: 1, delayMs: 0 });
 
@@ -481,7 +481,7 @@ test('client ok binds http 200, strict true, boolean recorded',
       date: '2026-12-26', generationId: 'gen-w', slips: [] });
     const fresh = await publishBoardIdentity({
       identity: withheldId, url: 'http://127.0.0.1/internal',
-      secret: 's3cret-test', retries: 1, delayMs: 0,
+      secret: 'test-placeholder-one', retries: 1, delayMs: 0,
       fetchImpl: async () => ({ status: 200,
         json: async () => ({ ok: true, recorded: true,
           status: 'withheld', reason: 'board_withheld',
@@ -492,7 +492,7 @@ test('client ok binds http 200, strict true, boolean recorded',
     // A server failure body claiming ok retries and ends not ok.
     let calls = 0;
     const failing = await publishBoardIdentity({ identity,
-      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
       fetchImpl: async () => { calls += 1;
         return { status: 503,
           json: async () => ({ ok: true, recorded: true }) }; },
@@ -511,7 +511,7 @@ test('client status, reason, boardDate are closed sets', async () => {
   const token = `x${code.toLowerCase()}`;
   const identity = buildBoardIdentity(coded('2026-12-26', code));
   const run = (status, body) => publishBoardIdentity({ identity,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: async () => ({ status, json: async () => body }),
     retries: 1, delayMs: 0 });
 
@@ -536,7 +536,7 @@ test('client status, reason, boardDate are closed sets', async () => {
   // prior shape asserted another day ok against this identity.
   const leapId = buildBoardIdentity(coded('2028-02-29', code));
   const leap = await publishBoardIdentity({ identity: leapId,
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     retries: 1, delayMs: 0,
     fetchImpl: async () => ({ status: 200,
       json: async () => ({ ok: true, recorded: true,
@@ -575,7 +575,7 @@ test('non-scalar generation refuses locally', async () => {
   let calls = 0;
   const res = await publishBoardIdentity({
     identity: { ...identity, generationId: { id: 1 } },
-    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
     fetchImpl: async () => { calls += 1;
       return { status: 200, json: async () => ({ ok: true }) }; },
     retries: 1, delayMs: 0 });
@@ -594,7 +594,7 @@ test('client ok binds status, mismatch, boardDate agreement',
     const identity = buildBoardIdentity(coded('2026-12-26', code));
     const run = (status, body, id = identity) =>
       publishBoardIdentity({ identity: id,
-        url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+        url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
         fetchImpl: async () => ({ status, json: async () => body }),
         retries: 1, delayMs: 0 });
 
@@ -631,7 +631,7 @@ test('client ok binds status, mismatch, boardDate agreement',
     // Recorded never prints true beside a refused ok: final server
     // failure after retries and the 201 shape both read false.
     const failing = await publishBoardIdentity({ identity,
-      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      url: 'http://127.0.0.1/internal', secret: 'test-placeholder-one',
       fetchImpl: async () => ({ status: 503,
         json: async () => ({ ok: true, recorded: true,
           status: 'coded', boardDate: '2026-12-26',
@@ -671,7 +671,7 @@ test('client ok binds reason and lawful identity', async () => {
   const identity = buildBoardIdentity(coded('2026-12-26', code));
   const run = (body, id = identity) => publishBoardIdentity({
     identity: id, url: 'http://127.0.0.1/internal',
-    secret: 's3cret-test', retries: 1, delayMs: 0,
+    secret: 'test-placeholder-one', retries: 1, delayMs: 0,
     fetchImpl: async () => ({ status: 200,
       json: async () => body }) });
   const agreeing = { ok: true, recorded: true, status: 'coded',

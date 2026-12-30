@@ -5,7 +5,7 @@ import { createApp, hashLocalPassword } from '../server.mjs';
 // Peter-held credential route: the server holds only a scrypt hash, the
 // plaintext password is typed by Peter into the restart script and is
 // never stored. These tests use a throwaway test password only.
-const PASSWORD = 'test-only-passphrase';
+const PASSWORD = 'placeholder-test-only-passphrase';
 let server; let base;
 before(async () => {
   server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD_HASH: hashLocalPassword(PASSWORD) } });
@@ -110,7 +110,7 @@ test('pbkdf2 hash import: browser-made hash boots, login works, setup locked', a
     assert.equal((await fetch(`${base}/api/milestones`)).status, 401);
     const setup = await fetch(`${base}/api/auth/setup`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: 'another-long-passphrase', confirm: 'another-long-passphrase' }),
+      body: JSON.stringify({ password: 'placeholder-another-long-passphrase', confirm: 'placeholder-another-long-passphrase' }),
     });
     assert.equal(setup.status, 409);
     const ok = await fetch(`${base}/api/auth/login`, {

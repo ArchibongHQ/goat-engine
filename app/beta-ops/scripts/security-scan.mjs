@@ -28,10 +28,11 @@ const FIXTURE_ALLOWLIST = new Map(Object.entries({
   'public-app/test/deploy-vendor-offline2.test.mjs': '4c4c1f92f3e1b43ed97ea1f89e30abcdd4e22dceeef5f8eb0def92c62de7e6a1',
   'qqueue/infra-obs/test/tunnel-failclosed.test.mjs': 'ae3f34230ee5871d4eb47bdbe3dda6fd335cde71645c45305687449e1eceaad5',
   'qqueue/money-data/test/money-data.test.mjs': '43b7ddce852c950ccc56c96da55339f17ee7ce1a9163794b5b3ec3733d2b5fa8',
-  // Board identity fixtures: short test secret values whose fake
+  // Board identity fixture: short test secret value whose fake
   // marker does not dominate, pinned 30 Dec 2026 so the gates job
-  // can run. Any edit re-triggers scanning.
-  'public-app/test/generation-runner-lane1154.test.mjs': 'e51ca5ffb1f0b6c6e2c07acd4b20ea9cce3a4cbaed66ae9505433ea30e9c12be',
+  // can run. Any edit re-triggers scanning. The generation-runner
+  // fixture pin was dropped 30 Dec 2026 after its value became
+  // marker-dominant and the file scans clean on merit.
   'public-app/test/producer-identity-lane841.test.mjs': '54461653e64d08ae661da117cc83413b1c1e1523365410b28497ab58b63349b6',
 }).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));
 const SOURCE = /^Dockerfile$|\.(mjs|cjs|js|ts|mts|tsx|jsx|json|md|yml|yaml|html|css|svg|sql|sh|py|env|example|toml)$/;
