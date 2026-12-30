@@ -7,6 +7,7 @@
 // land in this same thread: the admin queue reads and writes this
 // same store file, and support reads reload it first.
 import { randomBytes } from 'node:crypto';
+import { ledgerGuardrails } from './guardrail-tools.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -173,6 +174,15 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
     },
     personalRecords(userId, query = {}) {
       return personalRecords(entriesFor(userId).map(view), query);
+    },
+    // BG-01 and BG-06 signed-in check. Own entries and own saved
+    // limits only, picked by the session user id. The caller may
+    // send a planned stake and nothing about the past.
+    guardrails(userId, body = {}, settingsOverride = undefined) {
+      const user = (db.data.users || []).find((u) => u.id === userId);
+      return ledgerGuardrails({ entries: entriesFor(userId).map(view),
+        settings: settingsOverride ?? ((user && user.settings) || {}),
+        plannedStakeNaira: body.plannedStakeNaira, nowMs: now() });
     },
     addBankroll(userId, body = {}) {
       const code = typeof body.code === 'string'

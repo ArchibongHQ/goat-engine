@@ -169,6 +169,9 @@ TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
 ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
 GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED,
+GOAT_SERVICE_USER_ID
+(service context uuid for Neon provisioning, not a secret;
+production with DATABASE_URL set refuses to boot without it),
 GOAT_BOARD_IDENTITY_URL, GOAT_BOARD_IDENTITY_SECRET (board
 identity publish route, secret through vault env only).
 SUPPORT_RESPONSE_WINDOW_HOURS is optional: set it only when the
@@ -194,7 +197,15 @@ from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private
 path to the delivery ledger the admin operations wall reads for
 channel receipts, with codes and chat identifiers stripped), and
 GOAT_BACKUP_MANIFEST_PATH (optional private path to the backup
-manifest the admin operations wall reads for backup record state).
+manifest the admin operations wall reads for backup record state),
+and GOAT_KILL_SWITCH_PATH (shared kill-switch file the admin writes
+and the public app reads fresh per gated request; health features
+default open, unknown names and a corrupt file read engaged, and a
+payment webhook stays open so a paid grant still lands).
+and GOAT_ANNOUNCEMENTS_PATH (shared announcement store the admin
+writes and the public app reads fresh per request; a missing or
+empty store serves the frozen service-fact list, a corrupt store
+serves empty with a repair note and writes refuse).
 
 Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
 CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,
@@ -389,6 +400,14 @@ Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
 HTTPS origin and a sender holding the private key in Secure Vault.
+Bundle publish gate, optional until the signing key gate:
+BUNDLE_PUBLISH_PRIVATE_KEY_PEM, BUNDLE_PUBLISH_KEY_ID,
+BUNDLE_PUBLISH_PUBLIC_KEY_PEM, BUNDLE_PUBLISH_KEY_NOT_BEFORE,
+BUNDLE_PUBLISH_KEY_NOT_AFTER, BUNDLE_PUBLISH_SEQUENCE_STORE,
+BUNDLE_PUBLISH_KILL_SWITCH. Names only here. Key values live in
+Secure Vault and are never printed, logged or recorded. With any
+slot missing the publish gate records signing_key_unavailable and
+exits non-zero, so an unsigned bundle never passes as signed.
 
 Fail-closed defaults: production without every required slot does
 not boot. Live vendor calls refuse unless GOAT_ALLOW_LIVE_VENDORS=1
