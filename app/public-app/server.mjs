@@ -49,6 +49,7 @@ import { loadScoredRecords } from './challenge-settlement.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
   errorEnvelope, capabilitiesPayload, buildPublicApiOpenApi } from './public-api.mjs';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -138,7 +139,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, serviceUserId = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined, serviceUserId = undefined, buildIdentityRoot = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -146,7 +147,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // Staging is public. Placeholder webhook secrets and the simulate
   // grant are localhost only, so both close in staging too.
   const deployed = production || envMode === 'staging';
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
+  const buildId = buildIdentity.buildId;
   // Clerk page wiring: publishable config for the browser, fail
   // closed until the key and authorized parties are both wired.
   // The CSP widens only in that configured state, to the exact
@@ -588,7 +593,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return v1Error('not_found', 404,
           'No such v1 route. See GET /api/v1/capabilities for the catalog.');
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, buildSource: buildIdentity.source, database: db.mode, counts: db.counts() });
       // Q84: first ten minutes. Progress from server account state.
       if (path === '/api/onboarding' && req.method === 'GET') {
         const user = auth.verify(bearer(req));

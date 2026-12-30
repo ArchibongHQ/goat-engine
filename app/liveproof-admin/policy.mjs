@@ -119,6 +119,10 @@ export const MUTATIONS = [
   { id: 'agents.auto-repair-detect', method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', auditAction: 'auto_repair.detected', status: 'ready' },
   { id: 'agents.auto-repair-execute', method: 'POST', path: '/api/agents/auto-repair/execute', minRole: 'operator', auditAction: 'agents.auto_repair_executed', status: 'ready' },
   { id: 'agents.auto-repair-escalate', method: 'POST', path: '/api/agents/auto-repair/escalate', minRole: 'operator', auditAction: 'auto_repair.escalated', status: 'ready' },
+  // Prepared-heads closeout proof: owner only, freshly stepped up,
+  // spend never allowed from the route. Inventory row keeps the
+  // guard matrix covering every admin POST route exactly once.
+  { id: 'operations.prepared-heads-closeout', method: 'POST', path: '/api/operations/prepared-heads/closeout', minRole: 'owner', auditAction: 'operations.prepared_heads_closeout', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));

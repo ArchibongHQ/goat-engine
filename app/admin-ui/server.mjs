@@ -26,6 +26,7 @@ import { homedir, loadavg } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
@@ -38,6 +39,15 @@ import {
   expireAnnouncement, validateAudience, announcementState,
 } from '../support/src/announcements.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
+import { adminPreparedHeads } from './prepared-heads-caller.mjs';
+import {
+  CLOSEOUT_STEP_UP_WINDOW_MS, parseCloseoutRequest, runOwnerCloseout,
+} from './prepared-heads-closeout-route.mjs';
+import { closeoutArtefactLoaders } from './closeout-artefact-loaders.mjs';
+import {
+  produceCloseoutArtefactsFromRunFolder,
+} from './closeout-artefact-production-caller.mjs';
+import { findBoardDir, loadBoard } from '../public-app/board-feed.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
@@ -286,6 +296,8 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/board-runs', minRole: 'viewer', permission: 'board:view' },
   { method: 'GET', path: '/api/home', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/operations/prepared-heads', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'POST', path: '/api/operations/prepared-heads/closeout', minRole: 'owner', stepUp: true, permission: 'operations:administer' },
   { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
   { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
@@ -511,7 +523,7 @@ function parseSweepInterval(raw) {
   return { ok: true, ms: value };
 }
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, buildIdentityRoot = undefined } = {}) {
   const state = createState(seed);
   // Kill switches persist in the shared file the public app reads.
   // Seed the screen from it at boot. No path configured means the
@@ -1170,7 +1182,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     throw new Error('deployed admin has no credential configured: '
       + 'the placeholder first run setup panel is unreachable deployed');
   }
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
+  const buildId = buildIdentity.buildId;
 
   const json = (res, code, body) => {
     res.writeHead(code, {
@@ -2596,7 +2612,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/health') {
         // Setup mode reports nothing beyond "waiting for first run".
-        if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId });
+        if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId, buildSource: buildIdentity.source });
         const records = safeAccountRecords();
         return json(res, 200, {
           ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
@@ -2604,7 +2620,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
           recordsStore: recordsStatus, accessStore: accessStatus,
           auditStore: auditRetention,
-          buildId, counts: counts(),
+          buildId, buildSource: buildIdentity.source, counts: counts(),
           incidentQueue: { store: incidentDispatcher.storeStatus(),
             mode: incidentDispatcher.mode(),
             open: incidentDispatcher.queue()
@@ -2870,7 +2886,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             res.end();
             return;
           }
-          res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
+          res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, buildSource: buildIdentity.source, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
         };
         const timer = setInterval(tick, 1000);
         tick();
@@ -3068,6 +3084,92 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         });
       }
 
+      if (path === '/api/operations/prepared-heads' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return; // rule-map: D36 effect=gate
+        // Real caller: admin evidence derives from the audit chain,
+        // board run history, incident queue and step-up window this
+        // server already owns. Other surfaces stay missing by name.
+        let auditChainVerified = false;
+        try { auditChainVerified = auditLog.verify().ok === true; }
+        catch { auditChainVerified = false; }
+        return json(res, 200, adminPreparedHeads({
+          auditEntries: state.audit,
+          auditChainVerified,
+          boardRuns: allBoardRuns(),
+          incidents: allBoardIncidents(),
+          incidentAckMechanism: ROUTES.find((route) => route.method === 'POST'
+            && route.path === '/api/board-runs/incidents/:id/acknowledge'),
+          stepUpWindowMs: STEP_UP_WINDOW_MS,
+        }));
+      }
+      if (path === '/api/operations/prepared-heads/closeout' && req.method === 'POST') {
+        const session = gate(req, res, { minRole: 'owner', stepUp: true, mutation: true, permission: 'operations:administer' }); if (!session) return; // rule-map: D36 effect=gate
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        // Owner-only closeout. The gate exempts the owner, so
+        // runOwnerCloseout re-checks owner role and the 5 minute
+        // step-up itself. Admin artefacts come from this server and
+        // the loaded board comes from the real daily run folder;
+        // frontend and backend run their real observers inside the
+        // combined caller. The chats bundle, mobile proof and
+        // booking receipts load only from named artefact files in
+        // that same run folder; an absent or unreadable artefact
+        // stays missing by name and spend stays false. Before the
+        // combined judgement, the production caller writes those
+        // artefacts into the real run folder from the loaded
+        // board and the observed-record input files in that
+        // folder, but only for an owner inside the step-up window
+        // with a bindings-only body, so no other caller can make
+        // this server write artefact files. A missing input
+        // refuses by name and clears any stale artefact.
+        const closeoutNowMs = now().getTime();
+        const boardDir = findBoardDir(env, defaultDailyRunsDir(env));
+        const loadedBoard = loadBoard({ dir: boardDir, env, now: now() });
+        const parsedCloseout = parseCloseoutRequest(body);
+        const ownerSteppedUp = session.account?.role === 'owner'
+          && session.steppedUpAt
+          && closeoutNowMs - session.steppedUpAt
+            <= CLOSEOUT_STEP_UP_WINDOW_MS;
+        const artefactProduction = ownerSteppedUp && parsedCloseout.ok
+          ? produceCloseoutArtefactsFromRunFolder({
+            dir: boardDir,
+            board: loadedBoard,
+            expectedMobileHead: parsedCloseout.expectedMobile.head,
+            nowMs: closeoutNowMs,
+          })
+          : null;
+        let auditChainVerified = false;
+        try { auditChainVerified = auditLog.verify().ok === true; }
+        catch { auditChainVerified = false; }
+        const result = await runOwnerCloseout({
+          session, nowMs: closeoutNowMs, body,
+          admin: {
+            auditEntries: state.audit,
+            auditChainVerified,
+            boardRuns: allBoardRuns(),
+            incidents: allBoardIncidents(),
+            incidentAckMechanism: ROUTES.find((route) => route.method === 'POST'
+              && route.path === '/api/board-runs/incidents/:id/acknowledge'),
+            stepUpWindowMs: STEP_UP_WINDOW_MS,
+          },
+          loadBoard: () => loadedBoard,
+          ...closeoutArtefactLoaders(() => boardDir),
+        });
+        if (artefactProduction) {
+          result.body.artefact_production = {
+            ok: artefactProduction.ok,
+            written: Object.keys(artefactProduction.written),
+            refused: artefactProduction.refused,
+            missing: artefactProduction.missing,
+          };
+        }
+        audit(session, 'operations.prepared_heads_closeout', 'prepared-heads',
+          parsedCloseout.reason || 'Ran owner prepared-heads closeout',
+          { status: result.status, ready: result.body.ready === true,
+            spendAllowed: result.body.spend_allowed === true,
+            missing: result.body.missing || null,
+            artefactMissing: artefactProduction?.missing || null });
+        return json(res, result.status, result.body);
+      }
       if (path === '/api/home' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         const audience = url.searchParams.get('audience')

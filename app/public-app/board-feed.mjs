@@ -8,7 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, cleanServedRow, dashboard51Surface, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+
+export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -37,7 +39,9 @@ import { slipTrimmer } from './slip-tools.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
-// the thirteen category rows, and the codes and verdicts documents.
+// the thirteen category rows, the codes and verdicts documents,
+// and featured 12, at the top level or inside either document,
+// rebuilt through the shared featured allowlist before signing.
 // Anything else reads unknown and serves no codes.
 export const BOARD_CATEGORY_VERSION = 'approved-13-v1';
 export const SIGNED_BUNDLE_FILE = 'signed-bundle.json';
@@ -281,7 +285,8 @@ export function runFolderUniverse(dir) {
   return universe.length ? universe : null;
 }
 
-function buildBoard(codes, verdictsDoc, dir, source) {
+
+function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
@@ -435,8 +440,18 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     // bound, never the raw codes or verdicts value.
     generatedAt: boundTimestamp(codes.generated_at_utc)
       ?? boundTimestamp(verdictsDoc.generated_at_utc),
+    // Generation identity for closeout binding. A board without a
+    // recorded generation stays null and readiness callers refuse
+    // it by name instead of binding date and source alone.
+    generationId: generationId ? String(generationId) : null,
     source,
     slips, freeTrialSlip, freeTrialClaim, earlyOvernight, shadowStripped, retiredStripped,
+    // Same canonical precedence as the signed allowlist: top
+    // level, then codes, then verdicts, empty never shadowing
+    // a booked copy.
+    featured12: canonicalFeatured12(featuredRaw,
+      field(codes, 'featured12'),
+      field(verdictsDoc, 'featured12')),
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.
@@ -518,7 +533,8 @@ function loadSignedBoard(dir, env, now) {
       Buffer.from(signature, 'base64'));
   } catch { verified = false; }
   if (!verified) return unknownBoard('signed_bundle_unverified');
-  return { ...buildBoard(payload.codes, payload.verdicts, null, 'signed-bundle'),
+  return { ...buildBoard(payload.codes, payload.verdicts, null,
+      'signed-bundle', field(payload, 'featured12')),
     bundleSequence: envelope.sequence, bundleKeyId: envelope.keyId ?? null };
 }
 
@@ -733,6 +749,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       freeTrialSlip: null, earlyOvernight: null,
       unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
       shadowStripped: [], retiredStripped: [],
+      featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
       dailyReport: { tier: knownTier,
         date: boundDate(field(safe, 'date')), access: 'none',
@@ -789,6 +806,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
+    featured12: cleanFeatured12(field(safe, 'featured12')),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
@@ -821,6 +839,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
+    featured12: emptyFeatured12('free_trial_summary'),
     slips: revealed ? [revealed] : [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: null,

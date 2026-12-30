@@ -15,10 +15,11 @@ import {
 import { liveScoresFromSearch } from '../blocked-slice/index.mjs';
 import { loadBoard, boardForTier } from '../public-app/board-feed.mjs';
 import { linkStatusFor, recordedLinkSources, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null, boardLoader = null } = {}) {
+export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null, boardLoader = null, buildIdentityRoot = undefined } = {}) {
   const store = createDashboardStore({ now });
   // Board feed: the same loader the public app uses, so both surfaces
   // read one delivered bundle with one tier fence. A loader failure
@@ -72,7 +73,11 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
   // production start would expose them unauthenticated. Fail closed
   // until real auth is wired; local development is unchanged.
   if (env.NODE_ENV === 'production') throw new Error('user-dashboard: auth is not wired, refusing to start in production');
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
+  const buildId = buildIdentity.buildId;
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -100,7 +105,7 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
         return res.end(page);
       }
       if (path === '/health') {
-        return json(res, 200, { ok: true, app: 'user-dashboard', mode: 'local-beta', money: false, subscriberData: false, buildId, port: 8790, deleted: store.state.deleted, accessBlock: store.accessBlock() });
+        return json(res, 200, { ok: true, app: 'user-dashboard', mode: 'local-beta', money: false, subscriberData: false, buildId, buildSource: buildIdentity.source, port: 8790, deleted: store.state.deleted, accessBlock: store.accessBlock() });
       }
       if (path === '/api/dashboard' && method === 'GET') {
         const s = store.state;

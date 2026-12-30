@@ -10,6 +10,7 @@ import { VIEW_ONLY_HEADERS, VIEW_ONLY_GUARD } from './reports/view-only.js';
 import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
+import { resolveBuildIdentity } from '../build-identity.mjs';
 import { allowlistLog } from '../qqueue/infra-obs/src/observability.mjs';
 
 const json = (res, code, body) => {
@@ -28,12 +29,16 @@ const ROUTE_LABELS = new Set([
 ]);
 const defaultLog = (record) => console.log(JSON.stringify(record));
 
-export function createApp({ env = process.env, log = defaultLog } = {}) {
+export function createApp({ env = process.env, buildIdentityRoot = undefined, log = defaultLog } = {}) {
   // Data routes have no sign-in yet, so a production start would expose
   // them unauthenticated. Fail closed until real auth is wired; local
   // development is unchanged.
   if (env.NODE_ENV === 'production') throw new Error('backend: auth is not wired, refusing to start in production');
-  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Identity comes from the running artefact, never the caller.
+  // buildIdentityRoot is a test seam only. A seam root reports a
+  // seam-named source and can never bind, even if a caller sets it.
+  const buildIdentity = resolveBuildIdentity({ env, ...(buildIdentityRoot ? { rootDir: buildIdentityRoot, seam: true } : {}) });
+  const buildId = buildIdentity.buildId;
   return createServer((req, res) => {
   const startedAtMs = Date.now();
   const url = new URL(req.url, 'http://localhost');
@@ -49,7 +54,7 @@ export function createApp({ env = process.env, log = defaultLog } = {}) {
       }));
     } catch { /* logging must never break a request */ }
   });
-  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId });
+  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId, buildSource: buildIdentity.source });
   if (url.pathname === '/api/tiers') return json(res, 200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';

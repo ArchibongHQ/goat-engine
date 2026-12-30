@@ -74,6 +74,25 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const sportyLink=s=>{const code=typeof s?.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;return code?' <a href="https://www.sportybet.com/ng/?shareCode='+esc(code)+'" target="_blank" rel="noopener noreferrer">Open on SportyBet</a>':''};
 function slipCards(slips){if(!slips||!slips.length)return '<p><small>No slip categories for your tier yet. Empty slips stay empty, never padded.</small></p>';
 return slips.map(s=>{const meta=(s.code&&s.codeExpired?'<small>This code has expired. Refresh to get current odds. Old odds are never shown as current.</small> ':'')+'<small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>';const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;const coded=s.lottery&&validCode?'<button data-lottery-ack="'+esc(validCode)+'">I understand this is a lottery ticket. Show the code</button> <span data-lottery-code hidden></span> '+meta:validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink(s)+' '+meta:'<small>'+esc(s.label||'No code. Empty today, never padded.')+'</small>';const savedKey='savedSlip:'+(s.name||s.category||'Slip')+':'+(validCode||'');const isSaved=localStorage.getItem(savedKey)==='1';return '<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b>'+(s.layer?' <small>'+esc(s.layer)+'</small>':'')+' <button type="button" class="save-slip" data-save-slip="'+esc(savedKey)+'" aria-pressed="'+isSaved+'">'+(isSaved?'Saved':'Save slip')+'</button> '+coded+(s.lottery?' <small>[Lottery, labelled. Long slip, honest hit rate is low.]</small>':'')+(s.trimmer&&s.trimmer.suggested&&s.trimmer.warning?'<p><small>'+esc(s.trimmer.warning)+'</small></p>':'')+explainerLink(s)+'</div>'}).join('')}
+
+// Featured 12 renderer: strict featured view first, adopted 51
+// below it. Every dynamic value is escaped, codes render only in
+// the strict six-character grammar, and the SportyBet link is
+// rebuilt from the code, never trusted from the served row.
+// Empty featured slips stay empty and named, never padded.
+// Feeling Lucky is WhatsApp only and renders no code or legs.
+function featured12Cards(featured){
+ const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
+ const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
+ if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
+ return head+slips.map(s=>{
+  if(s.key==='feeling_lucky_whatsapp')return '<div class="card featured-slip"><b>'+esc(s.name||'Feeling Lucky (WhatsApp)')+'</b> <small>WhatsApp only, sent once daily. Never served in the app.</small></div>';
+  const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
+  const legs=(validCode&&Array.isArray(s.legs)?s.legs:[]).map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
+  const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
+  return '<div class="card featured-slip"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.status||'EMPTY'):'EMPTY')+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
+ }).join('');
+}
 function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>'+sportyLink({code:b.dataset.lotteryAck});slot.hidden=false;b.remove();bindCopy(scope)})}
 function pickCard(f,label){if(!f)return '';const e=f.explanation||{};
 return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away)+' - '+esc(f.pick||'No bet')+(f.odds?' @ '+esc(f.odds):'')+'</p><small>'
@@ -101,7 +120,7 @@ $('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=
 $('dashLimit').value=d.settings.dailySpendLimitNaira??'';
 $('dashBankroll').value=d.settings.bankrollNaira??'';$('dashGuardUnitPct').value=d.settings.guardrailUnitPct??'';$('dashGuardLimitPct').value=d.settings.guardrailDailyLossLimitPct??'';
 if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
-$('dashSlips').innerHTML=slipCards(d.board51&&d.board51.length?d.board51:d.slips);bindCopy($('dashSlips'))}
+$('dashFeatured').innerHTML=featured12Cards(d.featured12);bindCopy($('dashFeatured'));$('dashSlips').innerHTML=slipCards(d.board51&&d.board51.length?d.board51:d.slips);bindCopy($('dashSlips'))}
 let lastSlip=null;
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
@@ -153,7 +172,7 @@ $('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.
 async function loadDailyBoard(){$('boardStatus').textContent='Board status: loading today board.';const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+(s.trimmer&&s.trimmer.suggested&&s.trimmer.warning?'\n'+s.trimmer.warning:'')+'\n'});if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;
 const emptySlips=(b.slips||[]).filter(x=>!x.code).length;
 $('boardStatus').textContent='Board status: '+(b.status||'unknown')+'. Date '+(b.date||'not named')+'. Access: '+b.access+'. '
-+((b.slips||[]).length?((b.slips.length-emptySlips)+' slip code(s) ready to copy below. '+(emptySlips?emptySlips+' slip(s) empty or gated, named below, never padded.':'No empty slips.')):'No slips for your tier yet. Empty stays empty, never padded.');$('boardSlips').innerHTML=slipCards(b.board51&&b.board51.length?b.board51:b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
++((b.slips||[]).length?((b.slips.length-emptySlips)+' slip code(s) ready to copy below. '+(emptySlips?emptySlips+' slip(s) empty or gated, named below, never padded.':'No empty slips.')):'No slips for your tier yet. Empty stays empty, never padded.');$('featured12').innerHTML=featured12Cards(b.featured12);bindCopy($('featured12'));$('boardSlips').innerHTML=slipCards(b.board51&&b.board51.length?b.board51:b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''} // rule-map: D36 effect=filter
 async function loadOnboarding(){const t=localStorage.getItem('goatToken');const r=await api('/api/onboarding',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;
 $('onboardNote').textContent=b.budgetNote+' You are on '+(b.tier==='free-trial'?'Free Trial':b.tier)+'. '+b.progress.done+' of '+b.progress.total+' steps done.';
 $('onboardSteps').innerHTML=b.steps.map(s=>`<li>${s.done?'Done: ':''}<a href="${s.href}">${s.label}</a>${s.id===b.current&&!s.done?' (you are here)':''}</li>`).join('');
@@ -336,7 +355,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-acti
 if(b.dataset.hold&&!b.dataset.holdDone){e.preventDefault();return}
 const f=ACTIONS[a];if(!f)return;
 if(['guestConvert','sendChat','loadDailyBoard'].includes(a)){if(b.disabled)return;const old=b.textContent;b.disabled=true;b.classList.add('busy');b.setAttribute('aria-busy','true');
-if(a==='loadDailyBoard'){$('boardSlips').setAttribute('aria-busy','true');$('boardSlips').innerHTML='<div class="skeleton" aria-hidden="true"><i></i><i></i></div><p role="status">Loading today board.</p>'}
+if(a==='loadDailyBoard'){$('featured12').innerHTML='<p role="status">Loading featured 12.</p>';$('boardSlips').setAttribute('aria-busy','true');$('boardSlips').innerHTML='<div class="skeleton" aria-hidden="true"><i></i><i></i></div><p role="status">Loading today board.</p>'}
 if(a==='sendChat'){$('chatOut').setAttribute('aria-busy','true');$('chatOut').textContent='Working on your answer...'}
 try{await f(b.dataset.arg)}catch(err){const out=a==='sendChat'?$('chatOut'):a==='guestConvert'?$('guestOut'):$('dailyBoardOut');if(out)out.textContent='Something failed. Nothing was charged. Try again.'}
 finally{b.disabled=false;b.classList.remove('busy');b.removeAttribute('aria-busy');b.textContent=old;$('boardSlips')?.removeAttribute('aria-busy');$('chatOut')?.removeAttribute('aria-busy')}return}

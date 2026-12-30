@@ -835,3 +835,25 @@ Artefact field (D35): tier quotas queriesPerDay and conversionsPerDay, printed q
 Status: approved, implemented on lane B stack, reflection proof owed at landing. Owner: Lane B PR1230 closeout.
 
 Superseded by: none. Supersedes: none.
+
+## D36
+
+Summary (non-authoritative): Local flawless engineering proof machinery rules kept as proof gates, no product behaviour change
+
+> [D36 exact] "Approve orphan engineering proof row wording"
+
+Date: 2026-12-30 21:08 Nigerian time Date ISO: 2026-12-30.
+
+Source: Peter tapped Approve orphan engineering proof row wording on 30 Dec 2026, approving the prepared wording recorded in scope. Execution approved again 21:27 WAT knowing the execution-risk check.
+
+Verbatim source: Peter message 30 Dec 2026, recorded in source field
+
+Verbatim sha256: 67ef13689c5f4ecd84ef5a92f05cf5a445bd0208e17850f0a5a68a2232d8e6dc
+
+Scope (non-authoritative summary): Keep the local flawless proof machinery rules flagged by the orphan audit at the restacked head: the prepared-heads and closeout proof producers and callers, their fail-closed validators and parser bounds including the 16384 byte analysis bound, 16 KB record bound, 5 minute clock skew, 128 character slice and 160 character featured text bound, the build identity and expectation checks, and the mobile motion proof checks, as engineering proof rules with no product behaviour change, recorded as a new registry row with this scope and date. The two watchlist test fixtures and the 5000 naira daily spend limit fixture are kept as test fixtures only. Product statements map only to registry rows carrying Peter exact words. Rule classes authorised here: gate, fence, filter, cap, limit, threshold, reject, exclusion, eligibility, admission, label and logging for engineering proof machinery only.
+
+Artefact field (D36): prepared-heads and closeout proof producers and callers, build identity checks, mobile motion proof checks
+
+Status: approved, implemented on local flawless PR1239 stack, reflection proof owed at landing. Owner: Local flawless PR1239 closeout.
+
+Superseded by: none. Supersedes: none.
