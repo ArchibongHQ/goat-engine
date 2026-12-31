@@ -120,13 +120,7 @@ def _passing_records(run):
             "chosen": 1, "reject_both": 0,
             "judge_present_class_census": {
                 "schema": "arbiter-judge-present-class-census-v2",
-                "present_classes": [],
-                "distinct_decided_fixtures": 0,
-                "model_decided": 0, "minimum_three_met": False,
-                "degraded": 0, "uncovered_names": [],
-                "gap_class": "no_present_classes",
-                "ruling_coverable": False,
-                "non_audit_present_class_proof_met": False}},
+                "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
         "final_picks": [{"event_id": "sr:match:1"}]})
     _write(run, "suite_result.json", {
         "generation_id": GEN, "status": "PASS", "exit_code": 0,
@@ -457,13 +451,7 @@ def _live_passing_records(run, early=False):
             "chosen": 1, "reject_both": 0,
             "judge_present_class_census": {
                 "schema": "arbiter-judge-present-class-census-v2",
-                "present_classes": [],
-                "distinct_decided_fixtures": 0,
-                "model_decided": 0, "minimum_three_met": False,
-                "degraded": 0, "uncovered_names": [],
-                "gap_class": "no_present_classes",
-                "ruling_coverable": False,
-                "non_audit_present_class_proof_met": False}},
+                "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
         "final_picks": [{"event_id": "sr:match:1"}]})
     log_text = "Ran 10 tests in 1s\nOK (skipped=33)\n"
     log_path = os.path.join(run, "main_suite.log")

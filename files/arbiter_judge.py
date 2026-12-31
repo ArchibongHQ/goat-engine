@@ -1888,6 +1888,10 @@ def judge_gate_decision(result):
         # census must recompute from them exactly so a hand edited
         # or stale record cannot claim coverage.
         fixtures = result.get("fixtures")
+        if not present and (fixtures is None
+                            or not isinstance(fixtures, list)
+                            or not fixtures):
+            return deny(["present_classes_empty_unrecomputed"])
         if fixtures is not None:
             if not isinstance(fixtures, list):
                 return deny(["judge_census_malformed"])
@@ -1912,8 +1916,10 @@ def judge_gate_decision(result):
                         or row.get("present") == 0:
                     return deny(["judge_census_malformed"])
         if not present:
-            return {"ok": True, "reasons": [],
-                    "present_classes": []}
+            # Empty present classes can never pass the proof gate:
+            # recomputation was required above, and no judge
+            # present-class proof exists without a present class.
+            return deny(["judge_proof_unmet"])
         reasons = []
         if not minimum or distinct < 3:
             reasons.append("minimum_three_distinct_decided")

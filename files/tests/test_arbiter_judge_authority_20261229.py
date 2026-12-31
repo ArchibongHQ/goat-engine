@@ -252,13 +252,7 @@ class JudgeAuthorityRegistryTests(
         result = {"booking_allowed": True, "withheld": False,
                   "summary": {"judge_present_class_census": {
                       "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": [],
-                      "distinct_decided_fixtures": 0,
-                      "model_decided": 0, "minimum_three_met": False,
-                      "degraded": 0, "uncovered_names": [],
-                      "gap_class": "no_present_classes",
-                      "ruling_coverable": False,
-                      "non_audit_present_class_proof_met": False}},
+                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
                   "board_verification": {"ok": True,
                                          "booking_allowed": True,
                                          "withheld": False}}
