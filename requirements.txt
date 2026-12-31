@@ -33,7 +33,7 @@ pyarrow==14.0.1
 # hosted parity, PR 1235): hosted and local must run the same code.
 # Guarded by files/tests/test_requirements_security.py.
 numpy==1.26.4
-pandas>=2.0
+pandas>=3.1.2
 scipy==1.11.4
 python-docx>=1.1
 psutil>=5.9
