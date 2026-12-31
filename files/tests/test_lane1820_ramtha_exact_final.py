@@ -93,6 +93,44 @@ class RamthaExactFinal(unittest.TestCase):
                   if leg.get("market") == "Multiscores"]
         self.assertEqual(placed, [])
 
+    def test_hybrid_row_restamps_calibrated_and_lb_claims(self):
+        # 31 Dec 2026 board: confidence already carried the
+        # signed final probability, so the stale check passed,
+        # while c_hat, confidence_calibrated and lb_ev still
+        # described the other engine leg. Twelve of fourteen
+        # uncovered or exception finals were such hybrids: the
+        # builder routed and excepted them on the stale lower
+        # bound, the verifier recomputed on the signed final
+        # lower bound, and the reasons split. The signed final
+        # record is the authority for every claim field.
+        row = ramtha_row()
+        row["confidence"] = 43.5
+        row["c_hat"] = 53.1
+        row["confidence_calibrated"] = 53.1
+        row["lb_ev"] = -0.2331
+        row["lower_bound_ev"] = -0.2331
+        row["odds"] = 1.9
+        row["implied_prob"] = 48.6
+        final = row["arbiter"]["final_pick"]
+        final.update({"odds": 1.9, "probability": 0.435,
+                      "lb_ev": -0.3583,
+                      "lower_bound_ev": -0.3583,
+                      "lb_basis": "push_included_v2",
+                      "p_push": 0.0})
+        leg = slip_builder._exact_final_leg(row)
+        # Coherence normalise discounts the signed probability
+        # into one confidence truth: every confidence field
+        # carries the same number, never the stale 53.1 beside
+        # the signed 43.5, and the lower bound is recomputed
+        # on that basis beside the signed final lower bound.
+        self.assertAlmostEqual(
+            leg["confidence"], leg["c_hat"], places=1)
+        self.assertAlmostEqual(
+            leg["confidence_calibrated"], leg["c_hat"], places=1)
+        self.assertNotAlmostEqual(leg["c_hat"], 53.1, places=1)
+        self.assertAlmostEqual(leg["lb_ev"], -0.3583, places=2)
+        self.assertIn("exact_final_probability_restamped", leg)
+
     def test_huge_final_probability_refuses_restamp(self):
         row = ramtha_row()
         row["arbiter"]["final_pick"]["probability"] = 10 ** 400

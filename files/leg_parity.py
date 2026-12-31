@@ -665,6 +665,18 @@ def stamp_lb_proof(leg):
         if chance is None or not 0.0 < chance <= 1.0:
             return fail("probability missing")
     push = _push_frac(leg)
+    # A recorded push snapshot the market cannot pay means
+    # the recorded lower bound priced a stale refund. That
+    # triple is not proof and recomputes below with the
+    # gated push, never kept beside a zeroed snapshot.
+    _raw_push = _num(leg.get("p_push"))
+    if _raw_push is not None and _raw_push > 1.0:
+        _raw_push = _raw_push / 100.0
+    if _raw_push is None:
+        _raw_pct = _num(leg.get("p_push_pct"))
+        _raw_push = None if _raw_pct is None else _raw_pct / 100.0
+    _stale_push = (_raw_push is not None and push is not None
+                   and abs(_raw_push - push) > 0.0001)
     recorded = [_num(leg.get("lb_ev")),
                 _num(leg.get("lower_bound_ev"))]
     recorded = [value for value in recorded if value is not None]
@@ -672,6 +684,7 @@ def stamp_lb_proof(leg):
     if recorded and len(set(recorded)) == 1 \
             and -1.0 <= recorded[0] <= price \
             and isinstance(basis, str) and basis.strip() \
+            and not _stale_push \
             and push is not None and 0.0 <= push <= 1.0:
         value = float(recorded[0])
         leg["lb_ev"] = value
@@ -682,6 +695,10 @@ def stamp_lb_proof(leg):
         leg.pop("lb_proof_fault", None)
         return None
     probe = {"market": market, "c_hat": chance, "odds": price,
+             "market_family": leg.get("market_family"),
+             "family": leg.get("family"),
+             "outcome": outcome,
+             "specifier": leg.get("specifier"),
              "p_push": push if push is not None else 0.0}
     if _num(leg.get("implied_prob")) is not None:
         probe["implied_prob"] = leg["implied_prob"]
@@ -1226,6 +1243,19 @@ def _push_frac(leg):
     market = str(leg.get("market") or "").lower()
     if "double chance" in market:
         return 0.0
+    # A recorded push on a market that cannot push is a stale
+    # snapshot from the other engine leg, never a refund
+    # chance (31 Dec 2026: GG/NG Yes carried p_push 0.201, so
+    # its signed lower bound priced a refund Both Teams To
+    # Score cannot pay and split builder from verifier).
+    # Only Draw No Bet, whole-line handicap and whole-line
+    # totals push; every other market reads push zero.
+    try:
+        import metric_definitions as _md
+        if not _md.is_push_capable(leg):
+            return 0.0
+    except Exception:  # noqa: BLE001 recorded push stands
+        pass
     if "draw no bet" in market or "dnb" in market:
         raw = leg.get("p_draw")
         if _num(raw) is None:

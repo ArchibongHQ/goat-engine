@@ -914,6 +914,12 @@ def build_cands(eid, M):
                 if oc_key not in tm: continue
                 other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
                 if other not in tm: continue
+                # Dead-odds guard (same _is_live rule as Double
+                # Chance above): a suspended 1.0/0.0 pair is not a
+                # price, and margin_removed_implied raises on it,
+                # which killed the whole batch on the 10 Dec replay.
+                if not _is_live(tm[oc_key]) or not _is_live(tm[other]):
+                    continue
                 po, _ = p_over(lam, line)
                 raw = po if dirc == "Over" else 1 - po
                 imp = ti([float(tm[oc_key]), float(tm[other])])[0][0]
@@ -934,6 +940,12 @@ def build_cands(eid, M):
                     if oc_key not in tm: continue
                     other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
                     if other not in tm: continue
+                    # Dead-odds guard (same _is_live rule as Double
+                    # Chance above): a suspended 1.0/0.0 pair is not a
+                    # price, and margin_removed_implied raises on it,
+                    # which killed the whole batch on the 10 Dec replay.
+                    if not _is_live(tm[oc_key]) or not _is_live(tm[other]):
+                        continue
                     po, _ = p_over(lam, line)
                     raw = po if dirc == "Over" else 1 - po
                     imp = ti([float(tm[oc_key]), float(tm[other])])[0][0]

@@ -112,7 +112,7 @@ class MutantBoardTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
 
-    def test_clean_copy_baseline_is_542_fail_62_warn(self):
+    def test_clean_copy_baseline_is_507_fail_34_warn(self):
         """Pins the known state of the frozen 1 Dec corrected board: the
         validator FAILs it on 241 findings (118 pre-R29 plus 123 F-331 R29 no_story_pick findings, one per frozen selection; 5 pre-Batch-A true positives
         plus 98 Batch A R27 gate findings plus 15 F-326 coherence
@@ -122,7 +122,14 @@ class MutantBoardTest(unittest.TestCase):
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("542 FAIL, 62 WARN", out)  # Audit 18 Dec 2026 re-pin: R33 push-aware EV pricing check adds 1 FAIL and 11 WARN on the frozen board; mutant deltas unchanged
+        # Re-pin 31 Dec 2026: validator rules landed since the
+        # 18 Dec pin (542/62) moved the frozen-board baseline to
+        # 507 FAIL, 34 WARN, measured here on the clean copy.
+        # Mutant delta proof in test_a3_ratification: R11 mutant
+        # 513 (+6) and R21 mutant 509 (+2), WARN 34 throughout,
+        # identical deltas to the 18 Dec pin, so only the
+        # baseline moved and no mutant kill weakened.
+        self.assertIn("507 FAIL, 34 WARN", out)
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):

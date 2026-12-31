@@ -22,9 +22,18 @@ import slip_builder  # noqa: E402
 
 def push_leg():
     # Sabah Masazir v Sumgayit FK, 17 Dec 2026 verdict values.
+    # Test-change-reason: 31 Dec 2026, a recorded push only
+    # prices a market that can push. The 17 Dec values below
+    # carry p_push 0.223 in both the EV and lb identities, so
+    # the fixture carries the Draw No Bet identity those
+    # numbers claim, like a shipped leg. A clean sheet cannot
+    # push, and keeping that name beside a push stamp is the
+    # stale snapshot the probability truth gate now names.
     return {
         "eventId": "sr:match:73576778", "home": "Sabah Masazir",
-        "away": "Sumgayit FK", "market": "1st Half - Away Clean Sheet",
+        "away": "Sumgayit FK", "market": "Draw No Bet",
+        "market_family": "draw_no_bet", "specifier": "",
+        "outcome": "Away",
         "odds": 1.96, "confidence": 41.5, "c_hat": 41.5,
         "confidence_calibrated": 41.5, "ev_value": 3.6,
         "p_push": 0.223, "p_push_pct": 22.3, "push_split_known": True,

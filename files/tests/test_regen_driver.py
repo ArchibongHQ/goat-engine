@@ -145,8 +145,13 @@ class TestRegenDriverWiring(unittest.TestCase):
             # hard import booking_journal for duplicate-key
             # journal refusal, and booking_journal imports
             # booking_links, so the fake live dir stages both.
+            # Test-change-reason: empty_majority_gate hard
+            # imports three_odds_optimizer beside itself, so
+            # the fake live dir stages it too (31 Dec 2026
+            # suite failure in this layout).
             for mod in ("market_register.py", "one_engine.py",
                         "empty_majority_gate.py", "run_date.py",
+                        "three_odds_optimizer.py",
                         "board_generation.py",
                         "claimed_probability.py", "best40_builder.py",
                         "booking_journal.py",

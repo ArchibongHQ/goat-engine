@@ -142,7 +142,14 @@ def is_push_capable(v):
             return line == int(line)
         return False
     if fam in ("totals", "asian_totals", "team_totals",
-               "home_team_totals", "away_team_totals"):
+               "home_team_totals", "away_team_totals") or (
+            not fam and ("over/under" in market
+                         or "o/u" in market
+                         or "total" in market)):
+        # Engine legs may carry no family beside a totals
+        # market name (Over/Under, Home O/U). The whole line
+        # still pushes, so name inference keeps a recorded
+        # refund chance on those legs instead of zeroing it.
         m = _TOTALS_LINE_RE.search(outcome)
         if m:
             line = float(m.group(1))

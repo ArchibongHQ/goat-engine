@@ -84,7 +84,17 @@ class TestProjectionCarriesEvInputs(unittest.TestCase):
 class TestFamilyLegNeverInheritsVerdictEv(unittest.TestCase):
     def test_family_leg_key_uses_leg_own_implied(self):
         # 16 Dec Top 5 shape: final leg first, family leg second.
-        final = leg("e1", odds=1.4, confidence=59.6, c_hat=59.6,
+        # Test-change-reason: 31 Dec 2026, a recorded push
+        # only prices a market that can push. This final leg
+        # carries p_push_pct 20.4 in its EV identity, so it
+        # carries the Draw No Bet identity those numbers
+        # claim. The default half-line totals identity cannot
+        # push, and pricing its stale push split the rank key
+        # from the lower bound proof.
+        final = leg("e1", market="Draw No Bet",
+                    market_family="draw_no_bet", market_id="",
+                    specifier="", outcome="Home",
+                    odds=1.4, confidence=59.6, c_hat=59.6,
                     raw_prob=69.8, implied_prob=67.06,
                     p_win_pct=59.6, p_push_pct=20.4,
                     p_lose_pct=20.0, ev_value=3.9,

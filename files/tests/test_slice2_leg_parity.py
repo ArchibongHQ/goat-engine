@@ -486,7 +486,11 @@ class TestCleanLbFloor(unittest.TestCase):
     def test_push_correction_admits_refund_leg(self):
         # Stamped lb_ev + p_push: -0.40 + 0.20 = -0.20, inside
         # the floor even though raw lb_ev is below it.
-        leg_push = {"market": "Handicap", "odds": 1.8,
+        # Test-change-reason: 31 Dec 2026, a recorded push only
+        # prices a market that can push, so the fixture carries
+        # its whole-line outcome identity like a shipped leg.
+        leg_push = {"market": "Handicap", "outcome": "Home (0)",
+                    "odds": 1.8,
                     "lb_ev": -0.40, "p_push": 0.20,
                     "p_push_pct": 20.0, "ev_value": -2.0}
         self.assertFalse(lp.below_clean_floor(leg_push))

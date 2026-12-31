@@ -9959,12 +9959,38 @@ def _exact_final_leg(verdict):
     # unshrunk claim basis and lawfully differ from the signed
     # confidence basis. Judging them against the signed
     # probability restamped coherent cards and split the leg
-    # from the gated verdict. Only a confidence that disagrees
-    # with the signed final marks the Ramtha stale row, where
-    # every field still described the other engine leg.
+    # from the gated verdict. Confidence, c_hat and
+    # confidence_calibrated are one probability truth within
+    # one point, and lb_ev is the signed final lower bound:
+    # a hybrid row whose confidence already carries the
+    # signed probability while its calibrated fields or
+    # lower bound still describe the other engine leg is the
+    # same stale row (31 Dec 2026, twelve of fourteen
+    # uncovered or exception finals). The builder routed
+    # those finals on the stale lower bound and the board
+    # verifier recomputed exceptions on the signed lower
+    # bound, so the surfaces split and the board withheld.
     _confidence = plain(verdict.get("confidence"))
     stale = (_confidence is None
              or abs(_confidence - probability_pct) > 1.0)
+    if not stale:
+        for _key in ("c_hat", "confidence_calibrated"):
+            _claim = plain(verdict.get(_key))
+            if _claim is not None \
+                    and abs(_claim - probability_pct) > 1.0:
+                stale = True
+                break
+    if not stale:
+        _final_lb_claim = plain(final.get("lower_bound_ev"))
+        if _final_lb_claim is None:
+            _final_lb_claim = plain(final.get("lb_ev"))
+        _row_lb = plain(verdict.get("lb_ev"))
+        if _row_lb is None:
+            _row_lb = plain(verdict.get("lower_bound_ev"))
+        if _final_lb_claim is not None and (
+                _row_lb is None
+                or abs(_row_lb - _final_lb_claim) > 0.001):
+            stale = True
     if not stale:
         if _parity is not None:
             _parity.restamp_signed_final_claims(leg, final)
