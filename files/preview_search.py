@@ -256,7 +256,11 @@ def _deepen_record(rec, free_search_fn, limit, target=DEPTH_TARGET):
     vetted = list(rec.get("previews") or [])
     seen = {r.get("domain") for r in vetted}
     base = (rec.get("query") or "").strip()
-    searched = rec.get("preview_status") == "searched"
+    # A prior pass's searched status is never this pass's evidence.
+    # Only a search call that actually succeeds here marks searched;
+    # an attempted but failed retry is named search-error instead.
+    searched = False
+    attempted = False
     for suffix in QUERY_VARIANTS:
         if len(vetted) >= target:
             break
@@ -264,6 +268,7 @@ def _deepen_record(rec, free_search_fn, limit, target=DEPTH_TARGET):
         if query in tried:
             continue
         tried.append(query)
+        attempted = True
         try:
             results = free_search_fn(query, limit)
         except Exception as exc:  # free failure never blocks the board
@@ -287,6 +292,13 @@ def _deepen_record(rec, free_search_fn, limit, target=DEPTH_TARGET):
                                if rec["depth_exhausted"] else None)
         if rec.get("provider") is None:
             rec["provider"] = "free"
+    elif attempted:
+        rec["preview_status"] = "search-error"
+        rec["previews_found"] = len(vetted)
+        rec["vetted_preview_count"] = len(vetted)
+        rec["preview_note"] = "retry search failed; treatment still owed"
+        if rec.get("provider") is None:
+            rec["provider"] = None
     return rec
 
 
