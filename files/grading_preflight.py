@@ -330,15 +330,15 @@ def _normalise_pick(row):
     """
     signed, divergence = _signed_record(row)
     pick = {
-        "eventId": signed.get("eventId") or row.get("eventId"),
+        "eventId": signed.get("eventId") or signed.get("event_id") or row.get("eventId") or row.get("event_id"),
         "home": signed.get("home") or row.get("home"),
         "away": signed.get("away") or row.get("away"),
-        "market": signed.get("market"),
-        "market_family": signed.get("market_family"),
-        "market_id": signed.get("market_id"),
-        "outcome": signed.get("outcome"),
-        "specifier": signed.get("specifier"),
-        "odds": signed.get("odds"),
+        "market": signed.get("market") or row.get("market"),
+        "market_family": signed.get("market_family") or row.get("market_family"),
+        "market_id": signed.get("market_id") or row.get("market_id"),
+        "outcome": signed.get("outcome") or row.get("outcome"),
+        "specifier": signed.get("specifier") if signed.get("specifier") is not None else row.get("specifier"),
+        "odds": signed.get("odds") or row.get("odds"),
     }
     return pick, divergence
 
@@ -554,6 +554,24 @@ def _slip_leg_rows(slips):
         else:
             yield ("malformed slip entry", entry)
 
+    if isinstance(slips, dict) and "categories" in slips and "slips" in slips:
+        yield ("malformed slip entry categories+slips", slips)
+        return
+    if isinstance(slips, dict) and "categories" in slips:
+        categories = slips.get("categories")
+        if not isinstance(categories, dict):
+            yield ("malformed slip entry categories", categories)
+            return
+        for name, entry in categories.items():
+            if over_bound():
+                yield (_ROW_LIMIT_SOURCE, None)
+                return
+            if isinstance(entry, dict) and isinstance(entry.get("legs"), list):
+                for leg in entry["legs"]:
+                    yield ("slip:%s" % _echo_plain(name), leg)
+            else:
+                yield ("malformed slip entry %s" % _echo_plain(name), entry)
+        return
     if isinstance(slips, dict) and "slips" in slips \
             and not isinstance(slips.get("slips"), list):
         yield ("slips file", slips["slips"])

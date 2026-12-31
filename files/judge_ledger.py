@@ -4,9 +4,10 @@ Purpose: write one judge_ledger.json sidecar per Arbiter pass with one
 row per fixture carrying identity, kickoff, both engine picks, route,
 outcome, attempts, signed final, authority stamp, gate reason, degraded
 marker, and latency and cost where unknown is named "unknown" and never
-zero-filled. Counts reconcile from ledger rows, a second reader recount
-is exposed, and fewer than three distinct model-decided fixtures blocks
-booking by the fixed named reason minimum_three_distinct_decided.
+zero-filled. Counts reconcile from ledger rows and a second reader recount
+is exposed. Peter rule 31 Dec 2026: fewer than three distinct
+model-decided fixtures is a warning quality signal, labelled
+degraded, no judge claim, not a booking blocker.
 
 Public API:
   build_ledger(result, generation_id=None) -> ledger document.
@@ -311,10 +312,9 @@ def build_ledger(result, generation_id=None):
 
     Inputs: result is the Arbiter record mapping; generation_id is the
     optional board generation identity stamped on the document.
-    Outputs: dict with schema, generation_id, rows, summary, and
-    booking_blocked_reasons. Counts reconcile from rows only.
-    Failures: never raises on malformed input; missing fixtures produce
-    zero rows and a named minimum_three_distinct_decided block.
+    Outputs: dict with schema, generation_id, rows, summary,
+    booking_blocked_reasons and booking_warnings.
+    Failures: never raises on malformed input.
     """
     result = result if isinstance(result, dict) else {}
     fixtures = result.get("fixtures")
@@ -322,12 +322,24 @@ def build_ledger(result, generation_id=None):
     rows = [_ledger_row(item, result) for item in fixtures]
     summary = _summarise(rows)
     reasons = []
+    warnings = []
     gate = result.get("judge_gate")
-    if isinstance(gate, dict) and isinstance(gate.get("reasons"), list):
-        reasons.extend(str(item) for item in gate["reasons"] if item)
+    if isinstance(gate, dict):
+        if isinstance(gate.get("reasons"), list):
+            reasons.extend(str(i) for i in gate["reasons"] if i)
+        if isinstance(gate.get("warnings"), list):
+            warnings.extend(str(i) for i in gate["warnings"] if i)
     if not summary["minimum_three_met"]:
-        reasons.insert(0, "minimum_three_distinct_decided")
-    reasons = list(dict.fromkeys(reasons))
+        warnings.insert(0, "minimum_three_distinct_decided")
+    reasons = [r for r in dict.fromkeys(reasons)
+               if r != "minimum_three_distinct_decided"]
+    warnings = list(dict.fromkeys(warnings))
+    summary = dict(summary)
+    summary["degraded_label"] = bool(
+        warnings or summary.get("degraded"))
+    gate_claim = gate.get("judge_claim_allowed") if isinstance(gate, dict) else None
+    summary["judge_claim_allowed"] = bool(
+        gate_claim is True and not summary["degraded_label"])
     return {
         "schema": SCHEMA,
         "generation_id": generation_id,
@@ -335,6 +347,7 @@ def build_ledger(result, generation_id=None):
         "summary": summary,
         "booking_allowed": bool(result.get("booking_allowed") is True),
         "booking_blocked_reasons": reasons,
+        "booking_warnings": warnings,
     }
 
 
@@ -407,16 +420,20 @@ def recount_ledger(document):
         if summary.get(key) != recomputed.get(key):
             mismatches.append(key)
     reasons = document.get("booking_blocked_reasons")
-    if recomputed["minimum_three_met"]:
-        if isinstance(reasons, list) and "minimum_three_distinct_decided" \
-                in reasons:
-            mismatches.append("minimum_block_reason_with_three_decided")
-    else:
-        if not isinstance(reasons, list) or \
-                "minimum_three_distinct_decided" not in reasons:
-            mismatches.append("missing_minimum_block_reason")
-    if not recomputed["minimum_three_met"] and \
-            document.get("booking_allowed") is True:
-        mismatches.append("booking_allowed_below_minimum")
+    warnings = document.get("booking_warnings")
+    if isinstance(reasons, list) and \
+            "minimum_three_distinct_decided" in reasons:
+        mismatches.append("minimum_is_warning_not_block")
+    if not recomputed["minimum_three_met"]:
+        if not isinstance(warnings, list) or \
+                "minimum_three_distinct_decided" not in warnings:
+            mismatches.append("missing_minimum_warning")
+    expected_degraded = bool(
+        (isinstance(warnings, list) and warnings)
+        or recomputed.get("degraded"))
+    if summary.get("degraded_label") is not expected_degraded:
+        mismatches.append("degraded_label")
+    if summary.get("judge_claim_allowed") is True and expected_degraded:
+        mismatches.append("judge_claim_on_degraded")
     return {"ok": not mismatches, "mismatches": mismatches,
             "summary": recomputed}

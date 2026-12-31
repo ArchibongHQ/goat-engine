@@ -3948,8 +3948,13 @@ def _repository_leg_projection(leg, finals_by_id=None):
     audit = ((source.get("goal_verifier") or {})
              .get("evidence_audit") or {})
     return {
-        "event_id": str(leg.get("eventId")),
+        "event_id": str(leg.get("eventId") or leg.get("event_id")),
+        "eventId": str(leg.get("eventId") or leg.get("event_id")),
         "market": leg.get("market"),
+        "market_id": leg.get("market_id") or source.get("market_id"),
+        "market_family": leg.get("market_family") or source.get("market_family"),
+        "raw_prob": source.get("raw_prob", leg.get("raw_prob")),
+        "bookAs": copy.deepcopy(leg.get("bookAs") or source.get("bookAs")),
         "specifier": leg.get("specifier") or "",
         "outcome": leg.get("outcome"),
         "odds": source.get("odds"),

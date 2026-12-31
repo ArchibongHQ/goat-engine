@@ -419,10 +419,10 @@ def _check_arbiter(doc, failures):
                           "reasons": ["judge_census_malformed"]}
     if not judge_decision.get("ok"):
         failures.append(
-            "Arbiter judge gate failed: %s; a booking boundary "
-            "re-check refuses a record whose judge census does "
-            "not prove three distinct decided fixtures with "
-            "present classes covered"
+            "Arbiter judge census integrity failed: %s; absent, "
+            "malformed or forged census refuses booking. "
+            "Deterministic degraded census books labelled, no "
+            "judge claim"
             % ", ".join(judge_decision.get("reasons") or
                         ["judge_gate_failed"]))
     try:

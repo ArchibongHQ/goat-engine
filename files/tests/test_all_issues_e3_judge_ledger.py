@@ -108,7 +108,7 @@ class LedgerShapeAndRecountTests(unittest.TestCase):
         check = jl.recount_ledger(doc)
         self.assertTrue(check["ok"], check["mismatches"])
 
-    def test_two_distinct_blocks_booking_by_named_minimum(self):
+    def test_two_distinct_warns_by_named_minimum(self):
         res = result([
             fixture("sr:1"),
             fixture("sr:2"),
@@ -121,7 +121,9 @@ class LedgerShapeAndRecountTests(unittest.TestCase):
         self.assertEqual(doc["summary"]["distinct_decided_fixtures"], 2)
         self.assertFalse(doc["summary"]["minimum_three_met"])
         self.assertIn("minimum_three_distinct_decided",
-                      doc["booking_blocked_reasons"])
+                      doc["booking_warnings"])
+        self.assertNotIn("minimum_three_distinct_decided",
+                         doc["booking_blocked_reasons"])
         self.assertEqual(doc["summary"]["minimum_required"], 3)
         self.assertEqual(doc["summary"]["minimum_source"], jl.MINIMUM_SOURCE)
 
@@ -205,7 +207,7 @@ class FaultInjectionTests(unittest.TestCase):
                 self.assertEqual(doc["summary"]["degraded"], 1)
                 self.assertEqual(doc["summary"]["degraded_causes"][cause], 1)
                 self.assertIn("minimum_three_distinct_decided",
-                              doc["booking_blocked_reasons"])
+                              doc["booking_warnings"])
                 self.assertTrue(jl.recount_ledger(doc)["ok"])
 
     def test_unknown_latency_and_cost_are_named_unknown_never_zero(self):

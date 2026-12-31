@@ -229,14 +229,14 @@ class JudgeCensusTrustBoundaryTests(unittest.TestCase):
         decision = judge.judge_gate_decision(result)
         self.assertTrue(decision["ok"], decision)
 
-    def test_exact_recompute_two_distinct_blocks(self):
+    def test_exact_recompute_two_distinct_warns(self):
         records = passing_records(2)
         census = core.present_class_census(records)
         result = result_for(census, fixtures=passing_fixtures(records))
         decision = judge.judge_gate_decision(result)
-        self.assertFalse(decision["ok"], decision)
+        self.assertTrue(decision["ok"], decision)
         self.assertIn("minimum_three_distinct_decided",
-                      decision["reasons"])
+                      decision["warnings"])
 
     def test_release_composition_denies_forged_census_by_name(self):
         failures = []
@@ -303,7 +303,7 @@ class JudgeCensusTrustBoundaryTests(unittest.TestCase):
             code, out = _refuse(run)
             self.assertIsNone(code, out)
 
-    def test_booking_boundary_control_two_distinct_blocks_zero_codes(
+    def test_booking_boundary_control_two_distinct_degraded_passes(
             self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _write_passing_run(tmp)
@@ -313,8 +313,8 @@ class JudgeCensusTrustBoundaryTests(unittest.TestCase):
             _set_census(record, census)
             record["fixtures"] = passing_fixtures(records)
             _write_record(run, record)
-            _assert_refused(
-                self, run, "minimum_three_distinct_decided")
+            code, out = _refuse(run)
+            self.assertIsNone(code, out)
 
 
 class AbsentCensusWithholdingTests(unittest.TestCase):

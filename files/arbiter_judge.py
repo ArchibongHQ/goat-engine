@@ -1840,12 +1840,13 @@ def judge_gate_decision(result):
     and gap_class are closed vocabularies: unknown values deny by
     named reason. Empty present classes deny unless recomputed from
     fixture records in the same result, and never pass proof. When
-    present classes exist the gate refuses when minimum_three_met is
-    not true, the distinct decided count is below the fixed minimum
-    of 3, uncovered_names is non-empty, gap_class is wider_uncovered,
-    non-audit proof is unmet, or ruling_coverable is false while
-    proof is claimed. Malformed or missing census fields default
-    deny without raising. Returns {"ok": bool, "reasons": [...]}.
+    Peter rule 31 Dec 2026: deterministic Arbiter alone can book,
+    labelled degraded, no judge claim. Minimum three, uncovered
+    classes and proof gaps are warnings and quality signals, not
+    booking blockers, when the census is present, well formed and
+    recomputes exactly. Absent, malformed or forged census still
+    denies. Returns ok, reasons, warnings, degraded label, decided
+    count and judge_claim_allowed.
     """
     def deny(reasons):
         return {"ok": False, "reasons": list(dict.fromkeys(reasons)),
@@ -1951,26 +1952,51 @@ def judge_gate_decision(result):
             # on an empty census still denies.
             if proof or gap_class != "no_present_classes":
                 return deny(["judge_proof_unmet"])
-            return {"ok": True, "reasons": [],
-                    "present_classes": []}
-        reasons = []
+            return {"ok": True, "reasons": [], "warnings": [],
+                    "present_classes": [], "degraded": False,
+                    "degraded_label": None,
+                    "distinct_decided_fixtures": distinct,
+                    "judge_claim_allowed": False}
+        blockers = [name for name in uncovered if name in (
+            "unknown_rows_present", "producer_fault_rows_present",
+            "duplicate_event_rows_present",
+            "invalid_event_id_rows_present")]
+        if blockers:
+            return {"ok": False, "reasons": blockers,
+                    "warnings": [], "present_classes": list(present),
+                    "degraded": True,
+                    "degraded_label": None,
+                    "distinct_decided_fixtures": distinct,
+                    "judge_claim_allowed": False}
+        warnings = []
         if not minimum or distinct < 3:
-            reasons.append("minimum_three_distinct_decided")
+            warnings.append("minimum_three_distinct_decided")
         for name in uncovered:
-            if isinstance(name, str) and name:
-                reasons.append(name)
+            if isinstance(name, str) and name and name not in blockers:
+                warnings.append(name)
         if gap_class == "wider_uncovered":
-            reasons.append("wider_uncovered")
+            warnings.append("wider_uncovered")
         if not proof:
-            reasons.append("judge_proof_unmet")
+            warnings.append("judge_proof_unmet")
         proof_claimed = bool(proof) or bool(
             minimum and not uncovered)
         if proof_claimed and ruling is not True \
                 and gap_class != "none_audit_covered":
-            reasons.append("ruling_not_coverable")
-        reasons = list(dict.fromkeys(reasons))
-        return {"ok": not reasons, "reasons": reasons,
-                "present_classes": list(present)}
+            warnings.append("ruling_not_coverable")
+        warnings = list(dict.fromkeys(warnings))
+        degraded = bool(warnings or census.get("degraded"))
+        return {"ok": True, "reasons": [], "warnings": warnings,
+                "present_classes": list(present),
+                "degraded": degraded,
+                "degraded_label": ("degraded deterministic Arbiter, "
+                                   "judge decided %d distinct "
+                                   "fixture(s), no judge claim"
+                                   % distinct) if degraded else None,
+                "distinct_decided_fixtures": distinct,
+                "judge_claim_allowed": bool(
+                    minimum and proof and not uncovered
+                    and not degraded
+                    and gap_class != "wider_uncovered")}
     except Exception:
         return deny(["judge_census_malformed"])
 
@@ -2034,16 +2060,24 @@ def enforce_booking_authority(result, checker):
         if not decision.get("ok"):
             return _force_withheld(
                 result, decision.get("reasons") or [], PRODUCTION_SCOPE)
+        degraded = bool(decision.get("degraded"))
         result["judge_booking_authority"] = {
             "authority_scope": PRODUCTION_SCOPE,
             "booking_allowed": True,
-            "reason": ("production judge authority: booking "
+            "degraded": degraded,
+            "distinct_decided_fixtures": decision.get(
+                "distinct_decided_fixtures"),
+            "judge_claim_allowed": decision.get(
+                "judge_claim_allowed", False),
+            "warnings": decision.get("warnings", []),
+            "reason": (decision.get("degraded_label") or
+                       "production judge authority: booking "
                        "allowed when all gates pass"),
         }
         return False
-    # Default deny. Blank routes, unknown routes, an unstamped
-    # injected checker and no checker at all carry no Peter
-    # authority, so degraded fallback never books.
+    # Default deny without a production checker stamp. Peter
+    # deterministic rule still needs the signed production route
+    # and a valid census; it does not mint authority from nothing.
     result["booking_allowed"] = False
     result["withheld"] = True
     scope = getattr(checker, "gate_scope", None) or "none"
