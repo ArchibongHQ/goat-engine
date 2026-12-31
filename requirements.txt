@@ -25,7 +25,7 @@
 #   which hid the missing declaration locally.
 requests==2.34.2
 # Oracle xG funnel (files/oracle_xg) revived 30 Dec 2026
-playwright==1.57.0
+playwright==1.66.1
 pyarrow==14.0.1
 
 # Oracle full verbatim tree dependencies (plumbing)
