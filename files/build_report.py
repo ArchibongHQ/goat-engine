@@ -7079,31 +7079,15 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
               encoding="utf-8") as _fh:
         json.dump(_gate, _fh, indent=2)
     # Producer stamping phase one (lane 133): record the exact
-    # release record this gate produced, before the report
-    # exists. Binding to frozen artefacts happens later and
-    # refuses a record with no gate entry. A refused stamp
-    # leaves agreement to fail closed by name.
-    try:
-        import generation_producers as _generation_producers
-        _stamp = _generation_producers.record_gate_file(
-            "release", os.path.join(BASE, "release_gate.json"),
-            BASE, generation_id=generation_id)
-        if _stamp.get("status") == "refused":
-            print("build_report: release producer stamp "
-                  "refused: %s" % _stamp.get("reason"))
-            if generation_id:
-                raise SystemExit(
-                    "release producer stamp refused, board "
-                    "withheld: %s" % _stamp.get("reason"))
-    except SystemExit:
-        raise
-    except Exception as _stamp_exc:
-        print("build_report: release producer stamp failed: %s"
-              % _stamp_exc)
-        if generation_id:
-            raise SystemExit(
-                "release producer stamp failed, board "
-                "withheld: %s" % _stamp_exc)
+    # release record this gate produced. The stamp is recorded
+    # by main after slips.json is written in this same run,
+    # because record_gate_file hashes and fingerprints the
+    # judged verdicts and slips artefacts on disk. Stamping
+    # here before slips.json exists gave a lawful staged render
+    # with no slips file a null judged fingerprint and refused
+    # it as if no board had been judged. The gate still writes
+    # release_gate.json before report bytes exist, and a
+    # refused stamp still withholds by name.
     if not _gate["passed"]:
         with open(os.path.join(BASE, "withheld_release_gate.txt"),
                   "w", encoding="utf-8") as _fh:
@@ -7129,6 +7113,52 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
         LAST_FUNNEL_CENSUS = dict(LAST_FUNNEL_CENSUS)
         LAST_FUNNEL_CENSUS["macro_floors"] = _macro
     return _gate
+
+
+def _record_release_producer_stamp(base, generation_id,
+                                   release_gate_result):
+    """Record the release gate's phase one stamp after slips exist.
+
+    record_gate_file binds the release record to the judged
+    verdict and slip artefacts it reads from the run folder. A
+    full staged render has no slips.json until main writes the
+    rebuilt slips in this same run, so stamping at gate time
+    read a missing slips file and produced a null judged
+    fingerprint. The lawful path stamps here after the write
+    and after binding, where the fingerprint and artefact
+    hashes are recomputed from the real final board and the
+    record content hash covers its final board fingerprint.
+    Absent or malformed artefacts still refuse by name. A
+    mocked release gate that wrote no record file is left
+    unstamped for the agreement assessor to refuse.
+    """
+    if not isinstance(release_gate_result, dict):
+        return None
+    path = os.path.join(base, "release_gate.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        import generation_producers as _generation_producers
+        _stamp = _generation_producers.record_gate_file(
+            "release", path, base, generation_id=generation_id)
+        if _stamp.get("status") == "refused":
+            print("build_report: release producer stamp "
+                  "refused: %s" % _stamp.get("reason"))
+            if generation_id:
+                raise SystemExit(
+                    "release producer stamp refused, board "
+                    "withheld: %s" % _stamp.get("reason"))
+        return _stamp
+    except SystemExit:
+        raise
+    except Exception as _stamp_exc:
+        print("build_report: release producer stamp failed: %s"
+              % _stamp_exc)
+        if generation_id:
+            raise SystemExit(
+                "release producer stamp failed, board "
+                "withheld: %s" % _stamp_exc)
+        return None
 
 
 def _bind_governing_records_after_build(
@@ -7595,12 +7625,20 @@ def main(argv=None):
     # when its gate passed in this same process. A slips only
     # rebuild binds neither record, so an older pass keeps
     # its older fingerprint and composition refuses the
-    # changed board instead of laundering the pass.
+    # changed board instead of laundering the pass. The
+    # release producer stamp is recorded after slips.json is
+    # final and after the governing records are bound, so the
+    # judged fingerprint and artefact hashes describe the real
+    # board being rendered and the stamped record content hash
+    # covers its final board_content_fingerprint.
     _write_oracle_native_held_artefact(
         verdicts_sorted, generation_id=_generation_id,
         events=events)
     _bind_governing_records_after_build(
         BASE, args.slips_only, _release_gate_result)
+    if not args.slips_only:
+        _record_release_producer_stamp(
+            BASE, _generation_id, _release_gate_result)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")

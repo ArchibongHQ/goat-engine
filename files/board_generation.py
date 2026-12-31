@@ -846,20 +846,8 @@ def _slip_identity_leg_count(identity):
     return count
 
 
-def board_content_fingerprint(verdicts_doc, slips_doc):
-    """Canonical content fingerprint of one board, or None.
-
-    Raw byte hashes cannot bind every governing record, because
-    the report build rewrites slips.json after the Arbiter
-    producer wrote it and volatile stamps change bytes without
-    changing the board. This fingerprint hashes the sorted
-    selection identities and the slip identities in written
-    order, so every producer that judged the same board stamps
-    the same value and a copied record that judged other
-    selections refuses. An empty board, a mapping-shaped
-    collection, or any malformed row returns None, so callers
-    fail closed instead of stamping a partial identity.
-    """
+def _board_identity_fingerprint(verdicts_doc, slips_doc,
+                                schema, require_legs=True):
     if isinstance(verdicts_doc, dict):
         rows = verdicts_doc.get("verdicts")
     else:
@@ -886,23 +874,66 @@ def board_content_fingerprint(verdicts_doc, slips_doc):
             return None
         slip_identities.append(identity)
         leg_count += _slip_identity_leg_count(identity)
-    if leg_count < 1:
+    if require_legs and leg_count < 1:
         return None
     slip_identities.sort(key=repr)
     canonical = json.dumps(
-        {"schema": "board-content-v3",
+        {"schema": schema,
          "verdicts": verdict_identities,
          "slips": slip_identities},
         sort_keys=True, separators=(",", ":"),
         ensure_ascii=False)
     return {
-        "schema": "board-content-v3",
+        "schema": schema,
         "sha256": hashlib.sha256(
             canonical.encode("utf-8")).hexdigest(),
         "verdicts": len(verdict_identities),
         "slips": len(slip_identities),
         "legs": leg_count,
     }
+
+
+def board_content_fingerprint(verdicts_doc, slips_doc):
+    """Canonical content fingerprint of one board, or None.
+
+    Raw byte hashes cannot bind every governing record, because
+    the report build rewrites slips.json after the Arbiter
+    producer wrote it and volatile stamps change bytes without
+    changing the board. This fingerprint hashes the sorted
+    selection identities and the slip identities in written
+    order, so every producer that judged the same board stamps
+    the same value and a copied record that judged other
+    selections refuses. An empty board, a mapping-shaped
+    collection, or any malformed row returns None, so callers
+    fail closed instead of stamping a partial identity. A board
+    whose slips carry zero legs also returns None: booking and
+    composition refuse a zero-leg board by name.
+    """
+    return _board_identity_fingerprint(
+        verdicts_doc, slips_doc, "board-content-v3",
+        require_legs=True)
+
+
+def board_judgment_fingerprint(verdicts_doc, slips_doc):
+    """Fingerprint of a board a gate actually judged, or None.
+
+    Producer stamping binds the record to the exact judged
+    board. A lawful late rebuild can leave every slip honestly
+    empty because every kickoff has passed the bookable cutoff;
+    the render still judged real verdict rows and all slip
+    category rows, and it must stamp the real identity of that
+    board instead of failing as if no board existed. The
+    zero-leg judgment uses its own schema so it can never equal
+    a bookable board fingerprint, and it still refuses an empty
+    or malformed board. booking content fingerprint stays
+    strict and returns None for every zero-leg board.
+    """
+    fingerprint = board_content_fingerprint(verdicts_doc, slips_doc)
+    if fingerprint is not None:
+        return fingerprint
+    return _board_identity_fingerprint(
+        verdicts_doc, slips_doc, "board-judgment-v1",
+        require_legs=False)
 
 
 def board_content_fingerprint_files(run_dir, early=False):

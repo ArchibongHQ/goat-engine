@@ -239,9 +239,15 @@ def judged_board_fingerprint(verdicts_doc, slips_doc):
     selection and slip identities and ignores price drift and
     byte formatting, so a record can bind later to the same
     board after the report build rewrites slips.json, and can
-    never bind to changed selections under one generation.
+    never bind to changed selections under one generation. A
+    lawful late rebuild whose slips are honestly zero-leg after
+    the kickoff cutoff still stamps its real verdict and slip
+    row identities through the board judgment fingerprint;
+    booking content fingerprint remains strict and still
+    refuses every zero-leg board. Empty or malformed boards
+    return None and fail closed.
     """
-    fingerprint = board_generation.board_content_fingerprint(
+    fingerprint = board_generation.board_judgment_fingerprint(
         verdicts_doc, slips_doc)
     if not isinstance(fingerprint, dict):
         return None
