@@ -100,8 +100,8 @@ class TestNewsDeltaAndXgLabel(unittest.TestCase):
         fallback = _v()
         real = _v(xg_kind="real", xg_source="fotmob")
         alw.apply_live([fallback, real])
-        self.assertIn("xG fallback", fallback["xg_label"])
-        self.assertIn("xG real", real["xg_label"])
+        self.assertIn("Not publicly available", fallback["xg_label"])  # canonical shared-builder sentence
+        self.assertIn("real from FotMob", real["xg_label"])
 
 
 class TestSupportedShare(unittest.TestCase):

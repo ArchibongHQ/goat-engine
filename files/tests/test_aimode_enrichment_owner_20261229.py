@@ -409,8 +409,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                          if note.startswith(
                              "Arbiter census and ledger closure")]
         self.assertTrue(arbiter_notes)
-        self.assertIn("850 import closure", arbiter_notes[-1])
-        self.assertIn("914 unique names", arbiter_notes[-1])
+        self.assertIn("851 import closure", arbiter_notes[-1])
+        self.assertIn("915 unique names", arbiter_notes[-1])
         self.assertEqual(manifest["notes"][-1], arbiter_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
@@ -420,8 +420,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 850 closure, 914 unique.
-        self.assertEqual(len(manifest["import_closure"]), 850)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: xg_label closure joined 31 Dec 2026, recount 64 core, 851 closure, 915 unique.
+        self.assertEqual(len(manifest["import_closure"]), 851)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
 
 
 if __name__ == "__main__":

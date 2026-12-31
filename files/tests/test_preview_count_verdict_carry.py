@@ -144,7 +144,7 @@ class TestPropagatePreviewRecord(unittest.TestCase):
         # not discard the outer stamp: 10 searched zeros shipped
         # unknown and one searched 3 shipped as 0, so previews_found
         # disagreed with searched_ok by exactly that fixture.
-        doc = {"verdicts": [
+        doc = {"run_date": "2026-12-19", "generation_id": "g-test", "verdicts": [
             {"eventId": "sr:match:1", "previews_found": 0,
              "preview_status": "searched",
              "preview_note": "no further previews exist",

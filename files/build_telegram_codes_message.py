@@ -568,6 +568,8 @@ def build(run_dir, date, old_code_specs=None, now=None):
                v.get("market", "?"), v.get("outcome", ""),
                fmt_odds(v.get("odds")), v.get("confidence", "?"),
                _split))
+        import xg_label as _xl
+        strongest_lines.append("   " + _xl.verdict_label(v))
     booked_entries = []
     empty_entries = []
     trial_names = []
