@@ -22,8 +22,8 @@ class PreviewGuardTests(unittest.TestCase):
                     {"eventId":"sr:match:2","preview_status":"searched","previews_found":3})
         self.assertNotEqual(out.get("preview_status"), "searched")
     def test_fresher_handoff_wins(self):
-        out = carry({"eventId":"sr:match:1","preview_status":"searched","previews_found":3,"preview_note":"fresh"},
-                    {"eventId":"sr:match:1","preview_status":"searched","previews_found":0,"preview_note":"stale"})
+        out = carry({"eventId":"sr:match:1","run_date":"2027-01-01","preview_status":"searched","previews_found":3,"preview_note":"fresh"},
+                    {"eventId":"sr:match:1","run_date":"2027-01-01","preview_status":"searched","previews_found":0,"preview_note":"stale"})
         self.assertEqual((out["previews_found"], out["preview_note"]), (3, "fresh"))
     def test_same_run_searched_zero_carries_as_set(self):
         out = carry({"eventId":"sr:match:1","board_date":"2027-01-01","generation_id":"g2"},
@@ -57,6 +57,6 @@ class ForgedPreviewTests(unittest.TestCase):
             out = carry({"eventId":"sr:match:1"}, rec)
             self.assertNotEqual(out.get("preview_status"), rec["preview_status"])
     def test_stale_handoff_not_attempted_yields_to_fresh_searched(self):
-        out = carry({"eventId":"sr:match:1","preview_status":"not-attempted","previews_found":None},
-                    {"eventId":"sr:match:1","preview_status":"searched","previews_found":7})
+        out = carry({"eventId":"sr:match:1","run_date":"2027-01-01","preview_status":"not-attempted","previews_found":0},
+                    {"eventId":"sr:match:1","run_date":"2027-01-01","preview_status":"searched","previews_found":7})
         self.assertEqual(out["previews_found"], 7)

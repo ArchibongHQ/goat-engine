@@ -1643,38 +1643,55 @@ def _with_odds_check(sv, rec):
     # count (19 Dec 2026: 10 searched zeros shipped unknown, one
     # searched 3 shipped as 0). Where the outer record has a
     # status, its preview record wins as a set.
-    # Stale guard (Wave A 787), fail closed: identity present and
-    # equal on both sides; date and generation, where either side
-    # names them (alias keys included), present and equal on both;
-    # status allowlisted, count a non-boolean integer at or above
-    # zero, note a string or None. Omission never carries.
+    # Stale guard (Wave A 787), fail closed. A preview record,
+    # inner or outer, stands only with strict string identity
+    # agreement, every date/generation alias present agreeing,
+    # at least one freshness proof (date or generation) named on
+    # both sides, allowlisted status, bounded count, plain note.
     rec = rec or {}
-    status = rec.get("preview_status")
-    if status and out.get("preview_status") != "searched":
-        def _field(doc, keys):
-            for k in keys:
-                if doc.get(k):
-                    return doc.get(k)
-            return None
-        identity_ok = bool(rec.get("eventId") and out.get("eventId")
-                           and rec["eventId"] == out["eventId"])
-        date_ok = True
-        for keys in (("board_date", "date"),
-                     ("generation_id", "generation")):
-            a, b = _field(rec, keys), _field(out, keys)
-            if (a or b) and a != b:
-                date_ok = False
-        count = rec.get("previews_found")
-        valid = (status in ("searched", "not-attempted",
-                            "not-attempted-credit", "search-error")
-                 and isinstance(count, int)
-                 and not isinstance(count, bool) and count >= 0
-                 and (rec.get("preview_note") is None
-                      or isinstance(rec.get("preview_note"), str)))
-        if identity_ok and date_ok and valid:
-            for key in ("previews_found", "preview_status",
-                        "preview_note"):
-                out[key] = rec.get(key)
+    def _aliases(doc, keys):
+        return {str(doc[k]) for k in keys if doc.get(k)}
+    def _valid(doc, other):
+        if doc.get("preview_status") not in (
+                "searched", "not-attempted",
+                "not-attempted-credit", "search-error"):
+            return False
+        if not (isinstance(doc.get("eventId"), str)
+                and isinstance(other.get("eventId"), str)
+                and doc["eventId"] == other["eventId"]):
+            return False
+        proof = False
+        for keys in (("board_date", "date", "run_date"),
+                     ("generation_id", "generation",
+                      "board_generation_id",
+                      "artefact_generation_id",
+                      "artifact_generation_id")):
+            a, b = _aliases(doc, keys), _aliases(other, keys)
+            if len(a) > 1 or len(b) > 1:
+                return False
+            if a and b:
+                if a != b:
+                    return False
+                proof = True
+            elif a or b:
+                return False
+        count = doc.get("previews_found")
+        note = doc.get("preview_note")
+        return bool(proof and isinstance(count, int)
+                    and not isinstance(count, bool)
+                    and 0 <= count <= 1000
+                    and (note is None or (isinstance(note, str)
+                         and "<" not in note and ">" not in note)))
+    if out.get("preview_status") and not _valid(out, rec):
+        for key in ("previews_found", "preview_status",
+                    "preview_note"):
+            out.pop(key, None)
+    if rec.get("preview_status") and \
+            out.get("preview_status") != "searched" and \
+            _valid(rec, out):
+        for key in ("previews_found", "preview_status",
+                    "preview_note"):
+            out[key] = rec.get(key)
     return out
 
 
@@ -2049,6 +2066,11 @@ def load_story_verdicts(path):
         return {}, "unparseable"
     by_eid = {}
     records = []
+    envelope = {}
+    if isinstance(doc, dict):
+        for k in ("run_date", "generation_id"):
+            if doc.get(k):
+                envelope[k] = doc[k]
     if isinstance(doc, dict) and isinstance(doc.get("verdicts"), list):
         records = doc["verdicts"]
     elif isinstance(doc, list):
@@ -2066,6 +2088,10 @@ def load_story_verdicts(path):
     for rec in records:
         if not isinstance(rec, dict):
             continue
+        for k, val in envelope.items():
+            rec.setdefault(k, val)
+            if isinstance(rec.get("story_verdict"), dict):
+                rec["story_verdict"].setdefault(k, val)
         sv = rec.get("story_verdict")
         eid = rec.get("eventId") or (sv or {}).get("eventId")
         if not eid:
