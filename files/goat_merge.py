@@ -1643,10 +1643,22 @@ def _with_odds_check(sv, rec):
     # count (19 Dec 2026: 10 searched zeros shipped unknown, one
     # searched 3 shipped as 0). Where the outer record has a
     # status, its preview record wins as a set.
-    if (rec or {}).get("preview_status"):
-        for key in ("previews_found", "preview_status",
-                    "preview_note"):
-            out[key] = (rec or {}).get(key)
+    # Stale guard (Wave A 787): outer preview record carries only
+    # when identity matches, board date and generation agree where
+    # both sides name them, and the handoff has no fresher status
+    # of its own. A stale searched status must never mark a fixture
+    # searched in this run.
+    rec = rec or {}
+    if rec.get("preview_status") and not out.get("preview_status"):
+        identity_ok = (not rec.get("eventId") or not out.get("eventId")
+                       or rec.get("eventId") == out.get("eventId"))
+        date_ok = all(
+            not rec.get(k) or not out.get(k) or rec.get(k) == out.get(k)
+            for k in ("board_date", "date", "generation_id"))
+        if identity_ok and date_ok:
+            for key in ("previews_found", "preview_status",
+                        "preview_note"):
+                out[key] = rec.get(key)
     return out
 
 
