@@ -29,12 +29,15 @@ playwright==1.57.0
 pyarrow==14.0.1
 
 # Oracle full verbatim tree dependencies (plumbing)
-# numpy and scipy exact-pinned to the live VM versions (30 Dec 2026,
-# hosted parity, PR 1235): hosted and local must run the same code.
+# numpy, pandas and scipy exact-pinned as one coordinated scientific
+# stack (31 Dec 2026, combined replacement for Dependabot PRs 1285,
+# 1288 and 1289): hosted and live VM must run the same versions.
+# Live VM parity install of these exact versions is a named gate
+# before merge, never a silent system install.
 # Guarded by files/tests/test_requirements_security.py.
-numpy==1.26.4
-pandas>=2.0
-scipy==1.11.4
+numpy==2.6.0
+pandas==3.1.2
+scipy==1.18.1
 python-docx>=1.1
 psutil>=5.9
 defusedxml>=0.7
