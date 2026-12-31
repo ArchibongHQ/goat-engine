@@ -147,21 +147,22 @@ class BoundaryMinimumTests(unittest.TestCase):
         comp._check_arbiter(result, failures)
         self.assertEqual([f for f in failures if "judge gate" in f], [])
 
-    def test_two_distinct_blocks_every_boundary(self):
+    def test_two_distinct_warns_every_boundary(self):
         records = passing_records(2)
         census = core.present_class_census(records)
         result = result_with(
             census, fixtures=passing_fixtures(records))
         decision = judge.judge_gate_decision(result)
-        self.assertFalse(decision["ok"])
+        self.assertTrue(decision["ok"])
         self.assertIn("minimum_three_distinct_decided",
-                      decision["reasons"])
-        self.assertFalse(producer.promotion_allowed(
+                      decision["warnings"])
+        self.assertTrue(decision["degraded"])
+        self.assertTrue(producer.promotion_allowed(
             result, slips_built=True))
         failures = []
         comp._check_arbiter(result, failures)
-        self.assertTrue(any("minimum_three_distinct_decided" in f
-                            for f in failures), failures)
+        self.assertFalse(any("minimum_three_distinct_decided" in f
+                             for f in failures), failures)
 
 
 if __name__ == "__main__":

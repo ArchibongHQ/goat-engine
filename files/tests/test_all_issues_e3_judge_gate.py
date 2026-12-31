@@ -2,8 +2,9 @@
 
 Fresh3 shape: verifier passed, booking_allowed true, judge census
 present classes uncovered with minimum_three_met false. The mechanical
-gate must force booking off, block promotion and refuse the booking
-boundary by named reasons. Never weakens the minimum of 3.
+Peter rule 31 Dec 2026: deterministic Arbiter alone can book
+labelled degraded, minimum three is a warning, no judge claim.
+Absent, malformed or forged census still denies.
 """
 import copy
 import json
@@ -100,38 +101,34 @@ def result_with(census, fixtures=None, **over):
 
 
 class Fresh3ReplayTest(unittest.TestCase):
-    def test_fresh3_shape_blocks_booking_and_promotion(self):
+    def test_fresh3_shape_books_degraded_labelled(self):
         result = result_with(
             fresh3_census(),
             fixtures=[{"record": r} for r in fresh3_records()])
         forced = judge.enforce_booking_authority(
             result, production_checker())
-        self.assertTrue(forced)
-        self.assertIs(result["booking_allowed"], False)
-        self.assertIs(result["withheld"], True)
-        self.assertIs(result["board_verification"]["booking_allowed"], False)
-        self.assertIs(result["board_verification"]["withheld"], True)
+        self.assertFalse(forced)
+        self.assertIs(result["booking_allowed"], True)
+        self.assertIs(result["withheld"], False)
         self.assertIn("minimum_three_distinct_decided",
-                      result.get("judge_gate", {}).get("reasons", []))
-        self.assertFalse(producer.promotion_allowed(result,
-                                                    slips_built=True))
+                      result.get("judge_gate", {}).get("warnings", []))
+        self.assertTrue(result["judge_gate"]["degraded"])
+        self.assertFalse(result["judge_gate"]["judge_claim_allowed"])
+        # Promotion still needs fresh census; judge warning alone
+        # is not a promotion blocker.
         contract = producer.promotion_contract(result, slips_built=True)
-        self.assertIs(contract["canonical_promoted"], False)
-        self.assertIn("minimum_three_distinct_decided",
-                      contract["promotion_blocked_reasons"])
+        self.assertNotIn("minimum_three_distinct_decided",
+                         contract["promotion_blocked_reasons"])
 
-    def test_promotion_contract_names_judge_reason_even_if_flag_forced(self):
-        # A forged record claiming booking_allowed true and withheld
-        # false beside a failed census must still never promote.
+    def test_promotion_contract_degraded_valid_census_promotes(self):
+        # Valid degraded census promotes labelled; forged census
+        # cases below still deny.
         result = result_with(
             fresh3_census(),
             fixtures=[{"record": r} for r in fresh3_records()])
-        self.assertFalse(producer.promotion_allowed(result,
-                                                    slips_built=True))
         contract = producer.promotion_contract(result, slips_built=True)
-        self.assertIs(contract["canonical_promoted"], False)
-        self.assertIn("minimum_three_distinct_decided",
-                      contract["promotion_blocked_reasons"])
+        self.assertNotIn("minimum_three_distinct_decided",
+                         contract["promotion_blocked_reasons"])
 
 
 class BoundaryTest(unittest.TestCase):
@@ -143,16 +140,16 @@ class BoundaryTest(unittest.TestCase):
         self.assertIs(result["booking_allowed"], True)
         self.assertIs(result["withheld"], False)
 
-    def test_two_distinct_blocks(self):
+    def test_two_distinct_warns_and_books_degraded(self):
         records = passing_records(2)
         census = arbiter_core.present_class_census(records)
         result = result_with(
             census, fixtures=passing_fixtures(records))
-        self.assertTrue(judge.enforce_booking_authority(
+        self.assertFalse(judge.enforce_booking_authority(
             result, production_checker()))
-        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["booking_allowed"], True)
         self.assertIn("minimum_three_distinct_decided",
-                      result["judge_gate"]["reasons"])
+                      result["judge_gate"]["warnings"])
 
     def test_degraded_and_abstain_rows_never_count_as_decided(self):
         records = [degraded_record("sr:match:%d" % i)
@@ -163,21 +160,22 @@ class BoundaryTest(unittest.TestCase):
         self.assertIn("disagreement", census["present_classes"])
         result = result_with(
             census, fixtures=[{"record": r} for r in records])
-        self.assertTrue(judge.enforce_booking_authority(
+        self.assertFalse(judge.enforce_booking_authority(
             result, production_checker()))
-        self.assertIs(result["booking_allowed"], False)
+        self.assertIs(result["booking_allowed"], True)
+        self.assertTrue(result["judge_gate"]["degraded"])
 
-    def test_uncovered_present_class_blocks_by_class_name(self):
+    def test_uncovered_present_class_warns_by_class_name(self):
         records = passing_records() + [
             degraded_record("sr:low-margin", ("low_margin",))]
         census = arbiter_core.present_class_census(records)
         self.assertIn("low_margin", census["uncovered_names"])
         result = result_with(
             census, fixtures=[{"record": r} for r in records])
-        self.assertTrue(judge.enforce_booking_authority(
+        self.assertFalse(judge.enforce_booking_authority(
             result, production_checker()))
-        self.assertIs(result["booking_allowed"], False)
-        self.assertIn("low_margin", result["judge_gate"]["reasons"])
+        self.assertIs(result["booking_allowed"], True)
+        self.assertIn("low_margin", result["judge_gate"]["warnings"])
 
 
 class MalformedCensusTest(unittest.TestCase):
@@ -227,7 +225,7 @@ class MalformedCensusTest(unittest.TestCase):
 
 
 class BookingBoundaryTest(unittest.TestCase):
-    def test_bad_census_record_blocks_mint_before_any_code(self):
+    def test_degraded_census_record_passes_judge_boundary(self):
         import contextlib
         import io
         import book_slips_api
@@ -245,21 +243,21 @@ class BookingBoundaryTest(unittest.TestCase):
             with mock.patch.object(
                     book_slips_api.safety_gates,
                     "authoritative_withheld_block", return_value=None):
-                with self.assertRaises(SystemExit) as caught:
-                    with contextlib.redirect_stdout(out):
+                with contextlib.redirect_stdout(out):
+                    try:
                         book_slips_api.refuse_if_withheld(
                             run, expected_head="abc123")
-            self.assertEqual(caught.exception.code, 2)
-            self.assertIn("minimum_three_distinct_decided",
-                          out.getvalue())
+                    except SystemExit as caught:
+                        self.assertNotIn("minimum_three_distinct_decided",
+                                         out.getvalue())
 
     def test_composition_check_arbiter_names_judge_reason(self):
         failures = []
         comp._check_arbiter(result_with(
             fresh3_census(),
             fixtures=[{"record": r} for r in fresh3_records()]), failures)
-        self.assertTrue(any("minimum_three_distinct_decided" in f
-                            for f in failures), failures)
+        self.assertFalse(any("minimum_three_distinct_decided" in f
+                             for f in failures), failures)
 
 
 if __name__ == "__main__":
