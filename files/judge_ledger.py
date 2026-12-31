@@ -337,8 +337,9 @@ def build_ledger(result, generation_id=None):
     summary = dict(summary)
     summary["degraded_label"] = bool(
         warnings or summary.get("degraded"))
+    gate_claim = gate.get("judge_claim_allowed") if isinstance(gate, dict) else None
     summary["judge_claim_allowed"] = bool(
-        summary["minimum_three_met"] and not warnings)
+        gate_claim is True and not summary["degraded_label"])
     return {
         "schema": SCHEMA,
         "generation_id": generation_id,
@@ -427,5 +428,12 @@ def recount_ledger(document):
         if not isinstance(warnings, list) or \
                 "minimum_three_distinct_decided" not in warnings:
             mismatches.append("missing_minimum_warning")
+    expected_degraded = bool(
+        (isinstance(warnings, list) and warnings)
+        or recomputed.get("degraded"))
+    if summary.get("degraded_label") is not expected_degraded:
+        mismatches.append("degraded_label")
+    if summary.get("judge_claim_allowed") is True and expected_degraded:
+        mismatches.append("judge_claim_on_degraded")
     return {"ok": not mismatches, "mismatches": mismatches,
             "summary": recomputed}

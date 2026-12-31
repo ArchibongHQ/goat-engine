@@ -554,6 +554,9 @@ def _slip_leg_rows(slips):
         else:
             yield ("malformed slip entry", entry)
 
+    if isinstance(slips, dict) and "categories" in slips and "slips" in slips:
+        yield ("malformed slip entry categories+slips", slips)
+        return
     if isinstance(slips, dict) and "categories" in slips:
         categories = slips.get("categories")
         if not isinstance(categories, dict):

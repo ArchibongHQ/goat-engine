@@ -437,6 +437,8 @@ def slip_categories(sl):
     can FAIL it (a malformed slips file must never silently drop a category).
     """
     cats = []
+    if isinstance(sl, dict) and "categories" in sl and "slips" in sl:
+        return [("<malformed:categories+slips>", None)]
     if isinstance(sl, dict) and "categories" in sl:
         categories = sl.get("categories")
         if not isinstance(categories, dict):

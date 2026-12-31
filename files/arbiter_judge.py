@@ -1995,6 +1995,7 @@ def judge_gate_decision(result):
                 "distinct_decided_fixtures": distinct,
                 "judge_claim_allowed": bool(
                     minimum and proof and not uncovered
+                    and not degraded
                     and gap_class != "wider_uncovered")}
     except Exception:
         return deny(["judge_census_malformed"])
