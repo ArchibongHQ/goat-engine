@@ -381,15 +381,47 @@ export function createPayments({
   function snapshot(userId) {
     const t = now();
     const frozen = premiumBenefits.get(userId)?.frozenUntilMs > t;
-    const unified = frozen ? null : premiumState(userId).entitlement;
+    const premium = frozen ? null : premiumState(userId);
+    const unified = premium?.entitlement || null;
     const e = frozen ? null : (unified
       ? { tier: 'odogwu', expiresAtMs: unified.expiresAt }
       : activeEntitlement(userId));
     const tier = e ? e.tier : 'free-trial';
+    // Q37: one snapshot carries the whole pass chain, so stack,
+    // upgrade conversion and the queued lower tier are visible on
+    // the same surface that serves quota and the 00:00 WAT reset.
+    // Tier, expiry and pass list always agree: a frozen head is
+    // named frozen and serves no tier, a grace head is named
+    // grace, an adopted local Premium pass carries its real start
+    // and expiry, and no entry ever carries an undefined field.
+    const passes = [];
+    const adopted = premiumBenefits.get(userId)?.adoptedEntitlement;
+    const billingHead = entitlements.get(userId);
+    const graceMs = getTierPolicy('odogwu').benefits.graceDays * DAY_MS;
+    const adoptedServes = adopted && adopted.grantedAtMs <= t
+      && adopted.expiresAtMs + graceMs > t
+      && !(billingHead && !billingHead.revoked && billingHead.tier === 'odogwu'
+        && billingHead.expiresAtMs + graceMs > t);
+    if (adoptedServes && (frozen || (unified && !premium.pass))) {
+      passes.push({ tier: 'odogwu',
+        state: frozen ? 'frozen' : (t < adopted.expiresAtMs ? 'active' : 'grace'),
+        startsAtMs: adopted.grantedAtMs, expiresAtMs: adopted.expiresAtMs });
+    }
+    for (let pass = billingHead; pass; pass = pass.queued) {
+      const graceServes = !frozen && e && pass === billingHead
+        && pass.tier === tier && t >= pass.expiresAtMs
+        && t < pass.expiresAtMs + graceMs;
+      if (pass.revoked || (pass.expiresAtMs <= t && !graceServes)) continue;
+      const head = passes.length === 0;
+      passes.push({ tier: pass.tier,
+        state: !head || t < pass.startsAtMs ? 'queued'
+          : frozen ? 'frozen' : graceServes ? 'grace' : 'active',
+        startsAtMs: pass.startsAtMs, expiresAtMs: pass.expiresAtMs });
+    }
     const policy = getTierPolicy(tier);
     const used = usage.get(`${userId}|${watDayKey(t)}`) || { query: 0, conversion: 0 };
     return {
-      userId, tier, displayName: policy.displayName,
+      userId, tier, displayName: policy.displayName, passes,
       chatEnabled: policy.chat.enabled, delayMs: policy.chat.delayMs,
       expiresAtMs: e ? e.expiresAtMs : null,
       resetAtMs: nextWatResetMs(t),
