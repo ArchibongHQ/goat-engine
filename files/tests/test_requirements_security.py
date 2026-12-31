@@ -53,16 +53,19 @@ def _pinned_version(name):
 
 
 class TestOracleNativeDependencyPins(unittest.TestCase):
-    """Hosted CI parity, 30 Dec 2026 (PR 1235).
+    """Hosted CI parity, 30 Dec 2026 (PR 1235); scientific stack
+    pins moved together 31 Dec 2026 (combined replacement for
+    Dependabot PRs 1285, 1288 and 1289).
 
     The imported Oracle tree imports numpy and scipy unguarded at
     module level, so a clean hosted runner without exact pins can
-    drift from the live VM. Removing or loosening either pin
-    reopens the hosted parity failure.
+    drift from the live VM. Removing or loosening any of the three
+    scientific stack pins reopens the hosted parity failure.
     """
 
     def test_numpy_and_scipy_stay_exactly_pinned(self):
-        expected = {"numpy": "1.26.4", "scipy": "1.11.4"}
+        expected = {"numpy": "2.6.0", "pandas": "3.1.2",
+                    "scipy": "1.18.1"}
         for name, version in expected.items():
             self.assertEqual(
                 _pinned_version(name), version,
