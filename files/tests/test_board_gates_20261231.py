@@ -55,6 +55,34 @@ class BoardGatesTest(unittest.TestCase):
         self.assertTrue(rows[1]["odds_check"]["checked_at"])
         self.assertIsNotNone(rows[1]["odds_age_hours"])
 
+    def test_phantom_bindable_nested_event_stamps_true(self):
+        import arbiter_producer as ap
+        market = {"name": "1X2", "outcomes": {"Home": 2.0}}
+        rows = [{"eventId": "sr:match:111111114846458",
+                 "verdict": "NO_BET",
+                 "event": {"odds": {"markets": [market, market]}}}]
+        ap.stamp_board_provenance(rows)
+        self.assertTrue(rows[0]["placeholder_markets_bind"])
+        self.assertEqual(rows[0]["placeholder_bindable_markets"], 2)
+        self.assertEqual(len(rows), 1)
+
+    def test_phantom_unbindable_stamps_false_and_stays(self):
+        import arbiter_producer as ap
+        rows = [{"eventId": "sr:match:111111110000001",
+                 "verdict": "NO_BET", "event": {"odds": {}}}]
+        ap.stamp_board_provenance(rows)
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
+        self.assertEqual(len(rows), 1)
+
+    def test_phantom_forged_stamp_without_markets_fails(self):
+        import arbiter_producer as ap
+        rows = [{"eventId": "sr:match:111111110000002",
+                 "verdict": "NO_BET",
+                 "placeholder_markets_bind": True,
+                 "event": {"odds": {"markets": []}}}]
+        ap.stamp_board_provenance(rows)
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
+
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
         import run_checklist

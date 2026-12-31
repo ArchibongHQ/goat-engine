@@ -4168,6 +4168,7 @@ def stamp_board_provenance(rows, now=None, early=False):
                 if not row.get("placeholder_markets_bind") \
                         and isinstance(row.get("event"), dict):
                     probe = dict(row["event"])
+                    probe.setdefault("eventId", row.get("eventId"))
                     _bp.stamp_placeholder(probe)
                     for key in ("placeholder_id",
                                 "placeholder_bindable_markets",
