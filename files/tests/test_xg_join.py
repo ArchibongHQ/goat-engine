@@ -139,6 +139,22 @@ class TestFreshnessGate(JoinTestBase):
         self.assertIn("started",
                       " ".join(report["freshness"]["failures"]))
 
+    def test_non_dictionary_manifest_fails_closed_by_name(self):
+        # A manifest parsing to a list, string or number must
+        # reach the freshness gate and fail closed by name,
+        # never crash the wait or the report.
+        for malformed in (["started"], "started", 7):
+            self.write(f"xg_prep_{RUN_DATE}.json", malformed)
+            self.write("verdicts.json",
+                       {"date": RUN_DATE,
+                        "verdicts": [verdict()]})
+            code, report = xg_join.run(
+                self.run, RUN_DATE, wait_prep_s=0.1)
+            self.assertEqual(code, 1, repr(malformed))
+            self.assertIn(
+                "manifest missing or unparseable",
+                " ".join(report["freshness"]["failures"]))
+
     def test_stale_run_date_fails_loudly_and_writes_nothing(self):
         self.write(f"xg_prep_{RUN_DATE}.json",
                    manifest(run_date="2026-12-08", date="2026-12-08"))

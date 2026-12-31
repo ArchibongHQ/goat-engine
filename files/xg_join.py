@@ -512,7 +512,11 @@ def _wait_for_prep(manifest_path, rows_path, wait_s,
             rows = data.get("rows") if isinstance(data, dict) else None
         except (OSError, ValueError):
             rows = None
-        status = (manifest or {}).get("status")
+        # A non-dictionary manifest is unparseable data, not a
+        # crash: status stays unknown here and the freshness
+        # gate fails closed by name on the returned pair.
+        status = (manifest if isinstance(manifest, dict)
+                  else {}).get("status")
         if status != "started" or clock() >= deadline:
             return manifest, rows
         sleep(min(poll_s, max(0.0, deadline - clock())))
@@ -566,9 +570,9 @@ def run(run_dir, run_date, source="footystats", n=5,
         "source": source,
         "recent_n": n,
         "freshness": {
-            "manifest_run_date": (manifest or {}).get("run_date"),
-            "manifest_status": (manifest or {}).get("status"),
-            "stopped_early": (manifest or {}).get("stopped_early"),
+            "manifest_run_date": (manifest if isinstance(manifest, dict) else {}).get("run_date"),
+            "manifest_status": (manifest if isinstance(manifest, dict) else {}).get("status"),
+            "stopped_early": (manifest if isinstance(manifest, dict) else {}).get("stopped_early"),
             "rows_in_file": len(rows) if isinstance(rows, list) else 0,
             "failures": failures,
             "notes": notes,
@@ -636,8 +640,8 @@ def run(run_dir, run_date, source="footystats", n=5,
     # Union real found count (either source, once per fixture) so
     # downstream quotes never read FootyStats-only as real xG.
     coverage.update(_real_xg_union(verdicts))
-    coverage["teams_requested"] = (manifest or {}).get("teams_requested")
-    coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
+    coverage["teams_requested"] = (manifest if isinstance(manifest, dict) else {}).get("teams_requested")
+    coverage["teams_with_rows"] = (manifest if isinstance(manifest, dict) else {}).get("teams_with_rows")
     coverage["rows_joined"] = len(rows)
     # APWin shadow beside real xG found, labelled, never pooled.
     shadow = _apwin_shadow_block(run_dir, verdicts=verdicts,

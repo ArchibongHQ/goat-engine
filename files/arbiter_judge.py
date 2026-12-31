@@ -1827,7 +1827,12 @@ def enforce_booking_authority(result, checker):
     """
     if not isinstance(result, dict):
         return False
-    _gate_fields = getattr(checker, "gate_fields", None) or {}
+    # Malformed gate fields carry no authority: treat any
+    # non-dictionary value as empty so enforcement default
+    # denies instead of crashing with booking left standing.
+    _gate_fields = getattr(checker, "gate_fields", None)
+    if not isinstance(_gate_fields, dict):
+        _gate_fields = {}
     if getattr(checker, "production_authority", None) is True \
             and getattr(checker, "booking_allowed", None) is True \
             and getattr(checker, "proof_spin_only", None) is False \
@@ -2058,6 +2063,19 @@ def default_judge_checker(environ=None):
             return _stamp_production_metadata(_sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
+                max_transport_attempts=1),
+                booking_allowed=False)
+        # A connector name failing the connector pattern is
+        # misconfiguration, exactly like a blank connector:
+        # unavailable checker, booking off, never degraded
+        # fallback carrying a booking-allowed stamp.
+        if not _CONNECTOR_RE.match(connector) \
+                or (fallback_connector
+                    and not _CONNECTOR_RE.match(
+                        fallback_connector)):
+            return _stamp_production_metadata(_sender_checker(
+                _unavailable_sender("judge_route_misconfigured"),
+                "gemini_testing", "gemini_testing", None,
                 max_transport_attempts=1),
                 booking_allowed=False)
         if not _MODEL_RE.match(model) \
