@@ -125,6 +125,35 @@ class LedgerShapeAndRecountTests(unittest.TestCase):
         self.assertEqual(doc["summary"]["minimum_required"], 3)
         self.assertEqual(doc["summary"]["minimum_source"], jl.MINIMUM_SOURCE)
 
+    def test_production_rows_carry_wat_buffer_identity_signing_and_retry(self):
+        rec = record("sr:1", judge_fallback_cause="timeout",
+                     judge_error_kind="timeout")
+        res = result([fixture("sr:1", rec=rec),
+                      fixture("sr:2"), fixture("sr:3")])
+        res["buffer_exclusions"] = [{"event_id": "sr:2"}]
+        res["buffer_excluded_event_ids"] = ["sr:2"]
+        doc = jl.build_ledger(res)
+        row = doc["rows"][0]
+        self.assertEqual(row["kickoff_wat"], "2023-11-14T23:13:20+01:00")
+        self.assertEqual(row["buffer_state"], "clear")
+        self.assertEqual(row["goat_pick"]["engine"], "goat")
+        self.assertEqual(row["oracle_pick"]["engine"], "oracle")
+        self.assertEqual(row["signing_route"], row["route"])
+        self.assertEqual(row["retry_cause"], "timeout")
+        self.assertEqual(doc["rows"][1]["buffer_state"], "buffer_excluded")
+        rec_no_cause = record("sr:3", judge_fallback_cause=None,
+                              judge_error_kind=None)
+        res2 = result([fixture("sr:3", rec=rec_no_cause)],
+                      booking_allowed=False)
+        doc2 = jl.build_ledger(res2)
+        self.assertEqual(doc2["rows"][0]["buffer_state"], "unknown")
+        self.assertIsNone(doc2["rows"][0]["retry_cause"])
+        self.assertTrue(jl.recount_ledger(doc)["ok"])
+        self.assertTrue(jl.recount_ledger(doc2)["ok"])
+        for field in ("kickoff_wat", "buffer_state", "signing_route",
+                      "retry_cause"):
+            self.assertIn(field, jl.REQUIRED_ROW_FIELDS)
+
     def test_primary_and_fallback_decided_counted_separately(self):
         res = result([
             fixture("sr:1"),

@@ -19,6 +19,7 @@ tolerates malformed fixture rows by naming them unknown instead of
 crashing; missing latency or cost is never coerced to zero.
 """
 import copy
+import datetime
 import json
 import math
 import os
@@ -29,12 +30,74 @@ MINIMUM_DISTINCT_DECIDED = 3
 MINIMUM_SOURCE = "fixed_peter_minimum_three_distinct_decided"
 PRIMARY_ROUTES = ("gemini_testing",)
 DEGRADED = "deterministic_fallback_degraded"
+NIGERIAN_OFFSET = datetime.timezone(datetime.timedelta(hours=1))
 REQUIRED_ROW_FIELDS = (
-    "event_id", "kickoff", "goat_pick", "oracle_pick", "route",
-    "outcome", "attempts", "signed_final", "authority_stamp",
-    "gate_reason", "degraded", "degraded_cause", "model_decided",
-    "route_family", "latency_ms", "cost",
+    "event_id", "kickoff", "kickoff_wat", "buffer_state",
+    "goat_pick", "oracle_pick", "route", "signing_route",
+    "outcome", "attempts", "retry_cause", "signed_final",
+    "authority_stamp", "gate_reason", "degraded", "degraded_cause",
+    "model_decided", "route_family", "latency_ms", "cost",
 )
+
+
+def _kickoff_wat(value):
+    """Render a kickoff stamp in Nigerian time (WAT, UTC+1).
+
+    Inputs: epoch seconds int/float, ISO 8601 string, or mapping with
+    kickoff/kickoff_wat/kickoff_ts.
+    Outputs: ISO 8601 string with +01:00 offset, or "unknown" when the
+    stamp is missing or malformed. Never raises.
+    """
+    if isinstance(value, dict):
+        value = value.get("kickoff_wat") or value.get("kickoff_ts") \
+            or value.get("kickoff") or value.get("start_time")
+    moment = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and math.isfinite(float(value)):
+        try:
+            moment = datetime.datetime.fromtimestamp(
+                float(value), tz=NIGERIAN_OFFSET)
+        except (OSError, OverflowError, ValueError):
+            return "unknown"
+    elif isinstance(value, str) and value.strip():
+        text = value.strip().replace("Z", "+00:00")
+        try:
+            parsed = datetime.datetime.fromisoformat(text)
+        except ValueError:
+            return "unknown"
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=NIGERIAN_OFFSET)
+        moment = parsed.astimezone(NIGERIAN_OFFSET)
+    if moment is None:
+        return "unknown"
+    return moment.isoformat(timespec="seconds")
+
+
+def _buffer_state(fixture, result, event):
+    """Name the buffer state for one fixture without guessing."""
+    for source in (fixture, fixture.get("record")
+                   if isinstance(fixture.get("record"), dict) else {}):
+        if isinstance(source, dict):
+            explicit = source.get("buffer_state") \
+                or source.get("kickoff_buffer_state") \
+                or source.get("buffer_status")
+            if isinstance(explicit, str) and explicit.strip():
+                return explicit.strip()
+    result = result if isinstance(result, dict) else {}
+    excluded = result.get("buffer_excluded_event_ids")
+    entries = result.get("buffer_exclusions")
+    if isinstance(excluded, list) and event is not None \
+            and str(event) in {str(item) for item in excluded}:
+        return "buffer_excluded"
+    if entries is None and excluded is None:
+        return "unknown"
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict) \
+                    and str(entry.get("event_id")) == str(event):
+                return "buffer_excluded"
+        return "clear"
+    return "unknown"
 
 
 def _numeric_or_unknown(value):
@@ -58,12 +121,16 @@ def _attempts(value):
     return "unknown"
 
 
-def _pick(card):
-    """Return simplified engine pick from one card, or None."""
+def _pick(card, engine=None):
+    """Return simplified engine pick with engine identity, or None."""
     if not isinstance(card, dict):
         return None
     leg = card.get("leg") if isinstance(card.get("leg"), dict) else {}
+    core = card.get("core") if isinstance(card.get("core"), dict) else {}
     return {
+        "engine": card.get("engine") or engine,
+        "engine_version": core.get("engine_version")
+        or card.get("engine_version"),
         "market": leg.get("market_name") or leg.get("market"),
         "specifier": leg.get("specifier"),
         "outcome": leg.get("outcome"),
@@ -136,19 +203,32 @@ def _ledger_row(fixture, result):
     kickoff = fixture.get("kickoff_ts")
     if kickoff is None:
         kickoff = record.get("kickoff_ts")
+    if kickoff is None:
+        kickoff = fixture.get("kickoff")
+    retry_cause = (record.get("judge_retry_cause")
+                   or record.get("judge_fallback_cause")
+                   or record.get("judge_error_kind"))
     signed = fixture.get("final_pick")
     signed = copy.deepcopy(signed) if isinstance(signed, dict) else None
     if verdict is None and isinstance(signed, dict):
         verdict = signed.get("outcome")
+    route = record.get("judge_route")
     return {
         "event_id": event if isinstance(event, str) else None,
         "kickoff": kickoff,
-        "goat_pick": _pick(fixture.get("goat_card")),
-        "oracle_pick": _pick(fixture.get("oracle_card")),
-        "route": record.get("judge_route"),
+        "kickoff_wat": _kickoff_wat(
+            fixture.get("kickoff_wat") or kickoff
+            or fixture.get("kickoff") or record.get("kickoff")),
+        "buffer_state": _buffer_state(fixture, result, event),
+        "goat_pick": _pick(fixture.get("goat_card"), engine="goat"),
+        "oracle_pick": _pick(fixture.get("oracle_card"), engine="oracle"),
+        "route": route,
+        "signing_route": route,
         "attempted_route": record.get("judge_route_attempted"),
         "outcome": verdict,
         "attempts": _attempts(record.get("judge_attempts")),
+        "retry_cause": retry_cause if isinstance(retry_cause, str) \
+            and retry_cause.strip() else None,
         "signed_final": signed,
         "authority_stamp": authority,
         "gate_reason": gate_reason,
