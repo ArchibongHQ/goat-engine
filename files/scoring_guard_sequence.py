@@ -23,6 +23,7 @@ Failures: never raises on malformed input; every guard failure returns
 import hashlib
 import json
 import os
+import tempfile
 
 HISTORICAL = "historical"
 FRESH = "fresh"
@@ -142,10 +143,19 @@ def _append_tracker_row(tracker_path, board_date, record):
                  "generation": record.get("generation_id"),
                  "hits": record.get("hits"),
                  "legs": record.get("legs")})
-    tmp = tracker_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, sort_keys=True)
-    os.replace(tmp, tracker_path)
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(os.path.abspath(tracker_path)),
+        prefix=os.path.basename(tracker_path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, sort_keys=True)
+        os.replace(tmp, tracker_path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     return True, None
 
 
