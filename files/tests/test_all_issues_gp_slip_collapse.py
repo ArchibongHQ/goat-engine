@@ -137,6 +137,29 @@ class DriverOrderTest(unittest.TestCase):
         self.assertLess(final_refresh, audit)
         self.assertLess(audit, rebuild)
 
+    def test_sequencing_home_declared_and_source_order_verified(self):
+        import regenerate_board as rb
+        self.assertEqual(
+            rb.SEQUENCING_HOME,
+            ("preflight", "refresh", "producer", "slips", "gate"))
+        self.assertEqual(rb.sequencing_home_faults(), [])
+        reordered = ("apply_preverify_odds_refresh(\n"
+                     "odds refresh (Arbiter finals)\n"
+                     "board gate (post-self-check swaps)\n"
+                     "odds_refresh_preflight\n"
+                     "arbiter (promote finals)\n"
+                     "apply_bound_audit_refresh(run_dir, env_extra)\n"
+                     "build_slips_file(run_dir, env_extra, board_type)\n"
+                     "checklist (pre-booking gate)\n")
+        faults = rb.sequencing_home_faults(reordered)
+        self.assertIn("sequencing_home_reordered", faults)
+        self.assertIn("missing_marker:preflight:odds_refresh_preflight",
+                      rb.sequencing_home_faults("nothing here"))
+        with self.assertRaises(rb.RegenError):
+            with mock.patch.object(rb, "sequencing_home_faults",
+                                   return_value=["sequencing_home_reordered"]):
+                rb._main(["--run-dir", "x"])
+
 
 class Best40GenericLegTest(unittest.TestCase):
     def _leg(self, **extra):

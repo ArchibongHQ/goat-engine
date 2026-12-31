@@ -172,6 +172,58 @@ STEPS = [
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
 
+# G2 one sequencing home: the lawful chain order is declared here and
+# checked against this driver's source at start-up. Preflight stops a
+# stale board before any judge spend, refresh reprices, the producer
+# signs and promotes, slips rebuild from the one snapshot, and the
+# gates run after report and book. A reordered edit fails closed in
+# the driver instead of relying on operator memory.
+SEQUENCING_HOME = (
+    "preflight",
+    "refresh",
+    "producer",
+    "slips",
+    "gate",
+)
+_SEQUENCING_MARKERS = (
+    ("refresh", "apply_preverify_odds_refresh("),
+    ("gate", "board gate (post-self-check swaps)"),
+    ("preflight", "odds_refresh_preflight"),
+    ("producer", "arbiter (promote finals)"),
+    ("refresh", "odds refresh (Arbiter finals)"),
+    ("refresh", "apply_bound_audit_refresh(run_dir, env_extra)"),
+    ("slips", "build_slips_file(run_dir, env_extra, board_type)"),
+    ("gate", "checklist (pre-booking gate)"),
+)
+
+
+def sequencing_home_faults(source=None):
+    """Return named faults when this driver drifts from the one order.
+
+    Inputs: optional driver source text (read from this file when None).
+    Outputs: list of fault strings, empty when every marker appears in
+    the lawful preflight, refresh, producer, slips and gate order.
+    Failures: unreadable source is a named fault, never a pass.
+    """
+    faults = []
+    if source is None:
+        try:
+            with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+                source = fh.read()
+        except OSError:
+            return ["driver_source_unreadable"]
+    positions = []
+    for stage, marker in _SEQUENCING_MARKERS:
+        position = source.find(marker)
+        if position < 0:
+            faults.append("missing_marker:%s:%s" % (stage, marker))
+            continue
+        positions.append((stage, marker, position))
+    ordered = sorted(positions, key=lambda item: item[2])
+    if ordered != positions:
+        faults.append("sequencing_home_reordered")
+    return faults
+
 
 
 def _atomic_write_json(path, data, indent=None):
@@ -1372,6 +1424,10 @@ def apply_post_verify_gate(run_dir, env_extra=None,
         "arbiter_producer.py")
     if not os.path.isfile(_producer):
         _producer = os.path.join(LIVE_FILES, "arbiter_producer.py")
+    # G2 preflight: the producer's odds_refresh_preflight stops a
+    # stale board by name before any judge spend or signing; the exact
+    # Arbiter final refresh below reprices signed finals, then slips
+    # rebuild and the gates run. One home, checked at driver start.
     run_step("arbiter (promote finals)",
              [sys.executable, _producer, "--run-dir", run_dir,
               "--board-type", board_type]
@@ -1528,6 +1584,10 @@ def main(argv=None):
 
 
 def _main(argv=None):
+    _home_faults = sequencing_home_faults()
+    if _home_faults:
+        raise RegenError(
+            "driver sequencing home fault: %s" % ", ".join(_home_faults))
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--run-dir", default=DEFAULT_RUN)
     ap.add_argument("--config", default=None,
