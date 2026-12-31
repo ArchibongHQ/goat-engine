@@ -30,6 +30,10 @@ Inputs (all read-only, all optional except the guard below):
     preview_search_<date>.json  rule-16 preview search record:
                               searched_ok counts per fixture, checked
                               against the verdict rows' previews_found
+    enrichment_summary.json  D-28 per-step enrichment record: each
+                              step ok, partial, missing or failed,
+                              checked against its own summary fields
+                              (early_enrichment_summary.json fallback)
     feeling_lucky_code.json   the Feeling Lucky code (authoritative; see below)
     feeling_lucky.json        built legs (code field is null pre-booking: NOT used)
     early_codes.json          fallback source for the Feeling Lucky code
@@ -103,6 +107,7 @@ staked. The morning scoring is the final word.
 import argparse
 import html
 import json
+import math
 import os
 import sys
 from datetime import date, datetime
@@ -831,6 +836,17 @@ def gather(run_dir, flavour):
     out["three_odds_enhanced"] = (shadow if isinstance(shadow, dict)
                                   and shadow else None)
     out["three_odds_shadow"] = out["three_odds_enhanced"]
+    # Enrichment summary (D-28): every enrichment step reports by
+    # name. Missing or corrupt stays None and renders as not
+    # available, never as every step ran.
+    enrich, enrich_name = load_json_any(
+        run_dir, ("enrichment_summary.json",
+                  "early_enrichment_summary.json"))
+    out["enrichment_summary"] = (enrich if isinstance(enrich, dict)
+                                 and enrich else None)
+    out["enrichment_summary_source"] = (enrich_name
+                                        if out["enrichment_summary"]
+                                        else None)
 
     return out
 
@@ -1923,7 +1939,11 @@ def section_harm_coverage(data):
 
 
 def _count(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    # File data is untrusted: reject booleans, negatives and the
+    # non-finite floats json.load accepts (NaN, Infinity, 1e999),
+    # which would otherwise crash int() and lose the whole card.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or value < 0 or (isinstance(value, float) and not math.isfinite(value)):
         return "not recorded"
     return str(int(value))
 
@@ -2175,6 +2195,97 @@ def section_preview_search(data):
     return "\n".join(out) + "\n"
 
 
+def section_enrichment_summary(data):
+    """D-28 enrichment summary, from enrichment_summary.json (or the
+    early pass file). Record only: the standing is derived from the
+    step rows, never trusted from the partial or missing_steps
+    summary fields, and a summary field that disagrees with its own
+    steps is flagged, not smoothed over. A step that produced
+    nothing is named, so a day analysed on partial enrichment never
+    reads the same as a full day."""
+    out = ['<h2 id="enrichment">Enrichment steps</h2>']
+    summary = data.get("enrichment_summary")
+    if not summary:
+        out.append(
+            '<p class="warn"><b>Enrichment steps: not available.</b> '
+            "No enrichment_summary file was in this run folder, so "
+            "no step standing is quoted and this must never read as "
+            "every step ran.</p>")
+        return "\n".join(out) + "\n"
+    raw_steps = summary.get("steps")
+    steps = [s for s in raw_steps if isinstance(s, dict)] \
+        if isinstance(raw_steps, list) else []
+    known = ("ok", "partial", "missing", "failed")
+    ok = [s for s in steps if s.get("status") == "ok"]
+    nothing = [s for s in steps
+               if s.get("status") in ("missing", "failed")]
+    partial_steps = [s for s in steps if s.get("status") == "partial"]
+    unknown = [s for s in steps if s.get("status") not in known]
+    derived_partial = bool(steps) and len(ok) != len(steps)
+    disagrees = []
+    if isinstance(summary.get("partial"), bool) \
+            and summary["partial"] != derived_partial:
+        disagrees.append("partial")
+    claimed_missing = summary.get("missing_steps")
+    if isinstance(claimed_missing, list) and sorted(
+            str(x) for x in claimed_missing) != sorted(
+            str(s.get("name")) for s in nothing):
+        disagrees.append("missing_steps")
+    clean = bool(steps) and not derived_partial and not disagrees
+    cls = "note" if clean else "warn"
+    source = data.get("enrichment_summary_source") \
+        or "enrichment_summary.json"
+    out.append(
+        f'<p class="{cls}"><b>Enrichment steps: {len(ok)} of '
+        f"{len(steps)}</b> steps ran clean ({esc(source)}); "
+        f"{len(partial_steps)} ran partial and {len(nothing)} "
+        "produced nothing. Every step reports by name, so a step "
+        "that fetched nothing is printed, not hidden."
+        + (f" {len(unknown)} step(s) carried a status that is not "
+           "recorded as ok, partial, missing or failed."
+           if unknown else "")
+        + (f" The summary field(s) {esc(', '.join(disagrees))} "
+           "disagrees with the step rows; the steps above are the "
+           "record." if disagrees else "")
+        + "</p>")
+    if nothing:
+        names = ", ".join(esc(s.get("name")) for s in nothing)
+        out.append(
+            f'<p class="warn">Steps that produced nothing: {names}. '
+            "The analysis ran without that data.</p>")
+    else:
+        out.append(
+            '<p class="note">Steps that produced nothing: none.</p>')
+    if steps:
+        rows = ""
+        for step in steps:
+            detail = step.get("detail")
+            detail_txt = ""
+            if isinstance(detail, dict):
+                parts = []
+                for key in ("needed", "fetched", "cache_hit",
+                            "failed", "fixtures", "families"):
+                    if key in detail:
+                        parts.append(f"{key} {_count(detail.get(key))}")
+                detail_txt = ", ".join(parts)
+            note_txt = step.get("note")
+            if isinstance(note_txt, str) and note_txt:
+                detail_txt = (detail_txt + " " if detail_txt else "") \
+                    + esc(note_txt)
+            status = step.get("status")
+            rows += (
+                f"<tr><td>{esc(step.get('name'))}</td>"
+                f"<td>{esc(status) if status in known else 'not recorded'}</td>"
+                f"<td>{detail_txt or 'not recorded'}</td>"
+                f"<td class=\"num\">{_count(step.get('duration_ms'))}"
+                "</td></tr>")
+        out.append(
+            '<div class="scroll"><table><tr><th>Step</th>'
+            "<th>Status</th><th>Detail</th>"
+            "<th>Duration (ms)</th></tr>" + rows + "</table></div>")
+    return "\n".join(out) + "\n"
+
+
 def section_s10(data):
     html_out = ["<h2 id=\"pending\">Pending and what's next</h2>"]
     picks = data.get("picks") or []
@@ -2255,6 +2366,7 @@ def build(data):
 <a href="#harm">Harm and coverage</a><a href="#scored-share">Scored share</a>
 <a href="#closing-sweep">Closing sweep</a>
 <a href="#preview-search">Preview search</a>
+<a href="#enrichment">Enrichment</a>
 <a href="#pending">Pending</a></nav>
 
 <h1>GOAT AI Nightly Scorecard</h1>
@@ -2285,6 +2397,7 @@ decided legs only; pending legs are never counted as losses.</div>
 {section_scored_share(data)}
 {section_closing_sweep(data)}
 {section_preview_search(data)}
+{section_enrichment_summary(data)}
 {section_s10(data)}
 <footer>
 <p><b>Profit is notional.</b> 1 unit staked per slip, for measuring only — no
