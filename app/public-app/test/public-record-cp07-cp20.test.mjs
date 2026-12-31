@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
-import { loadPublicRecord } from '../public-record.mjs';
+import { loadPublicRecord, recordPage } from '../public-record.mjs';
 
 const runs = mkdtempSync(join(tmpdir(), 'goat-record-'));
 const day = (date, doc) => {
@@ -116,4 +116,9 @@ test('claimed confidence is per-pick mean on headline denominator, not band midp
   const r = loadPublicRecord({ runsDir: dir });
   assert.equal(r.claimedConfidencePct, 55);
   assert.equal(r.claimedConfidenceN, 2);
+});
+
+test('record page carries the site icon so mobile browsers do not 404', () => {
+  const html = recordPage({ scoredDays: 0, claim: 'c', emptyNote: 'e' });
+  assert.match(html, /rel="icon" href="\/icon\.svg"/);
 });

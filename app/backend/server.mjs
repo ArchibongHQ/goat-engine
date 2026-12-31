@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { join, basename } from 'node:path';
 import { decideReportAccess } from './reports/index.js';
 import { VIEW_ONLY_HEADERS, VIEW_ONLY_GUARD } from './reports/view-only.js';
-import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
+import { TIERS, getTierPolicy, enforceDelay, normalizeTier } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
 import { resolveBuildIdentity } from '../build-identity.mjs';
@@ -69,7 +69,17 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';
     const now = Date.now();
-    return reply(200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
+    // An unknown tier name is caller error, never a process crash.
+    // Validate the name first: the tier table refuses an unknown name
+    // with a RangeError and a blank name with a TypeError, and both
+    // must answer the same named 400 while the server stays up.
+    let tierId;
+    try {
+      tierId = normalizeTier(tier);
+    } catch {
+      return reply(400, { error: 'unknown_tier' });
+    }
+    return reply(200, enforceDelay({ tier: tierId, action: 'chat', enqueuedAtMs: now, nowMs: now }));
   }
   if (url.pathname === '/api/challenge/categories') return reply(200, { categories: CATEGORIES });
 
