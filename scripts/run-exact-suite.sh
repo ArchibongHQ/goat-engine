@@ -375,8 +375,9 @@ head_after="$(git -C "$checkout" rev-parse HEAD 2>/dev/null || echo unknown)"
 dirty_after="$(git -C "$checkout" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null || echo unknown)"
 # Runner may write untracked artefacts; tracked modification is the breach.
 tracked_dirty="$(git -C "$checkout" status --porcelain --untracked-files=no 2>/dev/null || echo unknown)"
+index_bits_after="$(git -C "$checkout" ls-files -v 2>/dev/null | grep '^[a-zS]' || true)"
 new_test_files="$(git -C "$checkout" status --porcelain --untracked-files=all -- files/tests 2>/dev/null | grep '^??' || true)"
-if [ "$head_after" != "$expected_head" ] || [ -n "$tracked_dirty" ] || [ -n "$new_test_files" ]; then
+if [ "$head_after" != "$expected_head" ] || [ -n "$tracked_dirty" ] || [ -n "$new_test_files" ] || [ -n "$index_bits_after" ]; then
   reason="checkout changed during run: head $head_after tracked_dirty present"
   wrapper_exit=125
   ended_at="$(now_wat)"
