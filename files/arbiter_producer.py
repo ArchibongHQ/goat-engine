@@ -2036,14 +2036,16 @@ class NeedsOddsRefresh(ValueError):
     def __init__(self, details):
         self.details = dict(details)
         self.details.setdefault("codes", 0)
+        reason = self.details.get("reason")
         super().__init__(
             "needs_odds_refresh: %d stale selection(s), %d missing "
-            "age(s), oldest %.2f hours, retrieved %s; codes 0, no "
+            "age(s), oldest %.2f hours, retrieved %s%s; codes 0, no "
             "judge spend, no signing"
             % (self.details.get("stale_count", 0),
                self.details.get("missing_age_count", 0),
                self.details.get("oldest_age_hours") or 0.0,
-               self.details.get("oldest_odds_retrieved_at")))
+               self.details.get("oldest_odds_retrieved_at"),
+               (", threshold fault %s" % reason) if reason else ""))
 
 
 def odds_refresh_preflight(verdicts, now=None, cfg=None):
@@ -2060,9 +2062,32 @@ def odds_refresh_preflight(verdicts, now=None, cfg=None):
     import data_honesty
     if cfg is None:
         cfg = release_gates.load_config()
-    threshold = float(
-        (cfg.get("thresholds") or {}).get(
-            "odds_age_slip_reprice_hours") or 0.0)
+    thresholds = cfg.get("thresholds") if isinstance(cfg, dict) else None
+    thresholds = thresholds if isinstance(thresholds, dict) else {}
+    raw_threshold = thresholds.get("odds_age_slip_reprice_hours")
+    threshold = None
+    threshold_fault = None
+    if raw_threshold is None or raw_threshold == "":
+        threshold_fault = "threshold_missing"
+    elif isinstance(raw_threshold, bool):
+        threshold_fault = "threshold_non_numeric"
+    elif isinstance(raw_threshold, (int, float)):
+        threshold = float(raw_threshold)
+        if not (threshold > 0.0) or threshold != threshold \
+                or threshold in (float("inf"), float("-inf")):
+            threshold_fault = "threshold_not_positive"
+    else:
+        threshold_fault = "threshold_non_numeric"
+    if threshold_fault:
+        raise NeedsOddsRefresh({
+            "stale_count": 0,
+            "missing_age_count": 0,
+            "oldest_age_hours": None,
+            "oldest_odds_retrieved_at": None,
+            "threshold_hours": None,
+            "reason": threshold_fault,
+            "codes": 0,
+        })
     stale_count = 0
     missing_age_count = 0
     oldest_age = None
@@ -2091,7 +2116,7 @@ def odds_refresh_preflight(verdicts, now=None, cfg=None):
             missing_age_count += 1
             continue
         age = float(age)
-        if threshold and age > threshold:
+        if age > threshold:
             stale_count += 1
             if oldest_age is None or age > oldest_age:
                 oldest_age = age
