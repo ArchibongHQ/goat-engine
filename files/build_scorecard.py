@@ -1943,7 +1943,7 @@ def _count(value):
     # non-finite floats json.load accepts (NaN, Infinity, 1e999),
     # which would otherwise crash int() and lose the whole card.
     if isinstance(value, bool) or not isinstance(value, (int, float)) \
-            or not math.isfinite(value) or value < 0:
+            or value < 0 or (isinstance(value, float) and not math.isfinite(value)):
         return "not recorded"
     return str(int(value))
 

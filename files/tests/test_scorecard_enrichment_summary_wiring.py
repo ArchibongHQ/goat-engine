@@ -122,6 +122,14 @@ class TestScorecardEnrichmentSummaryWiring(unittest.TestCase):
         self.assertNotIn("<i>note</i>", doc)
         self.assertIn("not recorded", doc)
 
+    def test_huge_integer_count_does_not_crash_scorecard(self):
+        summary = {"steps": [{"name": "coverage", "status": "ok",
+                              "duration_ms": 10 ** 400}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = builder.build(builder.gather(
+                _run_dir(tmp, summary), "main"))
+        self.assertIn("coverage", doc)
+
     def test_wrong_shape_steps_do_not_crash_scorecard(self):
         with tempfile.TemporaryDirectory() as tmp:
             doc = builder.build(builder.gather(
