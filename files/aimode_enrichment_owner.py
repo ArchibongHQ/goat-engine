@@ -2035,6 +2035,26 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         else:
             evidence = _normalise_evidence(
                 evidence, pack, "supplied evidence")
+        # Saved verbatim answers are evidence too. The caller
+        # merges them when it ingests, but validation runs here
+        # first, so without this merge an answered task is
+        # counted answered yet never accepted, joined, consumed
+        # or named unavailable. Conflicts refuse by name.
+        saved_path = os.path.join(run_dir, ANSWERS_NAME)
+        if os.path.exists(saved_path):
+            with open(saved_path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            if not isinstance(saved, dict):
+                raise ValueError(
+                    "malformed saved answers: no answers map")
+            known = {t["query"] for t in tasks_from_tiers(pack)}
+            for query, text in saved.items():
+                if query not in known:
+                    continue
+                if query in evidence and evidence[query] != text:
+                    raise ValueError(
+                        "conflicting saved evidence for %r" % query)
+                evidence.setdefault(query, text)
         bundle_evidence, bundle_problems = _bundle_evidence(
             run_dir, pack, board_date, generation_id)
         for query, text in bundle_evidence.items():
