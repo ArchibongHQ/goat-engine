@@ -1294,12 +1294,15 @@ class TestS6RealBoard(unittest.TestCase):
         # specifier binding + kickoff passed), which is why this test
         # calls evaluate_s6 directly instead of asserting a full-gate
         # verdict on yesterday's board.
-        verdicts = json.load(open(os.path.join(
-            RUN_DIR, "verdicts_v6_corrected.json")))
+        # Test-change-reason: 31 Dec 2026, enrichment_v2.json
+        # was archived to its .json.gz sibling; load_json_file
+        # resolves the archive, plain json.load errored.
+        verdicts = load_json_file(os.path.join(
+            RUN_DIR, "verdicts_v6_corrected.json"))
         verdict = next(v for v in verdicts
                        if v["eventId"] == "sr:match:72221444")
-        enrichment = json.load(open(os.path.join(
-            RUN_DIR, "enrichment_v2.json")))
+        enrichment = load_json_file(os.path.join(
+            RUN_DIR, "enrichment_v2.json"))
         ev = self.events["sr:match:72221444"]
         ctx = {"league_means": rd.league_half_means(enrichment),
                "corner_mean": rd.league_corner_mean(enrichment),

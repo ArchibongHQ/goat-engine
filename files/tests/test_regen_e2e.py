@@ -448,7 +448,12 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      # Test-change-reason: build_report hard
                      # gate imports aimode_enrichment_owner
                      # beside itself since 29 Dec 2026.
-                     "aimode_enrichment_owner.py"):
+                     "aimode_enrichment_owner.py",
+                     # Test-change-reason: slip_builder imports
+                     # three_odds_optimizer beside itself; this
+                     # layout omitted it and the slips step died
+                     # on ModuleNotFoundError (31 Dec 2026).
+                     "three_odds_optimizer.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
