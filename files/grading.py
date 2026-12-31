@@ -300,6 +300,8 @@ def market_grade_key(pick):
                                    or "2nd Half" in market):
         return "handicap_3way:fh" if "1st Half" in market \
             else "handicap_3way:sh"
+    if fam == "gg_ng_2plus":
+        return "btts:variant"
     if fam == "btts" and market in (
             "1st Half - GG/NG", "2nd Half - GG/NG",
             "1st/2nd Half GG/NG", "GG/NG 2+",

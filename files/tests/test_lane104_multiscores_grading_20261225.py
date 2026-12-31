@@ -258,6 +258,8 @@ class TestKnownFamilyCensus(unittest.TestCase):
         "consecutive_goals": (
             _pick("consecutive_goals", "Home 3 Goals In A Row",
                   "Yes"), "not_gradeable"),
+        "gg_ng_2plus": (
+            _pick("gg_ng_2plus", "GG/NG 2+", "Yes"), "L"),
         "early_up": (
             _pick("early_up", "1X2 - 1UP", "Home"), "not_gradeable"),
     }

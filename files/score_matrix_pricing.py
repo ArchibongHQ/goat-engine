@@ -64,23 +64,25 @@ MARKET_FAMILIES = {
 # Outcomes priced for partition honesty but never built as candidates.
 _NEVER_CANDIDATE = {("GG/NG 2+", "No")}
 
-_SCORE = re.compile(r"^(\d+):(\d+)$")
-_RANGE = re.compile(r"^(\d+)-(\d+)$")
-_PLUS = re.compile(r"^(\d+)\+$")
-_EXACT = re.compile(r"^(\d+)$")
-_MARGIN = re.compile(r"^(Home|Away) by (\d+)(\+)?$")
+_SCORE = re.compile(r"^(\d{1,2}):(\d{1,2})$")
+_RANGE = re.compile(r"^(\d{1,2})-(\d{1,2})$")
+_PLUS = re.compile(r"^(\d{1,2})\+$")
+_EXACT = re.compile(r"^(\d{1,2})$")
+_MARGIN = re.compile(r"^(Home|Away) by (\d{1,2})(\+)?$")
 
 
 def _valid_lambdas(lh, la):
     for v in (lh, la):
         if not isinstance(v, (int, float)) or isinstance(v, bool):
             return False
-        if not math.isfinite(v) or v <= 0:
+        if not math.isfinite(v) or v <= 0 or v > 10:
             return False
     return True
 
 
 def _pois(lam, k):
+    if k < 0 or k > 30:
+        return 0.0
     return math.exp(-lam) * lam ** k / math.factorial(k)
 
 
@@ -267,7 +269,7 @@ def build_record_only_candidates(eid, markets, lh, la):
             if (name, outcome) in seen:
                 continue
             odds = outcomes.get(outcome)
-            if not isinstance(odds, (int, float)) or odds <= 1.0:
+            if not isinstance(odds, (int, float)) or isinstance(odds, bool) or not math.isfinite(odds) or odds <= 1.0:
                 continue
             if not (0.0 < raw < 1.0):
                 continue
@@ -278,7 +280,7 @@ def build_record_only_candidates(eid, markets, lh, la):
                 family=MARKET_FAMILIES[name],
                 market=name,
                 market_name=name,
-                specifier=m.get("specifier") or "",
+                specifier=str(m.get("specifier") or ""),
                 outcome=outcome,
                 raw=raw,
                 not_lose=raw,
@@ -325,7 +327,7 @@ def _load_json_or_gz(path):
 
 
 def _write_json_or_gz(path, data):
-    tmp = path + ".tmp"
+    tmp = "%s.tmp.%d" % (path, os.getpid())
     if path.endswith(".gz"):
         with gzip.open(tmp, "wt", encoding="utf-8") as f:
             json.dump(data, f, indent=1)
