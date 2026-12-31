@@ -319,11 +319,12 @@ def _lambdas_from_record(rec):
 
 
 def _load_json_or_gz(path):
-    if path.endswith(".gz"):
-        with gzip.open(path, "rt", encoding="utf-8") as f:
-            return json.load(f)
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rb") as f:
+        raw = f.read(50_000_001)
+    if len(raw) > 50_000_000:
+        raise ValueError("candidate file decompressed size over cap")
+    return json.loads(raw.decode("utf-8"))
 
 
 def _write_json_or_gz(path, data):
