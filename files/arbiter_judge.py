@@ -1927,10 +1927,15 @@ def judge_gate_decision(result):
                         or row.get("present") == 0:
                     return deny(["judge_census_malformed"])
         if not present:
-            # Empty present classes can never pass the proof gate:
-            # recomputation was required above, and no judge
-            # present-class proof exists without a present class.
-            return deny(["judge_proof_unmet"])
+            # Empty present classes are lawful only when the census
+            # was recomputed from fixture records in the same result
+            # and matched exactly above. Such a census makes no
+            # present-class proof claim, so a proof flag set true
+            # on an empty census still denies.
+            if proof or gap_class != "no_present_classes":
+                return deny(["judge_proof_unmet"])
+            return {"ok": True, "reasons": [],
+                    "present_classes": []}
         reasons = []
         if not minimum or distinct < 3:
             reasons.append("minimum_three_distinct_decided")
