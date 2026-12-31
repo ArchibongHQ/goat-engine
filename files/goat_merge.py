@@ -1650,15 +1650,19 @@ def _with_odds_check(sv, rec):
     # both sides, allowlisted status, bounded count, plain note.
     rec = rec or {}
     def _aliases(doc, keys):
-        return {str(doc[k]) for k in keys if doc.get(k)}
+        vals = [doc[k] for k in keys if k in doc and doc[k] is not None]
+        if any(not isinstance(v, str) or not v.strip() for v in vals):
+            return None
+        return {v.strip() for v in vals}
     def _valid(doc, other):
         if doc.get("preview_status") not in (
                 "searched", "not-attempted",
                 "not-attempted-credit", "search-error"):
             return False
         if not (isinstance(doc.get("eventId"), str)
+                and doc["eventId"].strip()
                 and isinstance(other.get("eventId"), str)
-                and doc["eventId"] == other["eventId"]):
+                and doc["eventId"].strip() == other["eventId"].strip()):
             return False
         proof = False
         for keys in (("board_date", "date", "run_date"),
@@ -1667,7 +1671,7 @@ def _with_odds_check(sv, rec):
                       "artefact_generation_id",
                       "artifact_generation_id")):
             a, b = _aliases(doc, keys), _aliases(other, keys)
-            if len(a) > 1 or len(b) > 1:
+            if a is None or b is None or len(a) > 1 or len(b) > 1:
                 return False
             if a and b:
                 if a != b:
@@ -1681,6 +1685,7 @@ def _with_odds_check(sv, rec):
                     and not isinstance(count, bool)
                     and 0 <= count <= 1000
                     and (note is None or (isinstance(note, str)
+                         and len(note) <= 300
                          and "<" not in note and ">" not in note)))
     if out.get("preview_status") and not _valid(out, rec):
         for key in ("previews_found", "preview_status",
