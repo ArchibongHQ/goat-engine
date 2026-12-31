@@ -2093,7 +2093,19 @@ def slip_admission(leg, cfg, category, verdict=None):
     """
     v = verdict if isinstance(verdict, dict) else leg
     reasons = []
-    if _gate_false(v) or _gate_false(leg):
+    # The exact signed leg may carry a cleared stale uniform
+    # 1X2 placeholder suppression (see _exact_final_leg).
+    # The verdict row still records the old gate false, so
+    # reading it beside the cleared exact leg would fence
+    # the final on a reason already proven not to price
+    # its market. Any other gate false still fences.
+    _cleared_exact = bool(
+        leg.get("exact_final_suppression_cleared")
+        and not _gate_false(leg)
+        and _is_exact_signed_leg(
+            leg, verdict if isinstance(verdict, dict) else None))
+    if (_gate_false(v) or _gate_false(leg)) \
+            and not _cleared_exact:
         reasons.append("gate_false_slip_ineligible")
     if is_simulated_fixture(v) or is_simulated_fixture(leg):
         reasons.append("srl_simulated")
@@ -9765,7 +9777,15 @@ def _exact_leg_refusals(name, cat, leg, verdict, cfg, regen_time):
     if name == "nonsenior":
         if not is_nonsenior_leg(verdict):
             add("category_shape:seniority_routing")
-    elif is_nonsenior_leg(verdict):
+    elif is_nonsenior_leg(verdict) and not (
+            name == LOTTERY_CATEGORY and _parity is not None
+            and _parity.signed_final_lottery_only(leg, verdict)):
+        # A nonsenior signed final below the clean floor is
+        # Lottery only, and the nonsenior category is clean,
+        # so seniority routing deadlocked it out of every
+        # home although the Lottery fence itself passed
+        # (31 Dec 2026, Central Coast Mariners women). The
+        # Lottery fence still judges the leg in full.
         add("category_shape:seniority_routing")
     if name in ("three_odds", "three_odds_enhanced") \
             and not is_over_1_5(leg, cfg):
@@ -9955,6 +9975,32 @@ def _exact_final_leg(verdict):
     if probability is None or not 0 < probability < 1:
         return leg
     probability_pct = probability * 100.0
+    # A stored uniform 1X2 placeholder suppression never
+    # priced this signed market when the pick is neither
+    # 1X2 nor Double Chance: the placeholder triple sat in
+    # evaluated families for a not-offered 1X2 while the
+    # signed handicap carried its own implied chance, and
+    # the suppression fenced the final everywhere
+    # (31 Dec 2026, The New Saints). Clear only that named
+    # stale reason, restore eligibility it removed, and
+    # recompute the priced claim from the signed record.
+    _fam = str(leg.get("market_family") or "").strip().lower()
+    _mkt = str(leg.get("market") or "").strip().lower()
+    _cleared_suppression = bool(
+        leg.get("edge_suppressed")
+        and "uniform_implied_placeholder" in str(
+            leg.get("edge_suppressed_reason") or "")
+        and _fam not in ("1x2", "double_chance")
+        and _mkt not in ("1x2", "double chance"))
+    if _cleared_suppression:
+        leg["edge_suppressed"] = False
+        leg["edge_suppressed_reason"] = None
+        leg["exact_final_suppression_cleared"] = \
+            "uniform_implied_placeholder"
+        if str(leg.get("slip_ineligible_reason") or "").startswith(
+                "edge suppressed"):
+            leg["slip_eligible"] = True
+            leg["slip_ineligible_reason"] = None
     # Lane 5996a: raw_prob and raw_prob_unshrunk are the
     # unshrunk claim basis and lawfully differ from the signed
     # confidence basis. Judging them against the signed
@@ -9994,6 +10040,27 @@ def _exact_final_leg(verdict):
     if not stale:
         if _parity is not None:
             _parity.restamp_signed_final_claims(leg, final)
+        if _cleared_suppression and leg.get("ev_value") is None:
+            _odds = plain(leg.get("odds"))
+            _implied = plain(leg.get("implied_prob"))
+            _push = plain(leg.get("p_push")) or 0.0
+            if _parity is not None and not _parity._push_frac(leg):
+                _push = 0.0
+            if _odds is not None and _odds > 1.0:
+                leg["ev_value"] = round(
+                    probability_pct * _odds + _push * 100.0
+                    - 100.0, 4)
+                leg["ev_printed_pts"] = round(leg["ev_value"], 1)
+                leg["negative_ev"] = bool(leg["ev_value"] < 0)
+                if _implied is not None:
+                    _implied_pct = (_implied * 100.0
+                                    if _implied <= 1.0 else _implied)
+                    leg["value_edge"] = round(
+                        probability_pct + 0.5 * _push * 100.0
+                        - _implied_pct, 4)
+                    leg["raw_edge"] = round(
+                        probability_pct - _implied_pct, 4)
+                    leg["claimed_raw_edge_pts"] = leg["raw_edge"]
         return leg
     for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
                 "both_halves_shrunk_prob", "lb_chance", "lb_ev",
@@ -10047,6 +10114,46 @@ def _exact_final_leg(verdict):
             and (leg.get("implied_prob") is None
                  or (leg_implied is not None and leg_implied > 0)):
         _coherence_gate.normalise(leg)
+    # Coherence normalise discounts raw_prob into c_hat.
+    # The signed probability is already the calibrated
+    # claim, so discounting it again split the leg from
+    # the signed record and from its own lower bound
+    # (31 Dec 2026 GG/NG: signed 39.7 became 34.7 beside
+    # lb_ev -0.4591 while the signed stamp said -0.1867
+    # on an impossible push). Restore the signed claim
+    # fields, zero a push this market cannot pay, and
+    # recompute ev and lb_ev on that one basis.
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    leg["raw_prob"] = probability_pct
+    leg["p_model_pct"] = probability_pct
+    if _parity is not None:
+        _push = _parity._push_frac(leg) or 0.0
+        leg["p_push"] = _push
+        leg["p_push_pct"] = round(_push * 100.0, 4)
+        _odds = plain(leg.get("odds"))
+        if _odds is not None and _odds > 1.0 \
+                and not leg.get("edge_suppressed"):
+            leg["ev_value"] = round(
+                probability_pct * _odds + _push * 100.0
+                - 100.0, 4)
+            leg["ev_printed_pts"] = round(leg["ev_value"], 1)
+            leg["negative_ev"] = bool(leg["ev_value"] < 0)
+            _implied = plain(leg.get("implied_prob"))
+            if _implied is not None:
+                _implied_pct = (_implied * 100.0
+                                if _implied <= 1.0 else _implied)
+                leg["value_edge"] = round(
+                    probability_pct + 0.5 * _push * 100.0
+                    - _implied_pct, 4)
+                leg["raw_edge"] = round(
+                    probability_pct - _implied_pct, 4)
+                leg["claimed_raw_edge_pts"] = leg["raw_edge"]
+        if plain(leg.get("odds")) is not None:
+            _scored = _parity.compute_lb(leg)
+            if _scored:
+                leg.update(_scored)
     # One leg, one lb number: both spellings agree after
     # any coherence recompute, including a suppressed
     # claim nulled by normalise. A surviving lower_bound_ev
