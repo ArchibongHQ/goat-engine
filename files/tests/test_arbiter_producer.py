@@ -220,7 +220,19 @@ class Producer(unittest.TestCase):
         result["summary"]["producer_faults"] = 0
         self.assertFalse(
             producer.promotion_allowed(result, slips_built=True))
-        clean = {"summary": {"producer_faults": 0},
+        clean = {"summary": {
+                     "producer_faults": 0,
+                     "judge_present_class_census": {
+                         "schema": "arbiter-judge-present-class-census-v2",
+                         "present_classes": [],
+                         "distinct_decided_fixtures": 0,
+                         "model_decided": 0,
+                         "minimum_three_met": False,
+                         "degraded": 0,
+                         "uncovered_names": [],
+                         "gap_class": "no_present_classes",
+                         "ruling_coverable": False,
+                         "non_audit_present_class_proof_met": False}},
                  "booking_allowed": True, "withheld": False}
         self.assertTrue(
             producer.promotion_allowed(clean, slips_built=True))

@@ -146,9 +146,18 @@ class PromotionContractTest(unittest.TestCase):
 
     def test_allowed_promotion_has_empty_reasons(self):
         import arbiter_producer
+        census = {
+            "schema": "arbiter-judge-present-class-census-v2",
+            "present_classes": [], "distinct_decided_fixtures": 0,
+            "model_decided": 0, "minimum_three_met": False,
+            "degraded": 0, "uncovered_names": [],
+            "gap_class": "no_present_classes", "ruling_coverable": False,
+            "non_audit_present_class_proof_met": False}
         contract = arbiter_producer.promotion_contract(
             {"booking_allowed": True, "withheld": False,
-             "summary": {"producer_faults": 0}}, slips_built=True)
+             "summary": {"producer_faults": 0,
+                         "judge_present_class_census": census}},
+            slips_built=True)
         self.assertIs(contract["canonical_promoted"], True)
         self.assertEqual(contract["promotion_blocked_reasons"], [])
 

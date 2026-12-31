@@ -52,22 +52,37 @@ def selection_row():
     }
 
 
-def oracle_no_pick():
+def oracle_agree():
+    """Oracle agrees with the GOAT leg so no judge class is present.
+
+    The judge present-class gate passes vacuously only when no
+    trigger exists; with one fixture and disagreement present the
+    minimum of three distinct decided fixtures correctly refuses.
+    """
     return [{
-        "status": "no_bet", "chosen": None,
-        "no_bet_reason": "insufficient stats: venue matches home 0",
-        "reason": "insufficient stats: venue matches home 0",
-        "story_scores": {}, "story_unscored": {}, "coverage": {},
-        "stats_src": None, "fixture_class": "senior",
-        "priced_market_keys": [], "missing_features": [],
-        "warnings": [],
+        "status": "pick",
+        "chosen": {
+            "book_as": {"market_name": "Over/Under",
+                        "specifier": "total=1.5",
+                        "selection_desc": "Over 1.5"},
+            "odds": 1.40, "p_stats": 0.72, "ev": 0.008,
+            "story": "GOALS", "story_strength": 0.8,
+            "chosen_by": "imported story selection",
+            "rationale": "Agrees with GOAT on the same leg.",
+            "evidence_lines": [], "caveats": [],
+        },
+        "no_bet_reason": None, "story_scores": {"GOALS": 0.8},
+        "story_unscored": {}, "coverage": {"stats": 1.0},
+        "stats_src": "sidecar", "fixture_class": "senior",
+        "priced_market_keys": [["Over/Under", "total=1.5"]],
+        "missing_features": [], "warnings": [],
         "oracle_version": oracle_adapter.ORACLE_VERSION}]
 
 
 class CanonicalPromotionTest(unittest.TestCase):
     def run_main(self, tmp):
         def oracle_many(fixtures, now_ts=None):
-            return [oracle_no_pick()[0] for _ in fixtures]
+            return [oracle_agree()[0] for _ in fixtures]
         with mock.patch.object(
                 arbiter_producers.oracle_adapter, "run_oracle_many",
                 side_effect=oracle_many), mock.patch.object(

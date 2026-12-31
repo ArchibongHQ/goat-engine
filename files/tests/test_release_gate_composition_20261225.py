@@ -116,7 +116,17 @@ def _passing_records(run):
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,
                                "failures": []},
-        "summary": {"chosen": 1, "reject_both": 0},
+        "summary": {
+            "chosen": 1, "reject_both": 0,
+            "judge_present_class_census": {
+                "schema": "arbiter-judge-present-class-census-v2",
+                "present_classes": [],
+                "distinct_decided_fixtures": 0,
+                "model_decided": 0, "minimum_three_met": False,
+                "degraded": 0, "uncovered_names": [],
+                "gap_class": "no_present_classes",
+                "ruling_coverable": False,
+                "non_audit_present_class_proof_met": False}},
         "final_picks": [{"event_id": "sr:match:1"}]})
     _write(run, "suite_result.json", {
         "generation_id": GEN, "status": "PASS", "exit_code": 0,
@@ -443,7 +453,17 @@ def _live_passing_records(run, early=False):
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,
                                "failures": []},
-        "summary": {"chosen": 1, "reject_both": 0},
+        "summary": {
+            "chosen": 1, "reject_both": 0,
+            "judge_present_class_census": {
+                "schema": "arbiter-judge-present-class-census-v2",
+                "present_classes": [],
+                "distinct_decided_fixtures": 0,
+                "model_decided": 0, "minimum_three_met": False,
+                "degraded": 0, "uncovered_names": [],
+                "gap_class": "no_present_classes",
+                "ruling_coverable": False,
+                "non_audit_present_class_proof_met": False}},
         "final_picks": [{"event_id": "sr:match:1"}]})
     log_text = "Ran 10 tests in 1s\nOK (skipped=33)\n"
     log_path = os.path.join(run, "main_suite.log")

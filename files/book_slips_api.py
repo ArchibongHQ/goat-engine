@@ -3440,6 +3440,29 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
         print("FATAL: release gate did not pass cleanly "
               f"({gate_path}); refusing to book")
         raise SystemExit(2)
+    # E3 addendum: booking boundary re-checks the judge present
+    # class gate directly so a stale or hand edited record cannot
+    # mint codes. Same named reasons, codes zero on refusal.
+    arbiter_path = os.path.join(run_dir, "arbiter_record.json")
+    try:
+        with open(arbiter_path, encoding="utf-8") as f:
+            arbiter_doc = booking_journal.strict_json_load(f)
+    except (OSError, ValueError) as e:
+        print(f"FATAL: arbiter_record.json unreadable ({e}); "
+              "refusing to book without a passing judge gate")
+        raise SystemExit(2)
+    try:
+        import arbiter_judge
+        judge_gate = arbiter_judge.judge_gate_decision(arbiter_doc)
+    except Exception:
+        judge_gate = {"ok": False,
+                      "reasons": ["judge_census_malformed"]}
+    if not judge_gate.get("ok"):
+        print("FATAL: judge gate refused at booking boundary: "
+              + ", ".join(judge_gate.get("reasons") or
+                          ["judge_gate_failed"])
+              + "; codes zero, refusing to book")
+        raise SystemExit(2)
     decision = assess_release_composition(
         run_dir, expected_head=expected_head, now=now)
     if not decision["booking_allowed"]:

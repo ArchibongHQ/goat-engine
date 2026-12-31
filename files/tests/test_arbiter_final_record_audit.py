@@ -54,6 +54,7 @@ def chelsea_row():
         "thin_data": False, "data_tier": "full",
         "story_thin_data": False, "story_data_100": 90.0,
         "data_score_published": 90.0, "slip_eligible": None,
+        "odds_age_hours": 1.0,
         "story_disagrees": True,
         "gate_labels": ["negative_ev", "story_unaligned",
                         "audit_weakly_supported"],

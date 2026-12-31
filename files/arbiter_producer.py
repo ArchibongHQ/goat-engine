@@ -2080,6 +2080,13 @@ def odds_refresh_preflight(verdicts, now=None, cfg=None):
             except Exception:
                 age = None
         if age is None:
+            # Legacy rows carry age in seconds, the same field the
+            # Arbiter card and producer adapter read.
+            age_s = v.get("odds_age_s")
+            if isinstance(age_s, (int, float)) \
+                    and not isinstance(age_s, bool) and age_s >= 0:
+                age = float(age_s) / 3600.0
+        if age is None:
             missing_age_count += 1
             continue
         age = float(age)
@@ -4164,6 +4171,15 @@ def _judge_environ_from_args(args, environ=None):
     return judge_environ
 
 
+def _promotion_judge_gate(result):
+    """Read the mechanical judge gate for one promotion candidate."""
+    try:
+        import arbiter_judge
+        return arbiter_judge.judge_gate_decision(result)
+    except Exception:
+        return {"ok": False, "reasons": ["judge_census_malformed"]}
+
+
 def promotion_allowed(result, slips_built):
     """Whether a built board may promote as bookable.
 
@@ -4172,10 +4188,16 @@ def promotion_allowed(result, slips_built):
     carries booking_allowed False and withheld True after
     enforce_booking_authority in build, so it can never
     promote as a bookable board however clean the rest is.
+    The mechanical judge present-class gate is also read here
+    so a caller can never promote around enforcement: a failed
+    or malformed census refuses promotion even beside a forged
+    booking_allowed True flag.
     """
     if not isinstance(result, dict):
         return False
     summary = result.get("summary") or {}
+    if not _promotion_judge_gate(result).get("ok"):
+        return False
     return summary.get("producer_faults") == 0 \
         and bool(slips_built) \
         and result.get("booking_allowed") is True \
@@ -4211,13 +4233,23 @@ def promotion_contract(result, slips_built, generation_conflict=None):
         reasons.append("slips_not_built")
     if generation_conflict:
         reasons.append("generation_conflict")
+    judge_decision = _promotion_judge_gate(result)
+    judge_reasons = []
+    if not judge_decision.get("ok"):
+        judge_reasons = list(judge_decision.get("reasons") or []) \
+            or ["judge_gate_failed"]
+        reasons.extend(judge_reasons)
     promoted = promotion_allowed(result, slips_built) \
         and not generation_conflict
     if promoted:
         reasons = []
     else:
-        # Closed list keeps only named reasons, never free text.
-        reasons = [r for r in PROMOTION_BLOCKED_REASONS if r in reasons]
+        # Closed vocabulary plus the named judge reasons and
+        # uncovered class names from the mechanical gate.
+        _closed = [r for r in PROMOTION_BLOCKED_REASONS
+                   if r in reasons]
+        _extra = [r for r in judge_reasons if r not in _closed]
+        reasons = _closed + _extra
         if not reasons:
             reasons = ["booking_allowed_false"]
     return {"canonical_promoted": bool(promoted),

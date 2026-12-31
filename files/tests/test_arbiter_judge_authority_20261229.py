@@ -250,6 +250,15 @@ class JudgeAuthorityRegistryTests(
         self.assertIs(checker.production_authority, True)
         self.assertIs(checker.proof_spin_only, False)
         result = {"booking_allowed": True, "withheld": False,
+                  "summary": {"judge_present_class_census": {
+                      "schema": "arbiter-judge-present-class-census-v2",
+                      "present_classes": [],
+                      "distinct_decided_fixtures": 0,
+                      "model_decided": 0, "minimum_three_met": False,
+                      "degraded": 0, "uncovered_names": [],
+                      "gap_class": "no_present_classes",
+                      "ruling_coverable": False,
+                      "non_audit_present_class_proof_met": False}},
                   "board_verification": {"ok": True,
                                          "booking_allowed": True,
                                          "withheld": False}}
