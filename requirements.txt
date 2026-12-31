@@ -26,7 +26,7 @@
 requests==2.34.2
 # Oracle xG funnel (files/oracle_xg) revived 30 Dec 2026
 playwright==1.66.1
-pyarrow==14.0.1
+pyarrow==27.0.0
 
 # Oracle full verbatim tree dependencies (plumbing)
 # numpy and scipy exact-pinned to the live VM versions (30 Dec 2026,
