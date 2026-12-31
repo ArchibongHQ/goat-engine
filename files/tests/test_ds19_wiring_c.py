@@ -18,6 +18,7 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 sys.path.insert(0, HERE)
 from manifest_fixture import write_fresh_manifest  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
 
 BOOKING = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
 # Lane702 c4 fixture head: a named constant passed by keyword,
@@ -189,17 +190,15 @@ class BookerRefuseIfWithheld(unittest.TestCase):
                           "sha256": sha("slips.json")}},
             "summary": _summary,
             "items": _items})
-        write("arbiter_record.json", {
+        arbiter = {
             "generation_id": gen, "withheld": False,
             "board_content_fingerprint": fingerprint,
             "booking_allowed": True,
-            "summary": {
-                "judge_present_class_census": {
-                    "schema": "arbiter-judge-present-class-census-v2",
-                    "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
             "board_verification": {
                 "ok": True, "withheld": False,
-                "booking_allowed": True, "failures": []}})
+                "booking_allowed": True, "failures": []}}
+        arbiter.update(passing_authority_fields())
+        write("arbiter_record.json", arbiter)
         write("suite_result.json", {
             "generation_id": gen, "status": "PASS",
             "board_content_fingerprint": fingerprint,

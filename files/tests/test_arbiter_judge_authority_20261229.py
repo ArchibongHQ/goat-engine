@@ -15,10 +15,13 @@ import tempfile
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import arbiter_core as core
 import arbiter_judge as judge
+from judge_authority_fixture import passing_authority_fields
 
 
 def _packet():
@@ -250,12 +253,10 @@ class JudgeAuthorityRegistryTests(
         self.assertIs(checker.production_authority, True)
         self.assertIs(checker.proof_spin_only, False)
         result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
                   "board_verification": {"ok": True,
                                          "booking_allowed": True,
                                          "withheld": False}}
+        result.update(passing_authority_fields())
         self.assertFalse(
             judge.enforce_booking_authority(result, checker))
         self.assertIs(result["booking_allowed"], True)

@@ -25,6 +25,7 @@ ROOT = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manifest_fixture import write_fresh_manifest  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
@@ -130,21 +131,15 @@ def _governing_records(run):
             "slips": {"file": "slips.json",
                       "sha256": sha("slips.json")}},
         "items": items})
-    _write(run, "arbiter_record.json", {
+    arbiter = {
         "generation_id": GEN, "withheld": False,
         "booking_allowed": True,
         "board_content_fingerprint": fingerprint,
-        "summary": {"judge_present_class_census": {
-            "schema": "arbiter-judge-present-class-census-v2",
-            "present_classes": ["disagreement"],
-            "distinct_decided_fixtures": 3, "model_decided": 3,
-            "minimum_three_met": True, "degraded": 0,
-            "uncovered_names": [], "gap_class": "audit_absence_only",
-            "ruling_coverable": True,
-            "non_audit_present_class_proof_met": True}},
         "board_verification": {
             "ok": True, "withheld": False,
-            "booking_allowed": True, "failures": []}})
+            "booking_allowed": True, "failures": []}}
+    arbiter.update(passing_authority_fields())
+    _write(run, "arbiter_record.json", arbiter)
     completed = NOW - timedelta(minutes=12)
     # Lane 269: manifest.json is a governing record, fresh
     # beside the slips it describes.

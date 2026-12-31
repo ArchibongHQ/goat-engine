@@ -12,11 +12,20 @@ import threading
 import time
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import arbiter_core as core
 import arbiter_judge as judge
 import xg_join
+from judge_authority_fixture import passing_authority_fields
+
+
+def _passing_result():
+    result = {"booking_allowed": True, "withheld": False}
+    result.update(passing_authority_fields())
+    return result
 
 
 def _packet():
@@ -87,10 +96,7 @@ class ProductionAuthorityTests(unittest.TestCase):
     def test_operator_scope_cannot_change_registry_authority(self):
         checker = judge.default_judge_checker(self._environ(
             GOAT_JUDGE_AUTHORITY_SCOPE="production"))
-        result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}}}
+        result = _passing_result()
         self.assertFalse(judge.enforce_booking_authority(
             result, checker))
         self.assertIs(result["booking_allowed"], True)
@@ -106,10 +112,7 @@ class ProductionAuthorityTests(unittest.TestCase):
             GOAT_JUDGE_APPROVAL_REFERENCE="Peter approval test"))
         self.assertIs(checker.booking_allowed, True)
         self.assertIs(checker.proof_spin_only, False)
-        result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}}}
+        result = _passing_result()
         self.assertFalse(judge.enforce_booking_authority(
             result, checker))
         self.assertIs(result["booking_allowed"], True)
@@ -175,10 +178,7 @@ class ReviewBlockRegressionTests(unittest.TestCase):
         }
         checker = judge.default_judge_checker(environ)
         self.assertIs(checker.booking_allowed, False)
-        result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}}}
+        result = _passing_result()
         self.assertTrue(judge.enforce_booking_authority(
             result, checker))
         self.assertIs(result["booking_allowed"], False)
@@ -208,10 +208,7 @@ class EnforceIncompleteProductionTests(unittest.TestCase):
             proof_spin_only = False
             production_authority = True
             gate_fields = {}
-        result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}}}
+        result = _passing_result()
         self.assertTrue(judge.enforce_booking_authority(
             result, Checker()))
         self.assertIs(result["booking_allowed"], False)
@@ -223,10 +220,7 @@ class EnforceIncompleteProductionTests(unittest.TestCase):
             booking_allowed = True
             proof_spin_only = False
             gate_fields = {}
-        result = {"booking_allowed": True, "withheld": False,
-                  "summary": {"judge_present_class_census": {
-                      "schema": "arbiter-judge-present-class-census-v2",
-                      "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}}}
+        result = _passing_result()
         self.assertTrue(judge.enforce_booking_authority(
             result, Checker()))
         self.assertIs(result["booking_allowed"], False)

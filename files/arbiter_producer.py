@@ -4386,14 +4386,12 @@ def promotion_allowed(result, slips_built):
     summary = result.get("summary") or {}
     if not _promotion_judge_gate(result).get("ok"):
         return False
-    _census = result.get("arbiter_fresh_census")
-    if isinstance(_census, dict):
-        try:
-            import arbiter_census_recount
-            if arbiter_census_recount.withholding_reasons(_census):
-                return False
-        except Exception:
+    try:
+        import arbiter_census_recount
+        if arbiter_census_recount.fresh_census_result_reasons(result):
             return False
+    except Exception:
+        return False
     return summary.get("producer_faults") == 0 \
         and bool(slips_built) \
         and result.get("booking_allowed") is True \
@@ -4403,7 +4401,9 @@ def promotion_allowed(result, slips_built):
 PROMOTION_BLOCKED_REASONS = (
     "booking_allowed_false", "withheld_true", "producer_faults_nonzero",
     "slips_not_built", "generation_conflict",
-    "slip_coverage_collapsed")
+    "slip_coverage_collapsed",
+    "arbiter_fresh_census_missing", "arbiter_fresh_census_null",
+    "arbiter_fresh_census_invalid_type")
 
 
 def promotion_contract(result, slips_built, generation_conflict=None):
@@ -4435,17 +4435,14 @@ def promotion_contract(result, slips_built, generation_conflict=None):
         judge_reasons = list(judge_decision.get("reasons") or []) \
             or ["judge_gate_failed"]
         reasons.extend(judge_reasons)
-    census_reasons = []
-    if isinstance(result.get("arbiter_fresh_census"), dict):
-        try:
-            import arbiter_census_recount
-            census_reasons = list(
-                arbiter_census_recount.withholding_reasons(
-                    result["arbiter_fresh_census"]))
-        except Exception:
-            census_reasons = ["census_recount_mismatch:malformed"]
-        if census_reasons:
-            reasons.extend(census_reasons)
+    try:
+        import arbiter_census_recount
+        census_reasons = list(
+            arbiter_census_recount.fresh_census_result_reasons(result))
+    except Exception:
+        census_reasons = ["arbiter_fresh_census_invalid_type"]
+    if census_reasons:
+        reasons.extend(census_reasons)
     promoted = promotion_allowed(result, slips_built) \
         and not generation_conflict
     if promoted:

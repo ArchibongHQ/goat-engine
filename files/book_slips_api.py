@@ -3485,6 +3485,18 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
                           ["judge_gate_failed"])
               + "; codes zero, refusing to book")
         raise SystemExit(2)
+    try:
+        import arbiter_census_recount
+        census_reasons = list(
+            arbiter_census_recount.fresh_census_result_reasons(
+                arbiter_doc))
+    except Exception:
+        census_reasons = ["arbiter_fresh_census_invalid_type"]
+    if census_reasons:
+        print("FATAL: arbiter fresh census refused at booking "
+              "boundary: " + ", ".join(census_reasons)
+              + "; codes zero, refusing to book")
+        raise SystemExit(2)
 
 
 def _load_existing_json(path):

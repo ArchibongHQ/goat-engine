@@ -425,6 +425,18 @@ def _check_arbiter(doc, failures):
             "present classes covered"
             % ", ".join(judge_decision.get("reasons") or
                         ["judge_gate_failed"]))
+    try:
+        import arbiter_census_recount
+        census_reasons = list(
+            arbiter_census_recount.fresh_census_result_reasons(doc))
+    except Exception:
+        census_reasons = ["arbiter_fresh_census_invalid_type"]
+    if census_reasons:
+        failures.append(
+            "Arbiter fresh census failed: %s; absent, null, "
+            "wrong-type or unrecounted fresh census withholds "
+            "promotion and refuses booking"
+            % ", ".join(census_reasons))
     verification = doc.get("board_verification")
     if doc.get("withheld") is not False or \
             doc.get("booking_allowed") is not True:

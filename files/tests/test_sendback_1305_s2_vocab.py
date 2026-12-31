@@ -12,33 +12,33 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 if FILES not in sys.path:
     sys.path.insert(0, FILES)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
+import arbiter_core as core
 import arbiter_judge as judge
+from judge_authority_fixture import (
+    judge_row, passing_fixtures, passing_records)
 
 
 def passing_census(**over):
-    doc = {
-        "schema": "arbiter-judge-present-class-census-v2",
-        "records": 3, "routed": 3, "model_decided": 3,
-        "distinct_decided_fixtures": 3, "minimum_three_met": True,
-        "degraded": 0, "unknown": 0, "producer_fault": 0,
-        "duplicate_event_rows": 0, "invalid_event_id_rows": 0,
-        "present_classes": ["disagreement"],
-        "uncovered_present_classes": [], "uncovered_names": [],
-        "gap_class": "audit_absence_only", "ruling_coverable": True,
-        "non_audit_present_class_proof_met": True,
-    }
+    doc = core.present_class_census(passing_records())
     doc.update(over)
     return doc
 
 
-def result_with(census):
-    return {
+def result_with(census, fixtures="valid"):
+    doc = {
         "booking_allowed": True, "withheld": False,
         "summary": {"producer_faults": 0,
                     "judge_present_class_census": census},
         "judge_contract": {"judge_present_class_census": census},
     }
+    if fixtures == "valid":
+        doc["fixtures"] = passing_fixtures()
+    elif fixtures is not None:
+        doc["fixtures"] = fixtures
+    return doc
 
 
 class ClosedVocabularyTests(unittest.TestCase):
@@ -83,25 +83,24 @@ class ClosedVocabularyTests(unittest.TestCase):
         decision = judge.judge_gate_decision(
             result_with(passing_census()))
         self.assertTrue(decision["ok"], decision)
+        audit = judge_row("sr:judge:audit",
+                          triggers=("agreement_audit_sample",))
+        audit.update({"agreement": True, "strong_agreement": True,
+                      "agreement_audit_due": True})
+        audit_records = passing_records() + [audit]
         decision = judge.judge_gate_decision(
-            result_with(passing_census(
-                gap_class="none_audit_covered", audit_present=True,
-                audit_covered=True, audit_proof_state="present_covered")))
+            result_with(core.present_class_census(audit_records),
+                        fixtures=passing_fixtures(audit_records)))
         self.assertTrue(decision["ok"], decision)
+        two_records = passing_records(2)
         decision = judge.judge_gate_decision(
-            result_with(passing_census(
-                gap_class="wider_uncovered", ruling_coverable=False,
-                non_audit_present_class_proof_met=False)))
+            result_with(core.present_class_census(two_records),
+                        fixtures=passing_fixtures(two_records)))
         self.assertFalse(decision["ok"])
         self.assertNotIn("judge_census_gap_class_unknown",
                          decision["reasons"])
         decision = judge.judge_gate_decision(
-            result_with(passing_census(
-                present_classes=[], distinct_decided_fixtures=0,
-                model_decided=0, minimum_three_met=False,
-                uncovered_names=[], gap_class="no_present_classes",
-                ruling_coverable=False,
-                non_audit_present_class_proof_met=False)))
+            result_with(core.present_class_census([])))
         self.assertFalse(decision["ok"])
         self.assertNotIn("judge_census_gap_class_unknown",
                          decision["reasons"])

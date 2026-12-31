@@ -20,42 +20,23 @@ FILES = os.path.dirname(HERE)
 if FILES not in sys.path:
     sys.path.insert(0, FILES)
 
+import arbiter_core as core
 import arbiter_judge as judge
 import arbiter_producer as producer
 import book_slips_api
 import release_gate_composition as comp
+from judge_authority_fixture import (
+    fresh_census_doc, passing_fixtures, passing_records)
 
 
 def passing_census(**over):
-    doc = {
-        "schema": "arbiter-judge-present-class-census-v2",
-        "records": 3, "routed": 3, "model_decided": 3,
-        "distinct_decided_fixtures": 3,
-        "minimum_three_met": True, "degraded": 0, "unknown": 0,
-        "producer_fault": 0, "duplicate_event_rows": 0,
-        "invalid_event_id_rows": 0,
-        "present_classes": ["disagreement"],
-        "absent_classes": [],
-        "uncovered_present_classes": [],
-        "uncovered_names": [],
-        "gap_class": "audit_absence_only",
-        "ruling_coverable": True,
-        "non_audit_present_class_proof_met": True,
-        "non_audit_coverage_vacuous": False,
-        "audit_present": False, "audit_covered": False,
-        "audit_proof_state": "absent",
-    }
+    doc = core.present_class_census(passing_records())
     doc.update(over)
     return doc
 
 
 def empty_census(**over):
-    doc = passing_census(
-        records=0, routed=0, model_decided=0,
-        distinct_decided_fixtures=0, minimum_three_met=False,
-        present_classes=[], gap_class="no_present_classes",
-        ruling_coverable=False,
-        non_audit_present_class_proof_met=False)
+    doc = core.present_class_census([])
     doc.update(over)
     return doc
 
@@ -77,15 +58,18 @@ def production_checker():
     return Checker()
 
 
-def result_with(census, **over):
+def result_with(census, fixtures=None, **over):
     res = {
         "booking_allowed": True, "withheld": False,
         "summary": {"producer_faults": 0,
                     "judge_present_class_census": census},
         "judge_contract": {"judge_present_class_census": census},
+        "arbiter_fresh_census": fresh_census_doc(),
         "board_verification": {"ok": True, "booking_allowed": True,
                                "withheld": False, "failures": []},
     }
+    if fixtures is not None:
+        res["fixtures"] = fixtures
     res.update(over)
     return res
 
@@ -149,7 +133,8 @@ class EmptyPresentClassesDeniesTests(unittest.TestCase):
 
 class BoundaryMinimumTests(unittest.TestCase):
     def test_three_distinct_decided_passes_every_boundary(self):
-        result = result_with(passing_census())
+        result = result_with(passing_census(),
+                             fixtures=passing_fixtures())
         decision = judge.judge_gate_decision(result)
         self.assertTrue(decision["ok"], decision)
         forced = judge.enforce_booking_authority(
@@ -163,13 +148,10 @@ class BoundaryMinimumTests(unittest.TestCase):
         self.assertEqual([f for f in failures if "judge gate" in f], [])
 
     def test_two_distinct_blocks_every_boundary(self):
-        census = passing_census(
-            model_decided=2, distinct_decided_fixtures=2,
-            minimum_three_met=False,
-            uncovered_names=["minimum_three_distinct_decided"],
-            gap_class="wider_uncovered", ruling_coverable=False,
-            non_audit_present_class_proof_met=False)
-        result = result_with(census)
+        records = passing_records(2)
+        census = core.present_class_census(records)
+        result = result_with(
+            census, fixtures=passing_fixtures(records))
         decision = judge.judge_gate_decision(result)
         self.assertFalse(decision["ok"])
         self.assertIn("minimum_three_distinct_decided",

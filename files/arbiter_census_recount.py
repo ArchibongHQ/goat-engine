@@ -223,3 +223,26 @@ def withholding_reasons(document):
         return ["census_recount_mismatch:%s" % m
                 for m in check["mismatches"]]
     return _reasons(document, check["counts"])
+
+
+def fresh_census_result_reasons(result):
+    """Named reasons for the fresh census slot on a result mapping.
+
+    Absent key -> arbiter_fresh_census_missing; None ->
+    arbiter_fresh_census_null; non-dictionary ->
+    arbiter_fresh_census_invalid_type; dictionary ->
+    withholding_reasons(document). Never raises; malformed input
+    defaults to denying by name.
+    """
+    if not isinstance(result, dict) \
+            or "arbiter_fresh_census" not in result:
+        return ["arbiter_fresh_census_missing"]
+    census = result.get("arbiter_fresh_census")
+    if census is None:
+        return ["arbiter_fresh_census_null"]
+    if not isinstance(census, dict):
+        return ["arbiter_fresh_census_invalid_type"]
+    try:
+        return withholding_reasons(census)
+    except Exception:
+        return ["census_recount_mismatch:malformed"]

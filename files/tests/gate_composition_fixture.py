@@ -25,14 +25,19 @@ import re
 import sys
 from datetime import datetime, timezone
 
-FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
 if FILES not in sys.path:
     sys.path.insert(0, FILES)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 import board_generation  # noqa: E402
 import release_gate_composition as composition  # noqa: E402
 import run_manifest  # noqa: E402
 import suite_gate  # noqa: E402
+from judge_authority_fixture import (  # noqa: E402
+    fresh_census_doc, passing_fixtures, passing_judge_census)
 
 GENERATION_ID = "fixture-board-gen-20261225-1"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -241,24 +246,19 @@ def _finish_gate_composition(run_dir, verdicts_doc, slips_doc):
     _write(run_dir, "release_gate.json", release)
     _write(run_dir, "checklist_prebooking.json",
            _checklist_record(run_dir, fingerprint))
+    _judge_census = passing_judge_census()
     _write(run_dir, "arbiter_record.json", {
         "generation_id": GENERATION_ID, "withheld": False,
         "board_content_fingerprint": fingerprint,
         "booking_allowed": True,
         "summary": {
-            "judge_present_class_census": {
-                "schema": "arbiter-judge-present-class-census-v2",
-                "present_classes": ["disagreement"],
-                "distinct_decided_fixtures": 3,
-                "model_decided": 3,
-                "minimum_three_met": True,
-                "degraded": 0,
-                "uncovered_names": [],
-                "gap_class": "audit_absence_only",
-                "ruling_coverable": True,
-                "non_audit_present_class_proof_met": True,
-            },
+            "judge_present_class_census": _judge_census,
         },
+        "judge_contract": {
+            "judge_present_class_census": _judge_census,
+        },
+        "fixtures": passing_fixtures(),
+        "arbiter_fresh_census": fresh_census_doc(),
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,
                                "failures": []},

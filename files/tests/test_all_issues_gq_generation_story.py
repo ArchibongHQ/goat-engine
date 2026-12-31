@@ -5,8 +5,16 @@ refusal and the promotion boolean plus blocked reasons contract.
 """
 import json
 import os
+import sys
 import tempfile
 import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.dirname(HERE)
+if FILES not in sys.path:
+    sys.path.insert(0, FILES)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 import board_generation
 import story_selector
@@ -146,14 +154,13 @@ class PromotionContractTest(unittest.TestCase):
 
     def test_allowed_promotion_has_empty_reasons(self):
         import arbiter_producer
-        census = {
-            "schema": "arbiter-judge-present-class-census-v2",
-            "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}
+        from judge_authority_fixture import passing_authority_fields
+        record = {"booking_allowed": True, "withheld": False,
+                  "summary": {"producer_faults": 0}}
+        record.update(passing_authority_fields())
+        record["summary"]["producer_faults"] = 0
         contract = arbiter_producer.promotion_contract(
-            {"booking_allowed": True, "withheld": False,
-             "summary": {"producer_faults": 0,
-                         "judge_present_class_census": census}},
-            slips_built=True)
+            record, slips_built=True)
         self.assertIs(contract["canonical_promoted"], True)
         self.assertEqual(contract["promotion_blocked_reasons"], [])
 

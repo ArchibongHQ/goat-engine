@@ -20,46 +20,51 @@ if REPO_FILES not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import arbiter_core
 import arbiter_judge as judge
 import arbiter_producer as producer
 import release_gate_composition as comp
+from judge_authority_fixture import (
+    passing_fixtures, passing_records)
 
 
 def passing_census(**over):
-    doc = {
-        "schema": "arbiter-judge-present-class-census-v2",
-        "records": 3, "routed": 3, "model_decided": 3,
-        "distinct_decided_fixtures": 3,
-        "minimum_three_met": True, "degraded": 0, "unknown": 0,
-        "producer_fault": 0, "duplicate_event_rows": 0,
-        "invalid_event_id_rows": 0,
-        "present_classes": ["disagreement"],
-        "absent_classes": [],
-        "uncovered_present_classes": [],
-        "uncovered_names": [],
-        "gap_class": "audit_absence_only",
-        "ruling_coverable": True,
-        "non_audit_present_class_proof_met": True,
-        "non_audit_coverage_vacuous": False,
-        "audit_present": False, "audit_covered": False,
-        "audit_proof_state": "absent",
-    }
+    doc = arbiter_core.present_class_census(passing_records())
     doc.update(over)
     return doc
 
 
+def degraded_record(event_id, triggers=("disagreement",)):
+    return {
+        "event_id": event_id,
+        "decision_cohort": "deterministic_fallback_degraded",
+        "judge_route": "deterministic_fallback",
+        "judge_route_attempted": "gemini_testing",
+        "judge_provider": "gemini_testing",
+        "judge_model": "deterministic-evidence-checker-v1",
+        "judge_degraded": True,
+        "judge_error_kind": "timeout",
+        "judge_fallback_cause": "timeout",
+        "judge_triggers": list(triggers),
+        "model_fact_check_ran": False,
+        "judge_model_attempted": True,
+        "judge_model_response_received": False,
+        "judge_model_decided": False,
+        "judge_verdict": "abstain",
+        "goat_pick": {"market": "1X2", "outcome": "1"},
+        "oracle_pick": {"market": "1X2", "outcome": "2"},
+    }
+
+
+def fresh3_records():
+    triggers = ("disagreement", "low_margin", "no_bet_vs_pick",
+                "odds_anomaly")
+    return [degraded_record("sr:degraded:%d" % i, triggers)
+            for i in range(2)]
+
+
 def fresh3_census():
-    return passing_census(
-        model_decided=0, distinct_decided_fixtures=0,
-        minimum_three_met=False, degraded=32,
-        present_classes=["disagreement", "low_margin",
-                         "no_bet_vs_pick", "odds_anomaly"],
-        uncovered_present_classes=["disagreement", "low_margin",
-                                   "no_bet_vs_pick", "odds_anomaly"],
-        uncovered_names=["disagreement", "low_margin", "no_bet_vs_pick",
-                         "odds_anomaly", "minimum_three_distinct_decided"],
-        gap_class="wider_uncovered", ruling_coverable=False,
-        non_audit_present_class_proof_met=False)
+    return arbiter_core.present_class_census(fresh3_records())
 
 
 def production_checker():
@@ -79,7 +84,7 @@ def production_checker():
     return Checker()
 
 
-def result_with(census, **over):
+def result_with(census, fixtures=None, **over):
     res = {
         "booking_allowed": True, "withheld": False,
         "summary": {"producer_faults": 0,
@@ -88,13 +93,17 @@ def result_with(census, **over):
         "board_verification": {"ok": True, "booking_allowed": True,
                                "withheld": False, "failures": []},
     }
+    if fixtures is not None:
+        res["fixtures"] = fixtures
     res.update(over)
     return res
 
 
 class Fresh3ReplayTest(unittest.TestCase):
     def test_fresh3_shape_blocks_booking_and_promotion(self):
-        result = result_with(fresh3_census())
+        result = result_with(
+            fresh3_census(),
+            fixtures=[{"record": r} for r in fresh3_records()])
         forced = judge.enforce_booking_authority(
             result, production_checker())
         self.assertTrue(forced)
@@ -114,7 +123,9 @@ class Fresh3ReplayTest(unittest.TestCase):
     def test_promotion_contract_names_judge_reason_even_if_flag_forced(self):
         # A forged record claiming booking_allowed true and withheld
         # false beside a failed census must still never promote.
-        result = result_with(fresh3_census())
+        result = result_with(
+            fresh3_census(),
+            fixtures=[{"record": r} for r in fresh3_records()])
         self.assertFalse(producer.promotion_allowed(result,
                                                     slips_built=True))
         contract = producer.promotion_contract(result, slips_built=True)
@@ -125,20 +136,18 @@ class Fresh3ReplayTest(unittest.TestCase):
 
 class BoundaryTest(unittest.TestCase):
     def test_exactly_three_distinct_covered_passes(self):
-        result = result_with(passing_census())
+        result = result_with(passing_census(),
+                             fixtures=passing_fixtures())
         self.assertFalse(judge.enforce_booking_authority(
             result, production_checker()))
         self.assertIs(result["booking_allowed"], True)
         self.assertIs(result["withheld"], False)
 
     def test_two_distinct_blocks(self):
-        census = passing_census(
-            model_decided=2, distinct_decided_fixtures=2,
-            minimum_three_met=False,
-            uncovered_names=["minimum_three_distinct_decided"],
-            gap_class="wider_uncovered", ruling_coverable=False,
-            non_audit_present_class_proof_met=False)
-        result = result_with(census)
+        records = passing_records(2)
+        census = arbiter_core.present_class_census(records)
+        result = result_with(
+            census, fixtures=passing_fixtures(records))
         self.assertTrue(judge.enforce_booking_authority(
             result, production_checker()))
         self.assertIs(result["booking_allowed"], False)
@@ -146,45 +155,25 @@ class BoundaryTest(unittest.TestCase):
                       result["judge_gate"]["reasons"])
 
     def test_degraded_and_abstain_rows_never_count_as_decided(self):
-        import arbiter_core
-        records = []
-        for i in range(3):
-            records.append({
-                "event_id": "sr:match:%d" % i,
-                "decision_cohort": "deterministic_fallback_degraded",
-                "judge_route": "deterministic_fallback",
-                "judge_route_attempted": "gemini_testing",
-                "judge_provider": "gemini_testing",
-                "judge_model": "deterministic-evidence-checker-v1",
-                "judge_degraded": True,
-                "judge_error_kind": "timeout",
-                "judge_fallback_cause": "timeout",
-                "judge_triggers": ["disagreement"],
-                "model_fact_check_ran": False,
-                "judge_model_attempted": True,
-                "judge_model_response_received": False,
-                "judge_model_decided": False,
-                "judge_verdict": "abstain",
-                "goat_pick": {"market": "1X2", "outcome": "1"},
-                "oracle_pick": {"market": "1X2", "outcome": "2"},
-            })
+        records = [degraded_record("sr:match:%d" % i)
+                   for i in range(3)]
         census = arbiter_core.present_class_census(records)
         self.assertEqual(census["distinct_decided_fixtures"], 0)
         self.assertFalse(census["minimum_three_met"])
         self.assertIn("disagreement", census["present_classes"])
-        result = result_with(census)
+        result = result_with(
+            census, fixtures=[{"record": r} for r in records])
         self.assertTrue(judge.enforce_booking_authority(
             result, production_checker()))
         self.assertIs(result["booking_allowed"], False)
 
     def test_uncovered_present_class_blocks_by_class_name(self):
-        census = passing_census(
-            present_classes=["disagreement", "low_margin"],
-            uncovered_present_classes=["low_margin"],
-            uncovered_names=["low_margin"],
-            gap_class="wider_uncovered", ruling_coverable=False,
-            non_audit_present_class_proof_met=False)
-        result = result_with(census)
+        records = passing_records() + [
+            degraded_record("sr:low-margin", ("low_margin",))]
+        census = arbiter_core.present_class_census(records)
+        self.assertIn("low_margin", census["uncovered_names"])
+        result = result_with(
+            census, fixtures=[{"record": r} for r in records])
         self.assertTrue(judge.enforce_booking_authority(
             result, production_checker()))
         self.assertIs(result["booking_allowed"], False)
@@ -248,7 +237,10 @@ class BookingBoundaryTest(unittest.TestCase):
                 json.dump({"passed": True, "withheld": False}, fh)
             with open(os.path.join(run, "arbiter_record.json"), "w",
                       encoding="utf-8") as fh:
-                json.dump(result_with(fresh3_census()), fh)
+                json.dump(result_with(
+                    fresh3_census(),
+                    fixtures=[{"record": r}
+                              for r in fresh3_records()]), fh)
             out = io.StringIO()
             with mock.patch.object(
                     book_slips_api.safety_gates,
@@ -263,7 +255,9 @@ class BookingBoundaryTest(unittest.TestCase):
 
     def test_composition_check_arbiter_names_judge_reason(self):
         failures = []
-        comp._check_arbiter(result_with(fresh3_census()), failures)
+        comp._check_arbiter(result_with(
+            fresh3_census(),
+            fixtures=[{"record": r} for r in fresh3_records()]), failures)
         self.assertTrue(any("minimum_three_distinct_decided" in f
                             for f in failures), failures)
 

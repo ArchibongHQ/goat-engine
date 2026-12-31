@@ -23,11 +23,22 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, FILES)
+sys.path.insert(0, HERE)
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
 import run_manifest  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
+
+
+def _with_authority(record):
+    fields = passing_authority_fields()
+    record.setdefault("summary", {}).update(fields["summary"])
+    for key in ("judge_contract", "fixtures", "arbiter_fresh_census"):
+        record[key] = fields[key]
+    return record
 
 GEN = "board-2026-12-25-gen107"
 NOW = datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
@@ -109,7 +120,7 @@ def _passing_records(run):
                       "sha256": sha("slips.json")},
             "verdicts_count": 1, "slips_count": 0},
         "items": items})
-    _write(run, "arbiter_record.json", {
+    _write(run, "arbiter_record.json", _with_authority({
         "generation_id": GEN, "withheld": False,
         "board_content_fingerprint": fingerprint,
         "booking_allowed": True,
@@ -117,11 +128,8 @@ def _passing_records(run):
                                "booking_allowed": True,
                                "failures": []},
         "summary": {
-            "chosen": 1, "reject_both": 0,
-            "judge_present_class_census": {
-                "schema": "arbiter-judge-present-class-census-v2",
-                "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
-        "final_picks": [{"event_id": "sr:match:1"}]})
+            "chosen": 1, "reject_both": 0},
+        "final_picks": [{"event_id": "sr:match:1"}]}))
     _write(run, "suite_result.json", {
         "generation_id": GEN, "status": "PASS", "exit_code": 0,
         "board_content_fingerprint": fingerprint,
@@ -440,7 +448,7 @@ def _live_passing_records(run, early=False):
             "verdicts_count": 1, "slips_count": 0},
         "items": items})
     _write(run, "early_arbiter_record.json" if early
-           else "arbiter_record.json", {
+           else "arbiter_record.json", _with_authority({
         "generation_id": GEN, "withheld": False,
         "board_content_fingerprint": fingerprint,
         "booking_allowed": True,
@@ -448,11 +456,8 @@ def _live_passing_records(run, early=False):
                                "booking_allowed": True,
                                "failures": []},
         "summary": {
-            "chosen": 1, "reject_both": 0,
-            "judge_present_class_census": {
-                "schema": "arbiter-judge-present-class-census-v2",
-                "present_classes": ["disagreement"], "distinct_decided_fixtures": 3, "model_decided": 3, "minimum_three_met": True, "degraded": 0, "uncovered_names": [], "gap_class": "audit_absence_only", "ruling_coverable": True, "non_audit_present_class_proof_met": True}},
-        "final_picks": [{"event_id": "sr:match:1"}]})
+            "chosen": 1, "reject_both": 0},
+        "final_picks": [{"event_id": "sr:match:1"}]}))
     log_text = "Ran 10 tests in 1s\nOK (skipped=33)\n"
     log_path = os.path.join(run, "main_suite.log")
     with open(log_path, "w", encoding="utf-8") as fh:

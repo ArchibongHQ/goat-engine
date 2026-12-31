@@ -1895,37 +1895,54 @@ def judge_gate_decision(result):
         if minimum is not expected_min:
             return deny(["judge_census_malformed",
                          "minimum_three_distinct_decided"])
-        # When the fixture records travel with the result, the
-        # census must recompute from them exactly so a hand edited
-        # or stale record cannot claim coverage.
         fixtures = result.get("fixtures")
         if not present and (fixtures is None
-                            or not isinstance(fixtures, list)
-                            or not fixtures):
+                            or (isinstance(fixtures, list)
+                                and not fixtures)):
             return deny(["present_classes_empty_unrecomputed"])
-        if fixtures is not None:
-            if not isinstance(fixtures, list):
-                return deny(["judge_census_malformed"])
-            records = []
-            for fixture in fixtures:
-                record = fixture.get("record") \
-                    if isinstance(fixture, dict) else None
-                if not isinstance(record, dict):
-                    return deny(["judge_census_malformed"])
-                records.append(record)
-            import arbiter_core
-            if arbiter_core.present_class_census(records) != census:
-                return deny(["judge_census_mismatch"])
+        # Present class names are a closed vocabulary (the six
+        # judge trigger names) and the classes map is required
+        # for a passing census; unknown names deny by name.
         classes = census.get("classes")
-        if classes is not None:
-            if not isinstance(classes, dict):
+        if classes is None:
+            return deny(["judge_census_classes_missing"])
+        if not isinstance(classes, dict):
+            return deny(["judge_census_malformed"])
+        import arbiter_core
+        lawful_classes = set(arbiter_core.JUDGE_TRIGGERS)
+        if any(name not in lawful_classes for name in present):
+            return deny(["judge_census_present_class_unknown"])
+        if any(not isinstance(name, str)
+               or name not in lawful_classes for name in classes):
+            return deny(["judge_census_class_unknown"])
+        # Every passing census must recompute exactly from the
+        # fixture records it travels with; absent fixtures deny
+        # rather than trusting internal consistency alone.
+        if fixtures is None:
+            if not present:
+                return deny(["present_classes_empty_unrecomputed"])
+            return deny(["judge_census_fixtures_missing"])
+        if not isinstance(fixtures, list):
+            return deny(["judge_census_malformed"])
+        if not fixtures:
+            if not present:
+                return deny(["present_classes_empty_unrecomputed"])
+            return deny(["judge_census_fixtures_missing"])
+        records = []
+        for fixture in fixtures:
+            record = fixture.get("record") \
+                if isinstance(fixture, dict) else None
+            if not isinstance(record, dict):
                 return deny(["judge_census_malformed"])
-            for name in present:
-                row = classes.get(name)
-                if not isinstance(row, dict) \
-                        or not _is_nonneg_int(row.get("present")) \
-                        or row.get("present") == 0:
-                    return deny(["judge_census_malformed"])
+            records.append(record)
+        if arbiter_core.present_class_census(records) != census:
+            return deny(["judge_census_mismatch"])
+        for name in present:
+            row = classes.get(name)
+            if not isinstance(row, dict) \
+                    or not _is_nonneg_int(row.get("present")) \
+                    or row.get("present") == 0:
+                return deny(["judge_census_malformed"])
         if not present:
             # Empty present classes are lawful only when the census
             # was recomputed from fixture records in the same result
