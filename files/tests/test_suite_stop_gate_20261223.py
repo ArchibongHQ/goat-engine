@@ -20,9 +20,12 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 import book_early_slips as booker  # noqa: E402
 import suite_gate  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
 
 NOW = datetime(2026, 12, 23, 22, 30, tzinfo=timezone.utc)
 REPO_SUITE = FILES
@@ -310,26 +313,19 @@ class TestBookingPath(SuiteGateCase):
                         "file": "early_slips.json",
                         "sha256": sha("early_slips.json")}},
                 "items": checklist_items}, f)
+        arbiter = {
+            "generation_id": generation, "withheld": False,
+            "booking_allowed": True,
+            "board_content_fingerprint": fingerprint,
+            "board_verification": {
+                "ok": True, "withheld": False,
+                "booking_allowed": True,
+                "failures": []}}
+        arbiter.update(passing_authority_fields())
         with open(os.path.join(
                 self.run, "early_arbiter_record.json"),
                 "w", encoding="utf-8") as f:
-            json.dump({
-                "generation_id": generation, "withheld": False,
-                "booking_allowed": True,
-                "board_content_fingerprint": fingerprint,
-                "summary": {"judge_present_class_census": {
-                    "schema": "arbiter-judge-present-class-census-v2",
-                    "present_classes": ["disagreement"],
-                    "distinct_decided_fixtures": 3, "model_decided": 3,
-                    "minimum_three_met": True, "degraded": 0,
-                    "uncovered_names": [],
-                    "gap_class": "audit_absence_only",
-                    "ruling_coverable": True,
-                    "non_audit_present_class_proof_met": True}},
-                "board_verification": {
-                    "ok": True, "withheld": False,
-                    "booking_allowed": True,
-                    "failures": []}}, f)
+            json.dump(arbiter, f)
         fresh = datetime.now(timezone.utc).isoformat()
         self.write_record(green_record(
             generation_id=generation,
