@@ -2024,6 +2024,83 @@ def _agreement_audit_seed_stamp(record):
     return stamp
 
 
+class NeedsOddsRefresh(ValueError):
+    """Named preflight stop: selections hold stale or unaged odds.
+
+    Inputs: message plus details with stale count, missing age count,
+    oldest age and retrieval stamp, codes zero. Raised before judge
+    routing or signing so a stale board can never burn judge spend.
+    """
+
+    def __init__(self, details):
+        self.details = dict(details)
+        self.details.setdefault("codes", 0)
+        super().__init__(
+            "needs_odds_refresh: %d stale selection(s), %d missing "
+            "age(s), oldest %.2f hours, retrieved %s; codes 0, no "
+            "judge spend, no signing"
+            % (self.details.get("stale_count", 0),
+               self.details.get("missing_age_count", 0),
+               self.details.get("oldest_age_hours") or 0.0,
+               self.details.get("oldest_odds_retrieved_at")))
+
+
+def odds_refresh_preflight(verdicts, now=None, cfg=None):
+    """Check every selection verdict odds age against gate config.
+
+    Mirrors release_gates.slip_leg_violations: age is read from the
+    verdict odds_age_hours or derived from its retrieval stamp, and a
+    repriced_at_booking or repriced stamp exempts the leg. Age over
+    the configured odds_age_slip_reprice_hours threshold, or missing
+    age without a reprice stamp, raises NeedsOddsRefresh with named
+    counts before any judge routing. Returns a clean report dict.
+    """
+    import release_gates
+    import data_honesty
+    if cfg is None:
+        cfg = release_gates.load_config()
+    threshold = float(
+        (cfg.get("thresholds") or {}).get(
+            "odds_age_slip_reprice_hours") or 0.0)
+    stale_count = 0
+    missing_age_count = 0
+    oldest_age = None
+    oldest_retrieved = None
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        if v.get("repriced_at_booking") or v.get("repriced"):
+            continue
+        retrieved = v.get("odds_retrieved_at") or (
+            (v.get("odds_check") or {}).get("checked_at"))
+        age = v.get("odds_age_hours")
+        if not isinstance(age, (int, float)) or isinstance(age, bool):
+            try:
+                age = data_honesty.odds_age_hours(v, now=now)
+            except Exception:
+                age = None
+        if age is None:
+            missing_age_count += 1
+            continue
+        age = float(age)
+        if threshold and age > threshold:
+            stale_count += 1
+            if oldest_age is None or age > oldest_age:
+                oldest_age = age
+                oldest_retrieved = retrieved
+    details = {
+        "stale_count": stale_count,
+        "missing_age_count": missing_age_count,
+        "oldest_age_hours": oldest_age,
+        "oldest_odds_retrieved_at": oldest_retrieved,
+        "threshold_hours": threshold,
+        "codes": 0,
+    }
+    if stale_count or missing_age_count:
+        raise NeedsOddsRefresh(details)
+    return details
+
+
 def build(run_dir, now=None, future_only=True, checker=None,
           early=False, board_type=None, held=False):
     """Build the live Arbiter record for one run folder.
@@ -2070,6 +2147,10 @@ def build(run_dir, now=None, future_only=True, checker=None,
     else:
         selected = list(rows)
     selected.sort(key=lambda r: _kickoff(r) or now)
+    # GP Fix 1: fail fast named before any judge routing or signing
+    # when a selection carries stale odds or missing age with no
+    # reprice stamp. One threshold definition, gate_config.
+    odds_refresh_preflight(selected, now=now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
         event = events.get(str(row["eventId"]), {})
@@ -4176,6 +4257,13 @@ def main(argv=None):
                 future_only=not args.all_fixtures,
                 checker=None, early=args.early,
                 board_type=args.board_type, held=True)
+        except NeedsOddsRefresh as exc:
+            print(json.dumps({
+                "held": True, "needs_odds_refresh": True,
+                "codes": [], "code_count": 0,
+                "booking_allowed": False, "withheld": True,
+                **exc.details}, sort_keys=True, default=str))
+            return 2
         except FileNotFoundError as exc:
             raise ValueError(
                 "held input missing, refusing before any "
@@ -4196,12 +4284,20 @@ def main(argv=None):
         args.run_dir, args.early)
     judge_environ = _judge_environ_from_args(
         args, dict(os.environ))
-    result, rows, selected = build(
-        args.run_dir, now=now,
-        future_only=not args.all_fixtures,
-        checker=arbiter_judge.default_judge_checker(
-            environ=judge_environ),
-        early=args.early, board_type=args.board_type)
+    try:
+        result, rows, selected = build(
+            args.run_dir, now=now,
+            future_only=not args.all_fixtures,
+            checker=arbiter_judge.default_judge_checker(
+                environ=judge_environ),
+            early=args.early, board_type=args.board_type)
+    except NeedsOddsRefresh as exc:
+        print(json.dumps({
+            "needs_odds_refresh": True, "codes": [],
+            "code_count": 0, "booking_allowed": False,
+            "withheld": True, **exc.details},
+            sort_keys=True, default=str))
+        return 2
     slips_document = result.pop("_canonical_slips_document", {})
     slips_built = (result.get("repository_slips") or {}).get(
         "status") == "built" and bool(slips_document.get("slips"))

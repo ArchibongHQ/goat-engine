@@ -7513,45 +7513,81 @@ def main(argv=None):
         # fields at slip build, so slips.json matches the shipped
         # text lines the telegram builder and stamp step print.
         tomorrow_close.stamp_slips(slips)
+        # NE27: standing-code rows (empty pool, already booked) are a
+        # report concern only — the verifier and checklist consume
+        # slips.json, and a 0-leg slip there would read as a booking
+        # entry with no code. Filter them out of the written file.
+        # F-246: the envelope date is the run date from verdicts.json —
+        # a hardcoded 2026-12-02 here stamped every later board with a
+        # stale date (the 9 Dec slips.json said 2026-12-02).
+        _slips_date = (verdicts_data.get("date")
+                       or os.path.basename(os.getcwd()))
+        # Promoted finals keep their top level stamps and
+        # a true rebuild time. See _slips_envelope_flags.
+        _slips_doc = {"date": _slips_date,
+                   **_slips_envelope_flags(
+                       verdicts_data,
+                       generation_id=_generation_id,
+                       generation_conflict=_generation_conflict),
+                   # Board flags travel with the board (16 Dec
+                   # 2026): the checklist judges rank order and
+                   # R22 under these, not the checker shell.
+                   "build_flags": slip_builder.build_flags(),
+                   # Stamp the ranking flags the slips were
+                   # built with; the checklist verifies
+                   # against the stamp, not its own env
+                   # (16 Dec 2026 slip-build FAIL).
+                   "ranking_flags": slip_builder.ranking_flags(),
+                   "board_type": (LAST_EMPTY_MAJORITY_GATE or {}
+                                  ).get("board_type"),
+                   "empty_majority_gate":
+                       LAST_EMPTY_MAJORITY_GATE,
+                   "fixture_coverage": LAST_FIXTURE_COVERAGE,
+                   "empty_slips": LAST_EMPTY_SLIPS,
+                   "fixture_appearances":
+                       LAST_FIXTURE_APPEARANCES,
+                   "funnel_census": LAST_FUNNEL_CENSUS,
+                   "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
+                           + overnight_note,
+                   "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
+                             for s in slips if not s.get("standing_code")]}
+        # GP Fix 4: a slips-only rebuild on unstamped (pre-Arbiter)
+        # verdicts is stamped provisional by name. Its Best 40 rows
+        # print pool absent, so it must never replace promoted Best 40
+        # rows with empty ones: the promoted rows stay intact.
+        _unstamped = not any(
+            isinstance(v, dict) and isinstance(v.get("arbiter"), dict)
+            for v in verdicts)
+        if args.slips_only and _unstamped:
+            _slips_doc["provisional"] = True
+            _slips_doc["provisional_reason"] = (
+                "pre-Arbiter slips rebuild: no Arbiter stamps on the "
+                "verdicts")
+            try:
+                with open(os.path.join(BASE, "slips.json"),
+                          encoding="utf-8") as _old_fh:
+                    _old = json.load(_old_fh)
+            except Exception:
+                _old = {}
+            _old_best = {}
+            for _row in (_old.get("slips") or []):
+                if isinstance(_row, dict) and "Best 40" in str(
+                        _row.get("name")) and _row.get("legs"):
+                    _old_best[str(_row.get("name"))] = _row
+            for _idx, _row in enumerate(_slips_doc["slips"]):
+                if "Best 40" not in str(_row.get("name")):
+                    continue
+                if _row.get("legs"):
+                    continue
+                _reason = "%s %s" % (_row.get("empty_reason") or "",
+                                     _row.get("note") or "")
+                if "pool absent" not in _reason:
+                    continue
+                _kept = _old_best.get(str(_row.get("name")))
+                if _kept:
+                    _slips_doc["slips"][_idx] = dict(_kept)
         with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
-            # NE27: standing-code rows (empty pool, already booked) are a
-            # report concern only — the verifier and checklist consume
-            # slips.json, and a 0-leg slip there would read as a booking
-            # entry with no code. Filter them out of the written file.
-            # F-246: the envelope date is the run date from verdicts.json —
-            # a hardcoded 2026-12-02 here stamped every later board with a
-            # stale date (the 9 Dec slips.json said 2026-12-02).
-            _slips_date = (verdicts_data.get("date")
-                           or os.path.basename(os.getcwd()))
-            # Promoted finals keep their top level stamps and
-            # a true rebuild time. See _slips_envelope_flags.
-            json.dump({"date": _slips_date,
-                       **_slips_envelope_flags(
-                           verdicts_data,
-                           generation_id=_generation_id,
-                           generation_conflict=_generation_conflict),
-                       # Board flags travel with the board (16 Dec
-                       # 2026): the checklist judges rank order and
-                       # R22 under these, not the checker shell.
-                       "build_flags": slip_builder.build_flags(),
-                       # Stamp the ranking flags the slips were
-                       # built with; the checklist verifies
-                       # against the stamp, not its own env
-                       # (16 Dec 2026 slip-build FAIL).
-                       "ranking_flags": slip_builder.ranking_flags(),
-                       "board_type": (LAST_EMPTY_MAJORITY_GATE or {}
-                                      ).get("board_type"),
-                       "empty_majority_gate":
-                           LAST_EMPTY_MAJORITY_GATE,
-                       "fixture_coverage": LAST_FIXTURE_COVERAGE,
-                       "empty_slips": LAST_EMPTY_SLIPS,
-                       "fixture_appearances":
-                           LAST_FIXTURE_APPEARANCES,
-                       "funnel_census": LAST_FUNNEL_CENSUS,
-                       "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
-                               + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
-                                 for s in slips if not s.get("standing_code")]}, f, indent=2)
+            json.dump(_slips_doc, f, indent=2)
     # Lane 112: the release gate and the Arbiter producer
     # judged the board before this build rewrote slips.json.
     # Lane 123: only a full build may bind those records to
