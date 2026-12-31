@@ -123,7 +123,7 @@ SNAPSHOT_WINDOW_SECONDS = 3600.0
 # report carries its standing row and code from these files.
 # Renaming early_slips.json aside made the booked early row
 # vanish from the delivered board face (lane 186 finding 2).
-PRICED_ARTEFACTS = ("slips.json", "checklist.json",
+PRICED_ARTEFACTS = ("slips.json", "checklist.json", "checklist.html",
                     "report.html")
 EARLY_BOOKED_ARTEFACTS = ("early_slips.json",
                           "early_codes.json",
@@ -1772,22 +1772,37 @@ def _listing_events(payload):
     return [e for e in events if isinstance(e, dict)], data.get("totalNum")
 
 
+LISTING_BACKOFF_BASE = 10.0
+LISTING_BACKOFF_CAP = 40.0
+
+
 def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                         sleep_fn=time.sleep, pace=LISTING_PACE,
                         chunk=LISTING_MARKET_CHUNK,
                         page_size=LISTING_PAGE_SIZE, now_fn=_now_iso,
-                        log_fn=None):
+                        log_fn=None, pace_first=False,
+                        return_outcomes=False):
     """{eventId: (payload, retrieved_at)} from chunked listing pages.
 
     One page carries 100 events with every requested market in the
-    chunk; chunks merge by eventId. 19411 retries the page at
-    3/6/9s (book_slips_api evidence), never the 60-120s event
-    backoff that serialised 385 fixtures into the gate."""
+    chunk; chunks merge by eventId. Rate limit 19411 retries the
+    page at a 10 second base, doubling capped at 40 (10, 20, 40),
+    matching the file's per-event backoff evidence. With
+    return_outcomes=True returns (by_event, requests, outcomes)
+    where each chunk outcome names its market ids, exhausted flag
+    and bizCode so callers never treat an exhausted chunk as gone.
+    """
     by_event = {}
     requests = 0
+    outcomes = []
     ids = [str(m) for m in dict.fromkeys(market_ids) if m is not None]
+    if pace_first and pace and ids:
+        sleep_fn(pace)
     for start in range(0, len(ids), chunk):
         part = ids[start:start + chunk]
+        chunk_outcome = {"market_ids": list(part), "exhausted": False,
+                         "biz_code": None}
+        outcomes.append(chunk_outcome)
         page, seen = 1, 0
         while page <= 40:
             url = LISTING_URL.format(
@@ -1836,7 +1851,9 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                                "failed %s, retrying"
                                % (",".join(part), page, attempt + 1,
                                   cause))
-                    sleep_fn(3.0 * (attempt + 1))
+                    sleep_fn(min(
+                        LISTING_BACKOFF_BASE * (2 ** attempt),
+                        LISTING_BACKOFF_CAP))
                     continue
                 if cause and log_fn:
                     log_fn("listing chunk %s page %d failed %s"
@@ -1844,6 +1861,10 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                 break
             if not isinstance(payload, dict) or payload.get(
                     "bizCode") not in OK_BIZ_CODES:
+                chunk_outcome["exhausted"] = True
+                chunk_outcome["biz_code"] = (
+                    payload.get("bizCode")
+                    if isinstance(payload, dict) else None)
                 if log_fn and isinstance(payload, dict):
                     log_fn("listing chunk %s page %d bizCode=%s "
                            "events=0 total=None"
@@ -1877,6 +1898,8 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                 sleep_fn(pace)
         if pace and start + chunk < len(ids):
             sleep_fn(pace)
+    if return_outcomes:
+        return by_event, requests, outcomes
     return by_event, requests
 
 
@@ -1900,16 +1923,47 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
                  or not _stamp_fresh(v, now_fn)]
     market_ids = (list(SNAPSHOT_ALWAYS_MARKET_IDS)
                   + [_book_as(v).get("market_id") for v in queue])
+    chunk_outcomes = []
     try:
-        by_event, requests = batch_fn(market_ids, log_fn=log_fn)
+        result = batch_fn(market_ids, log_fn=log_fn,
+                          return_outcomes=True)
     except TypeError:
-        by_event, requests = batch_fn(market_ids)
+        try:
+            result = batch_fn(market_ids, log_fn=log_fn)
+        except TypeError:
+            result = batch_fn(market_ids)
+    if len(result) == 3:
+        by_event, requests, chunk_outcomes = result
+    else:
+        by_event, requests = result
+    exhausted_markets = set()
+    for outcome in chunk_outcomes or []:
+        if isinstance(outcome, dict) and outcome.get("exhausted"):
+            exhausted_markets.update(
+                str(m) for m in outcome.get("market_ids") or [])
     source = "book_fresh_%s" % date if date else "book_fresh"
     snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     stats = {"batch_queue": len(queue), "batch_requests": requests,
              "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0,
-             "batch_ok_ids": [], "snapshot_id": snapshot_id}
+             "batch_ok_ids": [], "snapshot_id": snapshot_id,
+             "rate_limited": len([
+                 o for o in chunk_outcomes or []
+                 if isinstance(o, dict) and o.get("exhausted")]),
+             "exhausted_chunk_outcomes": [
+                 o for o in chunk_outcomes or []
+                 if isinstance(o, dict) and o.get("exhausted")]}
     for verdict in sorted(queue, key=_queue_priority):
+        market_id = str((_book_as(verdict) or {}).get("market_id") or "")
+        if market_id and market_id in exhausted_markets:
+            # Exhausted listing chunk: rate limited, not gone. The
+            # selection stays pending for the per-event exact read
+            # in every mode; never rescue, never mark_gone.
+            verdict["needs_odds_refresh"] = True
+            verdict["needs_odds_refresh_reason"] = "rate_limited"
+            if snapshot is not None:
+                snapshot.pop(verdict.get("eventId"), None)
+            stats["batch_unresolved"] += 1
+            continue
         got = by_event.get(verdict.get("eventId"))
         if not got or not _payload_usable(got[0]):
             stats["batch_unresolved"] += 1
@@ -2131,6 +2185,26 @@ def _repair_dc_selections(verdicts):
     return priced, suppressed
 
 
+def _mark_refresh_transition_failed(run_dir, step):
+    """Name the failed step on an open refresh transition marker.
+
+    Returns the marker path when a marker existed, else None. Never
+    raises into the failing refresh path.
+    """
+    path = os.path.join(run_dir, "refresh_transition.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            marker = json.load(handle)
+        marker["status"] = "failed"
+        marker["failed_step"] = step
+        marker["codes_zero"] = True
+        marker["failed_at"] = _now_iso()
+        atomic_write_json(path, marker, indent=1)
+        return path
+    except Exception:  # noqa: BLE001 - no marker to update
+        return None
+
+
 def main(argv=None, fetch_fn=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -2212,11 +2286,29 @@ def main(argv=None, fetch_fn=None):
             return 4
         if priced:
             stamp = _now_iso().replace("-", "").replace(":", "")
+            backups = {}
+            for name in priced:
+                backup = "%s.pre-refresh-%s.bak" % (name, stamp)
+                backups[name] = backup
+            # Transition marker written before the rename so every
+            # reader sees transition in progress by name, names the
+            # backup stamp and rollback target, and booking refuses
+            # until checklist and report are rebuilt same generation.
+            atomic_write_json(os.path.join(
+                run_dir, "refresh_transition.json"), {
+                "status": "in_transition",
+                "stamp": stamp,
+                "backups": backups,
+                "failed_step": None,
+                "codes_zero": True,
+                "written_at": _now_iso(),
+                "rollback": (
+                    "restore each backup file to its live name only "
+                    "after proving the generation, then rerun the "
+                    "lawful chain order")}, indent=1)
             for name in priced:
                 os.replace(os.path.join(run_dir, name),
-                           os.path.join(
-                               run_dir,
-                               "%s.pre-refresh-%s.bak" % (name, stamp)))
+                           os.path.join(run_dir, backups[name]))
     dead_converted = []
     if not args.no_dead_conversion:
         now = _parse_kickoff(args.now) if args.now else None
@@ -2232,6 +2324,8 @@ def main(argv=None, fetch_fn=None):
             if stated:
                 cutoff = _parse_kickoff(stated)
                 if cutoff is None:
+                    _mark_refresh_transition_failed(
+                        run_dir, "dead_conversion_invalid_regen_time")
                     print("refresh_selection_odds: "
                           "GOAT_REGEN_TIME_WAT is not a valid "
                           "stated regeneration time: %r"
@@ -2395,7 +2489,10 @@ def main(argv=None, fetch_fn=None):
           "snapshot=%(snapshot_fixtures)d"
           "%(dry)s" % dict(stats, dry=" (dry-run)" if args.dry_run else ""),
           flush=True)
-    return 3 if stats.get("pending_needs") else 0
+    if stats.get("pending_needs"):
+        _mark_refresh_transition_failed(run_dir, "pending_needs")
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

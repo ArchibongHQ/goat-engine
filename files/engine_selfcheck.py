@@ -646,6 +646,79 @@ def verify_booked_codes(run_dir, date):
     return (not problems), problems, detail
 
 
+COVERAGE_LAWFUL_EXCEPTIONS = (
+    "odds_stale_no_reprice", "kickoff_buffer", "market_gone",
+    "no_bet", "cutoff_missing", "signed_final_lottery_fence_exception")
+
+
+def _board_coverage_snapshot(run_dir, verdicts_path, slips_path):
+    """Nonempty categories, total legs and covered signed finals.
+
+    Read-only evidence for the promote_and_gate coverage regression
+    guard. Missing or unreadable files count as zero so a forced
+    emptiness cannot hide behind a loader error.
+    """
+    def _load(path):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return json.load(handle)
+        except Exception:
+            return {}
+    vdoc = _load(verdicts_path)
+    vrows = vdoc.get("verdicts") if isinstance(vdoc, dict) else vdoc
+    vrows = vrows if isinstance(vrows, list) else []
+    sdoc = _load(slips_path)
+    slips = sdoc.get("slips") if isinstance(sdoc, dict) else sdoc
+    slips = slips if isinstance(slips, list) else []
+    finals = {v.get("eventId") for v in vrows
+              if isinstance(v, dict)
+              and v.get("verdict") == "SELECTION"}
+    nonempty = 0
+    legs = 0
+    covered = set()
+    for entry in slips:
+        if not isinstance(entry, dict):
+            continue
+        rows = entry.get("legs") or []
+        if rows:
+            nonempty += 1
+            legs += len(rows)
+        for leg in rows:
+            if isinstance(leg, dict) and leg.get("eventId") in finals:
+                covered.add(leg.get("eventId"))
+    return {"nonempty": nonempty, "legs": legs,
+            "covered_finals": sorted(covered), "verdicts": vrows}
+
+
+def _coverage_regression_reasons(before, after):
+    """Named reasons when coverage fell with no lawful exception."""
+    reasons = []
+    if before["nonempty"] > 0 and after["nonempty"] == 0:
+        reasons.append("nonempty categories fell from %d to 0"
+                       % before["nonempty"])
+    if before["legs"] > 0 and after["legs"] == 0:
+        reasons.append("total legs fell from %d to 0"
+                       % before["legs"])
+    by_id = {v.get("eventId"): v for v in after.get("verdicts") or []
+             if isinstance(v, dict)}
+    lost = []
+    for eid in before["covered_finals"]:
+        if eid in after["covered_finals"]:
+            continue
+        v = by_id.get(eid) or {}
+        lawful = (
+            (v.get("verdict") == "NO_BET"
+             and str(v.get("no_bet_reason") or "").strip())
+            or str(v.get("coverage_exception") or "") in
+            COVERAGE_LAWFUL_EXCEPTIONS)
+        if not lawful:
+            lost.append(eid)
+    if lost:
+        reasons.append("covered finals lost without lawful exception: %s"
+                       % ", ".join(lost))
+    return reasons
+
+
 def _quarantine_stale_slips(run_dir, prefix=""):
     """Move slips.json aside so nothing can book a stale board."""
     slips = os.path.join(run_dir, "%sslips.json" % prefix)
@@ -666,7 +739,25 @@ def promote_and_gate(run_dir, date, prefix=""):
     slips rebuild quarantines slips.json and raises, so no caller
     can book the ungated swapped board."""
     from engine import goal_verifier as _gv
+    verdicts_path = os.path.join(run_dir, "%sverdicts.json" % prefix)
+    slips_path = os.path.join(run_dir, "%sslips.json" % prefix)
+    baseline = _board_coverage_snapshot(
+        run_dir, verdicts_path, slips_path)
+
+    def _guard_coverage(stage):
+        now = _board_coverage_snapshot(
+            run_dir, verdicts_path, slips_path)
+        reasons = _coverage_regression_reasons(baseline, now)
+        if reasons:
+            _quarantine_stale_slips(run_dir, prefix)
+            raise RuntimeError(
+                "slips coverage regression at %s: %s - slips "
+                "quarantined, board must not be booked"
+                % (stage, "; ".join(reasons)))
+        return now
+
     result = _gv.promote_swapped_board(run_dir, date, prefix=prefix)
+    _guard_coverage("promotion")
     if prefix == "early_":
         # The early board's gate + supported-only slip rebuild is
         # merge_early.py rebuild: it re-gates early_verdicts.json
@@ -688,6 +779,7 @@ def promote_and_gate(run_dir, date, prefix=""):
                 "%s — early slips quarantined, board must not be booked"
                 % (proc.returncode,
                    (proc.stdout + proc.stderr)[-1000:]))
+        _guard_coverage("slips rebuild")
         print("engine_selfcheck: early board promoted and rebuilt "
               "(supported legs only)")
         return result
@@ -701,8 +793,9 @@ def promote_and_gate(run_dir, date, prefix=""):
     except Exception as exc:
         _quarantine_stale_slips(run_dir)
         raise RuntimeError(
-            "post-self-check board gate failed (%s) — promoted board "
+            "post-self-check board gate failed (%s) - promoted board "
             "must not reach slips or booking" % exc)
+    _guard_coverage("board gate")
     print("engine_selfcheck: post-self-check board gate: %s"
           % report["counts"])
     # F-348: slips built before labelling can hold slip-ineligible
@@ -747,6 +840,7 @@ def promote_and_gate(run_dir, date, prefix=""):
                    (proc.stdout + proc.stderr)[-1000:]))
         print("engine_selfcheck: slips.json rebuilt from the gated "
               "board")
+    _guard_coverage("slips rebuild")
     return result
 
 

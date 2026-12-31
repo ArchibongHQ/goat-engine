@@ -130,8 +130,29 @@ def _update_manifest(run_dir, early, mutate):
             fcntl.flock(lock_fh, fcntl.LOCK_UN)
 
 
+def universe_fingerprint(universe_ids, pass_name, run_date):
+    """Stable sha256 over the sorted unique Sportradar eventIds.
+
+    Inputs: iterable of event identities, pass name and run date.
+    Output: hex digest. Empty or non-string entries are ignored, so
+    the same universe in any order fingerprints identically and the
+    identity can never be adopted across a changed universe.
+    """
+    return _universe_fingerprint(universe_ids, pass_name, run_date)
+
+
+def _universe_fingerprint(universe_ids, pass_name, run_date):
+    ids = sorted({str(value).strip() for value in (universe_ids or [])
+                  if str(value or "").strip()})
+    payload = json.dumps(
+        {"pass": str(pass_name or ""), "run_date": str(run_date or ""),
+         "event_ids": ids},
+        sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _manifest_doc(generation, run_date, early, state, reason,
-                  previous=None):
+                  previous=None, fingerprint=None, fixture_count=None):
     doc = {
         "schema": "board-generation-v1",
         "generation_id": generation,
@@ -143,29 +164,61 @@ def _manifest_doc(generation, run_date, early, state, reason,
     }
     if previous and previous != generation:
         doc["previous_generation_id"] = previous
+    if fingerprint:
+        doc["universe_fingerprint"] = fingerprint
+    if fixture_count is not None:
+        doc["fixture_count"] = int(fixture_count)
     return doc
 
 
 def begin_generation(run_dir, early=False, run_date=None,
-                     reason="producer", rotate_if_promoted=False):
+                     reason="producer", rotate_if_promoted=False,
+                     universe_ids=None, universe_fingerprint=None):
     """Begin or adopt the provisional generation for one pass.
 
-    A rerun before promotion adopts the same identity, because the
-    board has not been promoted yet. A rerun after promotion is new
-    input for a new board generation when rotate_if_promoted is set,
-    so it rotates and stale downstream artefacts mismatch.
+    A rerun before promotion adopts the same identity only when the
+    input universe fingerprint matches, because the board has not
+    been promoted yet. A changed universe, a legacy manifest with no
+    fingerprint, or a rerun after promotion when rotate_if_promoted
+    is set rotates to a new identity so stale downstream artefacts
+    mismatch. Failure behaviour: manifest read errors raise
+    GenerationConflict; nothing is silently restamped.
     """
+    ids = None
+    if universe_ids is not None:
+        ids = [str(value).strip() for value in universe_ids
+               if str(value or "").strip()]
+    fingerprint = universe_fingerprint
+    if fingerprint is None and ids is not None:
+        fingerprint = _universe_fingerprint(
+            ids, "early" if early else "main", run_date)
+    fixture_count = len(set(ids)) if ids is not None else None
+
     def mutate(current):
         if current is not None:
             if rotate_if_promoted and current.get("state") == "promoted":
                 generation = _new_id(run_date, early)
                 return (_manifest_doc(
                     generation, run_date, early, "provisional", reason,
-                    previous=current["generation_id"]), generation)
+                    previous=current["generation_id"],
+                    fingerprint=fingerprint,
+                    fixture_count=fixture_count), generation)
+            if fingerprint is not None:
+                existing = current.get("universe_fingerprint")
+                if existing != fingerprint:
+                    generation = _new_id(run_date, early)
+                    prior_reason = (reason if not existing
+                                    else "universe changed")
+                    return (_manifest_doc(
+                        generation, run_date, early, "provisional",
+                        prior_reason, previous=current["generation_id"],
+                        fingerprint=fingerprint,
+                        fixture_count=fixture_count), generation)
             return None, current["generation_id"]
         generation = _new_id(run_date, early)
         return (_manifest_doc(
-            generation, run_date, early, "provisional", reason),
+            generation, run_date, early, "provisional", reason,
+            fingerprint=fingerprint, fixture_count=fixture_count),
             generation)
     return _update_manifest(run_dir, early, mutate)
 
@@ -736,17 +789,24 @@ def _verdict_content_identity(row):
     )
 
 
-def _slip_content_identity(slip):
+def _slip_content_identity(slip, fallback_category=None):
     """One slip identity in written leg order, or None.
 
     The stable category wins over the display name, so an
     achieved-odds rename keeps the identity and a category
     change under one display name changes it. Singles
-    sub-slips keep their written order. Standing-code slips
-    stay in, because the booker does not skip a standing-code
-    slip that is present in the slips file.
+    sub-slips keep their written order. A shipped Singles
+    Basket sub-slip carries only legs, metrics and a metrics
+    line, so it inherits the parent slip's category instead
+    of failing the whole board fingerprint. Standing-code
+    slips stay in, because the booker does not skip a
+    standing-code slip that is present in the slips file.
     """
     if not isinstance(slip, dict):
+        return None
+    category = (_first_text(slip, ("category", "key", "name"))
+                or fallback_category)
+    if not category:
         return None
     legs = slip.get("legs") or []
     if not isinstance(legs, list):
@@ -761,7 +821,8 @@ def _slip_content_identity(slip):
     for sub in slip.get("singles") or []:
         if isinstance(sub, dict) and isinstance(
                 sub.get("legs"), list):
-            sub_identity = _slip_content_identity(sub)
+            sub_identity = _slip_content_identity(
+                sub, fallback_category=category)
             if sub_identity is None:
                 return None
             singles.append(sub_identity)
@@ -770,9 +831,6 @@ def _slip_content_identity(slip):
             if identity is None:
                 return None
             singles.append(identity)
-    category = _first_text(slip, ("category", "key", "name"))
-    if not category:
-        return None
     return (category, tuple(identities), tuple(singles))
 
 
@@ -788,20 +846,8 @@ def _slip_identity_leg_count(identity):
     return count
 
 
-def board_content_fingerprint(verdicts_doc, slips_doc):
-    """Canonical content fingerprint of one board, or None.
-
-    Raw byte hashes cannot bind every governing record, because
-    the report build rewrites slips.json after the Arbiter
-    producer wrote it and volatile stamps change bytes without
-    changing the board. This fingerprint hashes the sorted
-    selection identities and the slip identities in written
-    order, so every producer that judged the same board stamps
-    the same value and a copied record that judged other
-    selections refuses. An empty board, a mapping-shaped
-    collection, or any malformed row returns None, so callers
-    fail closed instead of stamping a partial identity.
-    """
+def _board_identity_fingerprint(verdicts_doc, slips_doc,
+                                schema, require_legs=True):
     if isinstance(verdicts_doc, dict):
         rows = verdicts_doc.get("verdicts")
     else:
@@ -828,23 +874,66 @@ def board_content_fingerprint(verdicts_doc, slips_doc):
             return None
         slip_identities.append(identity)
         leg_count += _slip_identity_leg_count(identity)
-    if leg_count < 1:
+    if require_legs and leg_count < 1:
         return None
     slip_identities.sort(key=repr)
     canonical = json.dumps(
-        {"schema": "board-content-v3",
+        {"schema": schema,
          "verdicts": verdict_identities,
          "slips": slip_identities},
         sort_keys=True, separators=(",", ":"),
         ensure_ascii=False)
     return {
-        "schema": "board-content-v3",
+        "schema": schema,
         "sha256": hashlib.sha256(
             canonical.encode("utf-8")).hexdigest(),
         "verdicts": len(verdict_identities),
         "slips": len(slip_identities),
         "legs": leg_count,
     }
+
+
+def board_content_fingerprint(verdicts_doc, slips_doc):
+    """Canonical content fingerprint of one board, or None.
+
+    Raw byte hashes cannot bind every governing record, because
+    the report build rewrites slips.json after the Arbiter
+    producer wrote it and volatile stamps change bytes without
+    changing the board. This fingerprint hashes the sorted
+    selection identities and the slip identities in written
+    order, so every producer that judged the same board stamps
+    the same value and a copied record that judged other
+    selections refuses. An empty board, a mapping-shaped
+    collection, or any malformed row returns None, so callers
+    fail closed instead of stamping a partial identity. A board
+    whose slips carry zero legs also returns None: booking and
+    composition refuse a zero-leg board by name.
+    """
+    return _board_identity_fingerprint(
+        verdicts_doc, slips_doc, "board-content-v3",
+        require_legs=True)
+
+
+def board_judgment_fingerprint(verdicts_doc, slips_doc):
+    """Fingerprint of a board a gate actually judged, or None.
+
+    Producer stamping binds the record to the exact judged
+    board. A lawful late rebuild can leave every slip honestly
+    empty because every kickoff has passed the bookable cutoff;
+    the render still judged real verdict rows and all slip
+    category rows, and it must stamp the real identity of that
+    board instead of failing as if no board existed. The
+    zero-leg judgment uses its own schema so it can never equal
+    a bookable board fingerprint, and it still refuses an empty
+    or malformed board. booking content fingerprint stays
+    strict and returns None for every zero-leg board.
+    """
+    fingerprint = board_content_fingerprint(verdicts_doc, slips_doc)
+    if fingerprint is not None:
+        return fingerprint
+    return _board_identity_fingerprint(
+        verdicts_doc, slips_doc, "board-judgment-v1",
+        require_legs=False)
 
 
 def board_content_fingerprint_files(run_dir, early=False):

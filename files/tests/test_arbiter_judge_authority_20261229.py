@@ -15,10 +15,13 @@ import tempfile
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import arbiter_core as core
 import arbiter_judge as judge
+from judge_authority_fixture import passing_authority_fields
 
 
 def _packet():
@@ -253,6 +256,7 @@ class JudgeAuthorityRegistryTests(
                   "board_verification": {"ok": True,
                                          "booking_allowed": True,
                                          "withheld": False}}
+        result.update(passing_authority_fields())
         self.assertFalse(
             judge.enforce_booking_authority(result, checker))
         self.assertIs(result["booking_allowed"], True)

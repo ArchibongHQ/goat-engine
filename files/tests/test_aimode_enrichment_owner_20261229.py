@@ -394,8 +394,10 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("845", withheld_notes[-1])
         self.assertIn("909 unique names", withheld_notes[-1])
         # Test-change-reason: dns_bootstrap shim note joined
-        # 31 Dec 2026 and is the last manifest note; the withheld
-        # note keeps its historical 845 and 909 recount above.
+        # 31 Dec 2026; the withheld note keeps its historical 845
+        # and 909 recount above. Arbiter census closure note joined
+        # later 31 Dec 2026 and is the last manifest note; the dns
+        # note keeps its historical 847 and 911 recount.
         dns_notes = [note for note in manifest["notes"]
                      if note.startswith(
                          "Dns bootstrap shim sync route")]
@@ -403,7 +405,13 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("oracle_shims/dns_bootstrap.py",
                       dns_notes[-1])
         self.assertIn("911 unique names", dns_notes[-1])
-        self.assertEqual(manifest["notes"][-1], dns_notes[-1])
+        arbiter_notes = [note for note in manifest["notes"]
+                         if note.startswith(
+                             "Arbiter census and ledger closure")]
+        self.assertTrue(arbiter_notes)
+        self.assertIn("850 import closure", arbiter_notes[-1])
+        self.assertIn("914 unique names", arbiter_notes[-1])
+        self.assertEqual(manifest["notes"][-1], arbiter_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -412,7 +420,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        self.assertEqual(len(manifest["import_closure"]), 847)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026
+        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 850 closure, 914 unique.
+        self.assertEqual(len(manifest["import_closure"]), 850)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
 
 
 if __name__ == "__main__":

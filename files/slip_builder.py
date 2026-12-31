@@ -10951,6 +10951,60 @@ def _best40_generic_leg(leg, by_event):
                 if _src.get(_key) is not None:
                     out[_key] = _src[_key]
             break
+    # GP Fix 3: every Best 40 generic leg carries its own ev_value
+    # from its own probability, odds and push fraction, on the same
+    # basis as the signed final restamp. A missing ev_value dropped
+    # the leg at the proof fence on shape alone (31 Dec 2026).
+    _own_odds = float(leg["odds"])
+    _own_prob_pct = round(float(leg["probability"]) * 100.0, 4)
+    _own_push = 0.0
+    if _parity is not None:
+        try:
+            _own_push = _parity._push_frac(out) or 0.0
+        except Exception:
+            _own_push = 0.0
+    if _own_odds > 1.0:
+        out["ev_value"] = round(
+            _own_prob_pct * _own_odds + _own_push * 100.0 - 100.0, 4)
+        out["ev_printed_pts"] = round(out["ev_value"], 1)
+        out["negative_ev"] = bool(out["ev_value"] < 0)
+        _own_implied = _num(out.get("implied_prob"))
+        if _own_implied is not None:
+            _own_implied_pct = (_own_implied * 100.0
+                                if _own_implied <= 1.0 else _own_implied)
+            out["value_edge"] = round(
+                _own_prob_pct + 0.5 * _own_push * 100.0
+                - _own_implied_pct, 4)
+            out["raw_edge"] = round(
+                _own_prob_pct - _own_implied_pct, 4)
+            out["claimed_raw_edge_pts"] = out["raw_edge"]
+    # Freshness rides from the engine leg itself, or from the verdict
+    # only on exact identity (market, specifier, outcome). A leg never
+    # borrows another leg's age or retrieval stamp.
+    _age_exact = False
+    if _parity is not None:
+        try:
+            _age_exact = (
+                _parity.signed_leg_identity(out)
+                == _parity.signed_leg_identity(_verdict_identity))
+        except Exception:
+            _age_exact = False
+    else:
+        _age_exact = (
+            str(out["eventId"]) == str(_verdict_identity.get("eventId"))
+            and str(out.get("market") or "").strip()
+            == str(_verdict_identity.get("market") or "").strip()
+            and str(out.get("specifier") or "").strip()
+            == str(_verdict_identity.get("specifier") or "").strip()
+            and str(out.get("outcome") or "").strip()
+            == str(_verdict_identity.get("outcome") or "").strip())
+    for _key in ("odds_age_hours", "odds_retrieved_at",
+                 "odds_snapshot_id"):
+        _val = leg.get(_key)
+        if _val is None and _age_exact:
+            _val = v.get(_key)
+        if _val is not None:
+            out[_key] = _val
     if leg.get("market_id"):
         out["market_id"] = str(leg["market_id"])
         out["bookAs"] = {"market_id": str(leg["market_id"]),

@@ -37,6 +37,7 @@ for one step by default, so a hung step fails by name instead of
 holding the suite and the regeneration without a word. The bound
 does not shorten or skip any step in this test.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -521,6 +522,36 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                          (proc.stdout + proc.stderr)[-2000:])
         self.assertTrue(os.path.isfile(
             os.path.join(run_dir, "report.html")))
+        # Test-change-reason: the render began with no slips.json,
+        # so the release producer stamp must bind the real board
+        # that was written in this same run rather than a null
+        # fingerprint. Recompute the judged fingerprint and the
+        # exact verdict and slip byte hashes from the final files.
+        with open(os.path.join(run_dir, "verdicts.json"),
+                  encoding="utf-8") as fh:
+            final_verdicts = json.load(fh)
+        with open(os.path.join(run_dir, "slips.json"),
+                  encoding="utf-8") as fh:
+            final_slips = json.load(fh)
+        with open(os.path.join(run_dir, "release_gate.json"),
+                  encoding="utf-8") as fh:
+            release_gate = json.load(fh)
+        import generation_producers as _producers
+        expected_fingerprint = _producers.judged_board_fingerprint(
+            final_verdicts, final_slips)
+        self.assertTrue(expected_fingerprint)
+        gate_stamp = release_gate.get("producer_gate_stamp") or {}
+        self.assertTrue(gate_stamp)
+        self.assertEqual(
+            gate_stamp.get("judged_board_fingerprint_sha256"),
+            expected_fingerprint)
+        for key, filename in (("verdicts", "verdicts.json"),
+                              ("slips", "slips.json")):
+            with open(os.path.join(run_dir, filename), "rb") as fh:
+                digest = hashlib.sha256(fh.read()).hexdigest()
+            self.assertEqual(
+                gate_stamp.get("judged_artefact_sha256", {}).get(key),
+                digest)
         # The frozen board has no headline-pool picks (no positive
         # gate proof), so the label proof feeds the staged renderer
         # five coherent slip-eligible selections instead.

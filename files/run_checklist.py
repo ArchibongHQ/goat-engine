@@ -2186,6 +2186,86 @@ def discover_verifier_file(run, verdicts_path):
     return found[0] if len(found) == 1 else None
 
 
+def validator_result_date(run):
+    """Date label for the dated validator result file."""
+    rd = run_date_for(run)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", rd or ""):
+        return rd
+    try:
+        names = os.listdir(run)
+    except OSError:
+        names = []
+    for name in sorted(names):
+        m = re.search(r"(20\d{2}-\d{2}-\d{2})", name)
+        if m:
+            return m.group(1)
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def validator_result_name(run, date_label=None):
+    """Dated validator result filename beside checklist.json."""
+    return "validator_result_%s.json" % (
+        date_label or validator_result_date(run))
+
+
+def load_validator_result(run, date_label=None, generation_id=None):
+    """Read the dated validator result; stale generation never wires.
+
+    Returns (document_or_None, refusal_reason_or_None). A result
+    stamped with another generation is refused by name so a stale
+    validator pass can never report itself as the current exit.
+    """
+    path = os.path.join(run, validator_result_name(run, date_label))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return None, "validator result unreadable: %s" % exc
+    if not isinstance(doc, dict):
+        return None, "validator result is not an object"
+    doc_gen = doc.get("generation_id")
+    if doc_gen is not None and str(doc_gen) != str(generation_id):
+        return None, ("validator result generation %r does not equal "
+                      "current generation %r; stale result refused"
+                      % (doc_gen, generation_id))
+    return doc, None
+
+
+def write_validator_result(run, *, generation_id, val_exit, complete,
+                           by_rule, verdicts_path=None, slips_path=None,
+                           date_label=None):
+    """Write the dated validator result in the checklist atomic pass.
+
+    Purpose: give watch lanes and consumers a dated validator proof
+    beside checklist.json carrying generation, verdicts and slips
+    hashes, exit, complete flag and findings by rule. A timeout or
+    missing RESULT line records complete false and exit 2. Returns
+    the written document.
+    """
+    def _sha(path):
+        try:
+            with open(path, "rb") as handle:
+                return hashlib.sha256(handle.read()).hexdigest()
+        except OSError:
+            return None
+    name = validator_result_name(run, date_label)
+    effective_exit = val_exit if complete else 2
+    document = {
+        "date": date_label or validator_result_date(run),
+        "generation_id": generation_id,
+        "verdicts_sha256": _sha(verdicts_path),
+        "slips_sha256": _sha(slips_path),
+        "validator_exit": effective_exit,
+        "reported_exit": val_exit,
+        "complete": bool(complete),
+        "findings_by_rule": by_rule or {},
+        "timestamp_wat": datetime.now(
+            timezone(timedelta(hours=1))).isoformat(timespec="seconds"),
+    }
+    atomic_write_json(os.path.join(run, name), document)
+    return document
+
+
 def choose_events_path(run, verdicts_path):
     """Events file the checklist must verify against.
 
@@ -5815,7 +5895,41 @@ def main():
         ("early_checklist_prebooking.json" if _early_board
          else "checklist_prebooking.json")
         if prebooking else "checklist.json")
+    # D1 dated validator result beside checklist.json in the same
+    # atomic pass; a pre-existing stale generation file is refused
+    # by name and overwritten with the current run result only.
+    _vr_date = validator_result_date(run)
+    _stale_vr, _stale_vr_reason = load_validator_result(
+        run, _vr_date, generation_id)
+    if _stale_vr_reason and os.path.exists(os.path.join(
+            run, validator_result_name(run, _vr_date))):
+        result["stale_validator_result_refused"] = _stale_vr_reason
+    write_validator_result(
+        run, generation_id=generation_id, val_exit=val_exit,
+        complete=val_complete, by_rule=by_rule,
+        verdicts_path=p(opt["verdicts"]) if opt.get("verdicts") else None,
+        slips_path=(p(opt["slips"]) if opt.get("slips") and sdata
+                    else None), date_label=_vr_date)
     atomic_write_json(os.path.join(run, _checklist_name), result)
+    # Clear a refresh transition marker only when checklist and
+    # report are rebuilt on the same generation (D4). A marker with
+    # another generation stays in place for fail closed readers.
+    _transition_path = os.path.join(run, "refresh_transition.json")
+    if os.path.exists(_transition_path) and generation_id:
+        try:
+            with open(_transition_path, encoding="utf-8") as _tf:
+                _marker = json.load(_tf)
+            _report_ok = bool(opt.get("report")
+                              and os.path.isfile(p(opt["report"])))
+            if (_report_ok
+                    and _marker.get("rebuilt_generation_id")
+                    in (None, generation_id)
+                    and _marker.get("generation_id")
+                    in (None, generation_id)):
+                _marker["rebuilt_generation_id"] = generation_id
+                os.remove(_transition_path)
+        except Exception:
+            pass
     # Producer stamping phase one (lane 133): record the exact
     # checklist record this producer wrote. Binding later
     # refuses a checklist with no gate entry.

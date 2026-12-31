@@ -23,10 +23,14 @@ import oracle_adapter  # noqa: E402
 import release_gates  # noqa: E402
 
 WAT = timezone(timedelta(hours=1))
+# Stated board time for producer runs, so audit sampling and the
+# frozen bucket seed are deterministic across test runs. The
+# producer reads the same value from GOAT_REGEN_TIME_WAT.
+FIXED_BOARD_TIME = datetime(2027, 6, 15, 10, 0, tzinfo=WAT)
 
 
-def selection_row():
-    kickoff = datetime.now(WAT) + timedelta(hours=3)
+def selection_row(kickoff=None):
+    kickoff = kickoff or (datetime.now(WAT) + timedelta(hours=3))
     return {
         "eventId": "sr:1", "home": "Home FC", "away": "Away FC",
         "kickoff_wat": kickoff.isoformat(), "verdict": "SELECTION",
@@ -52,22 +56,37 @@ def selection_row():
     }
 
 
-def oracle_no_pick():
+def oracle_agree():
+    """Oracle agrees with the GOAT leg so no judge class is present.
+
+    The judge present-class gate passes vacuously only when no
+    trigger exists; with one fixture and disagreement present the
+    minimum of three distinct decided fixtures correctly refuses.
+    """
     return [{
-        "status": "no_bet", "chosen": None,
-        "no_bet_reason": "insufficient stats: venue matches home 0",
-        "reason": "insufficient stats: venue matches home 0",
-        "story_scores": {}, "story_unscored": {}, "coverage": {},
-        "stats_src": None, "fixture_class": "senior",
-        "priced_market_keys": [], "missing_features": [],
-        "warnings": [],
+        "status": "pick",
+        "chosen": {
+            "book_as": {"market_name": "Over/Under",
+                        "specifier": "total=1.5",
+                        "selection_desc": "Over 1.5"},
+            "odds": 1.40, "p_stats": 0.72, "ev": 0.008,
+            "story": "GOALS", "story_strength": 0.8,
+            "chosen_by": "imported story selection",
+            "rationale": "Agrees with GOAT on the same leg.",
+            "evidence_lines": [], "caveats": [],
+        },
+        "no_bet_reason": None, "story_scores": {"GOALS": 0.8},
+        "story_unscored": {}, "coverage": {"stats": 1.0},
+        "stats_src": "sidecar", "fixture_class": "senior",
+        "priced_market_keys": [["Over/Under", "total=1.5"]],
+        "missing_features": [], "warnings": [],
         "oracle_version": oracle_adapter.ORACLE_VERSION}]
 
 
 class CanonicalPromotionTest(unittest.TestCase):
     def run_main(self, tmp):
         def oracle_many(fixtures, now_ts=None):
-            return [oracle_no_pick()[0] for _ in fixtures]
+            return [oracle_agree()[0] for _ in fixtures]
         with mock.patch.object(
                 arbiter_producers.oracle_adapter, "run_oracle_many",
                 side_effect=oracle_many), mock.patch.object(
@@ -79,29 +98,33 @@ class CanonicalPromotionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             envelope = {"date": "2026-12-23", "run": "fresh",
                         "fixture_universe_event_ids": ["sr:1"],
-                        "verdicts": [selection_row()]}
+                        "verdicts": [selection_row(
+                            FIXED_BOARD_TIME + timedelta(hours=3))]}
             with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
                 json.dump(envelope, fh)
-            self.assertEqual(self.run_main(tmp), 0)
-            with open(os.path.join(tmp, "verdicts.json")) as fh:
-                canonical = json.load(fh)
-            self.assertEqual(canonical["date"], "2026-12-23")
-            self.assertEqual(
-                canonical["fixture_universe_event_ids"], ["sr:1"])
-            self.assertTrue(canonical["arbiter_promoted"])
-            row = canonical["verdicts"][0]
-            self.assertEqual(row["arbiter"]["mode"], "live")
-            self.assertEqual(row["outcome"], "Over 1.5")
-            with open(os.path.join(
-                    tmp, "verdicts_pre_arbiter.json")) as fh:
-                pre = json.load(fh)
-            self.assertNotIn("arbiter", pre["verdicts"][0])
-            with open(os.path.join(tmp, "slips.json")) as fh:
-                slips = json.load(fh)
-            self.assertTrue(slips["slips"])
-            # Rerun reads the pre-Arbiter source, never treats the
-            # Arbiter final as the GOAT pick, and stays promoted.
-            self.assertEqual(self.run_main(tmp), 0)
+            with mock.patch.dict(os.environ, {
+                    "GOAT_REGEN_TIME_WAT":
+                        FIXED_BOARD_TIME.isoformat()}):
+                self.assertEqual(self.run_main(tmp), 0)
+                with open(os.path.join(tmp, "verdicts.json")) as fh:
+                    canonical = json.load(fh)
+                self.assertEqual(canonical["date"], "2026-12-23")
+                self.assertEqual(
+                    canonical["fixture_universe_event_ids"], ["sr:1"])
+                self.assertTrue(canonical["arbiter_promoted"])
+                row = canonical["verdicts"][0]
+                self.assertEqual(row["arbiter"]["mode"], "live")
+                self.assertEqual(row["outcome"], "Over 1.5")
+                with open(os.path.join(
+                        tmp, "verdicts_pre_arbiter.json")) as fh:
+                    pre = json.load(fh)
+                self.assertNotIn("arbiter", pre["verdicts"][0])
+                with open(os.path.join(tmp, "slips.json")) as fh:
+                    slips = json.load(fh)
+                self.assertTrue(slips["slips"])
+                # Rerun reads the pre-Arbiter source, never treats the
+                # Arbiter final as the GOAT pick, and stays promoted.
+                self.assertEqual(self.run_main(tmp), 0)
             with open(os.path.join(tmp, "verdicts.json")) as fh:
                 again = json.load(fh)
             self.assertEqual(again["verdicts"][0]["outcome"], "Over 1.5")
@@ -120,7 +143,7 @@ class CanonicalPromotionTest(unittest.TestCase):
         # honestly as the pre-Arbiter source, promote, and rerun
         # idempotently from the kept source. A partial sidecar
         # from an earlier faulted attempt changes none of that.
-        early = selection_row()
+        early = selection_row(FIXED_BOARD_TIME + timedelta(hours=3))
         early["eventId"] = "sr:2"
         early["early_pass_done"] = True
         early["arbiter"] = {
@@ -130,25 +153,31 @@ class CanonicalPromotionTest(unittest.TestCase):
                            "outcome": "Over 1.5"}}
         early["arbiter_agreement"] = False
         envelope = {"date": "2026-12-24", "run": "main",
-                    "verdicts": [selection_row(), early]}
+                    "verdicts": [
+                        selection_row(
+                            FIXED_BOARD_TIME + timedelta(hours=3)),
+                        early]}
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
                 json.dump(envelope, fh)
             with open(os.path.join(
                     tmp, "arbiter_record.json"), "w") as fh:
                 json.dump({"partial": True}, fh)
-            self.assertEqual(self.run_main(tmp), 0)
-            with open(os.path.join(tmp, "verdicts.json")) as fh:
-                canonical = json.load(fh)
-            self.assertTrue(canonical["arbiter_promoted"])
-            with open(os.path.join(
-                    tmp, "verdicts_pre_arbiter.json")) as fh:
-                pre = json.load(fh)
-            self.assertNotIn("arbiter_promoted", pre)
-            self.assertEqual(len(pre["verdicts"]), 2)
-            self.assertTrue(
-                pre["verdicts"][1]["early_pass_done"])
-            self.assertEqual(self.run_main(tmp), 0)
+            with mock.patch.dict(os.environ, {
+                    "GOAT_REGEN_TIME_WAT":
+                        FIXED_BOARD_TIME.isoformat()}):
+                self.assertEqual(self.run_main(tmp), 0)
+                with open(os.path.join(tmp, "verdicts.json")) as fh:
+                    canonical = json.load(fh)
+                self.assertTrue(canonical["arbiter_promoted"])
+                with open(os.path.join(
+                        tmp, "verdicts_pre_arbiter.json")) as fh:
+                    pre = json.load(fh)
+                self.assertNotIn("arbiter_promoted", pre)
+                self.assertEqual(len(pre["verdicts"]), 2)
+                self.assertTrue(
+                    pre["verdicts"][1]["early_pass_done"])
+                self.assertEqual(self.run_main(tmp), 0)
             with open(os.path.join(tmp, "verdicts.json")) as fh:
                 again = json.load(fh)
             self.assertTrue(again["arbiter_promoted"])

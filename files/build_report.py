@@ -7079,31 +7079,15 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
               encoding="utf-8") as _fh:
         json.dump(_gate, _fh, indent=2)
     # Producer stamping phase one (lane 133): record the exact
-    # release record this gate produced, before the report
-    # exists. Binding to frozen artefacts happens later and
-    # refuses a record with no gate entry. A refused stamp
-    # leaves agreement to fail closed by name.
-    try:
-        import generation_producers as _generation_producers
-        _stamp = _generation_producers.record_gate_file(
-            "release", os.path.join(BASE, "release_gate.json"),
-            BASE, generation_id=generation_id)
-        if _stamp.get("status") == "refused":
-            print("build_report: release producer stamp "
-                  "refused: %s" % _stamp.get("reason"))
-            if generation_id:
-                raise SystemExit(
-                    "release producer stamp refused, board "
-                    "withheld: %s" % _stamp.get("reason"))
-    except SystemExit:
-        raise
-    except Exception as _stamp_exc:
-        print("build_report: release producer stamp failed: %s"
-              % _stamp_exc)
-        if generation_id:
-            raise SystemExit(
-                "release producer stamp failed, board "
-                "withheld: %s" % _stamp_exc)
+    # release record this gate produced. The stamp is recorded
+    # by main after slips.json is written in this same run,
+    # because record_gate_file hashes and fingerprints the
+    # judged verdicts and slips artefacts on disk. Stamping
+    # here before slips.json exists gave a lawful staged render
+    # with no slips file a null judged fingerprint and refused
+    # it as if no board had been judged. The gate still writes
+    # release_gate.json before report bytes exist, and a
+    # refused stamp still withholds by name.
     if not _gate["passed"]:
         with open(os.path.join(BASE, "withheld_release_gate.txt"),
                   "w", encoding="utf-8") as _fh:
@@ -7129,6 +7113,52 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
         LAST_FUNNEL_CENSUS = dict(LAST_FUNNEL_CENSUS)
         LAST_FUNNEL_CENSUS["macro_floors"] = _macro
     return _gate
+
+
+def _record_release_producer_stamp(base, generation_id,
+                                   release_gate_result):
+    """Record the release gate's phase one stamp after slips exist.
+
+    record_gate_file binds the release record to the judged
+    verdict and slip artefacts it reads from the run folder. A
+    full staged render has no slips.json until main writes the
+    rebuilt slips in this same run, so stamping at gate time
+    read a missing slips file and produced a null judged
+    fingerprint. The lawful path stamps here after the write
+    and after binding, where the fingerprint and artefact
+    hashes are recomputed from the real final board and the
+    record content hash covers its final board fingerprint.
+    Absent or malformed artefacts still refuse by name. A
+    mocked release gate that wrote no record file is left
+    unstamped for the agreement assessor to refuse.
+    """
+    if not isinstance(release_gate_result, dict):
+        return None
+    path = os.path.join(base, "release_gate.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        import generation_producers as _generation_producers
+        _stamp = _generation_producers.record_gate_file(
+            "release", path, base, generation_id=generation_id)
+        if _stamp.get("status") == "refused":
+            print("build_report: release producer stamp "
+                  "refused: %s" % _stamp.get("reason"))
+            if generation_id:
+                raise SystemExit(
+                    "release producer stamp refused, board "
+                    "withheld: %s" % _stamp.get("reason"))
+        return _stamp
+    except SystemExit:
+        raise
+    except Exception as _stamp_exc:
+        print("build_report: release producer stamp failed: %s"
+              % _stamp_exc)
+        if generation_id:
+            raise SystemExit(
+                "release producer stamp failed, board "
+                "withheld: %s" % _stamp_exc)
+        return None
 
 
 def _bind_governing_records_after_build(
@@ -7513,45 +7543,81 @@ def main(argv=None):
         # fields at slip build, so slips.json matches the shipped
         # text lines the telegram builder and stamp step print.
         tomorrow_close.stamp_slips(slips)
+        # NE27: standing-code rows (empty pool, already booked) are a
+        # report concern only — the verifier and checklist consume
+        # slips.json, and a 0-leg slip there would read as a booking
+        # entry with no code. Filter them out of the written file.
+        # F-246: the envelope date is the run date from verdicts.json —
+        # a hardcoded 2026-12-02 here stamped every later board with a
+        # stale date (the 9 Dec slips.json said 2026-12-02).
+        _slips_date = (verdicts_data.get("date")
+                       or os.path.basename(os.getcwd()))
+        # Promoted finals keep their top level stamps and
+        # a true rebuild time. See _slips_envelope_flags.
+        _slips_doc = {"date": _slips_date,
+                   **_slips_envelope_flags(
+                       verdicts_data,
+                       generation_id=_generation_id,
+                       generation_conflict=_generation_conflict),
+                   # Board flags travel with the board (16 Dec
+                   # 2026): the checklist judges rank order and
+                   # R22 under these, not the checker shell.
+                   "build_flags": slip_builder.build_flags(),
+                   # Stamp the ranking flags the slips were
+                   # built with; the checklist verifies
+                   # against the stamp, not its own env
+                   # (16 Dec 2026 slip-build FAIL).
+                   "ranking_flags": slip_builder.ranking_flags(),
+                   "board_type": (LAST_EMPTY_MAJORITY_GATE or {}
+                                  ).get("board_type"),
+                   "empty_majority_gate":
+                       LAST_EMPTY_MAJORITY_GATE,
+                   "fixture_coverage": LAST_FIXTURE_COVERAGE,
+                   "empty_slips": LAST_EMPTY_SLIPS,
+                   "fixture_appearances":
+                       LAST_FIXTURE_APPEARANCES,
+                   "funnel_census": LAST_FUNNEL_CENSUS,
+                   "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
+                           + overnight_note,
+                   "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
+                             for s in slips if not s.get("standing_code")]}
+        # GP Fix 4: a slips-only rebuild on unstamped (pre-Arbiter)
+        # verdicts is stamped provisional by name. Its Best 40 rows
+        # print pool absent, so it must never replace promoted Best 40
+        # rows with empty ones: the promoted rows stay intact.
+        _unstamped = not any(
+            isinstance(v, dict) and isinstance(v.get("arbiter"), dict)
+            for v in verdicts)
+        if args.slips_only and _unstamped:
+            _slips_doc["provisional"] = True
+            _slips_doc["provisional_reason"] = (
+                "pre-Arbiter slips rebuild: no Arbiter stamps on the "
+                "verdicts")
+            try:
+                with open(os.path.join(BASE, "slips.json"),
+                          encoding="utf-8") as _old_fh:
+                    _old = json.load(_old_fh)
+            except Exception:
+                _old = {}
+            _old_best = {}
+            for _row in (_old.get("slips") or []):
+                if isinstance(_row, dict) and "Best 40" in str(
+                        _row.get("name")) and _row.get("legs"):
+                    _old_best[str(_row.get("name"))] = _row
+            for _idx, _row in enumerate(_slips_doc["slips"]):
+                if "Best 40" not in str(_row.get("name")):
+                    continue
+                if _row.get("legs"):
+                    continue
+                _reason = "%s %s" % (_row.get("empty_reason") or "",
+                                     _row.get("note") or "")
+                if "pool absent" not in _reason:
+                    continue
+                _kept = _old_best.get(str(_row.get("name")))
+                if _kept:
+                    _slips_doc["slips"][_idx] = dict(_kept)
         with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
-            # NE27: standing-code rows (empty pool, already booked) are a
-            # report concern only — the verifier and checklist consume
-            # slips.json, and a 0-leg slip there would read as a booking
-            # entry with no code. Filter them out of the written file.
-            # F-246: the envelope date is the run date from verdicts.json —
-            # a hardcoded 2026-12-02 here stamped every later board with a
-            # stale date (the 9 Dec slips.json said 2026-12-02).
-            _slips_date = (verdicts_data.get("date")
-                           or os.path.basename(os.getcwd()))
-            # Promoted finals keep their top level stamps and
-            # a true rebuild time. See _slips_envelope_flags.
-            json.dump({"date": _slips_date,
-                       **_slips_envelope_flags(
-                           verdicts_data,
-                           generation_id=_generation_id,
-                           generation_conflict=_generation_conflict),
-                       # Board flags travel with the board (16 Dec
-                       # 2026): the checklist judges rank order and
-                       # R22 under these, not the checker shell.
-                       "build_flags": slip_builder.build_flags(),
-                       # Stamp the ranking flags the slips were
-                       # built with; the checklist verifies
-                       # against the stamp, not its own env
-                       # (16 Dec 2026 slip-build FAIL).
-                       "ranking_flags": slip_builder.ranking_flags(),
-                       "board_type": (LAST_EMPTY_MAJORITY_GATE or {}
-                                      ).get("board_type"),
-                       "empty_majority_gate":
-                           LAST_EMPTY_MAJORITY_GATE,
-                       "fixture_coverage": LAST_FIXTURE_COVERAGE,
-                       "empty_slips": LAST_EMPTY_SLIPS,
-                       "fixture_appearances":
-                           LAST_FIXTURE_APPEARANCES,
-                       "funnel_census": LAST_FUNNEL_CENSUS,
-                       "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
-                               + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
-                                 for s in slips if not s.get("standing_code")]}, f, indent=2)
+            json.dump(_slips_doc, f, indent=2)
     # Lane 112: the release gate and the Arbiter producer
     # judged the board before this build rewrote slips.json.
     # Lane 123: only a full build may bind those records to
@@ -7559,12 +7625,20 @@ def main(argv=None):
     # when its gate passed in this same process. A slips only
     # rebuild binds neither record, so an older pass keeps
     # its older fingerprint and composition refuses the
-    # changed board instead of laundering the pass.
+    # changed board instead of laundering the pass. The
+    # release producer stamp is recorded after slips.json is
+    # final and after the governing records are bound, so the
+    # judged fingerprint and artefact hashes describe the real
+    # board being rendered and the stamped record content hash
+    # covers its final board_content_fingerprint.
     _write_oracle_native_held_artefact(
         verdicts_sorted, generation_id=_generation_id,
         events=events)
     _bind_governing_records_after_build(
         BASE, args.slips_only, _release_gate_result)
+    if not args.slips_only:
+        _record_release_producer_stamp(
+            BASE, _generation_id, _release_gate_result)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")

@@ -883,6 +883,14 @@ def stamp_early_booked(verdicts, run_dir):
             for leg in entry.get("booked_legs") or []:
                 if isinstance(leg, dict) and leg.get("eventId"):
                     legs.append((leg, entry.get("code")))
+    # The run folder is the only source of booked truth. Clear any
+    # signal carried from an earlier run or stale record before
+    # restamping, so a no longer booked leg cannot keep an exemption.
+    for v in verdicts:
+        if isinstance(v, dict):
+            for key in ("early_booked", "booked_early",
+                        "early_booking_code"):
+                v.pop(key, None)
     stamped = 0
     for v in verdicts:
         if not isinstance(v, dict) or not v.get("early_pass_done"):
@@ -892,9 +900,16 @@ def stamp_early_booked(verdicts, run_dir):
                 continue
             market = leg.get("bound_market") or leg.get("market")
             outcome = leg.get("bound_outcome") or leg.get("outcome")
-            if market and market != v.get("market"):
+            # Identity alone is never enough: the booked leg must name
+            # both the market and outcome and they must equal the
+            # verdict, plus any bound specifier the record carries.
+            if not market or not outcome:
                 continue
-            if outcome and outcome != v.get("outcome"):
+            if market != v.get("market") or outcome != v.get("outcome"):
+                continue
+            if leg.get("bound_specifier") is not None and str(
+                    leg.get("bound_specifier")) != str(
+                    v.get("specifier") or ""):
                 continue
             v["early_booked"] = True
             if code:
@@ -2491,7 +2506,15 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             _final = selection_violations(v)
             _label_selection(v, _final)
             if _early_exempt_pick(v, early_exempt) and _final:
-                v["board_gate_early_exempt"] = _final
+                # Probability truth is never exempt, even on a booked
+                # early pick; the exempt list records only the other
+                # violations the booked board may leave standing.
+                _exempt = [x for x in _final
+                           if x not in _prob_truth_names(_final)]
+                if _exempt:
+                    v["board_gate_early_exempt"] = _exempt
+                else:
+                    v.pop("board_gate_early_exempt", None)
     # F-351: count and named list always agree in the artefact.
     counts["fallthroughs"] = len(report["fallthroughs"])
     return report
@@ -2551,19 +2574,27 @@ def remaining_violations(verdicts):
     return out
 
 
-def _load_events(run_dir):
-    ev_path = os.path.join(run_dir, "events.json")
-    if not os.path.exists(ev_path):
-        return {}
-    try:
-        with open(ev_path, encoding="utf-8") as f:
-            ev_doc = json.load(f)
-        ev_list = ev_doc.get("events", []) \
-            if isinstance(ev_doc, dict) else ev_doc
-        return {e["eventId"]: e for e in ev_list
-                if isinstance(e, dict) and e.get("eventId")}
-    except Exception:
-        return {}
+def _path_date(*paths):
+    """Run date named by a verdicts filename or run folder, else None."""
+    import re
+    for path in paths:
+        match = re.search(r"(20\d{2}-\d{2}-\d{2})",
+                          os.path.basename(str(path or "")))
+        if match:
+            return match.group(1)
+    return None
+
+
+def _load_events(run_dir, date=None, requested=None):
+    """Load event inventory through the one priced snapshot home.
+
+    Fresh events_fresh_<date>.json wins over stale events.json. Asking
+    for events.json while a fresh snapshot exists is a named refusal.
+    Missing inventory still returns {} so old fixtures behave as before.
+    """
+    import priced_snapshot
+    return priced_snapshot.load_events_by_id(
+        run_dir, date=date, requested=requested)
 
 
 def gate_board_file(verdicts_path, run_dir=None, report_path=None):
@@ -2599,8 +2630,9 @@ def gate_board_file(verdicts_path, run_dir=None, report_path=None):
                                       for k in _changed_fields)
               for v in verdicts if isinstance(v, dict)}
     stamp_early_booked(verdicts, run_dir)
-    report = apply_board_gate(verdicts, _load_candidates(run_dir),
-                              _load_events(run_dir))
+    report = apply_board_gate(
+        verdicts, _load_candidates(run_dir),
+        _load_events(run_dir, date=_path_date(verdicts_path, run_dir)))
     report["changed"] = any(
         before.get(v.get("eventId")) != tuple(
             v.get(k) for k in _changed_fields)

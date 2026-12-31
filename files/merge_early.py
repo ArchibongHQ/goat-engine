@@ -813,7 +813,7 @@ def main():
         print(f"board_gate (early): {gate_report['counts']}")
         _generation_id = board_generation.begin_generation(
             RUN, early=True, run_date=DATE, reason="early merge",
-            rotate_if_promoted=True)
+            rotate_if_promoted=True, universe_ids=ids)
         atomic_write(os.path.join(RUN, "early_verdicts.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "generation_id": _generation_id,

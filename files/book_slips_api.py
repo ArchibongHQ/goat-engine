@@ -3427,6 +3427,19 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
               "withheld by the release gate; refusing to book "
               "from a stale slips.json")
         raise SystemExit(2)
+    _transition = os.path.join(run_dir, "refresh_transition.json")
+    if os.path.exists(_transition):
+        try:
+            with open(_transition, encoding="utf-8") as _tf:
+                _marker = json.load(_tf)
+        except Exception:
+            _marker = {}
+        print("FATAL: refresh_transition.json present (%s, failed "
+              "step %s, codes zero); refusing to book during an "
+              "open priced board transition"
+              % (_marker.get("status", "unknown"),
+                 _marker.get("failed_step")))
+        raise SystemExit(2)
     gate_path = os.path.join(run_dir, "release_gate.json")
     try:
         with open(gate_path, encoding="utf-8") as f:
@@ -3448,6 +3461,41 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
         print("FATAL: governing gate records do not agree on "
               "one passing generation; refusing to book until "
               "every record passes on the same generation")
+        raise SystemExit(2)
+    # E3 addendum: booking boundary re-checks the judge present
+    # class gate directly so a stale or hand edited record cannot
+    # mint codes. Same named reasons, codes zero on refusal.
+    arbiter_path = os.path.join(run_dir, "arbiter_record.json")
+    try:
+        with open(arbiter_path, encoding="utf-8") as f:
+            arbiter_doc = booking_journal.strict_json_load(f)
+    except (OSError, ValueError) as e:
+        print(f"FATAL: arbiter_record.json unreadable ({e}); "
+              "refusing to book without a passing judge gate")
+        raise SystemExit(2)
+    try:
+        import arbiter_judge
+        judge_gate = arbiter_judge.judge_gate_decision(arbiter_doc)
+    except Exception:
+        judge_gate = {"ok": False,
+                      "reasons": ["judge_census_malformed"]}
+    if not judge_gate.get("ok"):
+        print("FATAL: judge gate refused at booking boundary: "
+              + ", ".join(judge_gate.get("reasons") or
+                          ["judge_gate_failed"])
+              + "; codes zero, refusing to book")
+        raise SystemExit(2)
+    try:
+        import arbiter_census_recount
+        census_reasons = list(
+            arbiter_census_recount.fresh_census_result_reasons(
+                arbiter_doc))
+    except Exception:
+        census_reasons = ["arbiter_fresh_census_invalid_type"]
+    if census_reasons:
+        print("FATAL: arbiter fresh census refused at booking "
+              "boundary: " + ", ".join(census_reasons)
+              + "; codes zero, refusing to book")
         raise SystemExit(2)
 
 

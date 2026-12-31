@@ -25,6 +25,7 @@ ROOT = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manifest_fixture import write_fresh_manifest  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
@@ -130,13 +131,15 @@ def _governing_records(run):
             "slips": {"file": "slips.json",
                       "sha256": sha("slips.json")}},
         "items": items})
-    _write(run, "arbiter_record.json", {
+    arbiter = {
         "generation_id": GEN, "withheld": False,
         "booking_allowed": True,
         "board_content_fingerprint": fingerprint,
         "board_verification": {
             "ok": True, "withheld": False,
-            "booking_allowed": True, "failures": []}})
+            "booking_allowed": True, "failures": []}}
+    arbiter.update(passing_authority_fields())
+    _write(run, "arbiter_record.json", arbiter)
     completed = NOW - timedelta(minutes=12)
     # Lane 269: manifest.json is a governing record, fresh
     # beside the slips it describes.
@@ -594,6 +597,31 @@ class FingerprintStrictness(unittest.TestCase):
             verdicts, slips)
         self.assertIsNotNone(fingerprint)
         self.assertEqual(fingerprint["legs"], 1)
+
+    def test_singles_subslips_without_category_keep_legs_and_order(self):
+        # Shipped Singles Basket sub-slips carry only legs, metrics
+        # and metrics_line, so they inherit the parent category and
+        # still count every leg in written order.
+        leg2 = dict(LEG, eventId="sr:match:2")
+        verdict, slips = self._docs(
+            dict(LEG, verdict="SELECTION"),
+            {"slips": [{"category": "singles_basket", "legs": [],
+                        "singles": [
+                            {"legs": [dict(LEG)], "metrics": {},
+                             "metrics_line": "first"},
+                            {"legs": [dict(leg2)], "metrics": {},
+                             "metrics_line": "second"}]}]})
+        base = board_generation.board_content_fingerprint(
+            verdict, slips)
+        self.assertIsNotNone(base)
+        self.assertEqual(base["legs"], 2)
+        swapped = {"slips": [dict(
+            slips["slips"][0],
+            singles=list(reversed(slips["slips"][0]["singles"])))]}
+        reordered = board_generation.board_content_fingerprint(
+            verdict, swapped)
+        self.assertIsNotNone(reordered)
+        self.assertNotEqual(base["sha256"], reordered["sha256"])
 
 
 class RegenerationFreshSuite(Lane123Case):

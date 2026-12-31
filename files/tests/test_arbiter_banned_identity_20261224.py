@@ -128,6 +128,7 @@ def verdict_row(**over):
                    "selection_desc": "Away", "market_id": None},
         "slip_eligible": True, "gate_labels": [],
         "thin_data": False, "implied_prob": 62.8, "ev_value": -10.5,
+        "odds_age_hours": 1.0,
         "data_score_published": 65,
         "story_pick": {"family": "1x2", "market": "1X2",
                        "outcome": "Away", "odds": 1.40,

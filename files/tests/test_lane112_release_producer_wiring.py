@@ -25,6 +25,7 @@ ROOT = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manifest_fixture import write_fresh_manifest  # noqa: E402
+from judge_authority_fixture import passing_authority_fields  # noqa: E402
 
 import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
@@ -156,13 +157,15 @@ class ProducerOrderFixture(unittest.TestCase):
         verdicts, slips = _board(self.run, generation)
         fingerprint = board_generation.board_content_fingerprint(
             verdicts, slips)
-        _write(self.run, "arbiter_record.json", {
+        arbiter = {
             "generation_id": generation, "withheld": False,
             "booking_allowed": True,
             "board_content_fingerprint": fingerprint,
             "board_verification": {
                 "ok": True, "withheld": False,
-                "booking_allowed": True, "failures": []}})
+                "booking_allowed": True, "failures": []}}
+        arbiter.update(passing_authority_fields())
+        _write(self.run, "arbiter_record.json", arbiter)
         _write(self.run, "release_gate.json", {
             "passed": True, "withheld": False,
             "generation_id": generation,
@@ -291,13 +294,15 @@ class EarlyRecordSet(unittest.TestCase):
         self.fingerprint = \
             board_generation.board_content_fingerprint(
                 verdicts, slips)
-        _write(self.run, "early_arbiter_record.json", {
+        early_arbiter = {
             "generation_id": self.generation, "withheld": False,
             "booking_allowed": True,
             "board_content_fingerprint": self.fingerprint,
             "board_verification": {
                 "ok": True, "withheld": False,
-                "booking_allowed": True, "failures": []}})
+                "booking_allowed": True, "failures": []}}
+        early_arbiter.update(passing_authority_fields())
+        _write(self.run, "early_arbiter_record.json", early_arbiter)
         _checklist(self.run, self.generation, self.fingerprint,
                    early=True)
         log = os.path.join(self.run, "early_suite.log")

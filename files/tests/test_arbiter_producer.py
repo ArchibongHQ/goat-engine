@@ -8,6 +8,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_judge as judge
 import arbiter_producer as producer
 import arbiter_producers
@@ -220,8 +221,11 @@ class Producer(unittest.TestCase):
         result["summary"]["producer_faults"] = 0
         self.assertFalse(
             producer.promotion_allowed(result, slips_built=True))
+        from judge_authority_fixture import passing_authority_fields
         clean = {"summary": {"producer_faults": 0},
                  "booking_allowed": True, "withheld": False}
+        clean.update(passing_authority_fields())
+        clean["summary"]["producer_faults"] = 0
         self.assertTrue(
             producer.promotion_allowed(clean, slips_built=True))
         self.assertFalse(

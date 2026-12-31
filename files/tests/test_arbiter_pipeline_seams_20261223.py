@@ -80,7 +80,10 @@ class CronArbiterStep(unittest.TestCase):
 
 class EarlyPromotionNames(unittest.TestCase):
     def test_early_main_promotes_early_canonical_files(self):
-        kickoff = datetime.now(WAT) + timedelta(hours=3)
+        # Stated board time and kickoff keep the frozen bucket seed
+        # deterministic, so audit sampling cannot flake the run.
+        board_time = datetime(2027, 6, 15, 10, 0, tzinfo=WAT)
+        kickoff = board_time + timedelta(hours=3)
         row = {
             "eventId": "sr:1", "home": "Home FC", "away": "Away FC",
             "kickoff_wat": kickoff.isoformat(),
@@ -101,23 +104,38 @@ class EarlyPromotionNames(unittest.TestCase):
                 "confidence": 72.0, "combined_score": 50,
                 "implied_prob": 68.0}}},
         }
+        # Oracle agrees with the GOAT leg so no judge class is
+        # present; with one fixture and a disagreement present the
+        # minimum of three distinct decided fixtures correctly
+        # refuses promotion.
         oracle = [{
-            "status": "no_bet", "chosen": None,
-            "no_bet_reason": "insufficient stats",
-            "reason": "insufficient stats", "story_scores": {},
-            "story_unscored": {}, "coverage": {},
-            "stats_src": None, "fixture_class": "senior",
-            "priced_market_keys": [], "missing_features": [],
-            "warnings": [],
+            "status": "pick",
+            "chosen": {
+                "book_as": {"market_name": "Over/Under",
+                            "specifier": "total=1.5",
+                            "selection_desc": "Over 1.5"},
+                "odds": 1.40, "p_stats": 0.72, "ev": 0.008,
+                "story": "GOALS", "story_strength": 0.8,
+                "chosen_by": "imported story selection",
+                "rationale": "Agrees with GOAT on the same leg.",
+                "evidence_lines": [], "caveats": [],
+            },
+            "no_bet_reason": None, "story_scores": {"GOALS": 0.8},
+            "story_unscored": {}, "coverage": {"stats": 1.0},
+            "stats_src": "sidecar", "fixture_class": "senior",
+            "priced_market_keys": [["Over/Under", "total=1.5"]],
+            "missing_features": [], "warnings": [],
             "oracle_version": oracle_adapter.ORACLE_VERSION}]
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(
                     tmp, "early_verdicts.json"), "w") as fh:
                 json.dump({"date": "2026-12-24",
                            "verdicts": [row]}, fh)
-            with mock.patch.object(
-                    arbiter_producers.oracle_adapter,
-                    "run_oracle_many", return_value=oracle), \
+            with mock.patch.dict(os.environ, {
+                    "GOAT_REGEN_TIME_WAT": board_time.isoformat()}), \
+                    mock.patch.object(
+                        arbiter_producers.oracle_adapter,
+                        "run_oracle_many", return_value=oracle), \
                     mock.patch.object(
                         producer.arbiter_judge,
                         "default_judge_checker",

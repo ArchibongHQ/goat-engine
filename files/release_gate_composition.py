@@ -411,6 +411,32 @@ def _check_checklist(run_dir, doc, failures, early=False):
 
 
 def _check_arbiter(doc, failures):
+    try:
+        import arbiter_judge
+        judge_decision = arbiter_judge.judge_gate_decision(doc)
+    except Exception:
+        judge_decision = {"ok": False,
+                          "reasons": ["judge_census_malformed"]}
+    if not judge_decision.get("ok"):
+        failures.append(
+            "Arbiter judge gate failed: %s; a booking boundary "
+            "re-check refuses a record whose judge census does "
+            "not prove three distinct decided fixtures with "
+            "present classes covered"
+            % ", ".join(judge_decision.get("reasons") or
+                        ["judge_gate_failed"]))
+    try:
+        import arbiter_census_recount
+        census_reasons = list(
+            arbiter_census_recount.fresh_census_result_reasons(doc))
+    except Exception:
+        census_reasons = ["arbiter_fresh_census_invalid_type"]
+    if census_reasons:
+        failures.append(
+            "Arbiter fresh census failed: %s; absent, null, "
+            "wrong-type or unrecounted fresh census withholds "
+            "promotion and refuses booking"
+            % ", ".join(census_reasons))
     verification = doc.get("board_verification")
     if doc.get("withheld") is not False or \
             doc.get("booking_allowed") is not True:

@@ -1815,15 +1815,195 @@ def _claim_proof_spin_row(state_path):
         return rows
 
 
+def _is_nonneg_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and value >= 0
+
+
+def _is_str_list(value):
+    return isinstance(value, list) and all(
+        isinstance(item, str) for item in value)
+
+
+CENSUS_SCHEMA = "arbiter-judge-present-class-census-v2"
+LAWFUL_GAP_CLASSES = (
+    "none_audit_covered", "audit_absence_only",
+    "no_present_classes", "wider_uncovered",
+)
+
+
+def judge_gate_decision(result):
+    """Fail-closed mechanical judge present-class gate.
+
+    Reads the recomputed judge_present_class_census from the result
+    (summary or judge_contract; mismatch denies). The census schema
+    and gap_class are closed vocabularies: unknown values deny by
+    named reason. Empty present classes deny unless recomputed from
+    fixture records in the same result, and never pass proof. When
+    present classes exist the gate refuses when minimum_three_met is
+    not true, the distinct decided count is below the fixed minimum
+    of 3, uncovered_names is non-empty, gap_class is wider_uncovered,
+    non-audit proof is unmet, or ruling_coverable is false while
+    proof is claimed. Malformed or missing census fields default
+    deny without raising. Returns {"ok": bool, "reasons": [...]}.
+    """
+    def deny(reasons):
+        return {"ok": False, "reasons": list(dict.fromkeys(reasons)),
+                "present_classes": []}
+    try:
+        result = result if isinstance(result, dict) else {}
+        summary = result.get("summary")
+        summary = summary if isinstance(summary, dict) else {}
+        contract = result.get("judge_contract")
+        contract = contract if isinstance(contract, dict) else {}
+        census = summary.get("judge_present_class_census")
+        contract_census = contract.get("judge_present_class_census")
+        if census is not None and contract_census is not None \
+                and census != contract_census:
+            return deny(["judge_census_mismatch"])
+        if census is None:
+            census = contract_census
+        if not isinstance(census, dict):
+            return deny(["judge_census_missing"])
+        if census.get("schema") != CENSUS_SCHEMA:
+            return deny(["judge_census_schema_unknown"])
+        present = census.get("present_classes")
+        minimum = census.get("minimum_three_met")
+        distinct = census.get("distinct_decided_fixtures")
+        uncovered = census.get("uncovered_names")
+        gap_class = census.get("gap_class")
+        ruling = census.get("ruling_coverable")
+        proof = census.get("non_audit_present_class_proof_met")
+        if not _is_str_list(present) or not isinstance(minimum, bool) \
+                or not _is_nonneg_int(distinct) \
+                or not _is_str_list(uncovered) \
+                or not isinstance(gap_class, str) or not gap_class \
+                or not isinstance(ruling, bool) \
+                or not isinstance(proof, bool):
+            return deny(["judge_census_malformed"])
+        if gap_class not in LAWFUL_GAP_CLASSES:
+            return deny(["judge_census_gap_class_unknown"])
+        model_decided = census.get("model_decided")
+        if not _is_nonneg_int(model_decided) \
+                or model_decided != distinct:
+            return deny(["judge_census_malformed"])
+        if not _is_nonneg_int(census.get("degraded")):
+            return deny(["judge_census_malformed"])
+        # The fixed minimum of 3 recomputes; a flag that disagrees
+        # with the count is malformed and defaults deny.
+        expected_min = distinct >= 3
+        if minimum is not expected_min:
+            return deny(["judge_census_malformed",
+                         "minimum_three_distinct_decided"])
+        fixtures = result.get("fixtures")
+        if not present and (fixtures is None
+                            or (isinstance(fixtures, list)
+                                and not fixtures)):
+            return deny(["present_classes_empty_unrecomputed"])
+        # Present class names are a closed vocabulary (the six
+        # judge trigger names) and the classes map is required
+        # for a passing census; unknown names deny by name.
+        classes = census.get("classes")
+        if classes is None:
+            return deny(["judge_census_classes_missing"])
+        if not isinstance(classes, dict):
+            return deny(["judge_census_malformed"])
+        import arbiter_core
+        lawful_classes = set(arbiter_core.JUDGE_TRIGGERS)
+        if any(name not in lawful_classes for name in present):
+            return deny(["judge_census_present_class_unknown"])
+        if any(not isinstance(name, str)
+               or name not in lawful_classes for name in classes):
+            return deny(["judge_census_class_unknown"])
+        # Every passing census must recompute exactly from the
+        # fixture records it travels with; absent fixtures deny
+        # rather than trusting internal consistency alone.
+        if fixtures is None:
+            if not present:
+                return deny(["present_classes_empty_unrecomputed"])
+            return deny(["judge_census_fixtures_missing"])
+        if not isinstance(fixtures, list):
+            return deny(["judge_census_malformed"])
+        if not fixtures:
+            if not present:
+                return deny(["present_classes_empty_unrecomputed"])
+            return deny(["judge_census_fixtures_missing"])
+        records = []
+        for fixture in fixtures:
+            record = fixture.get("record") \
+                if isinstance(fixture, dict) else None
+            if not isinstance(record, dict):
+                return deny(["judge_census_malformed"])
+            records.append(record)
+        if arbiter_core.present_class_census(records) != census:
+            return deny(["judge_census_mismatch"])
+        for name in present:
+            row = classes.get(name)
+            if not isinstance(row, dict) \
+                    or not _is_nonneg_int(row.get("present")) \
+                    or row.get("present") == 0:
+                return deny(["judge_census_malformed"])
+        if not present:
+            # Empty present classes are lawful only when the census
+            # was recomputed from fixture records in the same result
+            # and matched exactly above. Such a census makes no
+            # present-class proof claim, so a proof flag set true
+            # on an empty census still denies.
+            if proof or gap_class != "no_present_classes":
+                return deny(["judge_proof_unmet"])
+            return {"ok": True, "reasons": [],
+                    "present_classes": []}
+        reasons = []
+        if not minimum or distinct < 3:
+            reasons.append("minimum_three_distinct_decided")
+        for name in uncovered:
+            if isinstance(name, str) and name:
+                reasons.append(name)
+        if gap_class == "wider_uncovered":
+            reasons.append("wider_uncovered")
+        if not proof:
+            reasons.append("judge_proof_unmet")
+        proof_claimed = bool(proof) or bool(
+            minimum and not uncovered)
+        if proof_claimed and ruling is not True \
+                and gap_class != "none_audit_covered":
+            reasons.append("ruling_not_coverable")
+        reasons = list(dict.fromkeys(reasons))
+        return {"ok": not reasons, "reasons": reasons,
+                "present_classes": list(present)}
+    except Exception:
+        return deny(["judge_census_malformed"])
+
+
+def _force_withheld(result, reasons, scope):
+    reasons = list(reasons) or ["judge_gate_failed"]
+    result["booking_allowed"] = False
+    result["withheld"] = True
+    verdict = result.get("board_verification")
+    if isinstance(verdict, dict):
+        verdict["booking_allowed"] = False
+        verdict["withheld"] = True
+    result["judge_gate"] = {"ok": False, "reasons": reasons}
+    result["judge_booking_authority"] = {
+        "authority_scope": scope,
+        "booking_allowed": False,
+        "reason": ("judge gate blocked booking: "
+                   + ", ".join(reasons)),
+        "judge_reasons": reasons,
+    }
+    return True
+
+
 def enforce_booking_authority(result, checker):
     """Apply checker booking authority to one Arbiter result.
 
     A proof spin checker, or any checker that declares booking
     off, forces booking_allowed False and withheld True on the
     result and its board verification, whatever earlier stages
-    computed. A production checker stamps its authority and
-    leaves the producer decision standing, so booking still
-    needs every other gate. Returns True when forced off.
+    computed. A production checker still must pass the mechanical
+    judge present-class gate: failed census, uncovered present
+    class, minimum under three or malformed census forces booking
+    off with named reasons. Returns True when forced off.
     """
     if not isinstance(result, dict):
         return False
@@ -1849,6 +2029,11 @@ def enforce_booking_authority(result, checker):
             and _gate_fields.get("reference") == \
             _GEMINI_PRODUCTION_AUTHORITY_FIELDS[
                 "approval_reference"]:
+        decision = judge_gate_decision(result)
+        result["judge_gate"] = decision
+        if not decision.get("ok"):
+            return _force_withheld(
+                result, decision.get("reasons") or [], PRODUCTION_SCOPE)
         result["judge_booking_authority"] = {
             "authority_scope": PRODUCTION_SCOPE,
             "booking_allowed": True,

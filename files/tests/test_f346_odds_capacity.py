@@ -57,7 +57,9 @@ class T(unittest.TestCase):
   sleeps=[]
   by,req=r.fetch_listing_batch(['18','85','59','20','90','68','14'],urlopen_fn=urlopen,sleep_fn=sleeps.append,pace=0)
   self.assertIn('sr:match:1',by);self.assertEqual(req,3)  # 1 retry + 2 chunks
-  self.assertEqual(sleeps,[3.0])
+  # Test-change-reason: GS listing retry policy now uses the file own
+  # 10 second backoff base (10, 20, 40 capped), not 3/6/9.
+  self.assertEqual(sleeps,[10.0])
  def test_cache_timestamp_truthful(self):
   import tempfile,time
   with tempfile.TemporaryDirectory() as d:

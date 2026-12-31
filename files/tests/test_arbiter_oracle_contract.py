@@ -35,6 +35,7 @@ def row():
         "market": "Over/Under", "specifier": "total=1.5",
         "outcome": "Over 1.5", "odds": 1.40, "confidence": 72.0,
         "implied_prob": 68.0, "combined_score": 80, "lb_ev": 0.02,
+        "odds_age_hours": 1.0,
         "data_score_published": 65, "gate_labels": [],
         "slip_eligible": True, "thin_data": False,
         "story_pick": {"family": "totals", "market": "Over/Under",

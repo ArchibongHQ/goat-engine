@@ -12,6 +12,7 @@ bytes only. No live board, run folder, booking or delivery
 is touched.
 """
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -23,6 +24,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import board_acceptance_gate
+import board_generation
 import board_generation_agreement as agreement
 import build_report
 import generation_producers as producers
@@ -153,7 +155,10 @@ def gate_record(name, record, artefacts, ledger):
         recorded_at=STAMP_TIME,
         variant="final" if name == "checklist" else "main",
         judged_board_fingerprint_sha256=judged_fingerprint(
-            artefacts))
+            artefacts),
+        judged_artefact_sha256={
+            k: hashlib.sha256(artefacts[k]).hexdigest()
+            for k in ("verdicts", "slips")})
 
 
 def producer_generation(folder):
@@ -412,6 +417,213 @@ class ProducerStampingTests(unittest.TestCase):
             self.assertEqual(not_ready["status"], "not_ready")
             self.assertEqual(not_ready["missing"], ["report.html"])
 
+    def test_absent_slips_release_gate_stamp_refuses_then_records_after_write(self):
+        # Staged lawful render shape: verdicts.json is present but
+        # slips.json has not been written yet when the release gate
+        # record is stamped. The absent slips file must refuse by
+        # name with no ledger entry, and the same stamp must record
+        # the real board fingerprint once slips.json is written in
+        # the same run.
+        leg = {
+            "eventId": "sr:match:1", "home": "Home FC",
+            "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
+            "market": "Over/Under", "specifier": "total=2.5",
+            "outcome": "Over 2.5", "market_id": "18",
+            "bookAs": {"market_name": "Over/Under",
+                       "specifier": "total=2.5",
+                       "selection_desc": "Over 2.5"},
+            "odds": 1.9}
+        verdicts = {"date": RUN_DATE, "generation_id": GENERATION,
+                    "verdicts": [dict(leg, verdict="SELECTION")]}
+        slips = {"date": RUN_DATE, "generation_id": GENERATION,
+                 "slips": [{"category": "three_odds",
+                            "legs": [dict(leg)]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = os.path.join(folder, RUN_DATE)
+            os.makedirs(run_dir)
+            record_path = os.path.join(run_dir, "release_gate.json")
+            with open(record_path, "w", encoding="utf-8") as handle:
+                json.dump({"status": "pass",
+                           "generation_id": GENERATION}, handle)
+            with open(os.path.join(run_dir, "verdicts.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(verdicts, handle)
+            refused = producers.record_gate_file(
+                "release", record_path, run_dir,
+                generation_id=GENERATION)
+            self.assertEqual(refused["status"], "refused")
+            self.assertIn("judged board fingerprint",
+                          refused["reason"])
+            self.assertEqual(
+                producers.load_ledger(os.path.join(
+                    run_dir, producers.LEDGER_NAME)), [])
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "codes.json")))
+            with open(os.path.join(run_dir, "slips.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump({"slips": []}, handle)
+            empty_refused = producers.record_gate_file(
+                "release", record_path, run_dir,
+                generation_id=GENERATION)
+            self.assertEqual(empty_refused["status"], "refused")
+            self.assertIn("judged board fingerprint",
+                          empty_refused["reason"])
+            self.assertEqual(
+                producers.load_ledger(os.path.join(
+                    run_dir, producers.LEDGER_NAME)), [])
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "codes.json")))
+            with open(os.path.join(run_dir, "slips.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(slips, handle)
+            recorded = producers.record_gate_file(
+                "release", record_path, run_dir,
+                generation_id=GENERATION)
+            self.assertEqual(recorded["status"], "recorded")
+            with open(record_path, encoding="utf-8") as handle:
+                gate = json.load(handle)["producer_gate_stamp"]
+            expected = board_generation.board_content_fingerprint(
+                verdicts, slips)["sha256"]
+            self.assertEqual(
+                gate["judged_board_fingerprint_sha256"],
+                expected)
+            self.assertEqual(
+                gate["judged_board_fingerprint_sha256"],
+                producers.judged_board_fingerprint(
+                    verdicts, slips))
+            for key, filename in (("verdicts", "verdicts.json"),
+                                  ("slips", "slips.json")):
+                with open(os.path.join(run_dir, filename), "rb") as handle:
+                    digest = hashlib.sha256(handle.read()).hexdigest()
+                self.assertEqual(
+                    gate["judged_artefact_sha256"][key], digest)
+
+    def test_zero_leg_judged_board_stamp_is_real_and_content_stays_strict(self):
+        # A lawful late rebuild can leave every slip honestly
+        # zero-leg after the bookable cutoff. The judged stamp binds
+        # the real verdict and slip row identities with its own
+        # schema, while booking board_content_fingerprint stays
+        # strictly None and empty or malformed boards still refuse.
+        leg = {
+            "eventId": "sr:match:1", "home": "Home FC",
+            "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
+            "market": "Over/Under", "specifier": "total=2.5",
+            "outcome": "Over 2.5", "market_id": "18",
+            "bookAs": {"market_name": "Over/Under",
+                       "specifier": "total=2.5",
+                       "selection_desc": "Over 2.5"},
+            "odds": 1.9}
+        verdicts = {"date": RUN_DATE, "generation_id": GENERATION,
+                    "verdicts": [dict(leg, verdict="SELECTION")]}
+        slips = {"date": RUN_DATE, "generation_id": GENERATION,
+                 "slips": [{"category": "three_odds", "legs": []},
+                           {"category": "lottery_ticket", "legs": []}]}
+        self.assertIsNone(
+            board_generation.board_content_fingerprint(
+                verdicts, slips))
+        fingerprint = producers.judged_board_fingerprint(
+            verdicts, slips)
+        self.assertTrue(fingerprint)
+        changed_verdicts = copy.deepcopy(verdicts)
+        changed_verdicts["verdicts"][0]["outcome"] = "Under 2.5"
+        changed_verdicts["verdicts"][0]["bookAs"][
+            "selection_desc"] = "Under 2.5"
+        self.assertNotEqual(
+            fingerprint,
+            producers.judged_board_fingerprint(
+                changed_verdicts, slips))
+        self.assertIsNone(producers.judged_board_fingerprint(
+            {"verdicts": []}, slips))
+        self.assertIsNone(producers.judged_board_fingerprint(
+            verdicts, {"slips": []}))
+        self.assertIsNone(producers.judged_board_fingerprint(
+            verdicts, {"slips": [{"category": "three_odds",
+                                  "legs": [{"bad": 1}]}]}))
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = os.path.join(folder, RUN_DATE)
+            os.makedirs(run_dir)
+            record_path = os.path.join(run_dir, "release_gate.json")
+            with open(record_path, "w", encoding="utf-8") as handle:
+                json.dump({"status": "pass",
+                           "generation_id": GENERATION}, handle)
+            with open(os.path.join(run_dir, "verdicts.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(verdicts, handle)
+            with open(os.path.join(run_dir, "slips.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(slips, handle)
+            recorded = producers.record_gate_file(
+                "release", record_path, run_dir,
+                generation_id=GENERATION)
+            self.assertEqual(recorded["status"], "recorded")
+            with open(record_path, encoding="utf-8") as handle:
+                gate = json.load(handle)["producer_gate_stamp"]
+            self.assertEqual(
+                gate["judged_board_fingerprint_sha256"],
+                fingerprint)
+            self.assertEqual(len(producers.load_ledger(
+                os.path.join(run_dir, producers.LEDGER_NAME))), 1)
+            self.assertFalse(os.path.exists(
+                os.path.join(run_dir, "codes.json")))
+
+    def test_release_stamp_after_binding_hashes_final_record(self):
+        # Full build order: bind the release record to the final
+        # nonzero-leg board first, then record its phase one stamp.
+        # The stamp content hash must cover the bound record, so
+        # verify_producer_stamps later recomputes the same hash.
+        leg = {
+            "eventId": "sr:match:1", "home": "Home FC",
+            "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
+            "market": "Over/Under", "specifier": "total=2.5",
+            "outcome": "Over 2.5", "market_id": "18",
+            "bookAs": {"market_name": "Over/Under",
+                       "specifier": "total=2.5",
+                       "selection_desc": "Over 2.5"},
+            "odds": 1.9}
+        verdicts = {"date": RUN_DATE, "generation_id": GENERATION,
+                    "verdicts": [dict(leg, verdict="SELECTION")]}
+        slips = {"date": RUN_DATE, "generation_id": GENERATION,
+                 "slips": [{"category": "three_odds",
+                            "legs": [dict(leg)]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = os.path.join(folder, RUN_DATE)
+            os.makedirs(run_dir)
+            for name, doc in (
+                    ("verdicts.json", verdicts),
+                    ("slips.json", slips),
+                    ("release_gate.json", {
+                        "passed": True, "withheld": False,
+                        "generation_id": GENERATION})):
+                with open(os.path.join(run_dir, name), "w",
+                          encoding="utf-8") as handle:
+                    json.dump(doc, handle)
+            bound = build_report._bind_governing_records_after_build(
+                run_dir, False, {"passed": True, "withheld": False})
+            self.assertTrue(bound["release_gate.json"])
+            build_report._record_release_producer_stamp(
+                run_dir, GENERATION,
+                {"passed": True, "withheld": False})
+            with open(os.path.join(run_dir, "release_gate.json"),
+                      encoding="utf-8") as handle:
+                record = json.load(handle)
+            expected = board_generation.board_content_fingerprint(
+                verdicts, slips)["sha256"]
+            self.assertEqual(
+                record["board_content_fingerprint"]["sha256"], expected)
+            stamp = record["producer_gate_stamp"]
+            self.assertEqual(
+                stamp["judged_board_fingerprint_sha256"], expected)
+            entries = producers.load_ledger(
+                os.path.join(run_dir, producers.LEDGER_NAME))
+            gate_entries = [
+                entry for entry in entries
+                if entry.get("kind") == "gate"
+                and entry.get("record_name") == "release"]
+            self.assertEqual(len(gate_entries), 1)
+            self.assertEqual(
+                gate_entries[0]["record_content_sha256"],
+                producers.record_content_sha256(record))
+
     def test_manifest_carries_producer_modules(self):
         manifest_path = os.path.join(
             os.path.dirname(__file__), "..",
@@ -642,7 +854,10 @@ class ProducerStampingTests(unittest.TestCase):
                 producer=producers.PRODUCERS["checklist"],
                 recorded_at=STAMP_TIME, variant="prebooking",
                 judged_board_fingerprint_sha256=
-                judged_fingerprint(artefacts))
+                judged_fingerprint(artefacts),
+                judged_artefact_sha256={
+                    k: hashlib.sha256(artefacts[k]).hexdigest()
+                    for k in ("verdicts", "slips")})
             stamped = producers.stamp_at_source(
                 "checklist", gated, artefacts=artefacts,
                 generation_id=GENERATION, code_head=CODE_HEAD,
@@ -670,7 +885,11 @@ class ProducerStampingTests(unittest.TestCase):
                         generation_id=GENERATION,
                         ledger_path=ledger,
                         producer=producers.PRODUCERS[name],
-                        recorded_at=STAMP_TIME)
+                        recorded_at=STAMP_TIME,
+                        judged_board_fingerprint_sha256="f" * 64,
+                        judged_artefact_sha256={
+                            "verdicts": "a" * 64,
+                            "slips": "b" * 64})
                 except Exception as exc:  # noqa: BLE001
                     errors.append(exc)
 
