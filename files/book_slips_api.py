@@ -3453,6 +3453,15 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
         print("FATAL: release gate did not pass cleanly "
               f"({gate_path}); refusing to book")
         raise SystemExit(2)
+    decision = assess_release_composition(
+        run_dir, expected_head=expected_head, now=now)
+    if not decision["booking_allowed"]:
+        for failure in decision["failures"]:
+            print(f"FATAL: release gate composition: {failure}")
+        print("FATAL: governing gate records do not agree on "
+              "one passing generation; refusing to book until "
+              "every record passes on the same generation")
+        raise SystemExit(2)
     # E3 addendum: booking boundary re-checks the judge present
     # class gate directly so a stale or hand edited record cannot
     # mint codes. Same named reasons, codes zero on refusal.
@@ -3475,15 +3484,6 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
               + ", ".join(judge_gate.get("reasons") or
                           ["judge_gate_failed"])
               + "; codes zero, refusing to book")
-        raise SystemExit(2)
-    decision = assess_release_composition(
-        run_dir, expected_head=expected_head, now=now)
-    if not decision["booking_allowed"]:
-        for failure in decision["failures"]:
-            print(f"FATAL: release gate composition: {failure}")
-        print("FATAL: governing gate records do not agree on "
-              "one passing generation; refusing to book until "
-              "every record passes on the same generation")
         raise SystemExit(2)
 
 

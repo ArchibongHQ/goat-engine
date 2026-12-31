@@ -134,6 +134,14 @@ def _governing_records(run):
         "generation_id": GEN, "withheld": False,
         "booking_allowed": True,
         "board_content_fingerprint": fingerprint,
+        "summary": {"judge_present_class_census": {
+            "schema": "arbiter-judge-present-class-census-v2",
+            "present_classes": ["disagreement"],
+            "distinct_decided_fixtures": 3, "model_decided": 3,
+            "minimum_three_met": True, "degraded": 0,
+            "uncovered_names": [], "gap_class": "audit_absence_only",
+            "ruling_coverable": True,
+            "non_audit_present_class_proof_met": True}},
         "board_verification": {
             "ok": True, "withheld": False,
             "booking_allowed": True, "failures": []}})
