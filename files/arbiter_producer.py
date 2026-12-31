@@ -2183,7 +2183,13 @@ def build(run_dir, now=None, future_only=True, checker=None,
     # GP Fix 1: fail fast named before any judge routing or signing
     # when a selection carries stale odds or missing age with no
     # reprice stamp. One threshold definition, gate_config.
-    odds_refresh_preflight(selected, now=now)
+    # Simulated fixtures are banned before judging, so they are
+    # excluded here and recorded below as srl_simulated skips.
+    real_selected = [
+        row for row in selected
+        if not (is_simulated_fixture(row) or is_simulated_fixture(
+            events.get(str(row["eventId"]), {})))]
+    odds_refresh_preflight(real_selected, now=now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
         event = events.get(str(row["eventId"]), {})
