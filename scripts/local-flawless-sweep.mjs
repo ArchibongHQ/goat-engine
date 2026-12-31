@@ -1,17 +1,16 @@
 // Local flawless surface sweep. Runs five live surface probes in one
 // process at one head and writes dated proof artefacts. It never
 // spends, deploys, books, sends or buys anything; spend is false in
-// every output. Hand-made fixture shapes and wiring-only checks do
-// not earn proof, because each surface must record raw responses
-// produced by the running app in this run and bind their hashes to
-// the head, date, run id and surface name. Run:
-//   node scripts/local-flawless-sweep.mjs --report docs/local-flawless-sweeps-YYYY-MM-DD.md
+// every output. Verification detects stale, missing, corrupt or
+// mismatched artefacts; it cannot by itself prove a folder was not
+// fabricated, so keep the run output and report together. Run:
+//   node scripts/local-flawless-sweep.mjs --out-dir artifacts/local-flawless-sweeps/YYYY-MM-DD
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 
@@ -32,8 +31,35 @@ function headCommit(root = ROOT) {
   return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 }
 
+export function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value || '');
+}
+export function validRunId(value) {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value || '');
+}
+function contained(root, target) {
+  const rel = relative(root, target);
+  return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..');
+}
+function cleanTree(root = ROOT) {
+  return execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim() === '';
+}
+function scrubbedEnv() {
+  const keep = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ'];
+  const env = {};
+  for (const k of keep) if (process.env[k]) env[k] = process.env[k];
+  env.NODE_ENV = 'test';
+  return env;
+}
+function redact(text) {
+  return String(text)
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/g, '$1[redacted]')
+    .replace(/("(?:token|password|secret|api[_-]?key|authorization)"\s*:\s*")[^"]*"/gi, '$1[redacted]"')
+    .replace(/\b(?:sk|ghp|gho|github_pat)_[A-Za-z0-9_]{12,}\b/g, '[redacted]');
+}
+
 function addRaw(ctx, file, body) {
-  const text = String(body);
+  const text = redact(body);
   writeFileSync(join(ctx.outDir, file), text);
   const bytes = Buffer.from(text, 'utf8');
   ctx.rawFiles.push({ file, sha256: sha256(bytes), bytes: bytes.length });
@@ -69,11 +95,12 @@ async function request(base, path, options = {}) {
 }
 
 function runTests(files) {
+  if (!files.length) throw new Error('tests-missing: empty test file list');
   const rel = files.map((f) => relative(ROOT, f).replace(/\\/g, '/'));
   const result = spawnSync(process.execPath, ['--test', '--test-concurrency=2', '--test-reporter=tap', ...files], {
     cwd: ROOT,
     encoding: 'utf8',
-    env: { ...process.env },
+    env: scrubbedEnv(),
     maxBuffer: 64 * 1024 * 1024,
     timeout: 300000,
   });
@@ -126,7 +153,7 @@ async function sweepFrontend(base, outDir) {
   const ctx = makeContext('frontend', base);
   const source = await import(pathToFileURL(join(ROOT, 'app/public-app/server.mjs')).href);
   const dir = mkdtempSync(join(tmpdir(), 'goat-sweep-frontend-'));
-  const server = source.createApp({ env: {}, boardDir: join(dir, 'board') });
+  const server = source.createApp({ env: {}, boardDir: join(dir, 'board'), dbPath: join(dir, 'local-db.json'), runsDir: join(dir, 'runs') });
   try {
     await withServer(server, async (url) => {
       const page = await request(url, '/');
@@ -149,7 +176,7 @@ async function sweepBackend(base, outDir) {
   const ctx = makeContext('backend', base);
   const source = await import(pathToFileURL(join(ROOT, 'app/public-app/server.mjs')).href);
   const dir = mkdtempSync(join(tmpdir(), 'goat-sweep-backend-'));
-  const server = source.createApp({ env: {}, boardDir: join(dir, 'board') });
+  const server = source.createApp({ env: {}, boardDir: join(dir, 'board'), dbPath: join(dir, 'local-db.json'), runsDir: join(dir, 'runs') });
   try {
     await withServer(server, async (url) => {
       const health = await request(url, '/health');
@@ -181,13 +208,13 @@ async function sweepUserChats(base, outDir) {
   const ctx = makeContext('user-chats', base);
   const source = await import(pathToFileURL(join(ROOT, 'app/public-app/server.mjs')).href);
   const dir = mkdtempSync(join(tmpdir(), 'goat-sweep-chats-'));
-  const server = source.createApp({ env: {}, boardDir: join(dir, 'board') });
+  const server = source.createApp({ env: {}, boardDir: join(dir, 'board'), dbPath: join(dir, 'local-db.json'), runsDir: join(dir, 'runs') });
   try {
     await withServer(server, async (url) => {
       const email = `sweep-${base.runId}@example.com`;
       const reg = await request(url, '/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ email, password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }),
+        body: JSON.stringify({ email, password: randomBytes(18).toString('base64url'), ageDeclared18: true, legalVersion: '2026-12-draft' }),
       });
       check(ctx, 'register-201', reg.status === 201 && Boolean(reg.json?.token), `status ${reg.status}`);
       const token = reg.json?.token;
@@ -227,7 +254,7 @@ async function sweepUserChats(base, outDir) {
 async function sweepDashboard(base, outDir) {
   const ctx = makeContext('dashboard', base);
   const source = await import(pathToFileURL(join(ROOT, 'app/user-dashboard/server.mjs')).href);
-  const server = source.createApp({ env: { GOAT_BUILD_ID: base.head } });
+  const server = source.createApp({ env: {}, boardLoader: () => null });
   try {
     await withServer(server, async (url) => {
       const page = await request(url, '/');
@@ -258,12 +285,12 @@ async function sweepGodMode(base, outDir) {
   const ctx = makeContext('god-mode', base);
   const source = await import(pathToFileURL(join(ROOT, 'app/admin-ui/server.mjs')).href);
   const dir = mkdtempSync(join(tmpdir(), 'goat-sweep-god-'));
-  const server = source.createApp({ env: { GOAT_ADMIN_STATE_DIR: dir } });
+  const server = source.createApp({ env: { GOAT_ADMIN_STATE_DIR: dir, GOAT_DAILY_RUNS_DIR: join(dir, 'runs'), GOAT_BOARD_DIR: join(dir, 'runs', 'empty') } });
   try {
     await withServer(server, async (url) => {
       const setupPage = await request(url, '/');
       check(ctx, 'setup-panel-served', setupPage.status === 200 && setupPage.text.includes('Set the admin password'), `status ${setupPage.status}`);
-      const password = `sweep-only-${base.runId}-passphrase`;
+      const password = randomBytes(24).toString('base64url');
       const setup = await request(url, '/api/auth/setup', {
         method: 'POST', body: JSON.stringify({ password, confirm: password }),
       });
@@ -366,7 +393,10 @@ export function verifyArtefacts(runDir, { expectedHead, expectedDate, expectedRu
     } else {
       for (const raw of s.rawFiles) {
         try {
-          const bytes = readFileSync(join(runDir, raw.file));
+          if (!raw.file || basename(raw.file) !== raw.file) throw new Error('raw-file-not-basename');
+          const rawPath = join(runDir, raw.file);
+          if (lstatSync(rawPath).isSymbolicLink()) throw new Error('raw-file-symlink');
+          const bytes = readFileSync(rawPath);
           if (sha256(bytes) !== raw.sha256) local.push(`hash-mismatch:${raw.file}`);
           if (bytes.length !== raw.bytes) local.push(`byte-count-mismatch:${raw.file}`);
         } catch {
@@ -374,8 +404,13 @@ export function verifyArtefacts(runDir, { expectedHead, expectedDate, expectedRu
         }
       }
     }
-    if (s.tests && s.tests.total !== null && (s.tests.fail > 0 || s.tests.exitCode !== 0)) {
-      local.push('tests-failed');
+    if (name !== 'frontend') {
+      const t = s.tests;
+      if (!t || !Number.isInteger(t.total) || t.total <= 0
+        || !Number.isInteger(t.pass) || !Number.isInteger(t.fail)
+        || !Number.isInteger(t.skipped) || t.pass + t.fail + t.skipped !== t.total) {
+        local.push('tests-missing-or-inconsistent');
+      } else if (t.fail > 0 || t.exitCode !== 0) local.push('tests-failed');
     }
     const surfaceFailed = s.verdict !== 'pass' || local.length > 0;
     if (surfaceFailed) {
@@ -406,7 +441,7 @@ function renderReport({ base, surfaces, verification, outDirRel }) {
   lines.push('');
   lines.push('## Surface verdicts');
   lines.push('');
-  lines.push('Each row is a live probe of the running app at this head, not a hand-made fixture shape. The raw HTTP responses and test logs were written under the run directory and their hashes are bound in each surface file.');
+  lines.push('Each row records a live probe of the running app at this head. Verification checks consistency, freshness and hashes; it cannot alone prove a folder was not fabricated. The raw HTTP responses and test logs were written under the run directory and their hashes are bound in each surface file.');
   lines.push('');
   lines.push('| Surface | Verdict | Probes passed | Tests passed / total | Tests failed | Tests skipped | Reasons |');
   lines.push('|---|---|---|---|---|---|---|');
@@ -456,10 +491,16 @@ async function main() {
     return i >= 0 ? args[i + 1] : null;
   };
   const head = headCommit();
+  if (!cleanTree()) throw new Error('dirty-tree: sweep proof needs a clean checkout at the exact head');
   const date = option('--date') || lagosDate();
+  if (!validDate(date) || date !== lagosDate()) throw new Error('invalid-date: sweep date must be today in Africa/Lagos');
   const runId = option('--run-id') || randomBytes(6).toString('hex');
+  if (!validRunId(runId)) throw new Error('invalid-run-id');
   const outDirArg = option('--out-dir') || `artifacts/local-flawless-sweeps/${date}`;
   const outDir = resolve(ROOT, outDirArg);
+  const artefactsRoot = resolve(ROOT, 'artifacts/local-flawless-sweeps');
+  if (!contained(artefactsRoot, outDir) || outDir === artefactsRoot) throw new Error('out-dir-outside-artefacts');
+  if (existsSync(outDir) && readdirSync(outDir).length) throw new Error('out-dir-not-empty: refusing to reuse stale artefacts');
   const reportArg = option('--report') || null;
   mkdirSync(outDir, { recursive: true });
   const base = { head, date, runId, outDir };
@@ -492,6 +533,7 @@ async function main() {
   const verification = verifyArtefacts(outDir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
   const report = renderReport({ base, surfaces, verification, outDirRel: relative(ROOT, outDir).replace(/\\/g, '/') });
   const reportPath = reportArg ? resolve(ROOT, reportArg) : join(outDir, 'sweep-report.md');
+  if (!contained(outDir, reportPath) && !contained(resolve(ROOT, 'docs'), reportPath)) throw new Error('report-outside-allowed-tree');
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, report);
   for (const s of surfaces) {

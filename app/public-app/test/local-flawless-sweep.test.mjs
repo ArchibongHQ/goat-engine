@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SURFACES, verifyArtefacts } from '../../../scripts/local-flawless-sweep.mjs';
+import { SURFACES, validDate, validRunId, verifyArtefacts } from '../../../scripts/local-flawless-sweep.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -124,4 +124,42 @@ test('a missing surface and spend true both refuse by name', () => {
     assert.ok(result.reasons.includes('missing-surface:frontend'), result.reasons.join('; '));
     assert.ok(result.reasons.includes('spend-not-false'), result.reasons.join('; '));
   } finally { cleanup(dir); }
+});
+
+test('raw file traversal and symlink refuse by name', () => {
+  const { dir, head, date, runId } = makeValidRun();
+  try {
+    const p = join(dir, 'surface-frontend.json');
+    const s = JSON.parse(readFileSync(p, 'utf8'));
+    s.rawFiles[0].file = '../outside.json';
+    writeFileSync(p, JSON.stringify(s));
+    let result = verifyArtefacts(dir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
+    assert.equal(result.ok, false);
+    assert.ok(result.reasons.some((r) => r.includes('missing-artefact:../outside.json')), result.reasons.join('; '));
+    s.rawFiles[0].file = 'linked.json';
+    writeFileSync(p, JSON.stringify(s));
+    symlinkSync(join(dir, 'raw-frontend.json'), join(dir, 'linked.json'));
+    result = verifyArtefacts(dir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
+    assert.equal(result.ok, false);
+  } finally { cleanup(dir); }
+});
+
+test('missing or inconsistent test counts refuse', () => {
+  const { dir, head, date, runId } = makeValidRun();
+  try {
+    const p = join(dir, 'surface-backend.json');
+    const s = JSON.parse(readFileSync(p, 'utf8'));
+    s.tests = { total: 100, pass: 0, fail: 0, skipped: 0, exitCode: 0 };
+    writeFileSync(p, JSON.stringify(s));
+    const result = verifyArtefacts(dir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
+    assert.equal(result.ok, false);
+    assert.ok(result.reasons.some((r) => r.startsWith('tests-missing-or-inconsistent')), result.reasons.join('; '));
+  } finally { cleanup(dir); }
+});
+
+test('date and run id formats are strict', () => {
+  assert.equal(validDate('2026-12-31'), true);
+  assert.equal(validDate('../../x'), false);
+  assert.equal(validRunId('run-1_A'), true);
+  assert.equal(validRunId('../x'), false);
 });
