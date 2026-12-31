@@ -34,7 +34,7 @@ pyarrow==14.0.1
 # Guarded by files/tests/test_requirements_security.py.
 numpy==1.26.4
 pandas>=2.0
-scipy==1.11.4
+scipy==1.18.1
 python-docx>=1.1
 psutil>=5.9
 defusedxml>=0.7
