@@ -2151,6 +2151,41 @@ def is_early_board(verdicts_path):
                 and os.path.basename(verdicts_path).startswith("early_"))
 
 
+def discover_verifier_file(run, verdicts_path):
+    """Verifier result file already written in the run folder.
+
+    The merged verifier writes engine_selfcheck_result_<date>.json
+    (early pass: early_engine_selfcheck_result_<date>.json), with
+    verifier_result_<date>.json accepted on the flag-off path. The
+    checklist wires that file itself when the caller omitted
+    --verifier, so a dropped flag cannot false-fail a board whose
+    verifier did run (31 Dec 2026). A date folder accepts only its
+    own date, so a stale result can never wire itself in. A folder
+    whose name carries no date accepts a single candidate only;
+    several candidates are ambiguous and wire nothing, leaving the
+    missing-verifier failure to stop the run.
+    """
+    prefix = "early_" if is_early_board(verdicts_path) else ""
+    stems = (prefix + "engine_selfcheck_result_",
+             prefix + "verifier_result_")
+    run_date = run_date_for(run)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", run_date or ""):
+        for stem in stems:
+            name = stem + run_date + ".json"
+            if os.path.isfile(os.path.join(run, name)):
+                return name
+        return None
+    found = []
+    try:
+        names = os.listdir(run)
+    except OSError:
+        return None
+    for stem in stems:
+        found += [n for n in names
+                  if n.startswith(stem) and n.endswith(".json")]
+    return found[0] if len(found) == 1 else None
+
+
 def choose_events_path(run, verdicts_path):
     """Events file the checklist must verify against.
 
@@ -2883,6 +2918,12 @@ def main():
             i += 2
         else:
             i += 1
+
+    if not opt["verifier"]:
+        # Wire the verifier result the run already produced. An
+        # explicit --verifier always wins; absence still fails
+        # closed in --final mode below.
+        opt["verifier"] = discover_verifier_file(run, opt["verdicts"])
 
     def p(name):
         return os.path.join(run, name) if name else None
@@ -4410,8 +4451,24 @@ def main():
         elif val_exit is not None:
             problems = []
             if val_exit != 0 or not val_complete:
+                # Name the failing rules and their counts. The final
+                # RESULT line alone hid every root cause on the
+                # 31 Dec 2026 withheld board, so the withheld page
+                # could not say what to fix.
+                rule_counts = {}
+                for ln in val_lines:
+                    m = re.match(r"\s*FAIL (R\d+)\b", ln)
+                    if m:
+                        rule_counts[m.group(1)] = \
+                            rule_counts.get(m.group(1), 0) + 1
+                rules_note = ("; failing rules: " + ", ".join(
+                    f"{rule} x{rule_counts[rule]}"
+                    for rule in sorted(rule_counts,
+                                       key=lambda r: int(r[1:])) )
+                    if rule_counts else "")
                 problems.append(f"validate_board.py exit {val_exit}; "
                                 + (val_lines[-1] if val_lines else "not run")
+                                + rules_note
                                 + (f"; stderr: {val_stderr[:200]}" if val_stderr else ""))
             problems.extend(verifier_problems)
             set_("slip-validate", "FAIL", "; ".join(problems)[:400])

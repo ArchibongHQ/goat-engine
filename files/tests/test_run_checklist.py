@@ -283,6 +283,29 @@ class TestCorruptInputs(ChecklistCase):
 
 
 class TestValidatorGating(ChecklistCase):
+    def test_validator_failure_evidence_names_rule_counts(self):
+        # 31 Dec 2026: slip-validate evidence carried only the final
+        # RESULT line, hiding which validator rules failed and how
+        # often, so the withheld page could not name root causes.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        fake = os.path.join(d, "fake_validator.py")
+        with open(fake, "w") as f:
+            f.write("print('  FAIL R27 first')\n"
+                    "print('  FAIL R27 second')\n"
+                    "print('  FAIL R32 snapshot missing')\n"
+                    "print('RESULT: FAIL \u2014 do not book')\n"
+                    "import sys; sys.exit(1)\n")
+        old = rc.VALIDATOR
+        rc.VALIDATOR = fake
+        try:
+            code, items = self.check()
+        finally:
+            rc.VALIDATOR = old
+        self.assertEqual(items["slip-validate"]["status"], "FAIL")
+        self.assertIn("R27 x2", items["slip-validate"]["evidence"])
+        self.assertIn("R32 x1", items["slip-validate"]["evidence"])
+
     def test_validator_never_ran_is_fail_not_pass(self):
         # A validator that exits 2 with no output must not produce PASSes.
         d = tempfile.mkdtemp()
@@ -1050,6 +1073,39 @@ class TestMissingVerifierFinal(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["an-verifier"]["status"], "N/A")
         self.assertEqual(code, 0)
+
+    def test_final_auto_wires_verifier_result_in_run_folder(self):
+        # 31 Dec 2026: the merged verifier result file is the wiring
+        # contract. A caller omitting --verifier must not false-fail
+        # an-verifier when that exact result already sits in the run
+        # folder; absence still fails closed in the tests above.
+        with open(os.path.join(self.dir,
+                               "engine_selfcheck_result_2026-12-02.json"),
+                  "w") as f:
+            json.dump({"verdict": "PASS_LABELLED", "exit_code": 0,
+                       "legs": [{"eventId": "sr:match:100"}],
+                       "summary": {"swaps": 0}}, f)
+        code, items = self.check(extra=["--final"])
+        self.assertEqual(items["an-verifier"]["status"], "PASS",
+                         items["an-verifier"]["evidence"])
+        self.assertEqual(code, 0)
+
+    def test_discovery_rejects_stale_dated_verifier_result(self):
+        # A date folder wires only its own date. Yesterday's result
+        # sitting in today's folder must never pass today's board.
+        d = os.path.join(self.dir, "2026-12-31")
+        os.makedirs(d)
+        with open(os.path.join(
+                d, "engine_selfcheck_result_2026-12-30.json"), "w") as f:
+            json.dump({"verdict": "PASS", "exit_code": 0, "legs": []}, f)
+        self.assertIsNone(
+            rc.discover_verifier_file(d, "verdicts.json"))
+        with open(os.path.join(
+                d, "engine_selfcheck_result_2026-12-31.json"), "w") as f:
+            json.dump({"verdict": "PASS", "exit_code": 0, "legs": []}, f)
+        self.assertEqual(
+            rc.discover_verifier_file(d, "verdicts.json"),
+            "engine_selfcheck_result_2026-12-31.json")
 
     def test_final_passes_with_verifier_wired(self):
         # Control: a PASS-family verifier file wired in passes --final.
