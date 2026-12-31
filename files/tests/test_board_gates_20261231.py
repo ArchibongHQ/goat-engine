@@ -1,0 +1,71 @@
+"""Board gates 31 Dec 2026: early finals reach slips with proof.
+
+Purpose: pin the exact-final coverage, grading family, projection
+proof, snapshot stamp, phantom stamp and checklist missing-slips
+fixes from the 1 Jan 2027 early withheld board.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+
+class BoardGatesTest(unittest.TestCase):
+    def test_half_double_chance_grades_as_halves_not_goal_bounds(self):
+        import grading
+        pick = {"market": "1st Half - Double Chance",
+                "outcome": "Draw or Away",
+                "market_family": "goal_bounds", "odds": 1.4}
+        self.assertEqual(grading._resolve_family(pick), "halves")
+
+    def test_projection_carries_proof_and_identity(self):
+        import arbiter_producer as ap
+        final = {"eventId": "sr:match:1", "home": "A", "away": "B",
+                 "market": "Handicap", "specifier": "hcp=1.5",
+                 "outcome": "Home (+1.5)", "odds": 1.14,
+                 "confidence": 84.9, "c_hat": 84.9,
+                 "confidence_calibrated": 84.9, "ev_value": -3.2,
+                 "lb_ev": -0.1325, "lb_chance": 0.761,
+                 "odds_snapshot_id": "acquisition:x",
+                 "odds_check": {"checked_at": "2026-12-31T21:17:45Z"}}
+        leg = dict(final)
+        out = ap._repository_leg_projection(leg, {"sr:match:1": final})
+        for key in ("home", "away", "c_hat", "confidence_calibrated",
+                    "lb_ev", "lb_chance", "odds_check"):
+            self.assertEqual(out.get(key), final[key], key)
+
+    def test_provenance_stamps_early_snapshot_and_age(self):
+        from datetime import datetime, timezone
+        import arbiter_producer as ap
+        rows = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "market": "Handicap", "outcome": "Home (+1.5)",
+             "odds": 1.14, "odds_retrieved_at": "2026-12-31T21:17:45Z"},
+            {"eventId": "sr:match:2", "verdict": "SELECTION",
+             "market": "1st Half - Double Chance",
+             "outcome": "Draw or Away", "odds": 1.4,
+             "odds_retrieved_at": "2026-12-31T21:17:47Z"}]
+        ap.stamp_board_provenance(
+            rows, now=datetime(2026, 12, 31, 21, 45,
+                               tzinfo=timezone.utc), early=True)
+        self.assertTrue(all(r["early_pass_done"] for r in rows))
+        self.assertEqual(rows[0]["odds_snapshot_id"],
+                         rows[1]["odds_snapshot_id"])
+        self.assertTrue(rows[1]["odds_check"]["checked_at"])
+        self.assertIsNotNone(rows[1]["odds_age_hours"])
+
+    def test_checklist_sha_missing_path_is_none(self):
+        import tempfile
+        import run_checklist
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = run_checklist.write_validator_result(
+                tmp, generation_id=None, val_exit=1, complete=True,
+                by_rule={}, verdicts_path=None,
+                slips_path=None, date_label="2027-01-01")
+        self.assertIsNone(doc["slips_sha256"])
+        self.assertIsNone(doc["verdicts_sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()

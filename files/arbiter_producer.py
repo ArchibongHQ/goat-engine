@@ -2419,6 +2419,7 @@ def build(run_dir, now=None, future_only=True, checker=None,
             result["summary"].get("judge_present_class_census"),
     }
     applied = apply_to_verdicts(result, rows, now=now)
+    stamp_board_provenance(applied, now=now, early=early)
     slips_document = {}
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
@@ -4071,6 +4072,19 @@ def _repository_leg_projection(leg, finals_by_id=None):
                  "odds_snapshot_id":
                      source.get("odds_snapshot_id")}
                 if exact else None)),
+        "home": source.get("home") or leg.get("home"),
+        "away": source.get("away") or leg.get("away"),
+        "c_hat": source.get("c_hat", leg.get("c_hat")),
+        "confidence_calibrated": source.get(
+            "confidence_calibrated",
+            leg.get("confidence_calibrated")),
+        "lb_ev": source.get("lb_ev", leg.get("lb_ev")),
+        "lb_chance": source.get("lb_chance", leg.get("lb_chance")),
+        "lb_basis": source.get("lb_basis", leg.get("lb_basis")),
+        "below_clean_floor": source.get(
+            "below_clean_floor", leg.get("below_clean_floor")),
+        "odds_check": copy.deepcopy(
+            source.get("odds_check") or leg.get("odds_check")),
         "thin_data": bool(leg.get("thin_data")),
         "confidence": (source.get("confidence")
                        if restamped
@@ -4084,6 +4098,84 @@ def _repository_leg_projection(leg, finals_by_id=None):
         "lottery_booking_safety_only": leg.get(
             "lottery_booking_safety_only"),
     }
+
+
+def stamp_board_provenance(rows, now=None, early=False):
+    """Stamp early, odds age, snapshot and phantom proof in place.
+
+    Purpose: the 1 Jan 2027 early board withheld because finals
+    carried no early_pass_done (Overnight pool empty), a swapped
+    pick lost odds_age_hours, no selection carried an odds
+    snapshot identity or checked-at time, and a bindable
+    placeholder fixture lost its acquisition proof. Inputs are
+    applied verdict rows and the build time. Snapshot identity
+    is stamped only when every selection was retrieved in one
+    acquisition sweep within ten minutes and none needs a
+    refresh; the identity names that sweep by its earliest
+    retrieval, never a fabricated fresh price. Failure leaves
+    rows unstamped so the validator withholds by name.
+    """
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    if early:
+        for row in rows:
+            row["early_pass_done"] = True
+    now_dt = now if isinstance(now, datetime) else None
+    retrieved = []
+    for row in rows:
+        if row.get("verdict") != "SELECTION":
+            continue
+        raw = row.get("odds_retrieved_at")
+        try:
+            moment = datetime.fromisoformat(
+                str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        retrieved.append(moment)
+        if row.get("odds_age_hours") is None and now_dt is not None:
+            base = now_dt if now_dt.tzinfo else now_dt.replace(
+                tzinfo=timezone.utc)
+            row["odds_age_hours"] = round(
+                max(0.0, (base - moment).total_seconds() / 3600.0), 2)
+    selections = [r for r in rows if r.get("verdict") == "SELECTION"]
+    if selections and len(retrieved) == len(selections) \
+            and not any(r.get("needs_odds_refresh")
+                        for r in selections) \
+            and (max(retrieved) - min(retrieved)).total_seconds() <= 600:
+        snapshot_id = "acquisition:" + min(retrieved).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        for row in selections:
+            row.setdefault("odds_snapshot_id", snapshot_id)
+            check = row.get("odds_check")
+            if not isinstance(check, dict):
+                check = {}
+                row["odds_check"] = check
+            check.setdefault("checked_at", row.get("odds_retrieved_at"))
+            check.setdefault("snapshot_id", row["odds_snapshot_id"])
+            check.setdefault("market", row.get("market"))
+            check.setdefault("outcome", row.get("outcome"))
+            check.setdefault("book_odds", row.get("odds"))
+    try:
+        import board_presentation as _bp
+    except ImportError:
+        _bp = None
+    if _bp is not None:
+        for row in rows:
+            if str(row.get("eventId") or "").startswith(
+                    "sr:match:11111111"):
+                _bp.stamp_placeholder(row)
+                if not row.get("placeholder_markets_bind") \
+                        and isinstance(row.get("event"), dict):
+                    probe = dict(row["event"])
+                    _bp.stamp_placeholder(probe)
+                    for key in ("placeholder_id",
+                                "placeholder_bindable_markets",
+                                "placeholder_markets_bind"):
+                        if key in probe:
+                            row[key] = probe[key]
+    return rows
+
 
 
 def repository_slips(result, applied, now, run_dir=None,
