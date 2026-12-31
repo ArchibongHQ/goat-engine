@@ -2042,15 +2042,24 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         # or named unavailable. Conflicts refuse by name.
         saved_path = os.path.join(run_dir, ANSWERS_NAME)
         if os.path.exists(saved_path):
-            with open(saved_path, encoding="utf-8") as handle:
-                saved = json.load(handle)
+            try:
+                with open(saved_path, encoding="utf-8") as handle:
+                    saved = json.load(handle)
+            except (OSError, ValueError) as error:
+                raise ValueError(
+                    "malformed saved answers: %s" % error)
             if not isinstance(saved, dict):
                 raise ValueError(
                     "malformed saved answers: no answers map")
             known = {t["query"] for t in tasks_from_tiers(pack)}
-            for query, text in saved.items():
+            for query, value in saved.items():
                 if query not in known:
                     continue
+                # Recorded objects serialise as on supplied and
+                # shard routes; scalars refuse by name, never
+                # crash or pend silently (31 Dec 2026 review).
+                text = _serialise_answer(
+                    query, value, "saved answers")
                 if query in evidence and evidence[query] != text:
                     raise ValueError(
                         "conflicting saved evidence for %r" % query)

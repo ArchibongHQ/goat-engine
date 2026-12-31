@@ -86,6 +86,57 @@ class SavedAnswersValidateTest(unittest.TestCase):
             self.assertIn("conflicting saved evidence",
                           result["census"]["stop_reason"])
 
+    def run_saved(self, run_dir, saved):
+        """Write saved answers and run the owner once."""
+        write_saved(run_dir, saved)
+        return run_enrichment_owner(
+            run_dir, "2026-12-31", "gen1", pack(), "agent-x",
+            evidence={}, now=1000.0)
+
+    def test_saved_dict_answer_serialises_and_validates(self):
+        """Recorded-object saved answer must not crash the owner."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = self.run_saved(
+                run_dir, {"q ref": json.loads(UNAVAILABLE)})
+            self.assertEqual(result["census"]["answered"], 1)
+            self.assertEqual(result["census"]["unavailable"], 1)
+            self.assertEqual(result["census"]["pending"], 0)
+
+    def test_saved_list_answer_serialises_without_crash(self):
+        """Recorded-list saved answer serialises as recorded."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            result = self.run_saved(run_dir, {"q ref": ["recorded"]})
+            self.assertNotEqual(result["exit_code"], 5)
+            with open(os.path.join(
+                    run_dir, "aimode_owner_evidence.json"),
+                    encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle),
+                                 {"q ref": '["recorded"]'})
+
+    def test_saved_integer_and_null_refuse_by_name(self):
+        """Non-text scalar saved answers refuse, never pend silently."""
+        for value in (7, None):
+            with self.subTest(value=value), \
+                    tempfile.TemporaryDirectory() as run_dir:
+                result = self.run_saved(run_dir, {"q ref": value})
+                self.assertEqual(result["exit_code"], 5)
+                self.assertIn("saved answers",
+                              result["census"]["stop_reason"])
+
+    def test_invalid_json_saved_answers_refuse_by_name(self):
+        """Unparseable saved file names malformed saved answers."""
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(
+                    run_dir, "aimode_owner_answers.json"),
+                    "w", encoding="utf-8") as handle:
+                handle.write("{not json")
+            result = run_enrichment_owner(
+                run_dir, "2026-12-31", "gen1", pack(), "agent-x",
+                evidence={}, now=1000.0)
+            self.assertEqual(result["exit_code"], 5)
+            self.assertIn("malformed saved answers",
+                          result["census"]["stop_reason"])
+
     def test_malformed_saved_answers_refuse_by_name(self):
         """A saved answers file with no answers map refuses."""
         with tempfile.TemporaryDirectory() as run_dir:
