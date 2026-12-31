@@ -29,6 +29,16 @@ def answer(**over):
         "content_hash": "sha256:aaa111",
         "computed_hash": "sha256:aaa111",
         "fetched_at": NOW - 60,
+        "join_evidence": {
+            "event_id": "sr:12345",
+            "fixture_hash": "sha256:fixture123",
+            "joined_at": NOW - 30,
+        },
+        "consumption_evidence": {
+            "consumer": "board_builder", "at": NOW - 20,
+            "output_hash": "sha256:board1",
+        },
+        "reader_read": {"reader": "second-reader", "at": NOW - 10},
     }
     row.update(over)
     return row
