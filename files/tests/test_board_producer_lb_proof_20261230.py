@@ -88,6 +88,31 @@ class StampLbProofTest(unittest.TestCase):
         self.assertEqual(row["lb_ev"], -0.05)
         assert_atomic(self, row)
 
+    def test_bogus_push_on_no_push_market_restamps(self):
+        # 31 Dec 2026: Pyramids GG/NG Yes signed final carried
+        # p_push 0.201 from the other engine leg. Both Teams To
+        # Score cannot push, yet the recorded lower bound priced
+        # the refund in, so the verifier read the final above
+        # the clean floor while the builder recomputed it far
+        # below and the exception proof split. A push snapshot
+        # on a market that cannot push is stale, never proof:
+        # restamp with push zero on the one lower bound basis.
+        row = leg(market="GG/NG", market_family="btts",
+                  specifier="", outcome="Yes", odds=2.05,
+                  probability=0.397, implied_prob=0.488,
+                  p_push=0.201, lower_bound_ev=-0.1867,
+                  lb_ev=-0.1867, lb_basis="push_included_v2")
+        fault = leg_parity.stamp_lb_proof(row)
+        self.assertIsNone(fault)
+        assert_atomic(self, row)
+        self.assertEqual(row["p_push"], 0.0)
+        expected = leg_parity.compute_lb(
+            {"c_hat": 0.397, "odds": 2.05, "implied_prob": 0.488,
+             "market": "GG/NG", "market_family": "btts",
+             "outcome": "Yes", "p_push": 0.201})
+        self.assertEqual(row["lb_ev"], expected["lb_ev"])
+        self.assertLess(row["lb_ev"], -0.35)
+
     def test_missing_probability_fails_closed_named(self):
         row = leg(probability=None, lower_bound_ev=-0.05,
                   lb_ev=-0.05)

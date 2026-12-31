@@ -370,6 +370,16 @@ def push_prob(v):
     """P(push) percent on the single EV basis."""
     if is_dc(v):
         return 0.0
+    # A recorded push on a market that cannot push is a stale
+    # snapshot from the other engine leg (31 Dec 2026: GG/NG
+    # Yes carried p_push 0.201). Pricing it split the win
+    # probability and expected value from the lower bound.
+    try:
+        import metric_definitions as _md
+        if not _md.is_push_capable(v):
+            return 0.0
+    except Exception:  # noqa: BLE001 recorded push stands
+        pass
     if is_dnb(v):
         p = _pct(v.get("p_draw"))
         if p is not None:
