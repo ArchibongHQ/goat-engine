@@ -1510,6 +1510,7 @@ def run_names(early=False):
         "record": prefix + "arbiter_record.json",
         "verdicts_sidecar": prefix + "verdicts_arbiter.json",
         "slips_sidecar": prefix + "slips_arbiter.json",
+        "judge_ledger": prefix + "judge_ledger.json",
         "events": ((prefix + "events.json", "events.json")
                    if early else ("events.json",)),
         "enrichment": ((prefix + "enrichment_v2.json",
@@ -4447,6 +4448,16 @@ def main(argv=None):
         "verdicts": applied})
     slips_path = os.path.join(args.run_dir, names["slips_sidecar"])
     _write_json(slips_path, result.get("repository_slips") or {})
+    # Per-fixture judge ledger sidecar with reconciled counts and named
+    # degraded causes; written before any canonical promotion so a
+    # withheld or faulted pass still carries its ledger for audit.
+    try:
+        import judge_ledger as _judge_ledger
+    except Exception:  # package style import fallback
+        from files import judge_ledger as _judge_ledger
+    _judge_ledger.write_ledger(
+        args.run_dir, result, generation_id=generation_id,
+        early=bool(args.early))
     # Promote the finals into the canonical files every consumer
     # reads: report, checklist, release gate, booker and telegram.
     # Sidecars alone shipped the pre-Arbiter board on 23 Dec 2026.
