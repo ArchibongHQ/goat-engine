@@ -16,8 +16,8 @@ const dir = mkdtempSync(join(tmpdir(), 'goat-product-'));
 // claim identity. Without them the coded day reads identity
 // unbound and the reveal correctly refuses without consuming.
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-  date: '2026-12-17',
-  generation_id: 'gen-2026-12-17-fixture',
+  date: '2026-12-18',
+  generation_id: 'gen-2026-12-18-fixture',
   codes: { 'Steady 2': 'TEST22', 'Banker Treble': 'TEST23', '3 odds': 'TEST03' },
   slips: [
     { category: 'steady_2', display_name: 'Steady 2', code: 'TEST22', legs: 2, combined_odds: 2.4 },
@@ -31,16 +31,18 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST33', legs: 3, combined_odds: 3.2 },
   ],
 }));
-writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', verdicts: [] }));
+writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-18', verdicts: [] }));
 
+// Test-change-reason: trial rebound to Peter four steps. The trial
+// starts on 17 December and the first coded board is dated the next
+// day, 18 December, as the governing next-day rule requires.
+let clock = Date.parse('2026-12-17T10:00:00+01:00');
 let server, base;
-let clockMs = Date.parse('2026-12-16T23:00:00+01:00');
 before(async () => {
-  // Lane759: pin the app clock to the fixture board date. The
-  // date guard correctly refuses a stale coded reveal, so a
-  // fixture board dated before Lagos today can no longer reveal.
+  // Lane759: pin the app clock to the signup day before the fixture
+  // board date so the date guard sees a next-day coded board.
   server = createApp({ env: {}, boardDir: dir,
-    now: () => new Date(clockMs) });
+    now: () => new Date(clock) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -54,12 +56,20 @@ const call = async (path, { method = 'GET', token, body } = {}) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 let seq = 0;
-const register = async () => {
+const register = async (email) => {
   seq += 1;
   const r = await call('/api/auth/register', { method: 'POST',
-    body: { email: `p${seq}@example.com`, password: 'password123',
+    body: { email: email || `p${seq}@example.com`, password: 'password123',
       ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(r.status, 201);
+  return r.body.token;
+};
+// Sessions expire after 12 hours and idle time, so a next-day read
+// signs in again the way a real subscriber does the next morning.
+const signIn = async (email) => {
+  const r = await call('/api/auth/login', { method: 'POST',
+    body: { email, password: 'password123' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.token;
 };
 const pay = async (token) => {
@@ -71,10 +81,12 @@ const pay = async (token) => {
   assert.equal(sim.status, 200, JSON.stringify(sim.body));
 };
 
-// Test-change-reason: Peter's correction of 20 Dec 2026. The only
-// Free Trial value is the 3 odds slip code, shown one time only.
+// Test-change-reason: trial rebound to Peter four steps. The trial
+// starts on the signup day, the next day board sends the 3 odds code
+// once, it stays visible for 24 hours, then it is gone for good.
 test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async () => {
-  let token = await register();
+  const email = 'p-trial-once@example.com';
+  let token = await register(email);
   const anon = await call('/api/board');
   assert.equal(anon.body.access, 'summary');
   assert.ok(!JSON.stringify(anon.body).includes('TEST03'));
@@ -89,11 +101,8 @@ test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async ()
   const again = await call('/api/trial/start', { method: 'POST', token, body: {} });
   assert.equal(again.status, 422);
   assert.equal(again.body.reason, 'trial_already_used');
-  const sameDay = await call('/api/board', { token });
-  assert.deepEqual(sameDay.body.slips, [], 'no code on signup day');
-  clockMs = Date.parse('2026-12-17T10:00:00+01:00');
-  token = (await call('/api/auth/login', { method: 'POST',
-    body: { email: 'p1@example.com', password: 'password123' } })).body.token;
+  clock = Date.parse('2026-12-18T09:00:00+01:00');
+  token = await signIn(email);
   const board = await call('/api/board', { token });
   assert.equal(board.body.access, 'summary');
   assert.equal(board.body.tier, 'free-trial');
@@ -103,12 +112,18 @@ test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async ()
   assert.ok(!JSON.stringify(board.body).includes('TEST33'));
   const second = await call('/api/board', { token });
   assert.deepEqual(second.body.slips.map((x) => x.code), ['TEST03'],
-    'visible for 24 hours after it is sent');
+    'code stays visible on the dashboard for 24 hours');
+  clock = Date.parse('2026-12-19T10:00:01+01:00');
+  token = await signIn(email);
+  const third = await call('/api/board', { token });
+  assert.deepEqual(third.body.slips, []);
+  assert.equal(third.body.freeTrialRevealState, 'already-revealed');
+  assert.ok(!JSON.stringify(third.body).includes('TEST03'), 'code must not show after 24 hours');
   const dash = await call('/api/dashboard', { token });
-  assert.ok(JSON.stringify(dash.body).includes('TEST03'),
-    'dashboard shows it inside the 24 hour window');
+  assert.ok(!JSON.stringify(dash.body).includes('TEST03'), 'dashboard must not show it again');
   const chat = await call('/api/chat', { method: 'POST', token, body: { message: 'hi' } });
   assert.notEqual(chat.body.reply?.includes('TEST03'), true);
+  clock = Date.parse('2026-12-17T10:00:00+01:00');
 });
 
 test('referral: give 3 get 3, self and repeat claims refused, page sells benefits', async () => {
@@ -124,17 +139,29 @@ test('referral: give 3 get 3, self and repeat claims refused, page sells benefit
   const claim = await call('/api/referral/claim', { method: 'POST', token: b,
     body: { code: mine.body.code } });
   assert.equal(claim.status, 200);
-  assert.equal(claim.body.friend.tier, 'jjc');
+  assert.equal(claim.body.status, 'pending_first_paid_pass');
+  assert.equal(claim.body.giveDays, 0);
+  assert.equal(claim.body.getDays, 0);
+  const beforePay = await call('/api/payments/entitlement', { token: b });
+  assert.equal(beforePay.body.entitlement, null);
+  await pay(b);
   const entB = await call('/api/payments/entitlement', { token: b });
-  assert.equal(entB.body.entitlement.source, 'referral');
+  assert.equal(entB.body.entitlement.tier, 'odogwu');
+  assert.equal(entB.body.entitlement.expiresAt - entB.body.entitlement.grantedAt,
+    33 * 24 * 3600e3);
+  const entA = await call('/api/payments/entitlement', { token: a });
+  assert.equal(entA.body.entitlement.source, 'referral');
+  assert.equal(entA.body.entitlement.tier, 'jjc');
   const repeat = await call('/api/referral/claim', { method: 'POST', token: b,
     body: { code: mine.body.code } });
   assert.equal(repeat.body.reason, 'referral_already_claimed');
   const after1 = await call('/api/referral', { token: a });
   assert.equal(after1.body.joined, 1);
+  assert.equal(after1.body.pending, 0);
   assert.equal(after1.body.daysEarned, 3);
   const page = await (await fetch(base + '/referral')).text();
-  assert.match(page, /Give 3, get 3/);
+  assert.match(page, /Give 3 days, get 3 days/);
+  assert.match(page, /first paid pass/);
   assert.ok(!page.includes('\u2014'));
 });
 
@@ -216,9 +243,10 @@ test('conversion fan-out: per-direction outcomes, Betway refused, code never min
   assert.equal(unknown.body.reason, 'unknown_bookmaker');
 });
 
-// Test-change-reason: Peter's correction of 20 Dec 2026. A day with
-// no 3 odds code, because the rollover guard refused to pad the
-// slip, must not consume the one time reveal.
+// Test-change-reason: trial rebound to Peter four steps. The empty
+// board is the next-day board after signup, so it is an empty day
+// that sends nothing and does not consume the one-time code. A sent
+// code stays visible for 24 hours, then is gone for good.
 test('trial: empty 3 odds day does not consume the one time reveal', () => {
   const db = { data: { trials: [], entitlements: [] }, save() {}, audit() {} };
   const legs = [{ eventId: 'sr:match:1', market: 'Total Goals',
@@ -229,21 +257,22 @@ test('trial: empty 3 odds day does not consume the one time reveal', () => {
       combinedOdds: 3.1 } };
   let clock = Date.parse('2026-12-20T10:00:00+01:00');
   const product = createProduct({ db, prices: {}, now: () => clock,
-    getBoard: () => ({ status: 'published', date: '2026-12-20',
-      generationId: 'gen-2026-12-20', freeTrialSlip: null }) });
+    getBoard: () => ({ status: 'published', date: '2026-12-21',
+      generationId: 'gen-2026-12-21', freeTrialSlip: null }) });
   assert.equal(product.startTrial('u1').ok, true);
+  clock = Date.parse('2026-12-21T10:00:00+01:00');
   const empty = product.revealFreeTrialCode('u1',
-    { status: 'published', date: '2026-12-20', generationId: 'gen-2026-12-20',
+    { status: 'published', date: '2026-12-21', generationId: 'gen-2026-12-21',
       freeTrialSlip: { category: 'three_odds', code: null } });
   assert.deepEqual(empty,
-    { slip: null, state: 'awaiting_next_day', reason: 'awaiting_next_day' });
-  clock = Date.parse('2026-12-21T10:00:00+01:00');
+    { slip: null, state: 'empty-today', reason: 'three_odds_empty' });
   const revealed = product.revealFreeTrialCode('u1', codedDay);
   assert.equal(revealed.state, 'revealed');
   assert.ok(revealed.slip.code === 'TEST03');
   const again = product.revealFreeTrialCode('u1', codedDay);
-  assert.equal(again.state, 'revealed', 'visible for 24 hours');
-  clock = Date.parse('2026-12-22T11:00:00+01:00');
+  assert.equal(again.state, 'revealed', 'code stays visible for 24 hours');
+  assert.equal(again.slip.code, 'TEST03');
+  clock = Date.parse('2026-12-22T10:00:01+01:00');
   const gone = product.revealFreeTrialCode('u1', codedDay);
   assert.deepEqual(gone,
     { slip: null, state: 'already-revealed', reason: 'already_revealed' });

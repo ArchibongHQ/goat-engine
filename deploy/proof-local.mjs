@@ -148,11 +148,10 @@ const call = async (path, { method = 'GET', body, token } = {}) => {
 
 let child;
 try {
-  // Staging is deployed mode. Without Neon subscriber storage it
-  // must refuse to boot by name, so placeholder auth can never
-  // serve there. A healthy staging boot on local files is a fail.
-  const staging = await bootRefused(dbPath, paymentsPath, 'staging');
-  step('staging boot refused without Neon storage',
+  // Production without Neon subscriber storage must refuse to
+  // boot by name, so placeholder auth can never serve there.
+  const staging = await bootRefused(dbPath, paymentsPath, 'production');
+  step('production boot refused without Neon storage',
     staging.code !== 0 && staging.code !== 'still-running'
       && /subscriber_storage|local_path_forbidden/.test(staging.err),
     `exit=${staging.code}`);

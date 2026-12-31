@@ -16,7 +16,7 @@ export const FLAG_COHORTS = Object.freeze(['founding-first', 'beta', 'all', 'dar
 
 const seed = (enabled, cohort, rolloutPercent) => Object.freeze({
   enabled, owner: 'unassigned-local',
-  expiresAt: '2027-01-15T00:00:00.000Z', cohort, rolloutPercent,
+  expiresAt: '2027-12-31T00:00:00.000Z', cohort, rolloutPercent,
 });
 
 export const FLAG_DEFAULTS = Object.freeze({

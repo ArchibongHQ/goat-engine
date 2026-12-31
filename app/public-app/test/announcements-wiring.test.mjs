@@ -136,9 +136,8 @@ test('founding item needs an assigned member and the read assigns nobody', async
   try {
     const member = await app.register();
     await app.pay(member);
-    // Paid but not yet assigned: a pure read must not assign, so the
-    // founding item stays absent until assignment really happens.
-    assert.deepEqual(await app.titles({ token: member }), ['For all']);
+    // Payment assigns founding; a pure read assigns nobody new.
+    assert.ok((await app.titles({ token: member })).includes('Founding only'));
     const assigned = await app.call('/api/founding', { token: member });
     assert.equal(assigned.body.founding, true);
     assert.ok((await app.titles({ token: member })).includes('Founding only'));

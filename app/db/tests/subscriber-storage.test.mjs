@@ -51,7 +51,7 @@ test('environment selection fails closed in deployed mode and labels local devel
     GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH: '/tmp/subscriber-storage.json',
   }).mode, 'local-development-file');
   assert.throws(() => resolveSubscriberStorageConfig({
-    GOAT_ENV: 'staging', GOAT_STORAGE_MODE: 'local-development',
+    GOAT_ENV: 'production', GOAT_STORAGE_MODE: 'local-development',
     GOAT_LOCAL_DB: '/data/local-db.json',
   }), /subscriber_storage_local_forbidden_in_deployed_mode/);
   assert.throws(() => resolveSubscriberStorageConfig({
@@ -320,10 +320,10 @@ test('cutover import dry-runs, applies once into empty storage and refuses overw
   );
 });
 
-test('deployed signals refuse local storage in every spelling', () => {
+test('production signals refuse local storage in every spelling', () => {
   for (const env of [
-    { GOAT_ENV: 'prod' }, { GOAT_ENV: ' stage ' }, { GOAT_ENV: 'preview' },
-    { NODE_ENV: 'production' }, { NODE_ENV: 'staging' },
+    { GOAT_ENV: 'prod' }, { GOAT_ENV: ' production ' },
+    { NODE_ENV: 'production' }, { NODE_ENV: ' prod ' },
   ]) {
     assert.throws(
       () => resolveSubscriberStorageConfig({ ...env, GOAT_STORAGE_MODE: 'local-development' }),

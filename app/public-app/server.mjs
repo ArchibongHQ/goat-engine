@@ -29,6 +29,7 @@ import {
 } from '../support/src/feature-flags.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
+import { renderTemplate } from '../email/src/email.js';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { securityHeaders } from '../beta-ops/src/security-headers.mjs';
@@ -198,12 +199,20 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     || (dbPath ? `${dbPath}.feature-flags.json` : null);
   const flagOffReply = (res, name) => json(res, 503,
     { ok: false, error: 'feature_off', flag: name });
-  if (deployed && subscriberStorage?.mode !== 'neon') {
+  if (production && subscriberStorage?.mode !== 'neon') {
     throw new Error('subscriber_storage_neon_required_in_deployed_mode');
   }
   if (subscriberStorage?.mode === 'neon'
     && (dbPath || env.GOAT_LOCAL_DB || env.GOAT_PAYMENTS_STORE_PATH)) {
     throw new Error('subscriber_storage_local_path_forbidden_with_neon');
+  }
+  // Incident controls must reach this process in deployed mode.
+  // Without a local database path there is no derived shared file,
+  // so both paths are explicit operator configuration. Refusing
+  // boot beats an admin toggle that silently stops nothing.
+  if ((production || subscriberStorage?.mode === 'neon')
+    && (!env.GOAT_KILL_SWITCH_PATH || !env.GOAT_ANNOUNCEMENTS_PATH)) {
+    throw new Error('shared_control_paths_required_in_deployed_mode: set GOAT_KILL_SWITCH_PATH and GOAT_ANNOUNCEMENTS_PATH to the same shared files in public and admin');
   }
   // The composition root loads one subscriber snapshot before the app
   // starts. Mutations mark that snapshot dirty. The response gate
@@ -291,6 +300,19 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
     supportWindowHours,
+    // Billing is composed below. These callbacks run only after the
+    // app has finished composing, when a referral reward must extend
+    // the stronger active pass or check paid history across stores.
+    externalEntitlementFor: (userId) => billing.entitlementFor(userId),
+    extendExternalEntitlement: (input) => billing.extendPassDays(input),
+    revokeExternalExtension: (input) => billing.revokeExtension(input),
+    restoreExternalExtension: (input) => billing.restoreExtension(input),
+    referralEmailSender: async ({ to, template, vars, idempotencyKey }) => {
+      const rendered = renderTemplate(template, vars);
+      return vendors.email.send({ to, ...rendered, idempotencyKey });
+    },
+    hasExternalPaidPassHistory: (userId) => billing.hasPaidPassHistory(userId),
+    externalPaidPassEvidence: (userId) => billing.paidPassEvidence(userId),
     getBoard: loadCurrentBoard,
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
     // Decision 58: live scores by Gemini grounded search. Null when
@@ -320,7 +342,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const flagOn = (name, user) => {
     const state = readFeatureFlags(flagPath);
     const founding = user && state.flags[name]?.cohort === 'founding-first'
-      ? product.foundingFor(user.id).founding === true : false;
+      ? product.isFounding(user.id) : false;
     return isFlagEnabled(state, name, { userId: user?.id, founding, now: now() });
   };
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
@@ -413,6 +435,78 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     } catch {
       return { ok: false, reason: 'premium_entitlement_source_unavailable' };
     }
+  };
+  // Referral reward trigger: a verified paid pass grant settles a
+  // pending claim. Claim alone grants nothing, and a replayed paid
+  // event returns entitlementGranted false, so it cannot grant the
+  // referral days a second time.
+  const withReferralSettlement = async (result, source) => {
+    if (!result?.ok) return result;
+    if (result.reference && result.action === 'payment.dispute_won') {
+      if (!result.restored
+        && !['paid', 'partially_refunded', 'pending'].includes(result.checkoutStatus)) {
+        return { ...result, referral: { ok: true, status: 'none', giveDays: 0, getDays: 0, cash: 0 } };
+      }
+      let referral = product.restoreReferralForPaidReference(
+        result.reference, { eventId: result.eventId,
+          checkoutStatus: result.checkoutStatus });
+      if (referral.status === 'none' && result.userId
+        && ['paid', 'partially_refunded'].includes(result.checkoutStatus)) {
+        const settled = product.settleReferralPaidPass(result.userId, {
+          reference: result.reference, source: 'payment.dispute_won',
+        });
+        if (settled.status === 'rewarded') {
+          referral = { ...settled, status: 'restored' };
+          if ((result.cumulativeRefundMinor || 0) > 0 && result.amountMinor > 0) {
+            product.revokeReferralForPaidReference(result.reference,
+              'payment.partially_refunded', {
+                refundMinor: result.cumulativeRefundMinor,
+                amountMinor: result.amountMinor,
+                cumulativeRefundMinor: result.cumulativeRefundMinor,
+                eventId: result.eventId,
+              });
+          }
+        }
+      }
+      const referralEmails = referral.status === 'restored'
+        ? await product.flushReferralEmails({ limit: 2, userIds: referral.userIds || null })
+        : null;
+      return { ...result, referral, referralEmails };
+    }
+    if (result.entitlementGranted && result.entitlement?.userId) {
+      const founding = product.assignFoundingForPaidPass(result.entitlement.userId);
+      let referral = product.settleReferralPaidPass(result.entitlement.userId, {
+        reference: result.entitlement.reference || result.reference || null, source,
+      });
+      if (result.reference
+        && ['payment.partially_refunded', 'payment.refunded'].includes(result.action)) {
+        const reversal = product.revokeReferralForPaidReference(
+          result.reference, result.action, {
+            refundMinor: result.refundMinor,
+            amountMinor: result.amountMinor,
+            cumulativeRefundMinor: result.cumulativeRefundMinor,
+            eventId: result.eventId,
+          });
+        referral = { ...referral, reversal };
+      }
+      const referralEmails = referral.status === 'rewarded'
+        ? await product.flushReferralEmails({ limit: 2, userIds: referral.userIds || null })
+        : null;
+      return { ...result, founding: founding ? product.foundingFor(result.entitlement.userId) : null,
+        referral, referralEmails };
+    }
+    if (result.reference
+      && ['payment.refunded', 'payment.partially_refunded', 'payment.disputed'].includes(result.action)) {
+      const referral = product.revokeReferralForPaidReference(
+        result.reference, result.action, {
+          refundMinor: result.refundMinor,
+          amountMinor: result.amountMinor,
+          cumulativeRefundMinor: result.cumulativeRefundMinor,
+          eventId: result.eventId,
+        });
+      return { ...result, referral };
+    }
+    return result;
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
@@ -1092,7 +1186,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/payments/webhook' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
+        if (env.PAYSTACK_HELPER_PATH && ['charge.success', 'refund.processed', 'refund.success', 'charge.dispute.create'].includes(body.event)) {
           const reference = body.data?.reference;
           // Fence before any outbound provider call: a forged call
           // with an invented reference must not spend provider
@@ -1106,10 +1200,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
               entitlementGranted: false });
           }
           const verified = await vendors.payments.paystackVerify(reference);
-          const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+          const r = await withReferralSettlement(payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status, paidAt: verified.paidAt }), 'paystack_webhook_verified');
           return json(res, r.ok ? 200 : 422, r);
         }
-        const r = payments.handleWebhook(req.rawBody, req.headers['x-local-signature']);
+        const r = await withReferralSettlement(payments.handleWebhook(req.rawBody, req.headers['x-local-signature']), 'webhook');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
@@ -1118,7 +1212,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // is wired. Then entitlement comes from the signed webhook.
         if (deployed || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = payments.simulateProviderSuccess(body.reference);
+        const r = await withReferralSettlement(payments.simulateProviderSuccess(body.reference), 'webhook');
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
       }
       if (path === '/api/payments/verify-reference' && req.method === 'POST') {
@@ -1130,7 +1224,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body?.reference) return json(res, 400, { error: 'reference_required' });
         const verified = await vendors.payments.paystackVerify(body.reference);
-        const r = payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+        const r = await withReferralSettlement(payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status, paidAt: verified.paidAt }), 'paystack_webhook_verified');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/entitlement') {
@@ -1530,6 +1624,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
         if (!flagOn('loyalty', { id: a.userId })) return flagOffReply(res, 'loyalty');
+        if (a.body.action === 'referral') return json(res, 422, { error: 'referral_points_system_granted' });
         try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
@@ -1803,7 +1898,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         if (path === '/api/trial' && req.method === 'GET') return json(res, 200, product.trialStatus(user.id));
-        if (path === '/api/referral' && req.method === 'GET') return json(res, 200, product.referral(user.id));
+        if (path === '/api/referral' && req.method === 'GET') { const referral = product.referral(user.id); await product.flushReferralEmails({ limit: 2, userIds: [user.id] }); return json(res, 200, referral); }
         if (path === '/api/founding' && req.method === 'GET') return json(res, 200, product.foundingFor(user.id));
         if (path === '/api/convert/fan-out/job' && req.method === 'GET') {
           const r = product.fanOutJob(user.id, url.searchParams.get('id') || '');
@@ -2013,7 +2108,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const signature = (provider === 'bachs' ? req.headers['x-bachs-signature']
           : provider === 'second-ngn' ? req.headers['verif-hash']
             : req.headers['x-paystack-signature']) || '';
-        const r = billing.handleWebhook(req.rawBody, signature, { provider });
+        const r = await withReferralSettlement(billing.handleWebhook(req.rawBody, signature, { provider }), 'webhook');
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path.startsWith('/api/billing/')) {
@@ -2068,6 +2163,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       flush: flushStorage,
     },
   };
+  const referralTimer = setInterval(() => {
+    try {
+      product.settleAllPendingReferrals();
+      product.flushReferralEmails({ limit: 20 }).catch(() => { /* next timer retries */ });
+    } catch { /* next read retries */ }
+  }, 15 * 60e3);
+  referralTimer.unref?.();
+  server.on('close', () => { clearInterval(referralTimer); db.close?.(); });
   return server;
 }
 

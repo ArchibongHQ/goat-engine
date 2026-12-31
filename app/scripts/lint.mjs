@@ -40,7 +40,7 @@ export function scanLint(root) {
       return;
     }
     for (const e of entries) {
-      if (e === 'node_modules' || e === '__pycache__') continue;
+      if (e === 'node_modules' || e === '__pycache__' || e === '.tmp-test') continue;
       const p = join(dir, e);
       const rel = relative(root, p);
       let st;

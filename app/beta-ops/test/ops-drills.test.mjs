@@ -85,7 +85,7 @@ test("Q31 Q117 public help, explainer, signed-in report route", async () => {
   const { server, base } = await boot(createApp, { env: {} });
   try {
     const help = await (await fetch(`${base}/api/help`)).json();
-    assert.equal(help.articles.length, 10);
+    assert.equal(help.articles.length, 11); // referral help article added
     assert.ok(help.articles.every((a) => a.status === "published"));
     const explainer = await (await fetch(`${base}/api/explainer/accumulator-variance`)).json();
     assert.match(explainer.body, /multiplies/);

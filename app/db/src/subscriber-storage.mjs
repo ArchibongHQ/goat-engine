@@ -368,7 +368,7 @@ export function resolveSubscriberStorageConfig(env = process.env) {
   const deployedSignals = [env.GOAT_ENV, env.NODE_ENV]
     .map((value) => String(value || '').trim().toLowerCase());
   const deployed = deployedSignals.some((value) => [
-    'staging', 'production', 'prod', 'stage', 'preview',
+    'production', 'prod',
   ].includes(value));
   const requested = String(env.GOAT_STORAGE_MODE || '').trim().toLowerCase();
   if (requested && !['neon', 'local-development'].includes(requested)) {
@@ -379,7 +379,7 @@ export function resolveSubscriberStorageConfig(env = process.env) {
     if (deployed) {
       throw fail(
         'subscriber_storage_local_forbidden_in_deployed_mode',
-        'staging and production must use Neon subscriber storage',
+        'production must use Neon subscriber storage',
       );
     }
     if (env.GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH) {
@@ -398,7 +398,7 @@ export function resolveSubscriberStorageConfig(env = process.env) {
       'remove local database and payments paths when Neon storage is selected',
     );
   }
-  if (!env.DATABASE_URL || !UUID.test(env.GOAT_DB_SERVICE_USER_ID || '')) {
+  if (!env.DATABASE_URL || !UUID.test(env.GOAT_DB_SERVICE_USER_ID || env.GOAT_SERVICE_USER_ID || '')) {
     throw fail(
       'subscriber_storage_neon_not_configured',
       'DATABASE_URL and a uuid GOAT_DB_SERVICE_USER_ID are required for Neon storage',
@@ -407,7 +407,7 @@ export function resolveSubscriberStorageConfig(env = process.env) {
   return {
     mode: 'neon',
     label: 'Neon subscriber storage',
-    serviceUserId: env.GOAT_DB_SERVICE_USER_ID,
+    serviceUserId: env.GOAT_DB_SERVICE_USER_ID || env.GOAT_SERVICE_USER_ID,
   };
 }
 

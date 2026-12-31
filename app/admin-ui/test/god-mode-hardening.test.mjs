@@ -275,11 +275,6 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
       method: 'POST', token: admin,
       body: { purpose: 'support_case', caseReference: 'case-9',
         secondApprover: 'local-owner', recipient: 'finance desk',
-        // Expiry must sit in the future whenever the suite runs;
-        // a fixed December date rotted into the past and the
-        // export gate refused it by name (30 Dec 2026). The slice
-        // derives it from the injected server clock, which is the
-        // stronger form of the same fix on main.
         expiresAt: exportExpiresAt, retention: 'delete after case',
         reason: 'persist export proof' },
     });

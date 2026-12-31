@@ -41,7 +41,7 @@ function totp(secret, at = Date.now()) {
     .padStart(6, '0');
 }
 const deployedEnv = (extra = {}) => ({
-  GOAT_ENV: 'staging',
+  GOAT_ENV: 'production',
   GOAT_KILL_SWITCH_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'kill.json'),
   GOAT_ANNOUNCEMENTS_PATH: join(mkdtempSync(join(tmpdir(), 'goat-controls-')), 'announcements.json'),
   ADMIN_UI_ACCOUNT_PASSWORD_HASHES: JSON.stringify({
@@ -380,7 +380,7 @@ test('split local paths refuse beside any snapshot mode', async () => {
     env: { ADMIN_ACCESS_PATH: '/tmp/split-store.json' },
     adminStorage: localStorage,
   }), /admin_storage_local_path_forbidden_with_snapshot/);
-  // Staging without Neon still refuses outright.
+  // Production without Neon still refuses outright.
   assert.throws(() => createApp({ env: deployedEnv() }),
     /admin_storage_neon_required_in_deployed_mode/);
 });
