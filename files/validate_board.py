@@ -430,12 +430,23 @@ def implied_match_win_from_halves(p1, p2):
 def slip_categories(sl):
     """Every slip category in a slips file, as (name, legs) pairs.
 
-    Handles the daily shape {date, slips: [{name, legs}]}, the re-run shape
-    {name: {legs}}, and a bare list [{name, legs}]. Legs may be leg dicts or
+    Handles daily {slips:[{name,legs}]}, Arbiter envelope
+    {categories:{name:{legs}}}, re-run {name:{legs}}, bare list.
+    Legs may be leg dicts or
     bare eventId strings. A malformed entry yields legs=None so the caller
     can FAIL it (a malformed slips file must never silently drop a category).
     """
     cats = []
+    if isinstance(sl, dict) and "categories" in sl:
+        categories = sl.get("categories")
+        if not isinstance(categories, dict):
+            return [("<malformed:categories>", None)]
+        for name, entry in categories.items():
+            if isinstance(entry, dict) and isinstance(entry.get("legs"), list):
+                cats.append((name, entry["legs"]))
+            else:
+                cats.append((f"<malformed:{name}>", None))
+        return cats
     if isinstance(sl, dict):
         if isinstance(sl.get("slips"), list):
             for s in sl["slips"]:
@@ -479,7 +490,12 @@ def slip_categories(sl):
 
 
 def leg_event_id(leg):
-    return leg if isinstance(leg, str) else (leg or {}).get("eventId")
+    """Exact event identity from eventId or envelope event_id."""
+    if isinstance(leg, str):
+        return leg
+    leg = leg or {}
+    value = leg.get("eventId") or leg.get("event_id")
+    return value if isinstance(value, str) and value.startswith("sr:match:") else value
 
 
 def _num(v):
@@ -1543,11 +1559,23 @@ def _check_pricing_ev(x, tag, in_slip, report):
                "claimed_raw_edge_pts", "ev_value", "ev_printed_pts")}
     has_claim = any(v is not None for v in claims.values())
     blocked = bool(in_slip or x.get("slip_eligible") is True)
-    if _gp._uniform_implied_in_verdict(x) and has_claim:
+    _fam0 = str(x.get("market_family") or "").strip().lower()
+    _mkt0 = str(x.get("market") or "").strip().lower()
+    _dc0 = _fam0 == "double_chance" or "double chance" in _mkt0
+    if _gp._uniform_implied_in_verdict(x) and has_claim and (
+            _dc0 or _fam0 == "1x2" or _mkt0 == "1x2"):
         report(f"R33 {tag}: uniform implied placeholder (34/34/34) "
                f"blocks edge claims, but edge/EV fields are set "
                f"{ {k: v for k, v in claims.items() if v is not None} }",
                blocked)
+    _key = x.get("devig_pick_key")
+    if has_claim and isinstance(_key, (list, tuple)) and len(_key) == 5:
+        _want = [str(x.get(k) or "") for k in
+                 ("market", "outcome", "market_id", "specifier")] + [x.get("odds")]
+        if list(_key) != _want:
+            report(f"R33 {tag}: stale devig_pick_key {_key!r} does "
+                   f"not match final pick {_want!r}; reprice from "
+                   f"final triple or suppress claim", blocked)
     if x.get("edge_suppressed"):
         if has_claim:
             report(f"R33 {tag}: edge_suppressed but edge/EV claim "

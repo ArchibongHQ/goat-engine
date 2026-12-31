@@ -554,6 +554,21 @@ def _slip_leg_rows(slips):
         else:
             yield ("malformed slip entry", entry)
 
+    if isinstance(slips, dict) and "categories" in slips:
+        categories = slips.get("categories")
+        if not isinstance(categories, dict):
+            yield ("malformed slip entry categories", categories)
+            return
+        for name, entry in categories.items():
+            if over_bound():
+                yield (_ROW_LIMIT_SOURCE, None)
+                return
+            if isinstance(entry, dict) and isinstance(entry.get("legs"), list):
+                for leg in entry["legs"]:
+                    yield ("slip:%s" % _echo_plain(name), leg)
+            else:
+                yield ("malformed slip entry %s" % _echo_plain(name), entry)
+        return
     if isinstance(slips, dict) and "slips" in slips \
             and not isinstance(slips.get("slips"), list):
         yield ("slips file", slips["slips"])
