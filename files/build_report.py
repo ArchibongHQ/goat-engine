@@ -4882,7 +4882,9 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         # Stamped canonical sentence first; shared builder second.
         # No second writer sentence can drift from other surfaces.
         import xg_label as _xl
-        _xg_label = _xl.verdict_label(v)
+        _built = _xl.verdict_label(v)
+        _stamp = v.get("xg_label")
+        _xg_label = _stamp if _stamp == _built else _built
         audit_body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
         audit_body += _membership_html(v, membership)

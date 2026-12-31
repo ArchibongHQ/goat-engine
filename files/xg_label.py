@@ -268,6 +268,10 @@ def _side_text(side, kind, source):
         return ("%s Google AI Mode gapfill low confidence, "
                 "weight 0.50, not measured" % side)
     src_key = _source_key(source)
+    if src_key is None and isinstance(source, str) and "+" in source:
+        parts = [_source_key(x) for x in source.split("+")]
+        if parts and all(parts):
+            src_key = parts[0]
     if src_key is None or kind not in WEIGHTS or kind == "unavailable":
         return "%s Not publicly available weight 0.00 not measured" % side
     measured = "measured" if kind == "real" else "not measured"
@@ -291,6 +295,12 @@ def verdict_label(verdict):
             or v.get("xg_low_confidence") is True:
         return "Expected goals data: %s." % _side_text(
             "basis", "google_ai", "google_ai")
+    if v.get("xg_home_low_confidence") is True:
+        v = dict(v, xg_home_kind="google_ai",
+                 xg_home_source="google_ai")
+    if v.get("xg_away_low_confidence") is True:
+        v = dict(v, xg_away_kind="google_ai",
+                 xg_away_source="google_ai")
     if v.get("xg_home_source") and _is_google_source(v.get("xg_home_source")) \
             and not v.get("xg_home_kind"):
         v = dict(v, xg_home_kind="google_ai")
@@ -304,7 +314,11 @@ def verdict_label(verdict):
             return "Expected goals data: %s." % _side_text(
                 "basis", overall_kind, v.get("xg_source"))
         if overall_kind in ("real", "measured") and \
-                _source_key(v.get("xg_source")) is None:
+                _source_key(v.get("xg_source")) is None and not (
+                    isinstance(v.get("xg_source"), str)
+                    and "+" in v["xg_source"] and all(
+                        _source_key(x)
+                        for x in v["xg_source"].split("+"))):
             return "Expected goals data: %s." % _side_text(
                 "basis", "unavailable", None)
         return "Expected goals data: %s; %s." % (
