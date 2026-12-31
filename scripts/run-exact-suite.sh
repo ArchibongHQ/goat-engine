@@ -200,17 +200,18 @@ done
 status_dir="$(dirname "${status_file:-.}")"
 [ -n "$status_file" ] && [ -d "$status_dir" ] || { echo "status path missing" >&2; exit 125; }
 [ -n "$checkout" ] || setup_fail "checkout field is blank"
-[ -d "$checkout" ] || setup_fail "checkout directory does not exist: $checkout"
-checkout="$(cd "$checkout" && pwd -P)" || setup_fail "checkout cannot be canonicalised"
+case "$checkout" in /*) checkout_lexical="$checkout";; *) checkout_lexical="$PWD/$checkout";; esac
 for _out in "$log_file" "$heartbeat_file" "$status_file"; do
-  [ -n "$_out" ] || setup_fail "output field is blank"
-  _dir="$(cd "$(dirname "$_out")" 2>/dev/null && pwd -P)" || setup_fail "output directory does not exist: $_out"
+  [ -n "$_out" ] || { echo "output field is blank" >&2; exit 125; }
+  _dir="$(cd "$(dirname "$_out")" 2>/dev/null && pwd -P)" || { echo "output directory does not exist: $_out" >&2; exit 125; }
   _real="$_dir/$(basename "$_out")"
-  case "$_real" in "$checkout"/*) echo "run-exact-suite: output inside checkout refused: $_out" >&2; exit 125;; esac
+  case "$_real" in "$checkout_lexical"/*) echo "run-exact-suite: output inside checkout refused: $_out" >&2; exit 125;; esac
   case " ${outputs_real:-} " in *" $_real "*) echo "run-exact-suite: output paths must be distinct" >&2; exit 125;; esac
   outputs_real="${outputs_real:-} $_real"
 done
 outputs_valid=1
+[ -d "$checkout" ] || setup_fail "checkout directory does not exist: $checkout"
+checkout="$(cd "$checkout" && pwd -P)"
 [ -n "$log_file" ] || setup_fail "log field is blank"
 [ -n "$heartbeat_file" ] || setup_fail "heartbeat field is blank"
 [ -n "$status_file" ] || setup_fail "status field is blank"
