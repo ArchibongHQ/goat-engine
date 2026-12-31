@@ -637,18 +637,29 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len({v["eventId"] for v in lottery}),
                          len(lottery))
         # Test-change-reason: Peter 29 Dec 2026 superseded the
-        # 24 Dec discard. On this legacy board only twelve
-        # senior legs sit at or above the clean floor, so both
-        # long slips qualify on the same twelve and alias the
-        # earlier identical slips instead of booking twice.
-        # Thin ships short or aliased, never padded.
+        # 24 Dec discard. Thin ships short or aliased, never
+        # padded.
+        # Test-change-reason: 31 Dec 2026, a recorded push on a
+        # market that cannot push never prices a refund. The
+        # legacy 1X2 - 1UP leg carried p_push 0.162, so its
+        # lower bound restamps from -0.2164 to -0.3784, below
+        # the clean floor, and the clean pool drops from
+        # eleven qualified legs to ten. Long 50 then ships
+        # its three distinct clean legs short at achieved
+        # 3.58 odds instead of aliasing an earlier slip,
+        # while Long 100 still aliases Steady 5.
         long_50 = built["long_50"]
         long_100 = built["long_100"]
-        self.assertEqual(long_50["legs"], [])
-        self.assertIn(long_50["duplicate_of"],
-                      ("steady_2", "steady_5", "bold_10"))
-        self.assertIn("identical leg set to",
-                      long_50["empty_reason"])
+        self.assertEqual(
+            [v["eventId"] for v in long_50["legs"]],
+            ["sr:match:72559296", "sr:match:73160524",
+             "sr:match:73836114"])
+        self.assertIsNone(long_50.get("duplicate_of"))
+        self.assertAlmostEqual(
+            math.prod(v["odds"] for v in long_50["legs"]),
+            3.58, places=2)
+        self.assertIn("below half its 50 odds target",
+                      long_50["shortfall"])
         self.assertEqual(long_100["legs"], [])
         self.assertIn(long_100["duplicate_of"],
                       ("steady_2", "steady_5", "bold_10"))
