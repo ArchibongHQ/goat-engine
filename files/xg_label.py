@@ -262,6 +262,8 @@ def _is_google_source(source):
 def _side_text(side, kind, source):
     """One side of the canonical verdict label, allowlist only."""
     kind = str(kind or "unavailable").strip().lower()
+    kind = {"measured": "real", "proxy_shots": "proxy",
+            "shots-proxy": "proxy", "copied": "mirrored"}.get(kind, kind)
     if kind == "google_ai" or _is_google_source(source):
         return ("%s Google AI Mode gapfill low confidence, "
                 "weight 0.50, not measured" % side)
@@ -283,11 +285,28 @@ def verdict_label(verdict):
     Failures: malformed input renders unavailable, never raises.
     """
     v = verdict if isinstance(verdict, dict) else {}
-    if str(v.get("xg_kind") or "").lower() == "google_ai" or \
-            _is_google_source(v.get("xg_source")):
+    overall_kind = str(v.get("xg_kind") or "").strip().lower()
+    if overall_kind == "google_ai" or _is_google_source(v.get("xg_source")) \
+            or v.get("low_confidence") is True \
+            or v.get("xg_low_confidence") is True:
         return "Expected goals data: %s." % _side_text(
             "basis", "google_ai", "google_ai")
+    if v.get("xg_home_source") and _is_google_source(v.get("xg_home_source")) \
+            and not v.get("xg_home_kind"):
+        v = dict(v, xg_home_kind="google_ai")
+    if v.get("xg_away_source") and _is_google_source(v.get("xg_away_source")) \
+            and not v.get("xg_away_kind"):
+        v = dict(v, xg_away_kind="google_ai")
     if v.get("xg_home_kind") or v.get("xg_away_kind"):
+        # Explicit overall claim caps per-side: proxy/unavailable/
+        # unknown-source overall never prints measured per side.
+        if overall_kind and overall_kind not in ("real", "measured"):
+            return "Expected goals data: %s." % _side_text(
+                "basis", overall_kind, v.get("xg_source"))
+        if overall_kind in ("real", "measured") and \
+                _source_key(v.get("xg_source")) is None:
+            return "Expected goals data: %s." % _side_text(
+                "basis", "unavailable", None)
         return "Expected goals data: %s; %s." % (
             _side_text("home", v.get("xg_home_kind"),
                        v.get("xg_home_source")),

@@ -43,3 +43,18 @@ class ForgedLabelTests(unittest.TestCase):
             "xg_away_kind": "real", "xg_away_source": "understat"})
         self.assertIn("not measured", s)
         self.assertNotIn("weight 1.00", s)
+
+class CapTests(unittest.TestCase):
+    def test_overall_proxy_caps_per_side(self):
+        s = xl.verdict_label({"xg_kind":"proxy","xg_source":"fotmob",
+            "xg_home_kind":"real","xg_home_source":"understat",
+            "xg_away_kind":"real","xg_away_source":"understat"})
+        self.assertNotIn("weight 1.00", s)
+    def test_per_side_google_source_without_kind(self):
+        s = xl.verdict_label({"xg_kind":"real","xg_source":"understat",
+            "xg_home_source":"google_ai","xg_away_source":"google_ai"})
+        self.assertIn("low confidence", s)
+    def test_low_confidence_flag_downgrades(self):
+        s = xl.verdict_label({"xg_kind":"real","xg_source":"understat",
+                              "low_confidence":True})
+        self.assertIn("not measured", s)

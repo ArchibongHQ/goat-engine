@@ -4883,8 +4883,6 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         # No second writer sentence can drift from other surfaces.
         import xg_label as _xl
         _xg_label = _xl.verdict_label(v)
-        if _xg_missing(v) and "Goals data only" not in _xg_label:
-            _xg_label += " Goals data only."
         audit_body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
         audit_body += _membership_html(v, membership)

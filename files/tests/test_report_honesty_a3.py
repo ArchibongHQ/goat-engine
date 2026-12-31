@@ -130,7 +130,7 @@ class TestFixtureCard(unittest.TestCase):
         html = self.card(BOARD[3])  # CleanA, xG none
         self.assertIn("Value margin +20.0", html)
         self.assertIn("Cautious value margin -18.0", html)
-        self.assertIn("Goals data only", html)
+        self.assertIn("Not publicly available weight 0.00", html)  # canonical label, parity
         self.assertIn("In slips: Steady 5", html)
 
     def test_alt_leg_printed_against_board_pick(self):
