@@ -137,9 +137,29 @@ PACE = 0.15
 GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 TS = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 RUN_TS = TS()
+def _acquired_universe_ids(work):
+    """Fixture ids already acquired for this run, or None when absent.
+
+    Reads fixtures.json when present so enrichment binds its generation
+    manifest to the universe actually used. Missing or unreadable file
+    returns None, keeping legacy behaviour rather than inventing ids.
+    """
+    try:
+        with open(os.path.join(work, "fixtures.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        rows = doc.get("fixtures", []) if isinstance(doc, dict) else doc
+        ids = [str(r.get("eventId") or r.get("event_id"))
+               for r in rows if isinstance(r, dict)
+               and (r.get("eventId") or r.get("event_id"))]
+        return ids or None
+    except Exception:
+        return None
+
+
 _GENERATION_ID = board_generation.begin_generation(
     WORK, run_date=os.path.basename(os.path.normpath(WORK)),
-    reason="main enrichment", rotate_if_promoted=True)
+    reason="main enrichment", rotate_if_promoted=True,
+    universe_ids=_acquired_universe_ids(WORK))
 
 session = requests.Session()
 session.headers.update(UA)

@@ -130,8 +130,29 @@ def _update_manifest(run_dir, early, mutate):
             fcntl.flock(lock_fh, fcntl.LOCK_UN)
 
 
+def universe_fingerprint(universe_ids, pass_name, run_date):
+    """Stable sha256 over the sorted unique Sportradar eventIds.
+
+    Inputs: iterable of event identities, pass name and run date.
+    Output: hex digest. Empty or non-string entries are ignored, so
+    the same universe in any order fingerprints identically and the
+    identity can never be adopted across a changed universe.
+    """
+    return _universe_fingerprint(universe_ids, pass_name, run_date)
+
+
+def _universe_fingerprint(universe_ids, pass_name, run_date):
+    ids = sorted({str(value).strip() for value in (universe_ids or [])
+                  if str(value or "").strip()})
+    payload = json.dumps(
+        {"pass": str(pass_name or ""), "run_date": str(run_date or ""),
+         "event_ids": ids},
+        sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _manifest_doc(generation, run_date, early, state, reason,
-                  previous=None):
+                  previous=None, fingerprint=None, fixture_count=None):
     doc = {
         "schema": "board-generation-v1",
         "generation_id": generation,
@@ -143,29 +164,61 @@ def _manifest_doc(generation, run_date, early, state, reason,
     }
     if previous and previous != generation:
         doc["previous_generation_id"] = previous
+    if fingerprint:
+        doc["universe_fingerprint"] = fingerprint
+    if fixture_count is not None:
+        doc["fixture_count"] = int(fixture_count)
     return doc
 
 
 def begin_generation(run_dir, early=False, run_date=None,
-                     reason="producer", rotate_if_promoted=False):
+                     reason="producer", rotate_if_promoted=False,
+                     universe_ids=None, universe_fingerprint=None):
     """Begin or adopt the provisional generation for one pass.
 
-    A rerun before promotion adopts the same identity, because the
-    board has not been promoted yet. A rerun after promotion is new
-    input for a new board generation when rotate_if_promoted is set,
-    so it rotates and stale downstream artefacts mismatch.
+    A rerun before promotion adopts the same identity only when the
+    input universe fingerprint matches, because the board has not
+    been promoted yet. A changed universe, a legacy manifest with no
+    fingerprint, or a rerun after promotion when rotate_if_promoted
+    is set rotates to a new identity so stale downstream artefacts
+    mismatch. Failure behaviour: manifest read errors raise
+    GenerationConflict; nothing is silently restamped.
     """
+    ids = None
+    if universe_ids is not None:
+        ids = [str(value).strip() for value in universe_ids
+               if str(value or "").strip()]
+    fingerprint = universe_fingerprint
+    if fingerprint is None and ids is not None:
+        fingerprint = _universe_fingerprint(
+            ids, "early" if early else "main", run_date)
+    fixture_count = len(set(ids)) if ids is not None else None
+
     def mutate(current):
         if current is not None:
             if rotate_if_promoted and current.get("state") == "promoted":
                 generation = _new_id(run_date, early)
                 return (_manifest_doc(
                     generation, run_date, early, "provisional", reason,
-                    previous=current["generation_id"]), generation)
+                    previous=current["generation_id"],
+                    fingerprint=fingerprint,
+                    fixture_count=fixture_count), generation)
+            if fingerprint is not None:
+                existing = current.get("universe_fingerprint")
+                if existing != fingerprint:
+                    generation = _new_id(run_date, early)
+                    prior_reason = (reason if not existing
+                                    else "universe changed")
+                    return (_manifest_doc(
+                        generation, run_date, early, "provisional",
+                        prior_reason, previous=current["generation_id"],
+                        fingerprint=fingerprint,
+                        fixture_count=fixture_count), generation)
             return None, current["generation_id"]
         generation = _new_id(run_date, early)
         return (_manifest_doc(
-            generation, run_date, early, "provisional", reason),
+            generation, run_date, early, "provisional", reason,
+            fingerprint=fingerprint, fixture_count=fixture_count),
             generation)
     return _update_manifest(run_dir, early, mutate)
 

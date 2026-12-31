@@ -6652,11 +6652,45 @@ def build_price_only_top40(verdicts, max_legs=MAX_SLIP_LEGS):
 
 
 # ---------------------------------------------------------------- writers
+def _story_provenance(out_dir, run_date, pass_name, ids,
+                      generation_id=None):
+    """Resolve provenance stamped on a story verdicts document.
+
+    Inputs: run folder, run date, pass name, event ids and optional
+    generation id. Output: dict with pass, generation_id and
+    universe_fingerprint when they can be proven. Failure behaviour:
+    missing manifest or fingerprint metadata leaves the field None,
+    never invented.
+    """
+    generation = generation_id
+    if not generation and out_dir:
+        try:
+            import board_generation
+            generation = board_generation.current_generation(
+                out_dir, early=(pass_name == "early"))
+        except Exception:
+            generation = None
+    fingerprint = None
+    if ids:
+        try:
+            import board_generation
+            fingerprint = board_generation.universe_fingerprint(
+                ids, pass_name, run_date)
+        except Exception:
+            fingerprint = None
+    return {"pass": pass_name, "generation_id": generation,
+            "universe_fingerprint": fingerprint}
+
+
 def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
-                         summary=None):
+                         summary=None, pass_name=None, generation_id=None,
+                         universe_fingerprint=None):
     """Write story_verdicts.json into a run folder. ``summary`` is the
     board runner's summary when given (it carries run-level provenance
-    such as the packet-adapter flags); otherwise it is recomputed here."""
+    such as the packet-adapter flags); otherwise it is recomputed here.
+    Provenance keys pass, generation_id and universe_fingerprint are
+    written when supplied so a later stash merge can refuse a main or
+    withheld stash by name instead of merging it as an early pass."""
     board_record = _one_engine().board_record
     for verdict in verdicts or []:
         if isinstance(verdict, dict):
@@ -6670,6 +6704,12 @@ def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
            "verdicts": verdicts,
            "summary": summary if summary is not None
                       else summarise_board(verdicts)}
+    if pass_name:
+        doc["pass"] = pass_name
+    if generation_id:
+        doc["generation_id"] = generation_id
+    if universe_fingerprint:
+        doc["universe_fingerprint"] = universe_fingerprint
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, ensure_ascii=False)
     return doc
@@ -7690,7 +7730,7 @@ def _atomic_write_json(path, doc):
 
 
 def merge_early_story_verdicts(main_path, early_path, out_dir=None,
-                               run_date=None):
+                               run_date=None, allowed_ids=None):
     """Merge the early pass's story verdicts into the main run's.
 
     The 22:00 early pass runs this selector in LIVE mode on the
@@ -7751,6 +7791,14 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
     if not isinstance(early_verdicts, list):
         raise ValueError("early story file %s has no verdicts list"
                          % (early_path,))
+    early_pass = early_doc.get("pass")
+    if early_pass == "main":
+        raise ValueError(
+            "early story file %s carries main pass provenance; "
+            "refusing to merge it as an early pass" % early_path)
+    allowed = None
+    if allowed_ids is not None:
+        allowed = {str(x) for x in allowed_ids}
     main_ids = {v.get("eventId") for v in main_verdicts
                 if isinstance(v, dict)}
     added, overlap, excluded = [], [], []
@@ -7765,6 +7813,10 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
             # exclusion at merge, never a board record. Merging it
             # would carry a problem manifest that no proof can
             # reconcile, and it can never enter a slip.
+            excluded.append(v["eventId"])
+        elif allowed is not None and str(v["eventId"]) not in allowed:
+            # An identity outside the lawful early universe is named
+            # in excluded_ids with its reason, never appended.
             excluded.append(v["eventId"])
         else:
             added.append(v)
@@ -7789,12 +7841,22 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
     picks = [leg_to_pick(v.get("eventId"), v) for v in merged]
     summary["n_picks"] = sum(1 for p in picks if not p.get("no_bet"))
     summary["n_no_bet"] = sum(1 for p in picks if p.get("no_bet"))
-    _atomic_write_json(
-        os.path.join(out, "story_verdicts.json"),
-        {"generated_at": datetime.now(timezone.utc).isoformat(),
-         "selector_version": SELECTOR_VERSION,
-         "mode": main_doc.get("mode"), "run_date": date_tag,
-         "verdicts": merged, "summary": summary})
+    _prov = _story_provenance(
+        out, date_tag, "main",
+        [v.get("eventId") for v in merged if isinstance(v, dict)],
+        generation_id=main_doc.get("generation_id"))
+    merged_doc = {"generated_at": datetime.now(timezone.utc).isoformat(),
+                  "selector_version": SELECTOR_VERSION,
+                  "mode": main_doc.get("mode"), "run_date": date_tag,
+                  "verdicts": merged, "summary": summary,
+                  "pass": "main"}
+    if _prov.get("generation_id"):
+        merged_doc["generation_id"] = _prov["generation_id"]
+    if _prov.get("universe_fingerprint"):
+        merged_doc["universe_fingerprint"] = _prov[
+            "universe_fingerprint"]
+    _atomic_write_json(os.path.join(out, "story_verdicts.json"),
+                       merged_doc)
     _atomic_write_json(
         os.path.join(out, "story_benchmark.json"),
         {"generated_at": datetime.now(timezone.utc).isoformat(),
@@ -7851,13 +7913,43 @@ def _merge_stashed_early_story(out_dir, run_date, stash_path):
                          % (stash_path,))
     stash_date = stash_doc.get("run_date")
     want_date = run_date or os.path.basename(os.path.normpath(out_dir))
+    refusal = {"merged": False, "n_main": None, "n_early": 0,
+               "n_added": 0, "n_overlap": 0, "added_ids": [],
+               "overlap_ids": [], "excluded_ids": [],
+               "benchmark_legs": None, "picks_rewritten": False}
     if stash_date and want_date and stash_date != want_date:
-        return {"merged": False,
-                "reason": "stash run_date %r != run date %r"
-                          % (stash_date, want_date),
-                "n_main": None, "n_early": 0, "n_added": 0,
-                "n_overlap": 0, "added_ids": [], "overlap_ids": [],
-                "benchmark_legs": None, "picks_rewritten": False}
+        return dict(refusal,
+                    reason="stash run_date %r != run date %r"
+                           % (stash_date, want_date))
+    stash_pass = stash_doc.get("pass")
+    stash_generation = stash_doc.get("generation_id")
+    main_generation = None
+    early_generation = None
+    try:
+        import board_generation
+        main_generation = board_generation.current_generation(
+            out_dir, early=False)
+        early_generation = board_generation.current_generation(
+            out_dir, early=True)
+    except Exception:
+        main_generation = None
+        early_generation = None
+    if stash_pass == "main" or (
+            stash_generation and main_generation
+            and str(stash_generation) == str(main_generation)):
+        return dict(refusal, reason="stash_refused_main_generation",
+                    stash_pass=stash_pass,
+                    stash_generation=stash_generation)
+    if stash_pass and stash_pass != "early":
+        return dict(refusal, reason="stash_refused_unknown_pass",
+                    stash_pass=stash_pass)
+    if stash_pass == "early" and early_generation \
+            and stash_generation \
+            and str(stash_generation) != str(early_generation):
+        return dict(refusal,
+                    reason="stash_refused_generation_mismatch",
+                    stash_generation=stash_generation,
+                    early_generation=early_generation)
     with open(main_path, encoding="utf-8") as f:
         main_doc = json.load(f)
     main_ids = {v.get("eventId") for v in (main_doc.get("verdicts") or [])
@@ -7867,8 +7959,11 @@ def _merge_stashed_early_story(out_dir, run_date, stash_path):
                   and v["eventId"] not in main_ids]
     if not early_only:
         return None
-    return merge_early_story_verdicts(main_path, stash_path,
-                                      out_dir=out_dir, run_date=run_date)
+    allowed = stash_doc.get("allowed_ids") or stash_doc.get(
+        "universe_ids")
+    return merge_early_story_verdicts(
+        main_path, stash_path, out_dir=out_dir, run_date=run_date,
+        allowed_ids=allowed)
 
 
 def run_board(events, fd_by_id=None, last5_by_id=None,
@@ -7955,9 +8050,17 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             os.path.join(out_dir, "story_picks_%s.json" % date_tag),
             picks, run_date=run_date, mode=mode, summary=summary,
             params_problems=problems)
+        _prov = _story_provenance(
+            out_dir, run_date, "main",
+            [e.get("eventId") for e in (events or [])
+             if isinstance(e, dict) and e.get("eventId")],
+            generation_id=generation_id)
         write_story_verdicts(os.path.join(out_dir, "story_verdicts.json"),
                              verdicts, run_date=run_date, mode=mode,
-                             summary=summary)
+                             summary=summary, pass_name="main",
+                             generation_id=_prov["generation_id"],
+                             universe_fingerprint=_prov[
+                                 "universe_fingerprint"])
         write_story_benchmark(os.path.join(out_dir, "story_benchmark.json"),
                               benchmark, run_date=run_date)
         with open(os.path.join(

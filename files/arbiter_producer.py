@@ -4101,6 +4101,48 @@ def promotion_allowed(result, slips_built):
         and result.get("withheld") is not True
 
 
+PROMOTION_BLOCKED_REASONS = (
+    "booking_allowed_false", "withheld_true", "producer_faults_nonzero",
+    "slips_not_built", "generation_conflict",
+    "slip_coverage_collapsed")
+
+
+def promotion_contract(result, slips_built, generation_conflict=None):
+    """Return the always-present promotion boolean and closed reasons.
+
+    Inputs: producer result dict, whether slips were built, optional
+    generation conflict text. Output: {"canonical_promoted": bool,
+    "promotion_blocked_reasons": list}. Empty reasons only when
+    canonical_promoted is true; never weakens promotion_allowed.
+    """
+    reasons = []
+    if not isinstance(result, dict):
+        return {"canonical_promoted": False,
+                "promotion_blocked_reasons": ["producer_faults_nonzero"]}
+    summary = result.get("summary") or {}
+    if result.get("booking_allowed") is not True:
+        reasons.append("booking_allowed_false")
+    if result.get("withheld") is True:
+        reasons.append("withheld_true")
+    if summary.get("producer_faults") != 0:
+        reasons.append("producer_faults_nonzero")
+    if not slips_built:
+        reasons.append("slips_not_built")
+    if generation_conflict:
+        reasons.append("generation_conflict")
+    promoted = promotion_allowed(result, slips_built) \
+        and not generation_conflict
+    if promoted:
+        reasons = []
+    else:
+        # Closed list keeps only named reasons, never free text.
+        reasons = [r for r in PROMOTION_BLOCKED_REASONS if r in reasons]
+        if not reasons:
+            reasons = ["booking_allowed_false"]
+    return {"canonical_promoted": bool(promoted),
+            "promotion_blocked_reasons": reasons}
+
+
 def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -4235,6 +4277,11 @@ def main(argv=None):
         if isinstance(result.get("repository_slips"), dict):
             result["repository_slips"]["generation_conflict"] = \
                 generation_conflict
+    _promotion = promotion_contract(
+        result, slips_built,
+        generation_conflict if not will_promote or generation_conflict
+        else None)
+    result.update(_promotion)
     board_generation.stamp_document(result, generation_id)
     if isinstance(result.get("repository_slips"), dict):
         result["repository_slips"]["generation_id"] = generation_id
@@ -4354,6 +4401,8 @@ def main(argv=None):
             result["board_verification"] = _verdict
             result["booking_allowed"] = False
             result["withheld"] = True
+            result.update(promotion_contract(
+                result, slips_built, "producer_stamp_failed"))
             promoted = False
         _write_json(record_path, result)
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],

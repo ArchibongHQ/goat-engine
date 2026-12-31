@@ -871,7 +871,8 @@ def main():
     out["forty_best"] = [v['eventId'] for v in ranked[:40]]
     out["generation_id"] = board_generation.begin_generation(
         RUN, run_date=run_date, reason="main merge",
-        rotate_if_promoted=True)
+        rotate_if_promoted=True,
+        universe_ids=_universe)
     with open(os.path.join(RUN, 'verdicts.json'), 'w') as f:
         json.dump(out, f, indent=2)
     _measurement = run_live_measurement_sidecars(RUN, run_date)
