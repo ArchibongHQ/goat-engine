@@ -4881,10 +4881,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         # fallback text last -- never a pick with no xG basis.
         # Stamped canonical sentence first; shared builder second.
         # No second writer sentence can drift from other surfaces.
-        _xg_label = v.get("xg_label")
-        if not _xg_label:
-            import xg_label as _xl
-            _xg_label = _xl.verdict_label(v)
+        import xg_label as _xl
+        _xg_label = _xl.verdict_label(v)
         if _xg_missing(v) and "Goals data only" not in _xg_label:
             _xg_label += " Goals data only."
         audit_body += (f"<p class='meta'><span class='badge flag'>"

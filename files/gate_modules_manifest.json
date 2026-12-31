@@ -77,6 +77,7 @@
     "early_artifacts.py",
     "early_label_map.py",
     "xg_join.py",
+    "xg_label.py",
     "build_fixtures_file.py",
     "verify_fixtures_file.py",
     "market_register.py",

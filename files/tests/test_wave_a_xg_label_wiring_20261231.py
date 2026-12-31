@@ -23,3 +23,23 @@ class VerdictLabelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ForgedLabelTests(unittest.TestCase):
+    def test_google_spellings_never_measured(self):
+        for src in ("Google AI Mode", "google ai", "AI Mode",
+                    "googleaimode", "understat+google_ai"):
+            s = xl.verdict_label({"xg_kind": "real", "xg_source": src})
+            self.assertIn("not measured", s, src)
+            self.assertNotIn("weight 1.00 measured", s, src)
+    def test_unknown_and_injected_source_unavailable(self):
+        for src in ("totally-unknown-source", "<script>alert(1)</script>",
+                    {"x": 1}):
+            s = xl.verdict_label({"xg_kind": "real", "xg_source": src})
+            self.assertIn("Not publicly available", s, src)
+            self.assertNotIn("script", s)
+    def test_overall_google_downgrades_per_side_real(self):
+        s = xl.verdict_label({"xg_kind": "google_ai",
+            "xg_home_kind": "real", "xg_home_source": "understat",
+            "xg_away_kind": "real", "xg_away_source": "understat"})
+        self.assertIn("not measured", s)
+        self.assertNotIn("weight 1.00", s)

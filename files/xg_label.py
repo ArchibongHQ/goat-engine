@@ -19,6 +19,7 @@ Failures: never raises on malformed input; unknown sources render as
 unavailable with weight zero and are never counted as measured.
 """
 import copy
+import re
 
 FUNNEL_ORDER = ("understat", "fotmob", "sofascore", "fbref",
                 "football-data", "google_ai")
@@ -251,19 +252,25 @@ def runtime_dependency_check(env=None):
     }
 
 
+def _is_google_source(source):
+    """True for any Google AI spelling, composite included."""
+    text = re.sub(r"[^a-z0-9+]", "", str(source or "").lower())
+    return ("googleai" in text or "aimode" in text
+            or _source_key(source) == GAPFILL_SOURCE)
+
+
 def _side_text(side, kind, source):
-    """One side of the canonical verdict label."""
+    """One side of the canonical verdict label, allowlist only."""
     kind = str(kind or "unavailable").strip().lower()
-    src_key = _source_key(source)
-    src = SURFACE_NAMES.get(src_key, source or "Not publicly available")
-    if kind == "google_ai" or src_key == GAPFILL_SOURCE:
+    if kind == "google_ai" or _is_google_source(source):
         return ("%s Google AI Mode gapfill low confidence, "
                 "weight 0.50, not measured" % side)
-    if kind in WEIGHTS and kind != "unavailable":
-        measured = "measured" if kind == "real" else "not measured"
-        return "%s %s from %s weight %.2f %s" % (
-            side, kind, src, WEIGHTS[kind], measured)
-    return "%s Not publicly available weight 0.00 not measured" % side
+    src_key = _source_key(source)
+    if src_key is None or kind not in WEIGHTS or kind == "unavailable":
+        return "%s Not publicly available weight 0.00 not measured" % side
+    measured = "measured" if kind == "real" else "not measured"
+    return "%s %s from %s weight %.2f %s" % (
+        side, kind, SURFACE_NAMES[src_key], WEIGHTS[kind], measured)
 
 
 def verdict_label(verdict):
@@ -276,6 +283,10 @@ def verdict_label(verdict):
     Failures: malformed input renders unavailable, never raises.
     """
     v = verdict if isinstance(verdict, dict) else {}
+    if str(v.get("xg_kind") or "").lower() == "google_ai" or \
+            _is_google_source(v.get("xg_source")):
+        return "Expected goals data: %s." % _side_text(
+            "basis", "google_ai", "google_ai")
     if v.get("xg_home_kind") or v.get("xg_away_kind"):
         return "Expected goals data: %s; %s." % (
             _side_text("home", v.get("xg_home_kind"),
