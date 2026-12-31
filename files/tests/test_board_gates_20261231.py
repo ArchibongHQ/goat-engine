@@ -83,6 +83,27 @@ class BoardGatesTest(unittest.TestCase):
         ap.stamp_board_provenance(rows)
         self.assertFalse(rows[0]["placeholder_markets_bind"])
 
+    def test_snapshot_future_and_mixed_refused(self):
+        from datetime import datetime, timezone
+        import arbiter_producer as ap
+        now = datetime(2026, 12, 31, 21, 45, tzinfo=timezone.utc)
+        rows = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                 "market": "Handicap", "outcome": "Home (+1.5)",
+                 "odds": 1.14,
+                 "odds_retrieved_at": "2027-01-05T21:17:45Z"}]
+        ap.stamp_board_provenance(rows, now=now, early=True)
+        self.assertNotIn("odds_snapshot_id", rows[0])
+
+    def test_phantom_nested_other_fixture_refused(self):
+        import arbiter_producer as ap
+        market = {"name": "1X2", "outcomes": {"Home": 2.0}}
+        rows = [{"eventId": "sr:match:111111110000001",
+                 "verdict": "NO_BET",
+                 "event": {"eventId": "sr:match:111111119999999",
+                           "odds": {"markets": [market]}}}]
+        ap.stamp_board_provenance(rows)
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
+
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
         import run_checklist

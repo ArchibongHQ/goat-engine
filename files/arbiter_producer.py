@@ -4074,13 +4074,11 @@ def _repository_leg_projection(leg, finals_by_id=None):
                 if exact else None)),
         "home": source.get("home") or leg.get("home"),
         "away": source.get("away") or leg.get("away"),
-        "c_hat": source.get("c_hat", leg.get("c_hat")),
-        "confidence_calibrated": source.get(
-            "confidence_calibrated",
-            leg.get("confidence_calibrated")),
-        "lb_ev": source.get("lb_ev", leg.get("lb_ev")),
-        "lb_chance": source.get("lb_chance", leg.get("lb_chance")),
-        "lb_basis": source.get("lb_basis", leg.get("lb_basis")),
+        "c_hat": source.get("c_hat"),
+        "confidence_calibrated": source.get("confidence_calibrated"),
+        "lb_ev": source.get("lb_ev"),
+        "lb_chance": source.get("lb_chance"),
+        "lb_basis": source.get("lb_basis"),
         "below_clean_floor": source.get(
             "below_clean_floor", leg.get("below_clean_floor")),
         "odds_check": copy.deepcopy(
@@ -4118,13 +4116,16 @@ def stamp_board_provenance(rows, now=None, early=False):
     rows = [r for r in rows or [] if isinstance(r, dict)]
     if early:
         for row in rows:
-            row["early_pass_done"] = True
+            if row.get("verdict") == "SELECTION":
+                row["early_pass_done"] = True
     now_dt = now if isinstance(now, datetime) else None
     retrieved = []
     for row in rows:
         if row.get("verdict") != "SELECTION":
             continue
-        raw = row.get("odds_retrieved_at")
+        raw = ((row.get("arbiter") or {}).get("final_pick") or {}
+               ).get("odds_retrieved_at") or row.get(
+                   "odds_retrieved_at")
         try:
             moment = datetime.fromisoformat(
                 str(raw).replace("Z", "+00:00"))
@@ -4139,23 +4140,35 @@ def stamp_board_provenance(rows, now=None, early=False):
             row["odds_age_hours"] = round(
                 max(0.0, (base - moment).total_seconds() / 3600.0), 2)
     selections = [r for r in rows if r.get("verdict") == "SELECTION"]
+    _now_utc = None
+    if now_dt is not None:
+        _now_utc = now_dt if now_dt.tzinfo else now_dt.replace(
+            tzinfo=timezone.utc)
+    _existing = {str(r.get("odds_snapshot_id"))
+                 for r in selections if r.get("odds_snapshot_id")}
     if selections and len(retrieved) == len(selections) \
             and not any(r.get("needs_odds_refresh")
                         for r in selections) \
-            and (max(retrieved) - min(retrieved)).total_seconds() <= 600:
-        snapshot_id = "acquisition:" + min(retrieved).strftime(
-            "%Y-%m-%dT%H:%M:%SZ")
+            and len(_existing) <= 1 \
+            and (max(retrieved) - min(retrieved)).total_seconds() <= 600 \
+            and (_now_utc is None or (
+                max(retrieved) <= _now_utc
+                and (_now_utc - min(retrieved)).total_seconds()
+                <= 4 * 3600)):
+        snapshot_id = _existing.pop() if _existing else (
+            "acquisition:" + min(retrieved).astimezone(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         for row in selections:
-            row.setdefault("odds_snapshot_id", snapshot_id)
-            check = row.get("odds_check")
-            if not isinstance(check, dict):
-                check = {}
-                row["odds_check"] = check
-            check.setdefault("checked_at", row.get("odds_retrieved_at"))
-            check.setdefault("snapshot_id", row["odds_snapshot_id"])
-            check.setdefault("market", row.get("market"))
-            check.setdefault("outcome", row.get("outcome"))
-            check.setdefault("book_odds", row.get("odds"))
+            row["odds_snapshot_id"] = snapshot_id
+            row["odds_check"] = {
+                "checked_at": (
+                    ((row.get("arbiter") or {}).get("final_pick")
+                     or {}).get("odds_retrieved_at")
+                    or row.get("odds_retrieved_at")),
+                "snapshot_id": snapshot_id,
+                "market": row.get("market"),
+                "outcome": row.get("outcome"),
+                "book_odds": row.get("odds")}
     try:
         import board_presentation as _bp
     except ImportError:
@@ -4165,10 +4178,16 @@ def stamp_board_provenance(rows, now=None, early=False):
             if str(row.get("eventId") or "").startswith(
                     "sr:match:11111111"):
                 _bp.stamp_placeholder(row)
-                if not row.get("placeholder_markets_bind") \
-                        and isinstance(row.get("event"), dict):
+                if isinstance(row.get("event"), dict) and (
+                        not row["event"].get("eventId")
+                        or str(row["event"].get("eventId"))
+                        == str(row.get("eventId"))):
                     probe = dict(row["event"])
-                    probe.setdefault("eventId", row.get("eventId"))
+                    probe["eventId"] = row.get("eventId")
+                    for _k in ("placeholder_id",
+                               "placeholder_bindable_markets",
+                               "placeholder_markets_bind"):
+                        probe.pop(_k, None)
                     _bp.stamp_placeholder(probe)
                     for key in ("placeholder_id",
                                 "placeholder_bindable_markets",
@@ -4933,6 +4952,7 @@ def main(argv=None):
         args.run_dir, names["verdicts_sidecar"])
     _write_json(record_path, result)
     applied = apply_to_verdicts(result, rows, now=now)
+    stamp_board_provenance(applied, now=now, early=args.early)
     # Lane 133: the promoted rows carry the envelope generation
     # identity, so agreement judges the board bytes the producer
     # actually wrote instead of a fixture-only shape.
