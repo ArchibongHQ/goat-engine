@@ -34,6 +34,7 @@ import grading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ci_skip import has_path, materialize_archived_run  # noqa: E402
+from hard_gate_fixture import write_ready_gate  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
@@ -371,6 +372,12 @@ class TestD27FlagGating(unittest.TestCase):
                 RUN2, stub,
                 names=("events.json", "enrichment_v2.json",
                        "football_data.json", "msport_comparison.json"))
+            # Batch drivers fail closed without a ready AI Mode
+            # enrichment census in the run folder; the stub carries
+            # the shared ready fixture for the 2 Dec board, exactly
+            # as golden_check stages it. Gate itself unchanged.
+            write_ready_gate(stub, board_date="2026-12-02",
+                             generation_id="gen1")
             with open(os.path.join(stub, "analysis_batches",
                                    "batch_4.json"), "w") as f:
                 json.dump({"batch": 4, "eventIds": [STUB_FIXTURE],

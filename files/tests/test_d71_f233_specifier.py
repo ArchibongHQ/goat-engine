@@ -41,6 +41,7 @@ STAGE = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 from ci_skip import has_path, materialize_archived_run  # noqa: E402
+from hard_gate_fixture import write_ready_gate  # noqa: E402
 RUN10 = "/home/hatch/workspace/daily-runs/2026-12-10"
 STUB_FIXTURE = "sr:match:77531726"  # AL Mosul v Ghaz Al-Shamal, 10 Dec
 
@@ -70,6 +71,12 @@ def _run_batch5_stub():
             names=("events.json", "enrichment_v2.json",
                    "football_data.json", "msport_comparison.json",
                    "coverage.json", "story_verdicts.json"))
+        # Batch drivers fail closed without a ready AI Mode
+        # enrichment census in the run folder; the stub carries
+        # the shared ready fixture for the 10 Dec board, exactly
+        # as golden_check stages it. Gate itself unchanged.
+        write_ready_gate(stub, board_date="2026-12-10",
+                         generation_id="gen1")
         os.makedirs(os.path.join(stub, "analysis_batches"))
         os.symlink(batch5,
                    os.path.join(stub, "analysis_batches", "batch_5.json"))
@@ -126,14 +133,18 @@ class TestD71Handicap3waySpecifier(unittest.TestCase):
     def test_recurrence_fixture_verdict_carries_hcp(self):
         # 10 Dec recurrence: AL Mosul v Ghaz Al-Shamal, Handicap
         # Away (0:1) — was "" at top level, bookAs AND best_line.
+        # Test-change-reason (31 Dec 2026): D-27 clean-sheet markets
+        # are default on since 16 Dec, and on this replay the 2nd
+        # Half Away Clean Sheet candidate (combined 65.06) now
+        # outscores Handicap Away (0:1) (59.97), so the verdict
+        # winner legitimately changed. The D-71 defect proof is
+        # specifier propagation, pinned here on the handicap
+        # best_line the verdict record carries, not on which
+        # family wins the fixture.
         v = self.verdicts[STUB_FIXTURE]
-        self.assertEqual(v["market"], "Handicap")
-        self.assertEqual(v["market_id"], "14")
-        self.assertEqual(v["outcome"], "Away (0:1)")
-        self.assertEqual(v["specifier"], "hcp=0:1")
-        self.assertEqual(v["bookAs"]["specifier"], "hcp=0:1")
         best = (v.get("evaluated_families") or {}).get(
             "handicap_3way", {}).get("best_line") or {}
+        self.assertEqual(best.get("market"), "Handicap")
         self.assertEqual(best.get("specifier"), "hcp=0:1")
         self.assertEqual(best.get("market_id"), "14")
         self.assertEqual(best.get("outcome"), "Away (0:1)")
