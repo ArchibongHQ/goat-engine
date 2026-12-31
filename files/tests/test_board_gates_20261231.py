@@ -104,6 +104,37 @@ class BoardGatesTest(unittest.TestCase):
         ap.stamp_board_provenance(rows)
         self.assertFalse(rows[0]["placeholder_markets_bind"])
 
+    def test_snapshot_now_none_future_refused_and_mixed(self):
+        import arbiter_producer as ap
+        rows = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                 "odds_retrieved_at": "2999-01-05T21:17:45Z"}]
+        ap.stamp_board_provenance(rows, now=None, early=True)
+        self.assertNotIn("odds_snapshot_id", rows[0])
+        rows = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "odds_snapshot_id": "snap-A",
+             "odds_retrieved_at": "2026-12-31T21:17:45Z",
+             "arbiter": {"final_pick": {
+                 "odds_snapshot_id": "snap-A"}}},
+            {"eventId": "sr:match:2", "verdict": "SELECTION",
+             "odds_retrieved_at": "2026-12-31T21:17:47Z",
+             "arbiter": {"final_pick": {
+                 "odds_snapshot_id": "snap-B"}}}]
+        from datetime import datetime, timezone
+        ap.stamp_board_provenance(
+            rows, now=datetime(2026, 12, 31, 21, 45,
+                               tzinfo=timezone.utc))
+        self.assertNotIn("odds_snapshot_id", rows[1])
+
+    def test_phantom_forged_count_no_event_refused(self):
+        import arbiter_producer as ap
+        rows = [{"eventId": "sr:match:111111110000001",
+                 "verdict": "NO_BET",
+                 "placeholder_markets_bind": True,
+                 "placeholder_bindable_markets": 5}]
+        ap.stamp_board_provenance(rows)
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
+
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
         import run_checklist
