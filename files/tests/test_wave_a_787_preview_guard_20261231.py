@@ -37,3 +37,26 @@ class PreviewGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ForgedPreviewTests(unittest.TestCase):
+    def test_omission_never_carries(self):
+        out = carry({"eventId":"sr:match:1","board_date":"2027-01-01","generation_id":"g2"},
+                    {"preview_status":"searched","previews_found":0})
+        self.assertNotEqual(out.get("preview_status"), "searched")
+    def test_alias_mismatch_refused(self):
+        out = carry({"eventId":"sr:match:1","board_date":"2027-01-01"},
+                    {"eventId":"sr:match:1","date":"2020-01-01",
+                     "preview_status":"searched","previews_found":0})
+        self.assertNotEqual(out.get("preview_status"), "searched")
+    def test_invalid_status_count_note_refused(self):
+        for rec in ({"preview_status":"searched<script>","previews_found":0},
+                    {"preview_status":"searched","previews_found":"999"},
+                    {"preview_status":"searched","previews_found":True},
+                    {"preview_status":"searched","previews_found":0,"preview_note":123}):
+            rec["eventId"]="sr:match:1"
+            out = carry({"eventId":"sr:match:1"}, rec)
+            self.assertNotEqual(out.get("preview_status"), rec["preview_status"])
+    def test_stale_handoff_not_attempted_yields_to_fresh_searched(self):
+        out = carry({"eventId":"sr:match:1","preview_status":"not-attempted","previews_found":None},
+                    {"eventId":"sr:match:1","preview_status":"searched","previews_found":7})
+        self.assertEqual(out["previews_found"], 7)

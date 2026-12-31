@@ -1643,19 +1643,35 @@ def _with_odds_check(sv, rec):
     # count (19 Dec 2026: 10 searched zeros shipped unknown, one
     # searched 3 shipped as 0). Where the outer record has a
     # status, its preview record wins as a set.
-    # Stale guard (Wave A 787): outer preview record carries only
-    # when identity matches, board date and generation agree where
-    # both sides name them, and the handoff has no fresher status
-    # of its own. A stale searched status must never mark a fixture
-    # searched in this run.
+    # Stale guard (Wave A 787), fail closed: identity present and
+    # equal on both sides; date and generation, where either side
+    # names them (alias keys included), present and equal on both;
+    # status allowlisted, count a non-boolean integer at or above
+    # zero, note a string or None. Omission never carries.
     rec = rec or {}
-    if rec.get("preview_status") and not out.get("preview_status"):
-        identity_ok = (not rec.get("eventId") or not out.get("eventId")
-                       or rec.get("eventId") == out.get("eventId"))
-        date_ok = all(
-            not rec.get(k) or not out.get(k) or rec.get(k) == out.get(k)
-            for k in ("board_date", "date", "generation_id"))
-        if identity_ok and date_ok:
+    status = rec.get("preview_status")
+    if status and out.get("preview_status") != "searched":
+        def _field(doc, keys):
+            for k in keys:
+                if doc.get(k):
+                    return doc.get(k)
+            return None
+        identity_ok = bool(rec.get("eventId") and out.get("eventId")
+                           and rec["eventId"] == out["eventId"])
+        date_ok = True
+        for keys in (("board_date", "date"),
+                     ("generation_id", "generation")):
+            a, b = _field(rec, keys), _field(out, keys)
+            if (a or b) and a != b:
+                date_ok = False
+        count = rec.get("previews_found")
+        valid = (status in ("searched", "not-attempted",
+                            "not-attempted-credit", "search-error")
+                 and isinstance(count, int)
+                 and not isinstance(count, bool) and count >= 0
+                 and (rec.get("preview_note") is None
+                      or isinstance(rec.get("preview_note"), str)))
+        if identity_ok and date_ok and valid:
             for key in ("previews_found", "preview_status",
                         "preview_note"):
                 out[key] = rec.get(key)
