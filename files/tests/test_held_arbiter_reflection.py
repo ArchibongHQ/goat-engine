@@ -5,6 +5,7 @@ codes zero, and the named field or path in the fault.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -300,12 +301,12 @@ class TestHeldBinding(HeldFixture):
         # Lane728 root cause two: judge the bind in a fresh
         # subprocess whose import surface matches a real pinned
         # run (Python path is repository files only), never in
-        # this host worker. A host worker may already carry
-        # scripts/rejected_grep, loaded by another test file from
-        # outside files, and judging host modules made this test
-        # fail under suite resharing. The production refusal is
-        # unchanged: the rogue mode still proves an outside module
-        # refuses by name inside the isolated process.
+        # this host worker. A host worker may already carry an
+        # outside-files fixture module loaded by another test file,
+        # and judging host modules made this test fail under suite
+        # resharing. The production refusal is unchanged: the rogue
+        # mode still proves an outside module refuses by name inside
+        # the isolated process.
         script = (
             "import json, sys, types\n"
             "sys.path.insert(0, sys.argv[1])\n"
@@ -348,34 +349,62 @@ class TestHeldBinding(HeldFixture):
         return json.loads(done.stdout.strip().splitlines()[-1])
 
     def test_held_transitive_module_drift_refuses(self):
-        # Simulate the reshared suite worker: another test file
-        # has already loaded scripts/rejected_grep, which sits
-        # outside files, into this host process.
-        scripts = str(REPO / "scripts")
-        if scripts not in sys.path:
-            sys.path.insert(0, scripts)
-        import rejected_grep  # noqa: F401
-        self.assertIn("rejected_grep", sys.modules)
-        head = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
-        tree = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD^{tree}"],
-            text=True).strip()
-        plain = self._bind_in_subprocess(head, tree, "plain")
-        self.assertTrue(plain["ok"], plain)
-        self.assertIn("held_arbiter_reflection", plain["modules"])
-        self.assertNotIn("rejected_grep", plain["modules"])
-        drift = self._bind_in_subprocess(head, tree, "drift")
-        self.assertFalse(drift["ok"], drift)
-        self.assertEqual(drift["code"], "module_drift")
-        self.assertIn("held_arbiter_reflection", drift["field"])
-        rogue = self._bind_in_subprocess(head, tree, "rogue")
-        self.assertFalse(rogue["ok"], rogue)
-        self.assertEqual(rogue["code"], "module_outside_repository")
-        self.assertIn("rogue_held_module", rogue["field"])
-        self.assertEqual(held._hash_tree(self.canonical),
-                         self.canonical_before)
-        self.assertEqual(list(self.held_output.iterdir()), [])
+        # Simulate the reshared suite worker: another test file has
+        # already loaded a fixture module that sits outside files,
+        # into this host process. The fixture module is made here in
+        # a temporary directory rather than borrowed from scripts/,
+        # so the test does not depend on a real repository module.
+        fixture_dir = Path(self.tmp.name) / "reshared_modules"
+        fixture_dir.mkdir()
+        fixture_path = fixture_dir / "rejected_grep.py"
+        fixture_path.write_text("FIXTURE = True\n", encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(
+            "rejected_grep", fixture_path)
+        module = importlib.util.module_from_spec(spec)
+        path_before = list(sys.path)
+        absent = object()
+        module_before = sys.modules.get("rejected_grep", absent)
+        sys.path.insert(0, str(fixture_dir))
+        sys.modules["rejected_grep"] = module
+        try:
+            spec.loader.exec_module(module)
+            self.assertIn("rejected_grep", sys.modules)
+            head = subprocess.check_output(
+                ["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                text=True).strip()
+            tree = subprocess.check_output(
+                ["git", "-C", str(REPO), "rev-parse", "HEAD^{tree}"],
+                text=True).strip()
+            plain = self._bind_in_subprocess(head, tree, "plain")
+            self.assertTrue(plain["ok"], plain)
+            self.assertIn("held_arbiter_reflection", plain["modules"])
+            self.assertNotIn("rejected_grep", plain["modules"])
+            drift = self._bind_in_subprocess(head, tree, "drift")
+            self.assertFalse(drift["ok"], drift)
+            self.assertEqual(drift["code"], "module_drift")
+            self.assertIn("held_arbiter_reflection", drift["field"])
+            rogue = self._bind_in_subprocess(head, tree, "rogue")
+            self.assertFalse(rogue["ok"], rogue)
+            self.assertEqual(rogue["code"], "module_outside_repository")
+            self.assertIn("rogue_held_module", rogue["field"])
+            self.assertEqual(held._hash_tree(self.canonical),
+                             self.canonical_before)
+            self.assertEqual(list(self.held_output.iterdir()), [])
+        finally:
+            # Restore the prior sys.modules registration, or remove
+            # the fixture if there was none, and restore sys.path,
+            # so the test leaks neither into later tests in this
+            # worker and destroys no module another test loaded.
+            if module_before is absent:
+                sys.modules.pop("rejected_grep", None)
+            else:
+                sys.modules["rejected_grep"] = module_before
+            sys.path[:] = path_before
+        if module_before is absent:
+            self.assertNotIn("rejected_grep", sys.modules)
+        else:
+            self.assertIs(sys.modules["rejected_grep"], module_before)
+        self.assertEqual(sys.path, path_before)
 
     def test_held_lawful_binding_prints_codes_zero(self):
         inventory = held._inventory_exact_inputs(
