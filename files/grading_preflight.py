@@ -330,15 +330,15 @@ def _normalise_pick(row):
     """
     signed, divergence = _signed_record(row)
     pick = {
-        "eventId": signed.get("eventId") or row.get("eventId"),
+        "eventId": signed.get("eventId") or signed.get("event_id") or row.get("eventId") or row.get("event_id"),
         "home": signed.get("home") or row.get("home"),
         "away": signed.get("away") or row.get("away"),
-        "market": signed.get("market"),
-        "market_family": signed.get("market_family"),
-        "market_id": signed.get("market_id"),
-        "outcome": signed.get("outcome"),
-        "specifier": signed.get("specifier"),
-        "odds": signed.get("odds"),
+        "market": signed.get("market") or row.get("market"),
+        "market_family": signed.get("market_family") or row.get("market_family"),
+        "market_id": signed.get("market_id") or row.get("market_id"),
+        "outcome": signed.get("outcome") or row.get("outcome"),
+        "specifier": signed.get("specifier") if signed.get("specifier") is not None else row.get("specifier"),
+        "odds": signed.get("odds") or row.get("odds"),
     }
     return pick, divergence
 

@@ -1957,11 +1957,22 @@ def judge_gate_decision(result):
                     "degraded_label": None,
                     "distinct_decided_fixtures": distinct,
                     "judge_claim_allowed": False}
+        blockers = [name for name in uncovered if name in (
+            "unknown_rows_present", "producer_fault_rows_present",
+            "duplicate_event_rows_present",
+            "invalid_event_id_rows_present")]
+        if blockers:
+            return {"ok": False, "reasons": blockers,
+                    "warnings": [], "present_classes": list(present),
+                    "degraded": True,
+                    "degraded_label": None,
+                    "distinct_decided_fixtures": distinct,
+                    "judge_claim_allowed": False}
         warnings = []
         if not minimum or distinct < 3:
             warnings.append("minimum_three_distinct_decided")
         for name in uncovered:
-            if isinstance(name, str) and name:
+            if isinstance(name, str) and name and name not in blockers:
                 warnings.append(name)
         if gap_class == "wider_uncovered":
             warnings.append("wider_uncovered")
