@@ -33,6 +33,7 @@ Lucky code is never read or printed.
 import argparse
 import json
 import os
+import re
 from datetime import datetime, timezone
 import sys
 
@@ -155,12 +156,16 @@ def main(argv=None):
         slip = json.load(f)
     # Stale-slip guard: a slip dated for another day must never be
     # messaged as today's Feeling Lucky. The run folder name is the
-    # expected date when it carries one.
+    # expected date when it carries one; otherwise today in WAT, so
+    # a non-date folder name cannot bypass the guard.
+    from zoneinfo import ZoneInfo
     run_name = os.path.basename(os.path.normpath(run_dir))
-    if len(run_name) == 10 and run_name[4] == "-" \
-            and slip.get("date") != run_name and not args.dry_run:
-        print(f"REFUSED: slip date {slip.get('date')} != run date "
-              f"{run_name}; stale slip never sends", file=sys.stderr)
+    expected = run_name if re.fullmatch(r"\d{4}-\d{2}-\d{2}",
+                                        run_name) else datetime.now(
+        ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+    if slip.get("date") != expected and not args.dry_run:
+        print(f"REFUSED: slip date {slip.get('date')} != expected "
+              f"{expected}; stale slip never sends", file=sys.stderr)
         return 1
     code_rec = None
     code_path = os.path.join(run_dir, "feeling_lucky_code.json")

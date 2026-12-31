@@ -160,6 +160,16 @@ class StaleBoardGuardTests(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.run, "feeling_lucky_message.txt")))
 
+    def test_sender_refuses_stale_slip_in_non_date_folder(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        with open(os.path.join(plain, "feeling_lucky.json"), "w") as h:
+            json.dump({"date": "2026-12-09", "legs": []}, h)
+        rc = sfl.main(["--run-dir", plain])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(plain, "feeling_lucky_message.txt")))
+
 
 if __name__ == "__main__":
     unittest.main()
