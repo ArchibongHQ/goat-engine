@@ -124,6 +124,12 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
     naming another date or generation refuses on any pack, so a
     stale pack file can never drive today's job. Packs with tasks
     and no stamp stay lawful: their tasks gate analysis by state.
+    The tasks argument is this pack's own tasks, never the saved
+    job union: the stamp counts the pack it was produced with,
+    while retained early tasks in the union still gate analysis
+    by state. Comparing the stamp to the union refused the
+    lawful 31 Dec 2026 early to main carryover, 467 stamped main
+    tasks beside 471 union tasks.
     """
     stamp = pack.get("producer") if isinstance(pack, dict) else None
     if stamp is not None:
@@ -195,7 +201,11 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
     # the one that gets saved.
     _preview, tasks = _job_for(run_dir, board_date, generation_id,
                                pack, batch_size, lease_seconds)
-    _check_pack_provenance(pack, board_date, generation_id, tasks)
+    # Stamp provenance binds to this pack alone; the union in
+    # tasks stays the evidence and gate population, so retained
+    # early tasks are never lost and never read as a stamp lie.
+    _check_pack_provenance(pack, board_date, generation_id,
+                           tasks_from_tiers(pack))
     known_queries = {t["query"] for t in tasks}
     refused = sorted(q for q in evidence if q not in known_queries)
     usable = {q: text for q, text in evidence.items()

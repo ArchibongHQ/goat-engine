@@ -393,7 +393,17 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("64", withheld_notes[-1])
         self.assertIn("845", withheld_notes[-1])
         self.assertIn("909 unique names", withheld_notes[-1])
-        self.assertEqual(manifest["notes"][-1], withheld_notes[-1])
+        # Test-change-reason: dns_bootstrap shim note joined
+        # 31 Dec 2026 and is the last manifest note; the withheld
+        # note keeps its historical 845 and 909 recount above.
+        dns_notes = [note for note in manifest["notes"]
+                     if note.startswith(
+                         "Dns bootstrap shim sync route")]
+        self.assertTrue(dns_notes)
+        self.assertIn("oracle_shims/dns_bootstrap.py",
+                      dns_notes[-1])
+        self.assertIn("911 unique names", dns_notes[-1])
+        self.assertEqual(manifest["notes"][-1], dns_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -402,7 +412,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        self.assertEqual(len(manifest["import_closure"]), 845)
+        self.assertEqual(len(manifest["import_closure"]), 847)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026
 
 
 if __name__ == "__main__":

@@ -78,11 +78,11 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # and reasons producer joined core (60) with sixteen closure
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # modules: recount 845 closure, 909 unique.
-        self.assertEqual(len(closure), 845)
+        self.assertEqual(len(closure), 847)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 909)
+        self.assertEqual(len(set(core + closure)), 911)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:

@@ -1682,8 +1682,8 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        self.assertEqual(len(manifest["import_closure"]), 845)
-        self.assertEqual(len(names), 909)
+        self.assertEqual(len(manifest["import_closure"]), 847)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026
+        self.assertEqual(len(names), 911)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

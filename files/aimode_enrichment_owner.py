@@ -1481,10 +1481,13 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
 
     The pack producer stamp is the acquired universe record.
     Its fixture identities, fixture count, total queries and
-    task count must agree with census coverage and the owner
-    job, pack tasks must match owner job tasks exactly, and
-    required fields must match pack tasks plus structured
-    present fields. An omitted fixture or field blocks by
+    task count must agree with census coverage and with this
+    pack, every pack task must be present in the owner job,
+    and required fields must match pack tasks plus structured
+    present fields. Retained early tasks in the owner job union
+    are lawful carryover, never a provenance mismatch: they
+    still gate by state, and the stamp counts the main pack
+    alone. An omitted fixture, field or pack task blocks by
     bounded label and count. Writes nothing.
     """
     if not run_dir:
@@ -1538,9 +1541,8 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     except (TypeError, ValueError, KeyError):
         return blockers + [
             "pack_provenance: pack tasks malformed count 1"], []
-    if stamp.get("task_count") != len(tasks) \
-            or stamp.get("total_queries") != len(pack_tasks) \
-            or len(pack_tasks) != len(tasks):
+    if stamp.get("task_count") != len(pack_tasks) \
+            or stamp.get("total_queries") != len(pack_tasks):
         blockers.append(
             "pack_provenance: task count differs stamp %s "
             "pack %d owner_job %d"
@@ -1549,12 +1551,16 @@ def _pack_blockers(run_dir, census, coverage, tasks, count):
     def identity(task):
         return (task.get("event_id"), task.get("field"),
                 task.get("side") or "", task.get("query"))
-    if sorted(map(identity, pack_tasks)) != sorted(
-            map(identity, tasks)):
+    from collections import Counter
+    missing = Counter(map(identity, pack_tasks)) - Counter(
+        map(identity, tasks))
+    if missing:
         blockers.append(
-            "pack_provenance: pack tasks differ from owner "
-            "job pack_count %d owner_job_count %d"
-            % (len(pack_tasks), len(tasks)))
+            "pack_provenance: pack tasks missing from owner "
+            "job missing_count %d pack_count %d "
+            "owner_job_count %d"
+            % (sum(missing.values()), len(pack_tasks),
+               len(tasks)))
     structured = census.get("structured_present") or []
     required = {(t.get("event_id"), t.get("field"),
                  t.get("side") or "") for t in pack_tasks}
