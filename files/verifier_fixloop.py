@@ -317,9 +317,12 @@ def run_fix_loop(verdict, run_dir, date, gate_runner, fix_config,
               "gate_exit": exit_code, "new_verdict": new_state},
              "Fix attempt %d/%d (%s): re-gate returned %s."
              % (attempt_no, max_attempts, fix_class, new_state or "no verdict"),
-             "CLEARED" if new_state in ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED") else "STILL_WITHHELD",
+             "CLEARED" if exit_code == 0 and new_state in ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED") else "STILL_WITHHELD",
              "command exit %s; gate exit %s" % (attempt.get("command_exit"), exit_code))
-        if new_state in ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED"):
+        # A pass string with a non-zero gate exit is not a pass
+        # (18 Dec 2026: exit 2 plus a stale PASS_LABELLED cleared
+        # the withheld event). Only exit 0 with a fresh pass clears.
+        if exit_code == 0 and new_state in ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED"):
             return {"outcome": "CLEARED", "attempts": attempts,
                     "final_verdict": new_verdict, "escalation": None,
                     "diagnosis": diagnosis}

@@ -33,6 +33,7 @@ Lucky code is never read or printed.
 import argparse
 import json
 import os
+import re
 from datetime import datetime, timezone
 import sys
 
@@ -135,7 +136,7 @@ def build_message(slip, code_rec, revised=False):
         "\n".join(lines), "whatsapp", exact_values=exact)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--out-dir", default=None)
@@ -143,7 +144,7 @@ def main():
     ap.add_argument("--revised", action="store_true",
                     help="REVISED Feeling Lucky superseding this "
                          "morning's (old code never printed)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
@@ -153,6 +154,19 @@ def main():
     with open(os.path.join(run_dir, "feeling_lucky.json"),
               encoding="utf-8") as f:
         slip = json.load(f)
+    # Stale-slip guard: a slip dated for another day must never be
+    # messaged as today's Feeling Lucky. The run folder name is the
+    # expected date when it carries one; otherwise today in WAT, so
+    # a non-date folder name cannot bypass the guard.
+    from zoneinfo import ZoneInfo
+    run_name = os.path.basename(os.path.normpath(run_dir))
+    expected = run_name if re.fullmatch(r"\d{4}-\d{2}-\d{2}",
+                                        run_name) else datetime.now(
+        ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+    if slip.get("date") != expected and not args.dry_run:
+        print(f"REFUSED: slip date {slip.get('date')} != expected "
+              f"{expected}; stale slip never sends", file=sys.stderr)
+        return 1
     code_rec = None
     code_path = os.path.join(run_dir, "feeling_lucky_code.json")
     if os.path.exists(code_path):
