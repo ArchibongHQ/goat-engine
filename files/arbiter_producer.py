@@ -2402,6 +2402,30 @@ def build(run_dir, now=None, future_only=True, checker=None,
     # a proof spin checker forces booking off and withheld on
     # the result and board verification before promotion.
     arbiter_judge.enforce_booking_authority(result, checker)
+    # W4 G fresh census: the producer builds the per-final coverage
+    # census over hashed artefacts for this one generation, with the
+    # five zero-count classes named separately and a second-reader
+    # recount. Any named withholding reason turns booking off.
+    try:
+        result["run_dir"] = run_dir
+        result["arbiter_fresh_census"] = fresh_census_from_result(
+            result, applied=applied, now=now)
+        _fresh_reasons = result["arbiter_fresh_census"].get(
+            "withholding_reasons") or []
+        result["arbiter_fresh_census_blocked"] = list(_fresh_reasons)
+        if _fresh_reasons:
+            result["booking_allowed"] = False
+            result["withheld"] = True
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        result["arbiter_fresh_census"] = {
+            "withheld": True,
+            "withholding_reasons": [
+                "census_build_failed:%s" % type(exc).__name__],
+            "rows": [], "counts": {}}
+        result["arbiter_fresh_census_blocked"] = list(
+            result["arbiter_fresh_census"]["withholding_reasons"])
+        result["booking_allowed"] = False
+        result["withheld"] = True
     if held:
         # Held stamps last, over every earlier field: no
         # verification pass inside held mode may turn booking
@@ -4197,6 +4221,138 @@ def _judge_environ_from_args(args, environ=None):
     return judge_environ
 
 
+def fresh_census_from_result(result, applied=None, now=None,
+                             artefact_hashes=None):
+    """Build the fresh Arbiter coverage census from production rows.
+
+    Inputs: producer result dict, applied verdict rows (read from
+    result when omitted), optional epoch, optional artefact hash map.
+    Outputs: arbiter_census_recount census document with per-final rows,
+    five zero-count classes, hashes, booleans and second-reader recount.
+    Kicked-off buffer exclusions and No bet decisions are named and
+    skipped rather than counted as uncovered faults. Failures: never
+    raises; malformed inputs become named withholding reasons.
+    """
+    import hashlib
+    import arbiter_census_recount as acr
+    result = result if isinstance(result, dict) else {}
+    if applied is None:
+        applied = result.get("applied") or result.get("verdicts") or []
+    applied_by_id = {}
+    for row in applied if isinstance(applied, (list, tuple)) else []:
+        if isinstance(row, dict):
+            applied_by_id[str(row.get("eventId")
+                              or row.get("event_id"))] = row
+    population = ((result.get("reconciliation") or {})
+                  .get("category_population") or {})
+    fixture_covered = set(
+        str(item) for item in
+        (population.get("fixture_covered_event_ids") or []))
+    exact_covered = set(
+        str(item) for item in
+        (population.get("exact_covered_event_ids") or []))
+    synthetic_only = set(
+        str(item) for item in
+        (population.get("synthetic_only_event_ids") or []))
+    buffer_ids = set(
+        str(item) for item in
+        (result.get("buffer_excluded_event_ids") or []))
+    rows = []
+    skipped_no_bet = 0
+    skipped_buffer = 0
+    for fixture in result.get("fixtures") or []:
+        if not isinstance(fixture, dict):
+            continue
+        final = fixture.get("final_pick")
+        if not isinstance(final, dict):
+            continue
+        event_id = str(fixture.get("event_id")
+                       or final.get("event_id") or "")
+        if not event_id:
+            continue
+        if event_id in buffer_ids:
+            skipped_buffer += 1
+            continue
+        applied_row = applied_by_id.get(event_id) or {}
+        if applied_row and applied_row.get("verdict") != "SELECTION":
+            skipped_no_bet += 1
+            continue
+        final_id = final.get("event_id")
+        mismatched = (isinstance(final_id, str) and final_id.strip()
+                      and final_id.strip() != event_id)
+        signed_fields = (isinstance(final.get("chosen_engine"), str)
+                         and bool(final.get("chosen_engine").strip())
+                         and isinstance(final.get("market"), str)
+                         and bool(final.get("market").strip())
+                         and isinstance(final.get("outcome"), str)
+                         and bool(final.get("outcome").strip())
+                         and isinstance(final.get("odds"), (int, float))
+                         and not isinstance(final.get("odds"), bool))
+        unstamped = not signed_fields
+        exclusion = str(applied_row.get("exclusion_reason") or "")
+        covered = event_id in fixture_covered or \
+            exclusion.startswith("Booked on at least one slip")
+        lower_exclusion = exclusion.lower()
+        no_lawful_home = (not covered) and any(
+            marker in lower_exclusion for marker in (
+                "market gone", "kickoff", "buffer",
+                "no lawful home", "kicked off"))
+        exception = fixture.get("exception") or final.get("exception")
+        rows.append({
+            "event_id": event_id,
+            "covered": bool(covered),
+            "exact_covered": bool(event_id in exact_covered),
+            "unstamped": bool(unstamped),
+            "mismatched": bool(mismatched),
+            "synthetic_only": bool(event_id in synthetic_only),
+            "no_lawful_home": bool(no_lawful_home),
+            "exception": exception,
+        })
+    hashes = artefact_hashes
+    if not isinstance(hashes, dict) or not hashes:
+        blob = {
+            "applied": applied,
+            "slips": result.get("_canonical_slips_document"),
+            "reconciliation": result.get("reconciliation"),
+        }
+        encoded = json.dumps(blob, sort_keys=True, separators=(",", ":"),
+                             default=str).encode("utf-8")
+        hashes = {
+            "applied_rows": "sha256:" + hashlib.sha256(
+                encoded).hexdigest(),
+        }
+    generation_id = result.get("generation_id")
+    if not isinstance(generation_id, str) or not generation_id.strip():
+        try:
+            import board_generation
+            generation_id = board_generation.read_generation(
+                result.get("run_dir") or ".") \
+                if hasattr(board_generation, "read_generation") else None
+        except Exception:
+            generation_id = None
+    booking_allowed = result.get("booking_allowed") is True
+    canonical_promoted = (booking_allowed
+                          and result.get("withheld") is not True)
+    census = acr.fresh_census(
+        rows, generation_id, hashes,
+        booking_allowed=booking_allowed,
+        canonical_promoted=canonical_promoted, now=now)
+    census["recount"] = acr.recount_census(census)
+    reasons = acr.withholding_reasons(census)
+    if isinstance(census.get("recount"), dict) \
+            and not census["recount"].get("ok") \
+            and not any(str(value).startswith("census_recount_mismatch:")
+                        for value in reasons):
+        reasons = list(reasons) + [
+            "census_recount_mismatch:%s" % item
+            for item in census["recount"].get("mismatches") or []]
+    census["withholding_reasons"] = reasons
+    census["skipped_no_bet_finals"] = skipped_no_bet
+    census["skipped_buffer_finals"] = skipped_buffer
+    census["row_source"] = "arbiter_producer.build"
+    return census
+
+
 def _promotion_judge_gate(result):
     """Read the mechanical judge gate for one promotion candidate."""
     try:
@@ -4224,6 +4380,14 @@ def promotion_allowed(result, slips_built):
     summary = result.get("summary") or {}
     if not _promotion_judge_gate(result).get("ok"):
         return False
+    _census = result.get("arbiter_fresh_census")
+    if isinstance(_census, dict):
+        try:
+            import arbiter_census_recount
+            if arbiter_census_recount.withholding_reasons(_census):
+                return False
+        except Exception:
+            return False
     return summary.get("producer_faults") == 0 \
         and bool(slips_built) \
         and result.get("booking_allowed") is True \
@@ -4265,6 +4429,17 @@ def promotion_contract(result, slips_built, generation_conflict=None):
         judge_reasons = list(judge_decision.get("reasons") or []) \
             or ["judge_gate_failed"]
         reasons.extend(judge_reasons)
+    census_reasons = []
+    if isinstance(result.get("arbiter_fresh_census"), dict):
+        try:
+            import arbiter_census_recount
+            census_reasons = list(
+                arbiter_census_recount.withholding_reasons(
+                    result["arbiter_fresh_census"]))
+        except Exception:
+            census_reasons = ["census_recount_mismatch:malformed"]
+        if census_reasons:
+            reasons.extend(census_reasons)
     promoted = promotion_allowed(result, slips_built) \
         and not generation_conflict
     if promoted:
@@ -4274,7 +4449,8 @@ def promotion_contract(result, slips_built, generation_conflict=None):
         # uncovered class names from the mechanical gate.
         _closed = [r for r in PROMOTION_BLOCKED_REASONS
                    if r in reasons]
-        _extra = [r for r in judge_reasons if r not in _closed]
+        _extra = [r for r in list(judge_reasons) + list(census_reasons)
+                  if r not in _closed]
         reasons = _closed + _extra
         if not reasons:
             reasons = ["booking_allowed_false"]

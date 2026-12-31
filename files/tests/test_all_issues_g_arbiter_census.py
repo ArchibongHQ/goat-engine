@@ -173,5 +173,113 @@ class RecountTests(unittest.TestCase):
                             for r in reasons))
 
 
+class ProducerWiringTests(unittest.TestCase):
+    """Production path: arbiter_producer.build calls the fresh census."""
+
+    def _run_build(self, verdicts):
+        import json
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from unittest import mock
+        import arbiter_producer as producer
+        import arbiter_producers
+        import oracle_adapter
+        wat = timezone(timedelta(hours=1))
+        kickoff = (datetime.now(wat) + timedelta(hours=3)).isoformat()
+        rows = []
+        for event, verdict in verdicts:
+            row = {
+                "eventId": event, "home": "Home FC", "away": "Away FC",
+                "kickoff_wat": kickoff, "verdict": verdict,
+                "market": None, "outcome": None, "odds": None,
+                "confidence": None, "data_score_published": 65,
+                "gate_labels": [],
+                "story_pick": {"family": "totals",
+                               "market": "Over/Under",
+                               "outcome": "Over 1.5", "odds": 1.40,
+                               "confidence": 72.0, "story": "GOALS"},
+                "evaluated_families": {
+                    "totals": {"best_line": {
+                        "market": "Over/Under",
+                        "specifier": "total=1.5",
+                        "outcome": "Over 1.5", "odds": 1.40,
+                        "confidence": 72.0, "combined_score": 50,
+                        "implied_prob": 68.0}},
+                    "btts": {"best_line": {
+                        "market": "Both Teams To Score",
+                        "specifier": "", "outcome": "Yes",
+                        "odds": 1.85, "confidence": 58.0,
+                        "combined_score": 45,
+                        "implied_prob": 52.0}},
+                    "under": {"best_line": {
+                        "market": "Over/Under",
+                        "specifier": "total=2.5",
+                        "outcome": "Under 2.5", "odds": 1.70,
+                        "confidence": 60.0, "combined_score": 99,
+                        "implied_prob": 56.0}},
+                },
+            }
+            if verdict == "SELECTION":
+                row.update({
+                    "market": "Over/Under", "specifier": "total=1.5",
+                    "outcome": "Over 1.5", "odds": 1.40,
+                    "odds_retrieved_at": datetime.now(wat).isoformat(),
+                    "confidence": 72.0, "slip_eligible": True,
+                    "gate_labels": ["clean"], "thin_data": False,
+                    "implied_prob": 64.0, "ev_value": -2.0})
+            rows.append(row)
+        oracle_no_pick = [{
+            "status": "no_bet", "chosen": None,
+            "no_bet_reason": "insufficient stats",
+            "reason": "insufficient stats",
+            "story_scores": {}, "story_unscored": {}, "coverage": {},
+            "stats_src": None, "fixture_class": "senior",
+            "priced_market_keys": [], "missing_features": [],
+            "warnings": [],
+            "oracle_version": oracle_adapter.ORACLE_VERSION}
+            for _ in rows]
+        with tempfile.TemporaryDirectory() as run:
+            with open(os.path.join(run, "verdicts.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump({"verdicts": rows}, fh)
+            with mock.patch.object(
+                    arbiter_producers.oracle_adapter,
+                    "run_oracle_many", return_value=oracle_no_pick):
+                return producer.build(run)
+
+    def test_producer_build_attaches_fresh_census_with_recount(self):
+        import arbiter_producer as producer
+        result, _rows, _selected = self._run_build([
+            ("sr:sel1", "SELECTION"), ("sr:nobet1", "NO_BET")])
+        census = result.get("arbiter_fresh_census")
+        self.assertIsInstance(census, dict)
+        self.assertEqual(census.get("schema"), acr.SCHEMA)
+        self.assertTrue(census.get("artefact_hashes"))
+        self.assertTrue(census["recount"]["ok"],
+                        census["recount"]["mismatches"])
+        self.assertEqual(census["counts"]["finals"], 1)
+        self.assertEqual(census["skipped_no_bet_finals"], 1)
+        self.assertIn("uncovered", census["counts"])
+        for key in ("uncovered", "unstamped", "mismatched",
+                    "synthetic_only", "no_lawful_home"):
+            self.assertIn(key, census["counts"])
+
+    def test_forged_uncovered_census_withholds_promotion(self):
+        import arbiter_producer as producer
+        result, _rows, _selected = self._run_build([
+            ("sr:sel1", "SELECTION")])
+        bad = acr.fresh_census(
+            [row("sr:sel1", covered=False, exact_covered=False)],
+            "gen-1", HASHES, True, True)
+        result["arbiter_fresh_census"] = bad
+        result["booking_allowed"] = True
+        result["withheld"] = False
+        self.assertFalse(producer.promotion_allowed(result, True))
+        contract = producer.promotion_contract(result, True)
+        self.assertIs(contract["canonical_promoted"], False)
+        self.assertTrue(any(str(r).startswith("uncovered=")
+                            for r in contract["promotion_blocked_reasons"]))
+
+
 if __name__ == "__main__":
     unittest.main()
