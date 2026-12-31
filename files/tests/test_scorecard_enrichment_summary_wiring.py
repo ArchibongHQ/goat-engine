@@ -122,6 +122,21 @@ class TestScorecardEnrichmentSummaryWiring(unittest.TestCase):
         self.assertNotIn("<i>note</i>", doc)
         self.assertIn("not recorded", doc)
 
+    def test_wrong_shape_steps_do_not_crash_scorecard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = builder.build(builder.gather(
+                _run_dir(tmp, {"steps": 123}), "main"))
+        self.assertIn("Enrichment steps: 0 of 0", doc)
+
+    def test_non_finite_counts_read_not_recorded(self):
+        summary = {"steps": [{"name": "coverage", "status": "ok",
+                              "duration_ms": float("nan"),
+                              "detail": {"needed": float("inf")}}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = builder.build(builder.gather(
+                _run_dir(tmp, summary), "main"))
+        self.assertIn("needed not recorded", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -107,6 +107,7 @@ staked. The morning scoring is the final word.
 import argparse
 import html
 import json
+import math
 import os
 import sys
 from datetime import date, datetime
@@ -1938,8 +1939,11 @@ def section_harm_coverage(data):
 
 
 def _count(value):
+    # File data is untrusted: reject booleans, negatives and the
+    # non-finite floats json.load accepts (NaN, Infinity, 1e999),
+    # which would otherwise crash int() and lose the whole card.
     if isinstance(value, bool) or not isinstance(value, (int, float)) \
-            or value < 0:
+            or not math.isfinite(value) or value < 0:
         return "not recorded"
     return str(int(value))
 
@@ -2208,8 +2212,9 @@ def section_enrichment_summary(data):
             "no step standing is quoted and this must never read as "
             "every step ran.</p>")
         return "\n".join(out) + "\n"
-    steps = [s for s in summary.get("steps") or []
-             if isinstance(s, dict)]
+    raw_steps = summary.get("steps")
+    steps = [s for s in raw_steps if isinstance(s, dict)] \
+        if isinstance(raw_steps, list) else []
     known = ("ok", "partial", "missing", "failed")
     ok = [s for s in steps if s.get("status") == "ok"]
     nothing = [s for s in steps
