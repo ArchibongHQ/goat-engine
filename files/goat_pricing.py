@@ -782,16 +782,23 @@ def repair_verdict_pricing(verdict, dc_odds=None):
         reasons.append("no_odds")
     if not isinstance(c_hat, (int, float)) or isinstance(c_hat, bool):
         reasons.append("no_c_hat")
-    if _uniform_implied_in_verdict(v):
+    fam = str(v.get("market_family") or "").strip().lower()
+    is_dc = fam == "double_chance" or (
+        not fam and "double chance" in str(v.get("market") or "").lower())
+    # The placeholder is a 1X2 implied triple. It blocks only
+    # claims priced from that triple (1X2 and Double Chance).
+    # A handicap final priced from its own market was fenced
+    # everywhere by a not-offered 1X2 placeholder recorded in
+    # evaluated families (31 Dec 2026, The New Saints).
+    _market_name = str(v.get("market") or "").strip().lower()
+    if _uniform_implied_in_verdict(v) and (
+            is_dc or fam == "1x2" or _market_name == "1x2"):
         reasons.append("uniform_implied_placeholder")
     if v.get("push_split_known") is False:
         # 22 Dec 2026: an unknown push split was priced as a zero
         # push chance, inventing an expected value. Suppress the
         # claim until the split is known.
         reasons.append("push_split_unknown")
-    fam = str(v.get("market_family") or "").strip().lower()
-    is_dc = fam == "double_chance" or (
-        not fam and "double chance" in str(v.get("market") or "").lower())
     if isinstance(c_hat, (int, float)) and not isinstance(c_hat, bool):
         v["p_win_pct"] = float(c_hat)
         v["p_push_pct"] = push
