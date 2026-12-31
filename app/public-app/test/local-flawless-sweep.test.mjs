@@ -163,3 +163,15 @@ test('date and run id formats are strict', () => {
   assert.equal(validRunId('run-1_A'), true);
   assert.equal(validRunId('../x'), false);
 });
+
+test('negative test counts refuse', () => {
+  const { dir, head, date, runId } = makeValidRun();
+  try {
+    const p = join(dir, 'surface-backend.json');
+    const s = JSON.parse(readFileSync(p, 'utf8'));
+    s.tests = { total: 1, pass: -1, fail: 0, skipped: 2, exitCode: 0 };
+    writeFileSync(p, JSON.stringify(s));
+    const result = verifyArtefacts(dir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
+    assert.equal(result.ok, false);
+  } finally { cleanup(dir); }
+});

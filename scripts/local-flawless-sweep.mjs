@@ -45,7 +45,7 @@ function cleanTree(root = ROOT) {
   return execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim() === '';
 }
 function scrubbedEnv() {
-  const keep = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ'];
+  const keep = ['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ'];
   const env = {};
   for (const k of keep) if (process.env[k]) env[k] = process.env[k];
   env.NODE_ENV = 'test';
@@ -55,7 +55,10 @@ function redact(text) {
   return String(text)
     .replace(/(Bearer\s+)[A-Za-z0-9._-]+/g, '$1[redacted]')
     .replace(/("(?:token|password|secret|api[_-]?key|authorization)"\s*:\s*")[^"]*"/gi, '$1[redacted]"')
-    .replace(/\b(?:sk|ghp|gho|github_pat)_[A-Za-z0-9_]{12,}\b/g, '[redacted]');
+    .replace(/\b(?:sk|ghp|gho|github_pat)[-_][A-Za-z0-9_-]{12,}\b/g, '[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[redacted]')
+    .replace(/\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s"']+/gi, '[redacted]')
+    .replace(/("(?:accessToken|refreshToken|session|cookie|hash)"\s*:\s*")[^"]*"/gi, '$1[redacted]"');
 }
 
 function addRaw(ctx, file, body) {
@@ -66,7 +69,7 @@ function addRaw(ctx, file, body) {
 }
 
 function check(ctx, name, ok, detail = '') {
-  ctx.checks.push({ name, ok: Boolean(ok), detail: String(detail).slice(0, 400) });
+  ctx.checks.push({ name, ok: Boolean(ok), detail: redact(detail).slice(0, 400) });
 }
 
 async function withServer(server, fn) {
@@ -324,6 +327,7 @@ async function sweepGodMode(base, outDir) {
 }
 
 function publicTests(test, outDir, logName) {
+  test = { ...test, output: redact(test.output), failedTests: test.failedTests.map((x) => redact(x)) };
   writeFileSync(join(outDir, logName), test.output);
   return {
     command: test.command,
@@ -404,11 +408,11 @@ export function verifyArtefacts(runDir, { expectedHead, expectedDate, expectedRu
         }
       }
     }
-    if (name !== 'frontend') {
+    if (name !== 'frontend' || s.tests) {
       const t = s.tests;
       if (!t || !Number.isInteger(t.total) || t.total <= 0
         || !Number.isInteger(t.pass) || !Number.isInteger(t.fail)
-        || !Number.isInteger(t.skipped) || t.pass + t.fail + t.skipped !== t.total) {
+        || !Number.isInteger(t.skipped) || t.pass < 0 || t.fail < 0 || t.skipped < 0 || t.pass > t.total || t.pass + t.fail + t.skipped !== t.total) {
         local.push('tests-missing-or-inconsistent');
       } else if (t.fail > 0 || t.exitCode !== 0) local.push('tests-failed');
     }
@@ -502,6 +506,9 @@ async function main() {
   if (!contained(artefactsRoot, outDir) || outDir === artefactsRoot) throw new Error('out-dir-outside-artefacts');
   if (existsSync(outDir) && readdirSync(outDir).length) throw new Error('out-dir-not-empty: refusing to reuse stale artefacts');
   const reportArg = option('--report') || null;
+  const reportPath = reportArg ? resolve(ROOT, reportArg) : join(outDir, 'sweep-report.md');
+  if (!contained(outDir, reportPath) && !contained(resolve(ROOT, 'docs'), reportPath)) throw new Error('report-outside-allowed-tree');
+  if (existsSync(reportPath)) throw new Error('report-exists: refusing to overwrite');
   mkdirSync(outDir, { recursive: true });
   const base = { head, date, runId, outDir };
   const sweepers = [
@@ -532,10 +539,8 @@ async function main() {
   writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
   const verification = verifyArtefacts(outDir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
   const report = renderReport({ base, surfaces, verification, outDirRel: relative(ROOT, outDir).replace(/\\/g, '/') });
-  const reportPath = reportArg ? resolve(ROOT, reportArg) : join(outDir, 'sweep-report.md');
-  if (!contained(outDir, reportPath) && !contained(resolve(ROOT, 'docs'), reportPath)) throw new Error('report-outside-allowed-tree');
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, report);
+  writeFileSync(reportPath, redact(report));
   for (const s of surfaces) {
     const probes = `${s.checks.filter((c) => c.ok).length}/${s.checks.length}`;
     const tests = s.tests ? `${s.tests.pass}/${s.tests.total} tests, ${s.tests.fail} fail, ${s.tests.skipped} skip` : 'live probes only';
