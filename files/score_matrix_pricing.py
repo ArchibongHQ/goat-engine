@@ -75,13 +75,13 @@ def _valid_lambdas(lh, la):
     for v in (lh, la):
         if not isinstance(v, (int, float)) or isinstance(v, bool):
             return False
-        if not math.isfinite(v) or v <= 0 or v > 10:
+        if not math.isfinite(v) or v <= 0 or v > 6:
             return False
-    return True
+    return lh + la <= 10
 
 
 def _pois(lam, k):
-    if k < 0 or k > 30:
+    if k < 0 or k > 60:
         return 0.0
     return math.exp(-lam) * lam ** k / math.factorial(k)
 
@@ -129,7 +129,7 @@ def price_market(name, outcomes, lh, la):
     """
     if name not in MARKET_FAMILIES or not _valid_lambdas(lh, la):
         return {}
-    if not isinstance(outcomes, dict) or not outcomes:
+    if not isinstance(outcomes, dict) or not outcomes or len(outcomes) > 200:
         return {}
     lam_total = lh + la
     priced = {}
@@ -255,7 +255,7 @@ def build_record_only_candidates(eid, markets, lh, la):
         return []
     cands = []
     seen = set()
-    for m in markets or []:
+    for m in (markets or [])[:500] if isinstance(markets, list) else []:
         if not isinstance(m, dict):
             continue
         name = m.get("name") or ""
@@ -280,7 +280,7 @@ def build_record_only_candidates(eid, markets, lh, la):
                 family=MARKET_FAMILIES[name],
                 market=name,
                 market_name=name,
-                specifier=str(m.get("specifier") or ""),
+                specifier=str(m.get("specifier") or "")[:100],
                 outcome=outcome,
                 raw=raw,
                 not_lose=raw,
@@ -294,7 +294,7 @@ def build_record_only_candidates(eid, markets, lh, la):
                 eligible=False,
                 record_only=True,
                 pricing_basis="df1_score_matrix",
-                eid=eid,
+                eid=str(eid)[:100],
             ))
     return cands
 
@@ -349,12 +349,13 @@ def enrich_candidate_files(run_dir, events):
     summary = {"added": 0, "priced_markets": {}, "unpriced_outcomes": {},
                "fixtures_without_lambdas": 0, "candidate_files": 0}
     markets_by_id = {}
-    for ev in events or []:
+    for ev in (events or [])[:2000] if isinstance(events, list) else []:
         if isinstance(ev, dict) and ev.get("eventId"):
             markets_by_id[ev["eventId"]] = \
                 (ev.get("odds") or {}).get("markets") or []
     paths = sorted(glob.glob(os.path.join(
         run_dir, "analysis_results", "batch_*_candidates.json*")))
+    paths = paths[:100]
     summary["candidate_files"] = len(paths)
     for path in paths:
         data = _load_json_or_gz(path)
