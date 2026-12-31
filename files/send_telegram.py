@@ -742,17 +742,26 @@ def write_sent_snapshot(run_dir, artifact, source_file, source_text,
 def is_exact_withheld_notice(artifact, filename):
     """True only for the exact withheld artefacts that may send
     while the board gate is failed: the emitted withheld page,
-    or the all fixtures withheld notice text. The match is exact
-    on artifact label and file name, never name based, so a board
-    artefact cannot borrow the exemption. 22 Dec 2026: the hand
-    naming withheld notice was refused by the picks as text
-    guard, which exists for the codes text companion, so the
-    failing checks could not be named on Telegram at all."""
+    the withheld notice text, or the all fixtures withheld
+    notice text. The match is exact on artifact label and file
+    name, never name based, so a board artefact cannot borrow
+    the exemption. 22 Dec 2026: the hand naming withheld notice
+    was refused by the picks as text guard, which exists for
+    the codes text companion, so the failing checks could not
+    be named on Telegram at all. 31 Dec 2026: the withheld
+    text was refused by the stale board proof gate for the
+    same reason in reverse. A withheld notice carries no
+    codes and is not a shipped board, so shipped board proof
+    must never gate it. The caller must still label it
+    withheld or withheld_text, and the send boundary still
+    requires it to be code-free."""
     artifact = str(artifact or "")
     fname = os.path.basename(str(filename or ""))
     return (
         (fname == "withheld.html"
          and artifact in ("withheld.html", "withheld"))
+        or (fname == "telegram_withheld_message.txt"
+            and artifact in ("withheld", "withheld_text"))
         or (artifact == "all_fixtures_withheld"
             and fname.startswith("all_fixtures_withheld")
             and fname.endswith(".txt")))

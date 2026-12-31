@@ -744,6 +744,60 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
                                revised))
 
 
+def build_withheld_payload(run_dir, date_str, why):
+    """Payload for the honest withheld notice, or None.
+
+    31 Dec 2026: WhatsApp job creation was refused by the stale
+    board proof gate, so the withheld notice never reached
+    WhatsApp. The notice is not a board. It carries no codes,
+    no slips and no booking, so shipped board proof must never
+    gate it. It exists only when a withheld artefact already
+    exists in the run folder, it must be code-free at this
+    boundary, and it never creates board, all-fixtures or
+    Feeling Lucky jobs. ``why`` names the gate failure for the
+    operator log; it is not printed to the channel, because a
+    raw gate string is not reader wording.
+    """
+    page = os.path.join(run_dir, "withheld.html")
+    record = os.path.join(run_dir, f"withheld_{date_str}.json")
+    message = os.path.join(run_dir, "telegram_withheld_message.txt")
+    if not any(os.path.exists(p) for p in (page, record, message)):
+        return None
+    if _withheld_page is None:
+        return None
+    generic = (f"WITHHELD: {date_str} board. No slip codes were "
+               "booked. A fix is underway. If the gate clears, a "
+               "corrected board will supersede this withheld "
+               "notice in words.")
+    text = generic
+    source = page if os.path.exists(page) else record
+    if os.path.exists(message):
+        try:
+            with open(message, encoding="utf-8") as f:
+                recorded = f.read().strip()
+            _withheld_page.assert_code_free(recorded)
+            text = _clean_channel(recorded)
+            source = message
+        except Exception:  # noqa: BLE001 - generic notice still sends
+            text = _clean_channel(generic)
+    else:
+        text = _clean_channel(generic)
+    attachment = None
+    if os.path.exists(page):
+        try:
+            with open(page, encoding="utf-8", errors="ignore") as f:
+                _withheld_page.assert_code_free(f.read())
+            attachment = page
+            source = page
+        except Exception:  # noqa: BLE001 - never attach unsafe page
+            attachment = None
+    return {"delivery_text": text + "\n",
+            "attachment_path": attachment,
+            "ledger": ledger_fields(
+                date_str, f"goat-board-whatsapp-{date_str}",
+                "whatsapp_withheld", source)}
+
+
 def build_feeling_lucky_payload(run_dir, date_str, revised=False):
     path = os.path.join(run_dir, "feeling_lucky_message.txt")
     # Lane 119: the job sends the exact contents of this file,
@@ -1044,9 +1098,42 @@ def create(args):
         why = error or ("hard checklist failure(s): " + ", ".join(
             f"{i.get('id')} {i.get('status')}"
             for i in decision["blocking"]))
-        print(f"create_whatsapp_jobs: WITHHELD -- {why}; no WhatsApp "
-              "jobs created, board not delivered", file=sys.stderr)
-        return 3
+        # Withheld notice path (31 Dec 2026): the gate failure is
+        # exactly what the notice discloses, so stale shipped
+        # board proof must not block the notice itself. Only the
+        # code-free withheld notice job is created. Board,
+        # all-fixtures, main package and Feeling Lucky jobs are
+        # never created from a withheld run.
+        payload = build_withheld_payload(run_dir, date_str, why)
+        if payload is None:
+            print(f"create_whatsapp_jobs: WITHHELD -- {why}; no "
+                  "WhatsApp jobs created, board not delivered",
+                  file=sys.stderr)
+            return 3
+        board_id = f"goat-board-whatsapp-{date_str}"
+        board_at = args.board_at or f"{date_str}T06:10:00"
+        try:
+            body = payload_body(run_dir, board_id, payload)
+            path = write_job(
+                args.crons_dir, board_id, board_at,
+                f"GOAT AI - Board withheld on WhatsApp, {date_str}",
+                body, args.force)
+        except (OSError, ValueError) as e:
+            print(f"create_whatsapp_jobs: cannot write the withheld "
+                  f"notice job: {e}", file=sys.stderr)
+            return 1
+        print(f"create_whatsapp_jobs: wrote {path}")
+        write_job_specs(run_dir, date_str, [{
+            "id": board_id,
+            "title": (f"GOAT AI - Board withheld on WhatsApp, "
+                      f"{date_str}"),
+            "at": board_at, "timezone": "Africa/Lagos",
+            "delivery_chat_id": WHATSAPP_CHAT_ID, "body": body,
+            **payload}])
+        print(f"create_whatsapp_jobs: WITHHELD -- {why}; withheld "
+              "notice WhatsApp job created, board not delivered",
+              file=sys.stderr)
+        return 0
     if decision and decision["cosmetic"]:
         print("create_whatsapp_jobs: "
               + _withheld_page.cosmetic_disclosure(
