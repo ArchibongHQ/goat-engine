@@ -44,8 +44,10 @@ per-fixture collector calls so Oracle empty-answer streaks cannot
 stop later fixtures, route switching after a route captcha,
 approved virtual-machine egress plumbing, cloud raw-text seam, and
 source-neutral downstream normalization at the plumbing boundary.
-The atomic_io shim and stats remerge transform remain because those
-Oracle files were absent from the import.
+The atomic_io shim, the dns_bootstrap shim and the stats remerge
+transform remain because those Oracle files were absent from the
+import. The dns_bootstrap shim only loads the verbatim Oracle copy
+already in oracle_xg, so ensure and chromium_args run as written.
 """
 from __future__ import annotations
 
@@ -115,10 +117,40 @@ def _install_atomic_io_shim() -> None:
     sys.modules["atomic_io"] = shim
 
 
+def _install_dns_bootstrap_shim() -> None:
+    """dns_bootstrap is referenced by copied Oracle tools.
+
+    tools/scrape_fixtures.py imports it at top level, but it was
+    absent from oracle_imported/tools and from the synced run
+    folder, so the 31 Dec 2026 offline pass died on import. The
+    named shim in oracle_shims loads the verbatim Oracle copy in
+    oracle_xg by explicit path. A diagnostic module of the same
+    name without ensure and chromium_args never satisfies the
+    Oracle import, so it is replaced here, in this process only.
+    """
+    existing = sys.modules.get("dns_bootstrap")
+    if existing is not None and callable(
+            getattr(existing, "ensure", None)) and callable(
+            getattr(existing, "chromium_args", None)):
+        return
+    import importlib.util
+    path = HERE / "oracle_shims" / "dns_bootstrap.py"
+    spec = importlib.util.spec_from_file_location(
+        "dns_bootstrap", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(
+            "dns_bootstrap shim absent at %s; sync the gate "
+            "manifest set before importing Oracle tools" % path)
+    shim = importlib.util.module_from_spec(spec)
+    sys.modules["dns_bootstrap"] = shim
+    spec.loader.exec_module(shim)
+
+
 def oracle_tool(name: str):
     """Import one copied Oracle tool unmodified, cached."""
     if name not in _tools:
         _install_atomic_io_shim()
+        _install_dns_bootstrap_shim()
         if str(ORACLE_TOOLS) not in sys.path:
             sys.path.insert(0, str(ORACLE_TOOLS))
         _tools[name] = __import__(name)
