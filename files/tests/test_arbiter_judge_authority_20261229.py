@@ -283,6 +283,45 @@ class JudgeAuthorityRegistryTests(
             judge.enforce_booking_authority(result, None))
         self.assertIs(result["booking_allowed"], False)
 
+    def test_misconfigured_connector_name_never_books(self):
+        # A connector value failing the connector-name pattern
+        # is misconfiguration, like a blank connector: the
+        # checker is unavailable and booking stays off, for the
+        # primary and for the fallback alike.
+        for environ in (
+                {"GOAT_JUDGE_GEMINI_CONNECTOR": "bad name!"},
+                {"GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini",
+                 "GOAT_JUDGE_GEMINI_FALLBACK_CONNECTOR":
+                 "bad/name"}):
+            checker = judge.default_judge_checker(
+                environ=environ)
+            self.assertIs(checker.booking_allowed, False)
+            result = {"booking_allowed": True, "withheld": False}
+            self.assertTrue(
+                judge.enforce_booking_authority(result, checker))
+            self.assertIs(result["booking_allowed"], False)
+            with self.assertRaises(
+                    judge.JudgeUnavailable) as caught:
+                checker(_packet())
+            self.assertEqual(
+                caught.exception.kind,
+                "judge_route_misconfigured")
+
+    def test_malformed_gate_fields_default_deny(self):
+        # Gate fields that are not a dictionary must default
+        # deny, never crash and never leave booking standing.
+        checker = judge.default_judge_checker(environ={
+            "GOAT_JUDGE_GEMINI_CONNECTOR": "custom.gemini"})
+        for malformed in ("forged", ["forged"], 7):
+            checker.gate_fields = malformed
+            result = {"booking_allowed": True,
+                      "withheld": False}
+            self.assertTrue(
+                judge.enforce_booking_authority(
+                    result, checker), repr(malformed))
+            self.assertIs(result["booking_allowed"], False)
+            self.assertIs(result["withheld"], True)
+
     def test_missing_gemini_row_is_named(self):
         registry = copy.deepcopy(judge.ADAPTER_REGISTRY)
         del registry["gemini_testing"]
