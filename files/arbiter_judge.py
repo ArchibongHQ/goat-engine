@@ -1825,14 +1825,24 @@ def _is_str_list(value):
         isinstance(item, str) for item in value)
 
 
+CENSUS_SCHEMA = "arbiter-judge-present-class-census-v2"
+LAWFUL_GAP_CLASSES = (
+    "none_audit_covered", "audit_absence_only",
+    "no_present_classes", "wider_uncovered",
+)
+
+
 def judge_gate_decision(result):
     """Fail-closed mechanical judge present-class gate.
 
     Reads the recomputed judge_present_class_census from the result
-    (summary or judge_contract; mismatch denies). When present
-    classes exist the gate refuses when minimum_three_met is not
-    true, the distinct decided count is below the fixed minimum of
-    3, uncovered_names is non-empty, gap_class is wider_uncovered,
+    (summary or judge_contract; mismatch denies). The census schema
+    and gap_class are closed vocabularies: unknown values deny by
+    named reason. Empty present classes deny unless recomputed from
+    fixture records in the same result, and never pass proof. When
+    present classes exist the gate refuses when minimum_three_met is
+    not true, the distinct decided count is below the fixed minimum
+    of 3, uncovered_names is non-empty, gap_class is wider_uncovered,
     non-audit proof is unmet, or ruling_coverable is false while
     proof is claimed. Malformed or missing census fields default
     deny without raising. Returns {"ok": bool, "reasons": [...]}.
@@ -1855,9 +1865,8 @@ def judge_gate_decision(result):
             census = contract_census
         if not isinstance(census, dict):
             return deny(["judge_census_missing"])
-        if census.get("schema") not in (
-                None, "arbiter-judge-present-class-census-v2"):
-            return deny(["judge_census_malformed"])
+        if census.get("schema") != CENSUS_SCHEMA:
+            return deny(["judge_census_schema_unknown"])
         present = census.get("present_classes")
         minimum = census.get("minimum_three_met")
         distinct = census.get("distinct_decided_fixtures")
@@ -1872,6 +1881,8 @@ def judge_gate_decision(result):
                 or not isinstance(ruling, bool) \
                 or not isinstance(proof, bool):
             return deny(["judge_census_malformed"])
+        if gap_class not in LAWFUL_GAP_CLASSES:
+            return deny(["judge_census_gap_class_unknown"])
         model_decided = census.get("model_decided")
         if not _is_nonneg_int(model_decided) \
                 or model_decided != distinct:
