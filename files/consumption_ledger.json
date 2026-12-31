@@ -902,6 +902,7 @@
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
+  "build_scorecard.py",
   "morning_scoring.py",
   "run_checklist.py",
   "slip_honesty.py",
