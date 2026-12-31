@@ -26,9 +26,15 @@
 # named steps after a green runner result.
 set -u
 umask 077
+# Sanitise inherited steering environment before any check or launch.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE PYTHONPATH PYTHONHOME PYTHONSTARTUP LD_PRELOAD LD_LIBRARY_PATH GOAT_SUITE_DURATIONS GOAT_TEST_TMPDIR
+for _v in $(compgen -e); do case "$_v" in GIT_CONFIG*|DYLD_*) unset "$_v";; esac; done
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+run_id="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+[ -n "$run_id" ] || run_id="$$-$(date +%s)"
 
 usage() {
-  echo "usage: run-exact-suite.sh --checkout DIR --log FILE --heartbeat FILE --status FILE --expected-head SHA --workers 1|2 --load-ceiling NUM [--runner PATH]" >&2
+  echo "usage: run-exact-suite.sh --checkout DIR --log FILE --heartbeat FILE --status FILE --expected-head SHA --workers 1|2 --load-ceiling NUM [--test-mode --runner PATH]" >&2
 }
 
 checkout=""
@@ -39,6 +45,8 @@ expected_head=""
 workers=""
 load_ceiling=""
 runner_override=""
+test_mode=""
+seen_flags=" "
 resolve_usable_python() {
   local name path
   for name in python3 python; do
@@ -54,7 +62,13 @@ resolve_usable_python() {
 python_bin="$(resolve_usable_python || true)"
 
 while [ "$#" -gt 0 ]; do
+  case " $seen_flags " in *" $1 "*) echo "duplicate field: $1" >&2; exit 125;; esac
+  seen_flags="$seen_flags $1"
+  if [ "$1" != "--test-mode" ] && [ "$1" != "-h" ] && [ "$1" != "--help" ]; then
+    [ "$#" -ge 2 ] && [ -n "${2:-}" ] || { echo "missing value for $1" >&2; exit 125; }
+  fi
   case "$1" in
+    --test-mode) test_mode=1; shift ;;
     --checkout) checkout="${2:-}"; shift 2 ;;
     --log) log_file="${2:-}"; shift 2 ;;
     --heartbeat) heartbeat_file="${2:-}"; shift 2 ;;
@@ -119,6 +133,7 @@ status_write() {
   local tmp
   tmp="$(mktemp "${status_file}.tmp.XXXXXX" 2>/dev/null)" || return 1
   {
+    printf 'run_id=%s\n' "$run_id"
     printf 'checkout=%s\n' "$checkout"
     printf 'log=%s\n' "$log_file"
     printf 'heartbeat=%s\n' "$heartbeat_file"
@@ -177,6 +192,9 @@ prepare_output_file() {
   fi
 }
 
+for _v in "$checkout" "$log_file" "$heartbeat_file" "$status_file" "$runner_override"; do
+  case "$_v" in *$'\n'*|*$'\r'*) echo "newline in path refused" >&2; exit 125;; esac
+done
 status_dir="$(dirname "${status_file:-.}")"
 [ -n "$status_file" ] && [ -d "$status_dir" ] || { echo "status path missing" >&2; exit 125; }
 [ -n "$checkout" ] || setup_fail "checkout field is blank"
@@ -197,16 +215,22 @@ esac
   || setup_fail "workers must be 1 or 2 under the standing two worker suite cap"
 
 valid_number "$load_ceiling" || setup_fail "load ceiling is not a number"
-awk -v c="$load_ceiling" 'BEGIN { exit !(c + 0 > 0) }' \
-  || setup_fail "load ceiling must be greater than zero"
+awk -v c="$load_ceiling" 'BEGIN { exit !(c + 0 > 0 && c + 0 <= 64) }' \
+  || setup_fail "load ceiling must be greater than zero and at most 64"
 
 interval="${GOAT_WRAPPER_HEARTBEAT_SECONDS:-60}"
 valid_number "$interval" || setup_fail "heartbeat interval is not a number"
 awk -v i="$interval" 'BEGIN { exit !(i + 0 > 0) }' \
   || setup_fail "heartbeat interval must be greater than zero"
 
-if [ -n "${GOAT_WRAPPER_LOAD_FILE:-}" ] && [ -z "$runner_override" ]; then
-  setup_fail "GOAT_WRAPPER_LOAD_FILE is honoured only with --runner override"
+if [ -n "$runner_override" ] && [ -z "$test_mode" ]; then
+  setup_fail "--runner requires --test-mode"
+fi
+if [ -n "${GOAT_WRAPPER_LOAD_FILE:-}" ] && [ -z "$test_mode" ]; then
+  setup_fail "GOAT_WRAPPER_LOAD_FILE is honoured only with --test-mode --runner override"
+fi
+if [ -n "${GOAT_WRAPPER_HEARTBEAT_SECONDS:-}" ] && [ -z "$test_mode" ]; then
+  setup_fail "GOAT_WRAPPER_HEARTBEAT_SECONDS is honoured only with --test-mode"
 fi
 if [ -n "$runner_override" ]; then
   runner_cmd=("$runner_override")
@@ -227,9 +251,14 @@ fi
 head="$head_full"
 [ "${#head}" -eq 40 ] || setup_fail "checkout head is not a full commit id"
 [ "$head" = "$expected_head" ] || setup_fail "checkout head $head does not match expected head $expected_head"
-dirty="$(git -C "$checkout" status --porcelain 2>/dev/null)" \
+dirty="$(git -C "$checkout" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null)" \
   || setup_fail "checkout status is not readable"
 [ -z "$dirty" ] || setup_fail "dirty_checkout: bound checkout has modified or untracked files"
+if git -C "$checkout" ls-files -v 2>/dev/null | grep -q '^[a-z]'; then
+  setup_fail "dirty_checkout: skip-worktree or assume-unchanged entries present"
+fi
+ignored_tests="$(git -C "$checkout" status --porcelain --ignored=matching -- files/tests 2>/dev/null | grep '^!!' || true)"
+[ -z "$ignored_tests" ] || setup_fail "dirty_checkout: ignored files under files/tests present"
 
 set -- $(load_values)
 load_1="${1:-unknown}"; load_5="${2:-unknown}"; load_15="${3:-unknown}"
@@ -247,9 +276,20 @@ if awk -v l="$load_15" -v c="$load_ceiling" 'BEGIN { exit !(l + 0 > c + 0) }'; t
   setup_fail "load $load_15 (15 minute) is above ceiling $load_ceiling"
 fi
 
+checkout_real="$(cd "$checkout" && pwd -P)"
+for _out in "$log_file" "$heartbeat_file" "$status_file"; do
+  _dir="$(cd "$(dirname "$_out")" 2>/dev/null && pwd -P)" || setup_fail "output directory does not exist: $_out"
+  _real="$_dir/$(basename "$_out")"
+  case "$_real" in "$checkout_real"/*) setup_fail "output inside checkout refused: $_out";; esac
+done
+[ "$log_file" != "$heartbeat_file" ] && [ "$log_file" != "$status_file" ] && [ "$heartbeat_file" != "$status_file" ] \
+  || setup_fail "output paths must be distinct"
 prepare_output_file "$log_file" "log"
 prepare_output_file "$heartbeat_file" "heartbeat"
 
+[ ! -L "$log_file" ] && [ ! -L "$heartbeat_file" ] || setup_fail "output path is a symlink"
+exec 3>>"$log_file"
+exec 4>>"$heartbeat_file"
 started_at="$(now_wat)"
 reason=""
 heartbeats=0
@@ -274,7 +314,10 @@ trap 'on_signal 1' HUP
 runner_launch=()
 if command -v setsid >/dev/null 2>&1; then
   runner_launch=(setsid)
+elif [ "$(uname -s 2>/dev/null)" = "Linux" ]; then
+  setup_fail "setsid unavailable, process group stop cannot be guaranteed"
 fi
+[ -z "$signal_num" ] || setup_fail "wrapper received signal $signal_num before launch"
 (
   cd "$checkout" || exit 125
   export GOAT_SUITE_JOBS="$workers"
@@ -283,25 +326,30 @@ fi
   unset GOAT_SUITE_SHARD
   unset GOAT_SUITE_LOCK_HELD
   exec "${runner_launch[@]}" "${runner_cmd[@]}"
-) >> "$log_file" 2>&1 &
+) >&3 2>&1 &
 child=$!
 
 while kill -0 "$child" 2>/dev/null; do
   if [ -n "$signal_num" ]; then
+    kill -TERM "-$child" 2>/dev/null || true
+    _grace=0
+    while kill -0 "$child" 2>/dev/null && [ "$_grace" -lt 50 ]; do sleep 0.1; _grace=$((_grace+1)); done
+    kill -KILL "-$child" 2>/dev/null || true
     wait "$child" 2>/dev/null
     runner_exit=$?
     break
   fi
   now="$(now_wat)"
-  printf '%s\n' "$now" >> "$heartbeat_file"
+  printf '%s\n' "$now" >&4
   heartbeats=$((heartbeats + 1))
   status_write || true
-  sleep "$interval" &
-  sleeper=$!
-  wait "$sleeper" 2>/dev/null
-  if [ -n "$signal_num" ]; then
-    kill "$sleeper" 2>/dev/null || true
-  fi
+  # Sleep in short chunks so runner exit is noticed promptly even
+  # with the production 60 second heartbeat interval.
+  _slept=0
+  while kill -0 "$child" 2>/dev/null && [ -z "$signal_num" ] && awk -v a="$_slept" -v i="$interval" 'BEGIN{exit !(a<i)}'; do
+    sleep 0.2
+    _slept="$(awk -v a="$_slept" 'BEGIN{printf "%.2f", a+0.2}')"
+  done
 done
 if [ -z "$runner_exit" ]; then
   if [ -n "$signal_num" ]; then
@@ -313,6 +361,18 @@ if [ -z "$runner_exit" ]; then
   fi
 fi
 
+kill -TERM "-$child" 2>/dev/null || true
+head_after="$(git -C "$checkout" rev-parse HEAD 2>/dev/null || echo unknown)"
+dirty_after="$(git -C "$checkout" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null || echo unknown)"
+# Runner may write untracked artefacts; tracked modification is the breach.
+tracked_dirty="$(git -C "$checkout" status --porcelain --untracked-files=no 2>/dev/null || echo unknown)"
+if [ "$head_after" != "$expected_head" ] || [ -n "$tracked_dirty" ]; then
+  reason="checkout changed during run: head $head_after tracked_dirty present"
+  wrapper_exit=125
+  ended_at="$(now_wat)"
+  status_write || echo "run-exact-suite: final status write failed: $status_file" >&2
+  exit 125
+fi
 if [ -n "$signal_num" ]; then
   # A terminated runner never reports success, whatever the child
   # process printed or returned.

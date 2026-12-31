@@ -92,7 +92,7 @@ class WrapperTests(unittest.TestCase):
             "--expected-head", expected_head or self.head,
             "--workers", str(workers),
             "--load-ceiling", str(load_ceiling),
-            "--runner", str(runner),
+            "--test-mode", "--runner", str(runner),
         ]
 
     def default_wrapper_args(self, expected_head=None, workers="2",
@@ -211,8 +211,9 @@ class WrapperTests(unittest.TestCase):
             check=True, capture_output=True, text=True).stdout.strip()
         env = self.wrapper_env()
         env.pop("GOAT_WRAPPER_LOAD_FILE", None)
+        env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
         proc = subprocess.run(
-            self.default_wrapper_args(load_ceiling="999"),
+            self.default_wrapper_args(load_ceiling="64"),
             capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue((self.checkout / "default_ran.txt").exists())
@@ -429,8 +430,9 @@ class WrapperTests(unittest.TestCase):
         git(self.checkout, "add", "files/tests/run_tests.py")
         git(self.checkout, "commit", "-q", "-m", "runner")
         self.head = subprocess.run(["git", "-C", str(self.checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-        env = self.wrapper_env(); env.pop("GOAT_WRAPPER_LOAD_FILE", None)
-        proc = subprocess.run(self.default_wrapper_args(load_ceiling="999"), capture_output=True, text=True, env=env, timeout=30)
+        env = self.wrapper_env(); env.pop("GOAT_WRAPPER_LOAD_FILE", None); env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
+        env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
+        proc = subprocess.run(self.default_wrapper_args(load_ceiling="64"), capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         fields = self.read_status()
         self.assertEqual(fields["runner_kind"], "default")
@@ -479,6 +481,26 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("does not run the baseline gate", text)
         self.assertIn("never baseline proof", text)
 
+    def test_output_inside_checkout_refused(self):
+        runner=self.fake_runner("exit 0")
+        args=self.wrapper_args(runner); args[args.index("--log")+1]=str(self.checkout/"README.md")
+        proc=subprocess.run(args,capture_output=True,text=True,env=self.wrapper_env(),timeout=30)
+        self.assertEqual(proc.returncode,125); self.assertIn("inside checkout",self.read_status()["reason"])
+        self.assertEqual((self.checkout/"README.md").read_text(),"synthetic\n")
+    def test_missing_arg_value_refused(self):
+        proc=subprocess.run([BASH,str(WRAPPER),"--checkout"],capture_output=True,text=True,timeout=10)
+        self.assertEqual(proc.returncode,125)
+    def test_runner_requires_test_mode(self):
+        runner=self.fake_runner("exit 0"); args=self.wrapper_args(runner); args.remove("--test-mode")
+        proc=subprocess.run(args,capture_output=True,text=True,env=self.wrapper_env(),timeout=30)
+        self.assertEqual(proc.returncode,125); self.assertIn("test-mode",self.read_status()["reason"])
+    def test_status_has_run_id(self):
+        proc=self.run_wrapper(self.fake_runner("exit 0")); self.assertEqual(proc.returncode,0)
+        self.assertGreaterEqual(len(self.read_status()["run_id"]),16)
+    def test_inherited_git_dir_stripped(self):
+        runner=self.fake_runner('printf "%s" "${GIT_DIR-unset}" > gitdir.txt')
+        proc=self.run_wrapper(runner,extra_env={"GIT_DIR":"/nonexistent/.git","PYTHONPATH":"/nonexistent"})
+        self.assertEqual(proc.returncode,0,proc.stderr); self.assertEqual((self.checkout/"gitdir.txt").read_text(),"unset")
 
 if __name__ == "__main__":
     unittest.main()
