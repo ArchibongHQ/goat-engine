@@ -91,3 +91,19 @@ test('deploy entry is the composition root', () => {
   const dockerfile = readFileSync(new URL('../../../deploy/Dockerfile', import.meta.url), 'utf8');
   assert.match(dockerfile, /^CMD \["node", "app\/main\.mjs"\]$/m);
 });
+
+test('Neon storage without shared control paths refuses boot', async () => {
+  // Incident controls must reach the public process in deployed
+  // mode. A Neon snapshot with no explicit shared kill switch and
+  // announcements files would let an admin toggle stop nothing, so
+  // boot refuses by name instead of starting half wired.
+  const { createApp } = await import('../server.mjs');
+  assert.throws(() => createApp({
+    env: {},
+    subscriberStorage: {
+      mode: 'neon', label: 'Neon subscriber storage', version: 0,
+      state: { localDb: {}, paymentsState: null },
+      commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+    },
+  }), /shared_control_paths_required_in_deployed_mode/);
+});
