@@ -296,6 +296,16 @@ def record_gate_at_source(name, record, *, generation_id,
             "%s record generation identity %r does not equal "
             "%r; the record judged another generation"
             % (name, record.get("generation_id"), generation))
+    if not judged_board_fingerprint_sha256:
+        raise ValueError(
+            "%s gate record must name the judged board fingerprint; "
+            "a null or empty judged fingerprint fails closed" % name)
+    judged_hashes = judged_artefact_sha256 or {}
+    if (not isinstance(judged_hashes, dict) or not judged_hashes
+            or not {"verdicts", "slips"} <= set(judged_hashes)):
+        raise ValueError(
+            "%s gate record must name judged verdicts and slips "
+            "artefact hashes; empty judged hashes fail closed" % name)
     content_hash = record_content_sha256(record)
     stamp_time = str(recorded_at or _now_wat())
     prior = [entry for entry in load_ledger(ledger_path)
@@ -411,6 +421,13 @@ def stamp_at_source(name, record, *, artefacts, generation_id,
             "%s record gate entry is missing or was superseded "
             "by a later gate run; bind the latest gate record "
             "or regenerate the board" % name)
+    judged_artefacts = gate_entry.get(
+        "judged_artefact_sha256") or {}
+    if (not isinstance(judged_artefacts, dict) or not judged_artefacts
+            or not {"verdicts", "slips"} <= set(judged_artefacts)):
+        raise ValueError(
+            "%s record judged artefact hashes are empty or "
+            "incomplete; empty judged hashes fail closed" % name)
     judged = gate_entry.get("judged_board_fingerprint_sha256")
     final_fingerprint = _final_board_fingerprint(artefacts)
     if not judged or judged != final_fingerprint:
@@ -419,8 +436,6 @@ def stamp_at_source(name, record, *, artefacts, generation_id,
             "equal the frozen board fingerprint %r; the record "
             "judged another board and cannot bind to this one"
             % (name, judged, final_fingerprint))
-    judged_artefacts = gate_entry.get(
-        "judged_artefact_sha256") or {}
     hashes = agreement.artefact_hashes(artefacts)
     for artefact, digest in judged_artefacts.items():
         if hashes.get(artefact) != digest:
@@ -771,6 +786,16 @@ def verify_producer_stamps(records, artefacts, ledger_entries,
                 "%s record producer stamps do not bind the "
                 "record content and judged board being assessed"
                 % name)
+        judged_hashes = (gate_entry or {}).get(
+            "judged_artefact_sha256") or {}
+        if gate_entry is not None and (
+                not isinstance(judged_hashes, dict)
+                or not judged_hashes
+                or any(hashes.get(k) != v
+                       for k, v in judged_hashes.items())):
+            failures.append(
+                "%s record judged artefact hashes are empty or do "
+                "not match the frozen artefact bytes" % name)
         if gate_entry is None \
                 or gate_entry.get("entry_sha256") \
                 != gate_stamp.get("ledger_entry_sha256") \
@@ -1065,13 +1090,22 @@ def record_gate_file(name, path, run_dir, *, generation_id=None,
         if isinstance(record, dict) \
                 and "producer_gate_stamp" in record:
             return {"status": "already_recorded", "record": name}
+        judged_hashes = {}
+        for key, filename in (("verdicts", "verdicts.json"),
+                              ("slips", "slips.json")):
+            artefact_path = os.path.join(run_dir, filename)
+            if os.path.isfile(artefact_path):
+                with open(artefact_path, "rb") as handle:
+                    judged_hashes[key] = hashlib.sha256(
+                        handle.read()).hexdigest()
         stamped = record_gate_at_source(
             name, record, generation_id=generation,
             ledger_path=ledger_path
             or os.path.join(run_dir, LEDGER_NAME),
             producer=PRODUCERS[name], variant=variant,
             judged_board_fingerprint_sha256=
-            _judged_fingerprint_from_run_dir(run_dir))
+            _judged_fingerprint_from_run_dir(run_dir),
+            judged_artefact_sha256=judged_hashes)
         _atomic_write_json(path, stamped)
         return {"status": "recorded", "record": name,
                 "ledger_sequence":

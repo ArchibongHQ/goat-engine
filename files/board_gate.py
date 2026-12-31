@@ -2551,19 +2551,27 @@ def remaining_violations(verdicts):
     return out
 
 
-def _load_events(run_dir):
-    ev_path = os.path.join(run_dir, "events.json")
-    if not os.path.exists(ev_path):
-        return {}
-    try:
-        with open(ev_path, encoding="utf-8") as f:
-            ev_doc = json.load(f)
-        ev_list = ev_doc.get("events", []) \
-            if isinstance(ev_doc, dict) else ev_doc
-        return {e["eventId"]: e for e in ev_list
-                if isinstance(e, dict) and e.get("eventId")}
-    except Exception:
-        return {}
+def _path_date(*paths):
+    """Run date named by a verdicts filename or run folder, else None."""
+    import re
+    for path in paths:
+        match = re.search(r"(20\d{2}-\d{2}-\d{2})",
+                          os.path.basename(str(path or "")))
+        if match:
+            return match.group(1)
+    return None
+
+
+def _load_events(run_dir, date=None, requested=None):
+    """Load event inventory through the one priced snapshot home.
+
+    Fresh events_fresh_<date>.json wins over stale events.json. Asking
+    for events.json while a fresh snapshot exists is a named refusal.
+    Missing inventory still returns {} so old fixtures behave as before.
+    """
+    import priced_snapshot
+    return priced_snapshot.load_events_by_id(
+        run_dir, date=date, requested=requested)
 
 
 def gate_board_file(verdicts_path, run_dir=None, report_path=None):
@@ -2599,8 +2607,9 @@ def gate_board_file(verdicts_path, run_dir=None, report_path=None):
                                       for k in _changed_fields)
               for v in verdicts if isinstance(v, dict)}
     stamp_early_booked(verdicts, run_dir)
-    report = apply_board_gate(verdicts, _load_candidates(run_dir),
-                              _load_events(run_dir))
+    report = apply_board_gate(
+        verdicts, _load_candidates(run_dir),
+        _load_events(run_dir, date=_path_date(verdicts_path, run_dir)))
     report["changed"] = any(
         before.get(v.get("eventId")) != tuple(
             v.get(k) for k in _changed_fields)

@@ -277,6 +277,29 @@ def reconcile(v, story=None, now=None, event=None):
                 for o in outs if isinstance(o, dict)]
             for desc, price in pairs:
                 if _norm(desc) == want_o and _num(price):
+                    # Freshness monotonicity (31 Dec 2026): a later
+                    # stage never moves a shipped selection's odds
+                    # stamp backwards to older inventory, and a stale
+                    # swap never borrows a fresher stamp for a price
+                    # it did not come from.
+                    cand_ts = parse_ts(odds.get("retrieved_at"))
+                    cur = v.get("odds_check") or {}
+                    cur_ts = parse_ts(
+                        v.get("odds_retrieved_at")
+                        or cur.get("checked_at"))
+                    older_event = bool(
+                        cand_ts and cur_ts and cand_ts < cur_ts)
+                    if older_event:
+                        v["snapshot_regression_refused"] = True
+                        break
+                    prior_price = _num(cur.get("book_odds"))
+                    new_price = _num(price)
+                    if (cur_ts and cand_ts and cand_ts > cur_ts
+                            and prior_price is not None
+                            and new_price is not None
+                            and abs(prior_price - new_price) > 0.005):
+                        v["needs_odds_refresh"] = True
+                        break
                     v["odds_check"] = {
                         "checked": True, "book_odds": _num(price),
                         "market": m.get("name"), "outcome": desc,

@@ -12,6 +12,7 @@ bytes only. No live board, run folder, booking or delivery
 is touched.
 """
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -153,7 +154,10 @@ def gate_record(name, record, artefacts, ledger):
         recorded_at=STAMP_TIME,
         variant="final" if name == "checklist" else "main",
         judged_board_fingerprint_sha256=judged_fingerprint(
-            artefacts))
+            artefacts),
+        judged_artefact_sha256={
+            k: hashlib.sha256(artefacts[k]).hexdigest()
+            for k in ("verdicts", "slips")})
 
 
 def producer_generation(folder):
@@ -642,7 +646,10 @@ class ProducerStampingTests(unittest.TestCase):
                 producer=producers.PRODUCERS["checklist"],
                 recorded_at=STAMP_TIME, variant="prebooking",
                 judged_board_fingerprint_sha256=
-                judged_fingerprint(artefacts))
+                judged_fingerprint(artefacts),
+                judged_artefact_sha256={
+                    k: hashlib.sha256(artefacts[k]).hexdigest()
+                    for k in ("verdicts", "slips")})
             stamped = producers.stamp_at_source(
                 "checklist", gated, artefacts=artefacts,
                 generation_id=GENERATION, code_head=CODE_HEAD,
@@ -670,7 +677,11 @@ class ProducerStampingTests(unittest.TestCase):
                         generation_id=GENERATION,
                         ledger_path=ledger,
                         producer=producers.PRODUCERS[name],
-                        recorded_at=STAMP_TIME)
+                        recorded_at=STAMP_TIME,
+                        judged_board_fingerprint_sha256="f" * 64,
+                        judged_artefact_sha256={
+                            "verdicts": "a" * 64,
+                            "slips": "b" * 64})
                 except Exception as exc:  # noqa: BLE001
                     errors.append(exc)
 

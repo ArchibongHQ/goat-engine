@@ -4502,6 +4502,17 @@ def main(argv=None):
         # claim a promoted bookable board.
         try:
             import generation_producers as _generation_producers
+            import hashlib as _hashlib
+            _judged_hashes = {}
+            for _key, _filename in (
+                    ("verdicts", names["verdicts"]),
+                    ("slips", names["slips"])):
+                _artefact_path = os.path.join(
+                    args.run_dir, _filename)
+                if os.path.isfile(_artefact_path):
+                    with open(_artefact_path, "rb") as _fh:
+                        _judged_hashes[_key] = _hashlib.sha256(
+                            _fh.read()).hexdigest()
             result["board_verification"] = \
                 _generation_producers.record_gate_at_source(
                     "arbiter_verifier",
@@ -4515,7 +4526,8 @@ def main(argv=None):
                     judged_board_fingerprint_sha256=
                     _generation_producers.
                     judged_board_fingerprint(
-                        canonical, slips_document))
+                        canonical, slips_document),
+                    judged_artefact_sha256=_judged_hashes)
         except Exception as _stamp_exc:  # noqa: BLE001
             _verdict = dict(result.get("board_verification")
                             or {})
