@@ -1684,7 +1684,7 @@ class ManifestWiringTest(unittest.TestCase):
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: xg_label closure joined 31 Dec 2026, recount 64 core, 851 closure, 915 unique.
         self.assertEqual(len(manifest["import_closure"]), 851)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 914)
+        self.assertEqual(len(names), 915)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 
