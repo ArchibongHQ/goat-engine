@@ -1200,7 +1200,7 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
-        if fam == "btts":
+        if fam in ("btts", "gg_ng_2plus"):
             if "&" in market or "&" in outcome:
                 # A combination market stamped as plain both teams
                 # to score is mapped and evaluated, never priced as
