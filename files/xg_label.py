@@ -19,6 +19,7 @@ Failures: never raises on malformed input; unknown sources render as
 unavailable with weight zero and are never counted as measured.
 """
 import copy
+import re
 
 FUNNEL_ORDER = ("understat", "fotmob", "sofascore", "fbref",
                 "football-data", "google_ai")
@@ -249,3 +250,89 @@ def runtime_dependency_check(env=None):
             "football-data, then Google AI Mode gapfill only, never first."
             % tier),
     }
+
+
+def _is_google_source(source):
+    """True for any Google AI spelling, composite included."""
+    text = re.sub(r"[^a-z0-9+]", "", str(source or "").lower())
+    return ("googleai" in text or "aimode" in text
+            or _source_key(source) == GAPFILL_SOURCE)
+
+
+def _side_text(side, kind, source):
+    """One side of the canonical verdict label, allowlist only."""
+    kind = str(kind or "unavailable").strip().lower()
+    kind = {"measured": "real", "proxy_shots": "proxy",
+            "shots-proxy": "proxy", "copied": "mirrored"}.get(kind, kind)
+    if kind == "google_ai" or _is_google_source(source):
+        return ("%s Google AI Mode gapfill low confidence, "
+                "weight 0.50, not measured" % side)
+    src_key = _source_key(source)
+    if src_key is None and isinstance(source, str) and "+" in source:
+        parts = [_source_key(x) for x in source.split("+")]
+        if parts and all(parts):
+            src_key = parts[0]
+    if src_key is None or kind not in WEIGHTS or kind == "unavailable":
+        return "%s Not publicly available weight 0.00 not measured" % side
+    measured = "measured" if kind == "real" else "not measured"
+    return "%s %s from %s weight %.2f %s" % (
+        side, kind, SURFACE_NAMES[src_key], WEIGHTS[kind], measured)
+
+
+def verdict_label(verdict):
+    """Canonical expected-goals sentence for one verdict.
+
+    Inputs: verdict mapping with xg_kind/xg_source and optional
+    per-side xg_home_kind/source, xg_away_kind/source.
+    Outputs: identical sentence for report, Telegram, WhatsApp and
+    dashboard. Google AI Mode is low confidence, never measured.
+    Failures: malformed input renders unavailable, never raises.
+    """
+    v = verdict if isinstance(verdict, dict) else {}
+    overall_kind = str(v.get("xg_kind") or "").strip().lower()
+    if overall_kind == "google_ai" or _is_google_source(v.get("xg_source")) \
+            or v.get("low_confidence") is True \
+            or v.get("xg_low_confidence") is True:
+        return "Expected goals data: %s." % _side_text(
+            "basis", "google_ai", "google_ai")
+    if v.get("xg_home_low_confidence") is True:
+        v = dict(v, xg_home_kind="google_ai",
+                 xg_home_source="google_ai")
+    if v.get("xg_away_low_confidence") is True:
+        v = dict(v, xg_away_kind="google_ai",
+                 xg_away_source="google_ai")
+    if v.get("xg_home_source") and _is_google_source(v.get("xg_home_source")) \
+            and not v.get("xg_home_kind"):
+        v = dict(v, xg_home_kind="google_ai")
+    if v.get("xg_away_source") and _is_google_source(v.get("xg_away_source")) \
+            and not v.get("xg_away_kind"):
+        v = dict(v, xg_away_kind="google_ai")
+    if v.get("xg_home_kind") or v.get("xg_away_kind"):
+        # Explicit overall claim caps per-side: proxy/unavailable/
+        # unknown-source overall never prints measured per side.
+        if overall_kind and overall_kind not in ("real", "measured"):
+            return "Expected goals data: %s." % _side_text(
+                "basis", overall_kind, v.get("xg_source"))
+        if overall_kind in ("real", "measured") and \
+                _source_key(v.get("xg_source")) is None and not (
+                    isinstance(v.get("xg_source"), str)
+                    and "+" in v["xg_source"] and all(
+                        _source_key(x)
+                        for x in v["xg_source"].split("+"))):
+            return "Expected goals data: %s." % _side_text(
+                "basis", "unavailable", None)
+        return "Expected goals data: %s; %s." % (
+            _side_text("home", v.get("xg_home_kind"),
+                       v.get("xg_home_source")),
+            _side_text("away", v.get("xg_away_kind"),
+                       v.get("xg_away_source")))
+    kind = str(v.get("xg_kind") or "unavailable").strip().lower()
+    if kind == "none":
+        kind = "unavailable"
+    return "Expected goals data: %s." % _side_text(
+        "basis", kind, v.get("xg_source"))
+
+
+def surface_verdict_label(surface, verdict):
+    """Same canonical sentence on every surface, never reworded."""
+    return verdict_label(verdict)
