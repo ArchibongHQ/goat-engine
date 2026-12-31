@@ -347,7 +347,7 @@ def enrich_candidate_files(run_dir, events):
     Idempotent: rows already present are not added twice. Files with
     no new rows are not rewritten.
     """
-    summary = {"added": 0, "priced_markets": {}, "unpriced_outcomes": {},
+    summary = {"added": 0, "skipped_files": [], "priced_markets": {}, "unpriced_outcomes": {},
                "fixtures_without_lambdas": 0, "candidate_files": 0}
     markets_by_id = {}
     for ev in (events or [])[:2000] if isinstance(events, list) else []:
@@ -364,7 +364,12 @@ def enrich_candidate_files(run_dir, events):
                 continue
         except OSError:
             continue
-        data = _load_json_or_gz(path)
+        try:
+            data = _load_json_or_gz(path)
+        except (OSError, ValueError) as exc:
+            summary["skipped_files"].append(
+                {"file": os.path.basename(path), "reason": str(exc)[:200]})
+            continue
         if not isinstance(data, dict):
             continue
         changed = False
