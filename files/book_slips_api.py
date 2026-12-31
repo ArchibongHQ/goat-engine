@@ -3427,6 +3427,19 @@ def refuse_if_withheld(run_dir, expected_head, now=None):
               "withheld by the release gate; refusing to book "
               "from a stale slips.json")
         raise SystemExit(2)
+    _transition = os.path.join(run_dir, "refresh_transition.json")
+    if os.path.exists(_transition):
+        try:
+            with open(_transition, encoding="utf-8") as _tf:
+                _marker = json.load(_tf)
+        except Exception:
+            _marker = {}
+        print("FATAL: refresh_transition.json present (%s, failed "
+              "step %s, codes zero); refusing to book during an "
+              "open priced board transition"
+              % (_marker.get("status", "unknown"),
+                 _marker.get("failed_step")))
+        raise SystemExit(2)
     gate_path = os.path.join(run_dir, "release_gate.json")
     try:
         with open(gate_path, encoding="utf-8") as f:
