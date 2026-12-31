@@ -32,6 +32,7 @@ test('writer: success and failure merge into one allowlisted row per vendor', ()
   t += 60_000;
   assert.equal(rec.record({ vendor: 'Gemini', operation: 'chat', outcome: 'failure',
     latencyMs: 900, httpStatus: 503, error: 'CANARY_ERROR_TEXT' }), true);
+  assert.equal(rec.flush(), true);
   const data = read(path);
   assert.deepEqual(data.users, [{ id: 'usr_1' }], 'other collections preserved');
   assert.equal(data.vendorCalls.length, 1);
@@ -59,6 +60,7 @@ test('writer: unknown vendor, bad operation and bad outcome record nothing', () 
   assert.equal(rec.record({ vendor: 'NotAVendor', operation: 'chat', outcome: 'success' }), false);
   assert.equal(rec.record({ vendor: 'Gemini', operation: 'chat; rm -rf', outcome: 'success' }), false);
   assert.equal(rec.record({ vendor: 'Gemini', operation: 'chat', outcome: 'maybe' }), false);
+  assert.equal(rec.flush(), true);
   assert.equal(read(path).vendorCalls, undefined);
 });
 
@@ -66,7 +68,8 @@ test('writer: corrupt store never throws and never rewrites the file', () => {
   const path = storePath({});
   writeFileSync(path, '{not json');
   const rec = createVendorCallRecorder({ storePath: path });
-  assert.equal(rec.record({ vendor: 'Resend', operation: 'send', outcome: 'success', latencyMs: 5 }), false);
+  assert.equal(rec.record({ vendor: 'Resend', operation: 'send', outcome: 'success', latencyMs: 5 }), true);
+  assert.equal(rec.flush(), false);
   assert.equal(readFileSync(path, 'utf8'), '{not json');
 });
 
@@ -100,6 +103,7 @@ test('vendors: fake Gemini success and fake Resend failure land in the store', a
   assert.equal(chat.ok, true);
   const mail = await v.email.send({ to: 'ada@example.com', subject: 'hi', text: 'CANARY_MAIL' });
   assert.equal(mail.ok, false);
+  v.vendorCalls();
   const rows = Object.fromEntries(read(path).vendorCalls.map((r) => [r.vendor, r]));
   assert.equal(rows.Gemini.lastOutcome, 'success');
   assert.ok(rows.Gemini.lastSuccessfulCall);
@@ -119,5 +123,6 @@ test('vendors: placeholder mode makes no call and records nothing', async () => 
     vendorCallStorePath: path });
   const mail = await v.email.send({ to: 'ada@example.com', subject: 'hi', text: 'x' });
   assert.equal(mail.mode, 'local-placeholder');
+  v.vendorCalls();
   assert.equal(read(path).vendorCalls, undefined);
 });

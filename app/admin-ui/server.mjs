@@ -3207,6 +3207,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         lastFeedReport: feedValid ? cost.asOf : null,
         feedAgeHours: ageHours,
         feedSource: feedValid ? (cost.source ?? 'unlabelled') : null,
+        capHeadroom: cost?.headroom ?? null,
+        costStatus: cost?.status ?? 'unknown',
         note: configuredVisible
           ? 'Env var present in the admin process. The value is never shown or logged here.'
           : 'Not visible to admin: the env var is absent in the admin process. That is not proof the vendor is unconfigured, because keys may live in the secure vault.',

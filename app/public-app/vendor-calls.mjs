@@ -14,8 +14,9 @@
 // byte for byte as it was. Admin then keeps showing unknown,
 // which is the honest state.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync,
-  readFileSync, renameSync, writeSync } from 'node:fs';
+  readFileSync, renameSync, statSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { canonicalLocalDbPath, withLocalDbSaveLock } from './local-services.mjs';
 import { randomBytes } from 'node:crypto';
 
 // Same catalogue names the admin vendors screen reads.
@@ -93,8 +94,11 @@ export function mergeVendorCall(prev, call, atIso) {
 // Recorder over the shared local store file. With no store path it
 // keeps rows in memory only, which is the test and placeholder
 // shape. record() returns true when the row landed.
-export function createVendorCallRecorder({ storePath = null, now = () => Date.now() } = {}) {
+export function createVendorCallRecorder({ storePath: rawPath = null, now = () => Date.now() } = {}) {
+  const storePath = rawPath ? canonicalLocalDbPath(rawPath) : null;
   let memory = [];
+  let pending = [];
+  let timer = null;
   const readStore = () => {
     if (!existsSync(storePath)) return {};
     const parsed = JSON.parse(readFileSync(storePath, 'utf8'));
@@ -104,48 +108,62 @@ export function createVendorCallRecorder({ storePath = null, now = () => Date.no
   };
   const writeStore = (data) => {
     mkdirSync(dirname(storePath), { recursive: true });
-    // Same atomic replace as the local store save: owner only,
-    // crash leaves the old or the new file, never a torn one.
     const tmp = `${storePath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
-    const fd = openSync(tmp, 'w', 0o600);
-    try {
-      writeSync(fd, JSON.stringify(data, null, 2));
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
+    const fd = openSync(tmp, 'wx', 0o600);
+    try { writeSync(fd, JSON.stringify(data, null, 2)); fsyncSync(fd); }
+    finally { closeSync(fd); }
     renameSync(tmp, storePath);
+  };
+  // Batched flush: many vendor calls coalesce into one locked
+  // whole-store replace at most every 250ms, never one sync rewrite
+  // per request. Flush re-reads under the same save lock and
+  // canonical path the local DB uses, so no snapshot clobbers a
+  // concurrent save and a symlinked store is never split.
+  const flush = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (!storePath || !pending.length) return true;
+    const batch = pending; pending = [];
+    try {
+      return withLocalDbSaveLock(storePath, () => {
+        try { if (statSync(storePath).nlink > 1) return false; } catch { /* absent */ }
+        const data = readStore();
+        let rows = Array.isArray(data.vendorCalls) ? data.vendorCalls : [];
+        let atIso = null;
+        for (const { call, at } of batch) {
+          const prev = rows.find((r) => r?.vendor === call.vendor) || null;
+          const row = mergeVendorCall(prev, call, at);
+          if (!row) continue;
+          rows = [...rows.filter((r) => r?.vendor !== row.vendor), row];
+          atIso = at;
+        }
+        if (!atIso) return false;
+        data.vendorCalls = rows;
+        data.vendorCallsUpdatedAt = atIso;
+        writeStore(data);
+        return true;
+      });
+    } catch { return false; }
   };
   return {
     record(call) {
       try {
         const atIso = new Date(now()).toISOString();
+        if (!mergeVendorCall(null, call, atIso)) return false;
         if (!storePath) {
-          const prev = memory.find((r) => r.vendor === call?.vendor) || null;
+          const prev = memory.find((r) => r.vendor === call.vendor) || null;
           const row = mergeVendorCall(prev, call, atIso);
-          if (!row) return false;
           memory = [...memory.filter((r) => r.vendor !== row.vendor), row];
           return true;
         }
-        // Re-read fresh and replace only the vendorCalls fields,
-        // so a concurrent public app save keeps its collections.
-        // The public app merge picks up the newer vendorCalls on
-        // its next save. Shortcut: same small race window the
-        // cost feed write already has, upgrade with the Neon
-        // store at deploy.
-        const data = readStore();
-        const rows = Array.isArray(data.vendorCalls) ? data.vendorCalls : [];
-        const prev = rows.find((r) => r?.vendor === call?.vendor) || null;
-        const row = mergeVendorCall(prev, call, atIso);
-        if (!row) return false;
-        data.vendorCalls = [...rows.filter((r) => r?.vendor !== row.vendor), row];
-        data.vendorCallsUpdatedAt = atIso;
-        writeStore(data);
+        pending.push({ call, at: atIso });
+        if (!timer) { timer = setTimeout(flush, 250); timer.unref?.(); }
         return true;
-      } catch {
-        return false;
-      }
+      } catch { return false; }
     },
+    flush,
     list() {
       if (!storePath) return structuredClone(memory);
+      flush();
       try {
         const rows = readStore().vendorCalls;
         return Array.isArray(rows) ? structuredClone(rows) : [];
