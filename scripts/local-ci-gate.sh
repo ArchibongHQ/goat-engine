@@ -10,6 +10,11 @@
 #                                     # (same canonical suite, QA-014) + app
 #   BASE=origin/main PR_BODY="..." scripts/local-ci-gate.sh pr
 set -u
+# PR 1125 blocking guard: an inherited shard, worker or lock value must
+# never turn the local exact suite into a partial run, so clear them
+# before any step reads the environment.
+unset GOAT_SUITE_SHARD GOAT_SUITE_JOBS GOAT_EXPECTED_HEAD \
+  GOAT_SUITE_LOCK GOAT_EXACT_SUITE_LOCK 2>/dev/null || true
 cd "$(git rev-parse --show-toplevel)" || exit 2
 MODE="${1:-pr}"
 case "$MODE" in
