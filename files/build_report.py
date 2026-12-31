@@ -4879,21 +4879,14 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         # xG label on every pick (15 Dec 2026 audit Phase 1):
         # stamped xg_label first, p2 fallback label second, plain
         # fallback text last -- never a pick with no xG basis.
+        # Stamped canonical sentence first; shared builder second.
+        # No second writer sentence can drift from other surfaces.
         _xg_label = v.get("xg_label")
-        if not _xg_label and _p2 is not None:
-            _xg_label = _p2.xg_fallback_label(v)
         if not _xg_label:
-            _kind = str(v.get("xg_kind") or "none").lower()
-            _xg_label = ("Expected goals data: measured (source %s)" % (
-                v.get("xg_source") or "Not publicly available")
-                if _kind == "real" else
-                "Expected goals data: Not publicly available")
-        if _xg_missing(v):
-            _xg_label = ("Expected goals data: Not publicly "
-                         "available. Goals data only.")
-        else:
-            _xg_label = str(_xg_label).replace(
-                "xG", "expected goals data")
+            import xg_label as _xl
+            _xg_label = _xl.verdict_label(v)
+        if _xg_missing(v) and "Goals data only" not in _xg_label:
+            _xg_label += " Goals data only."
         audit_body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
         audit_body += _membership_html(v, membership)

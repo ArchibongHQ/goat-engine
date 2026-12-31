@@ -249,3 +249,46 @@ def runtime_dependency_check(env=None):
             "football-data, then Google AI Mode gapfill only, never first."
             % tier),
     }
+
+
+def _side_text(side, kind, source):
+    """One side of the canonical verdict label."""
+    kind = str(kind or "unavailable").strip().lower()
+    src_key = _source_key(source)
+    src = SURFACE_NAMES.get(src_key, source or "Not publicly available")
+    if kind == "google_ai" or src_key == GAPFILL_SOURCE:
+        return ("%s Google AI Mode gapfill low confidence, "
+                "weight 0.50, not measured" % side)
+    if kind in WEIGHTS and kind != "unavailable":
+        measured = "measured" if kind == "real" else "not measured"
+        return "%s %s from %s weight %.2f %s" % (
+            side, kind, src, WEIGHTS[kind], measured)
+    return "%s Not publicly available weight 0.00 not measured" % side
+
+
+def verdict_label(verdict):
+    """Canonical expected-goals sentence for one verdict.
+
+    Inputs: verdict mapping with xg_kind/xg_source and optional
+    per-side xg_home_kind/source, xg_away_kind/source.
+    Outputs: identical sentence for report, Telegram, WhatsApp and
+    dashboard. Google AI Mode is low confidence, never measured.
+    Failures: malformed input renders unavailable, never raises.
+    """
+    v = verdict if isinstance(verdict, dict) else {}
+    if v.get("xg_home_kind") or v.get("xg_away_kind"):
+        return "Expected goals data: %s; %s." % (
+            _side_text("home", v.get("xg_home_kind"),
+                       v.get("xg_home_source")),
+            _side_text("away", v.get("xg_away_kind"),
+                       v.get("xg_away_source")))
+    kind = str(v.get("xg_kind") or "unavailable").strip().lower()
+    if kind == "none":
+        kind = "unavailable"
+    return "Expected goals data: %s." % _side_text(
+        "basis", kind, v.get("xg_source"))
+
+
+def surface_verdict_label(surface, verdict):
+    """Same canonical sentence on every surface, never reworded."""
+    return verdict_label(verdict)

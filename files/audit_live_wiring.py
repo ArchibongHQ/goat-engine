@@ -375,17 +375,10 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         # xG label on every pick (15 Dec 2026 audit Phase 1), not
         # only fallback picks and not kill-switch dependent: the
         # reader must see the basis without opening raw data.
-        if bucket == "xg_real":
-            v["xg_label"] = "xG real (source %s)" % (
-                v.get("xg_source") or "Not publicly available")
-        elif bucket in ("xg_proxy", "xg_mirrored"):
-            v["xg_label"] = ("xG fallback label: %s xG (source %s), "
-                             "not real engine xG" % (
-                                 bucket[3:], v.get("xg_source")
-                                 or "Not publicly available"))
-        else:
-            v["xg_label"] = ("xG fallback: no engine xG input "
-                             "(Not publicly available)")
+        # One canonical sentence from the shared builder, identical
+        # on report, Telegram, WhatsApp and dashboard.
+        import xg_label as _xl
+        v["xg_label"] = _xl.verdict_label(v)
         sd_mult = XG_SD_MULT.get(bucket, 1.25) \
             if enabled(XG_ENV, env) else 1.0
         # --- lower bound on the shipped pick + LB-best candidate ---
