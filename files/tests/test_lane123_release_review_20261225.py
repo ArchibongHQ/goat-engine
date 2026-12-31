@@ -595,6 +595,31 @@ class FingerprintStrictness(unittest.TestCase):
         self.assertIsNotNone(fingerprint)
         self.assertEqual(fingerprint["legs"], 1)
 
+    def test_singles_subslips_without_category_keep_legs_and_order(self):
+        # Shipped Singles Basket sub-slips carry only legs, metrics
+        # and metrics_line, so they inherit the parent category and
+        # still count every leg in written order.
+        leg2 = dict(LEG, eventId="sr:match:2")
+        verdict, slips = self._docs(
+            dict(LEG, verdict="SELECTION"),
+            {"slips": [{"category": "singles_basket", "legs": [],
+                        "singles": [
+                            {"legs": [dict(LEG)], "metrics": {},
+                             "metrics_line": "first"},
+                            {"legs": [dict(leg2)], "metrics": {},
+                             "metrics_line": "second"}]}]})
+        base = board_generation.board_content_fingerprint(
+            verdict, slips)
+        self.assertIsNotNone(base)
+        self.assertEqual(base["legs"], 2)
+        swapped = {"slips": [dict(
+            slips["slips"][0],
+            singles=list(reversed(slips["slips"][0]["singles"])))]}
+        reordered = board_generation.board_content_fingerprint(
+            verdict, swapped)
+        self.assertIsNotNone(reordered)
+        self.assertNotEqual(base["sha256"], reordered["sha256"])
+
 
 class RegenerationFreshSuite(Lane123Case):
     def setUp(self):

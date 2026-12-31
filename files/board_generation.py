@@ -789,17 +789,24 @@ def _verdict_content_identity(row):
     )
 
 
-def _slip_content_identity(slip):
+def _slip_content_identity(slip, fallback_category=None):
     """One slip identity in written leg order, or None.
 
     The stable category wins over the display name, so an
     achieved-odds rename keeps the identity and a category
     change under one display name changes it. Singles
-    sub-slips keep their written order. Standing-code slips
-    stay in, because the booker does not skip a standing-code
-    slip that is present in the slips file.
+    sub-slips keep their written order. A shipped Singles
+    Basket sub-slip carries only legs, metrics and a metrics
+    line, so it inherits the parent slip's category instead
+    of failing the whole board fingerprint. Standing-code
+    slips stay in, because the booker does not skip a
+    standing-code slip that is present in the slips file.
     """
     if not isinstance(slip, dict):
+        return None
+    category = (_first_text(slip, ("category", "key", "name"))
+                or fallback_category)
+    if not category:
         return None
     legs = slip.get("legs") or []
     if not isinstance(legs, list):
@@ -814,7 +821,8 @@ def _slip_content_identity(slip):
     for sub in slip.get("singles") or []:
         if isinstance(sub, dict) and isinstance(
                 sub.get("legs"), list):
-            sub_identity = _slip_content_identity(sub)
+            sub_identity = _slip_content_identity(
+                sub, fallback_category=category)
             if sub_identity is None:
                 return None
             singles.append(sub_identity)
@@ -823,9 +831,6 @@ def _slip_content_identity(slip):
             if identity is None:
                 return None
             singles.append(identity)
-    category = _first_text(slip, ("category", "key", "name"))
-    if not category:
-        return None
     return (category, tuple(identities), tuple(singles))
 
 
