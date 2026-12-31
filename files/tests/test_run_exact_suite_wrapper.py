@@ -213,7 +213,7 @@ class WrapperTests(unittest.TestCase):
         env.pop("GOAT_WRAPPER_LOAD_FILE", None)
         env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
         proc = subprocess.run(
-            self.default_wrapper_args(load_ceiling="64"),
+            self.default_wrapper_args(load_ceiling="16"),
             capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue((self.checkout / "default_ran.txt").exists())
@@ -432,7 +432,7 @@ class WrapperTests(unittest.TestCase):
         self.head = subprocess.run(["git", "-C", str(self.checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
         env = self.wrapper_env(); env.pop("GOAT_WRAPPER_LOAD_FILE", None); env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
         env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
-        proc = subprocess.run(self.default_wrapper_args(load_ceiling="64"), capture_output=True, text=True, env=env, timeout=30)
+        proc = subprocess.run(self.default_wrapper_args(load_ceiling="16"), capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         fields = self.read_status()
         self.assertEqual(fields["runner_kind"], "default")
@@ -485,7 +485,7 @@ class WrapperTests(unittest.TestCase):
         runner=self.fake_runner("exit 0")
         args=self.wrapper_args(runner); args[args.index("--log")+1]=str(self.checkout/"README.md")
         proc=subprocess.run(args,capture_output=True,text=True,env=self.wrapper_env(),timeout=30)
-        self.assertEqual(proc.returncode,125); self.assertIn("inside checkout",self.read_status()["reason"])
+        self.assertEqual(proc.returncode,125); self.assertIn("inside checkout",proc.stderr)
         self.assertEqual((self.checkout/"README.md").read_text(),"synthetic\n")
     def test_missing_arg_value_refused(self):
         proc=subprocess.run([BASH,str(WRAPPER),"--checkout"],capture_output=True,text=True,timeout=10)

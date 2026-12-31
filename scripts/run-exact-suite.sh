@@ -27,8 +27,9 @@
 set -u
 umask 077
 # Sanitise inherited steering environment before any check or launch.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE PYTHONPATH PYTHONHOME PYTHONSTARTUP LD_PRELOAD LD_LIBRARY_PATH GOAT_SUITE_DURATIONS GOAT_TEST_TMPDIR
+unset CDPATH PYTHONUSERBASE GIT_DIR GIT_EXEC_PATH GIT_SSH_COMMAND GIT_ASKPASS GIT_EXTERNAL_DIFF GIT_PAGER GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE PYTHONPATH PYTHONHOME PYTHONSTARTUP LD_PRELOAD LD_LIBRARY_PATH GOAT_SUITE_DURATIONS GOAT_TEST_TMPDIR
 for _v in $(compgen -e); do case "$_v" in GIT_CONFIG*|DYLD_*) unset "$_v";; esac; done
+export PYTHONNOUSERSITE=1
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 run_id="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
 [ -n "$run_id" ] || run_id="$$-$(date +%s)"
@@ -149,6 +150,7 @@ status_write() {
     printf 'load_15=%s\n' "${3:-unknown}"
     printf 'runner=%s\n' "${runner_label:-}"
     printf 'runner_kind=%s\n' "${runner_kind:-}"
+    printf 'test_mode=%s\n' "${test_mode:-0}"
     printf 'started_at=%s\n' "${started_at:-}"
     printf 'updated_at=%s\n' "$(now_wat)"
     printf 'ended_at=%s\n' "${ended_at:-}"
@@ -168,7 +170,7 @@ setup_fail() {
   reason="$1"
   wrapper_exit=125
   ended_at="$(now_wat)"
-  if [ -n "$status_file" ]; then
+  if [ -n "$status_file" ] && [ -n "${outputs_valid:-}" ]; then
     status_write 2>/dev/null || true
   fi
   echo "run-exact-suite: setup failed: $reason" >&2
@@ -192,13 +194,23 @@ prepare_output_file() {
   fi
 }
 
-for _v in "$checkout" "$log_file" "$heartbeat_file" "$status_file" "$runner_override"; do
+for _v in "$checkout" "$log_file" "$heartbeat_file" "$status_file" "$runner_override" "$expected_head" "$workers" "$load_ceiling"; do
   case "$_v" in *$'\n'*|*$'\r'*) echo "newline in path refused" >&2; exit 125;; esac
 done
 status_dir="$(dirname "${status_file:-.}")"
 [ -n "$status_file" ] && [ -d "$status_dir" ] || { echo "status path missing" >&2; exit 125; }
 [ -n "$checkout" ] || setup_fail "checkout field is blank"
 [ -d "$checkout" ] || setup_fail "checkout directory does not exist: $checkout"
+checkout="$(cd "$checkout" && pwd -P)" || setup_fail "checkout cannot be canonicalised"
+for _out in "$log_file" "$heartbeat_file" "$status_file"; do
+  [ -n "$_out" ] || setup_fail "output field is blank"
+  _dir="$(cd "$(dirname "$_out")" 2>/dev/null && pwd -P)" || setup_fail "output directory does not exist: $_out"
+  _real="$_dir/$(basename "$_out")"
+  case "$_real" in "$checkout"/*) echo "run-exact-suite: output inside checkout refused: $_out" >&2; exit 125;; esac
+  case " ${outputs_real:-} " in *" $_real "*) echo "run-exact-suite: output paths must be distinct" >&2; exit 125;; esac
+  outputs_real="${outputs_real:-} $_real"
+done
+outputs_valid=1
 [ -n "$log_file" ] || setup_fail "log field is blank"
 [ -n "$heartbeat_file" ] || setup_fail "heartbeat field is blank"
 [ -n "$status_file" ] || setup_fail "status field is blank"
@@ -215,8 +227,8 @@ esac
   || setup_fail "workers must be 1 or 2 under the standing two worker suite cap"
 
 valid_number "$load_ceiling" || setup_fail "load ceiling is not a number"
-awk -v c="$load_ceiling" 'BEGIN { exit !(c + 0 > 0 && c + 0 <= 64) }' \
-  || setup_fail "load ceiling must be greater than zero and at most 64"
+awk -v c="$load_ceiling" 'BEGIN { exit !(c + 0 > 0 && c + 0 <= 16) }' \
+  || setup_fail "load ceiling must be greater than zero and at most 16"
 
 interval="${GOAT_WRAPPER_HEARTBEAT_SECONDS:-60}"
 valid_number "$interval" || setup_fail "heartbeat interval is not a number"
@@ -254,7 +266,7 @@ head="$head_full"
 dirty="$(git -C "$checkout" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null)" \
   || setup_fail "checkout status is not readable"
 [ -z "$dirty" ] || setup_fail "dirty_checkout: bound checkout has modified or untracked files"
-if git -C "$checkout" ls-files -v 2>/dev/null | grep -q '^[a-z]'; then
+if git -C "$checkout" ls-files -v 2>/dev/null | grep -q '^[a-zS]'; then
   setup_fail "dirty_checkout: skip-worktree or assume-unchanged entries present"
 fi
 ignored_tests="$(git -C "$checkout" status --porcelain --ignored=matching -- files/tests 2>/dev/null | grep '^!!' || true)"
@@ -276,14 +288,6 @@ if awk -v l="$load_15" -v c="$load_ceiling" 'BEGIN { exit !(l + 0 > c + 0) }'; t
   setup_fail "load $load_15 (15 minute) is above ceiling $load_ceiling"
 fi
 
-checkout_real="$(cd "$checkout" && pwd -P)"
-for _out in "$log_file" "$heartbeat_file" "$status_file"; do
-  _dir="$(cd "$(dirname "$_out")" 2>/dev/null && pwd -P)" || setup_fail "output directory does not exist: $_out"
-  _real="$_dir/$(basename "$_out")"
-  case "$_real" in "$checkout_real"/*) setup_fail "output inside checkout refused: $_out";; esac
-done
-[ "$log_file" != "$heartbeat_file" ] && [ "$log_file" != "$status_file" ] && [ "$heartbeat_file" != "$status_file" ] \
-  || setup_fail "output paths must be distinct"
 prepare_output_file "$log_file" "log"
 prepare_output_file "$heartbeat_file" "heartbeat"
 
@@ -325,6 +329,7 @@ fi
   export GOAT_SUITE_LOAD_CEILING="$load_ceiling"
   unset GOAT_SUITE_SHARD
   unset GOAT_SUITE_LOCK_HELD
+  exec 3>&- 4>&-
   exec "${runner_launch[@]}" "${runner_cmd[@]}"
 ) >&3 2>&1 &
 child=$!
@@ -362,11 +367,15 @@ if [ -z "$runner_exit" ]; then
 fi
 
 kill -TERM "-$child" 2>/dev/null || true
+_grace=0
+while kill -0 "-$child" 2>/dev/null && [ "$_grace" -lt 50 ]; do sleep 0.1; _grace=$((_grace+1)); done
+kill -KILL "-$child" 2>/dev/null || true
 head_after="$(git -C "$checkout" rev-parse HEAD 2>/dev/null || echo unknown)"
 dirty_after="$(git -C "$checkout" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null || echo unknown)"
 # Runner may write untracked artefacts; tracked modification is the breach.
 tracked_dirty="$(git -C "$checkout" status --porcelain --untracked-files=no 2>/dev/null || echo unknown)"
-if [ "$head_after" != "$expected_head" ] || [ -n "$tracked_dirty" ]; then
+new_test_files="$(git -C "$checkout" status --porcelain --untracked-files=all -- files/tests 2>/dev/null | grep '^??' || true)"
+if [ "$head_after" != "$expected_head" ] || [ -n "$tracked_dirty" ] || [ -n "$new_test_files" ]; then
   reason="checkout changed during run: head $head_after tracked_dirty present"
   wrapper_exit=125
   ended_at="$(now_wat)"
