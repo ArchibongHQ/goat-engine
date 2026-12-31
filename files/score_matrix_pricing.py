@@ -358,25 +358,30 @@ def enrich_candidate_files(run_dir, events):
     paths = paths[:100]
     summary["candidate_files"] = len(paths)
     for path in paths:
+        try:
+            if os.path.getsize(path) > 50_000_000:
+                continue
+        except OSError:
+            continue
         data = _load_json_or_gz(path)
         if not isinstance(data, dict):
             continue
         changed = False
-        for eid, rec in data.items():
+        for eid, rec in list(data.items())[:2000]:
             if not isinstance(rec, dict):
                 continue
             markets = markets_by_id.get(eid)
             if markets is None:
                 continue
             lh, la = _lambdas_from_record(rec)
-            offered = [m for m in markets if isinstance(m, dict)
+            offered = [m for m in markets[:500] if isinstance(m, dict)
                        and (m.get("name") or "") in MARKET_FAMILIES]
             if lh is None:
                 if offered:
                     summary["fixtures_without_lambdas"] += 1
                 continue
             existing = {(c.get("market"), c.get("outcome"))
-                        for c in rec.get("cands") or []
+                        for c in (rec.get("cands") or [])[:5000] if isinstance(rec.get("cands"), list)
                         if isinstance(c, dict)}
             new = [c for c in build_record_only_candidates(
                        eid, markets, lh, la)
@@ -393,11 +398,11 @@ def enrich_candidate_files(run_dir, events):
                                       for c in new}
             for m in offered:
                 name = m.get("name") or ""
-                for outcome in (m.get("outcomes") or {}):
+                for outcome in list((m.get("outcomes") or {}).keys())[:200] if isinstance(m.get("outcomes"), dict) else []:
                     if (name, outcome) in _NEVER_CANDIDATE:
                         continue
                     if (name, outcome) not in priced_keys:
-                        key = "%s | %s" % (name, outcome)
+                        key = ("%s | %s" % (name, outcome))[:200]
                         summary["unpriced_outcomes"][key] = \
                             summary["unpriced_outcomes"].get(key, 0) + 1
         if changed:
