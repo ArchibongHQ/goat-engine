@@ -540,7 +540,7 @@ async function main() {
   const verification = verifyArtefacts(outDir, { expectedHead: head, expectedDate: date, expectedRunId: runId });
   const report = renderReport({ base, surfaces, verification, outDirRel: relative(ROOT, outDir).replace(/\\/g, '/') });
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, redact(report));
+  writeFileSync(reportPath, redact(report), { flag: 'wx' });
   for (const s of surfaces) {
     const probes = `${s.checks.filter((c) => c.ok).length}/${s.checks.length}`;
     const tests = s.tests ? `${s.tests.pass}/${s.tests.total} tests, ${s.tests.fail} fail, ${s.tests.skipped} skip` : 'live probes only';
