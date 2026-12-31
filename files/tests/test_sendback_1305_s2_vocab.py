@@ -96,7 +96,9 @@ class ClosedVocabularyTests(unittest.TestCase):
         decision = judge.judge_gate_decision(
             result_with(core.present_class_census(two_records),
                         fixtures=passing_fixtures(two_records)))
-        self.assertFalse(decision["ok"])
+        self.assertTrue(decision["ok"], decision)
+        self.assertIn("minimum_three_distinct_decided",
+                      decision["warnings"])
         self.assertNotIn("judge_census_gap_class_unknown",
                          decision["reasons"])
         decision = judge.judge_gate_decision(
