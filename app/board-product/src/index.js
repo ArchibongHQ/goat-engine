@@ -763,9 +763,12 @@ const subGateInvalid = (obj) => {
   if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
   const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
   if (ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB) return true;
-  const cat = readField(obj, 'category');
-  const m = typeof cat === 'string' ? /^singles_basket_(\d+)$/.exec(cat) : null;
-  if (m) {
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId']) {
+    const v = readField(obj, f);
+    if (typeof v !== 'string') continue;
+    const norm = v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const m = /^singles_basket_(\d+)$/.exec(norm);
+    if (!m) continue;
     const eff = ixA ?? ixB;
     if (eff === null || eff === undefined || Number(m[1]) !== eff) return true;
     if (!['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(st)) return true;

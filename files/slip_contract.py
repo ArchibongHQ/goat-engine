@@ -882,6 +882,20 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     return built
 
 
+def _numbered_basket_token(obj):
+    """Normalized singles_basket_NN from identity label fields."""
+    if not isinstance(obj, dict):
+        return None
+    for field in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
+        value = obj.get(field)
+        if isinstance(value, str):
+            norm = re.sub(r"[^a-z0-9]+", "_", value.strip().lower())
+            match = re.fullmatch(r"singles_basket_(\d+)", norm)
+            if match:
+                return int(match.group(1))
+    return None
+
+
 def expand_singles_basket(slips):
     """Singles Basket books as separate 1-leg codes, never one
     combined slip. Reads the combined legs list or the per-single
@@ -982,6 +996,25 @@ def expand_singles_basket(slips):
             if sorted(map(_ident, slip.get("legs"))) != sorted(map(_ident, single_legs)):
                 raise ValueError("adopted basket mixed legs and subentries refused")
             slip = {**slip, "legs": []}
+        _parent_num = _numbered_basket_token(slip)
+        if _parent_num is not None and (singles or slip.get("legs")):
+            _eff = slip.get("subentry_index")
+            if _eff is None:
+                _eff = slip.get("subentryIndex")
+            _count = len(singles) if singles else len(slip.get("legs") or [])
+            if _count != 1 or not (1 <= _parent_num <= 10) \
+                    or (_eff is not None and _eff != _parent_num):
+                raise ValueError("adopted basket parent category index refused")
+            # Honour parent number as the sole subentry index.
+            if singles and isinstance(singles[0], dict) \
+                    and singles[0].get("subentry_index") is None \
+                    and singles[0].get("subentryIndex") is None:
+                singles = [{**singles[0], "subentry_index": _parent_num}]
+            elif slip.get("legs") and isinstance(slip["legs"][0], dict) \
+                    and slip["legs"][0].get("subentry_index") is None \
+                    and slip["legs"][0].get("subentryIndex") is None:
+                slip = {**slip, "legs": [{**slip["legs"][0],
+                                          "subentry_index": _parent_num}]}
         parent_status = slip.get("status")
         parent_state = slip.get("state")
         def _bad_status(value):
@@ -1014,8 +1047,8 @@ def expand_singles_basket(slips):
                 if single.get(_a) is not None and single.get(_b) is not None \
                         and single.get(_a) != single.get(_b):
                     raise ValueError("adopted basket dual identity refused")
-            _cat = str(single.get("category") or "")
-            _cm = re.fullmatch(r"singles_basket_(\d+)", _cat)
+            _cm_num = _numbered_basket_token(single)
+            _cm = _cm_num is not None
             _sidx = single.get("subentry_index")
             if _sidx is None:
                 _sidx = single.get("subentryIndex")
@@ -1025,7 +1058,7 @@ def expand_singles_basket(slips):
                     _sidx = single["legs"][0].get("subentryIndex")
             if _sidx is None:
                 _sidx = _pos
-            if _cm and int(_cm.group(1)) != _sidx:
+            if _cm and _cm_num != _sidx:
                 raise ValueError("adopted basket category index refused")
             if any(single.get(field) is not None for field in
                    ("code", "booking_code", "bookingCode", "sportybet_link",
@@ -1117,9 +1150,10 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket dual identity refused")
             if leg.get("subentry_id") is not None and leg.get("subentryId") is not None and leg.get("subentry_id") != leg.get("subentryId"):
                 raise ValueError("adopted basket dual identity refused")
-            _lcm = re.fullmatch(r"singles_basket_(\d+)", str(leg.get("category") or ""))
+            _lcm_num = _numbered_basket_token(leg)
+            _lcm = _lcm_num is not None
             i = leg.get("subentry_index") if leg.get("subentry_index") is not None else leg.get("subentryIndex")
-            if _lcm and int(_lcm.group(1)) != (i if i is not None else pos):
+            if _lcm and _lcm_num != (i if i is not None else pos):
                 raise ValueError("adopted basket category index refused")
             if i is None:
                 i = pos

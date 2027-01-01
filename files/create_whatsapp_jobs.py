@@ -340,14 +340,16 @@ def slip_lines(run_dir, date_str):
                                 "row_id", "rowId", "subentry_id",
                                 "subentryId")).lower())]
             for e in entries:
-                m = re.search(r"(\d+)$", str(e.get("category") or ""))
+                _normcat = re.sub(r"[^a-z0-9]+", "_", str(e.get("category") or "").strip().lower())
+                m = re.fullmatch(r"singles_basket_(\d+)", _normcat) or re.search(r"(\d+)$", str(e.get("category") or ""))
                 if m and e.get("subentry_index") is None:
                     e = {**e, "subentry_index": int(m.group(1))}
             flat = []
             for e in entries:
                 if e.get("subentries"):
                     continue
-                m = re.search(r"(\d+)$", str(e.get("category") or ""))
+                _normcat = re.sub(r"[^a-z0-9]+", "_", str(e.get("category") or "").strip().lower())
+                m = re.fullmatch(r"singles_basket_(\d+)", _normcat) or re.search(r"(\d+)$", str(e.get("category") or ""))
                 idx = e.get("subentry_index")
                 if idx is None:
                     idx = e.get("subentryIndex")
@@ -383,7 +385,12 @@ def slip_lines(run_dir, date_str):
                 nested = []
                 break
             for sub in subs:
-                _cm = re.fullmatch(r"singles_basket_(\d+)", str(sub.get("category") or ""))
+                _cm = None
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
+                    _v = sub.get(_f)
+                    if isinstance(_v, str):
+                        _cm = re.fullmatch(r"singles_basket_(\d+)", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                        if _cm: break
                 nested.append({**sub, "category": name,
                                "_category_index": int(_cm.group(1)) if _cm else sub.get("_category_index"),
                                "subentry_id": sub.get("subentry_id")
@@ -429,6 +436,14 @@ def slip_lines(run_dir, date_str):
                 if e.get("subentry_index") is not None and e.get("subentryIndex") is not None and e.get("subentry_index") != e.get("subentryIndex"):
                     leg_invalid = True
                 _catidx = e.get("_category_index")
+                if _catidx is None:
+                    for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
+                        _v = e.get(_f)
+                        if isinstance(_v, str):
+                            _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
+                            _mm = re.fullmatch(r"singles_basket_(\d+)", _norm)
+                            if _mm:
+                                _catidx = int(_mm.group(1)); break
                 _effidx = e.get("subentry_index") if e.get("subentry_index") is not None else e.get("subentryIndex")
                 if _catidx is not None and (_effidx is None or _catidx != _effidx
                         or not isinstance(_sstatus, str)
