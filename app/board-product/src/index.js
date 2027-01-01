@@ -770,7 +770,7 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
-  ? v.normalize('NFKC').replace(/\u0435/g,'e').replace(/[\u200b\u0300-\u036f]/g,'').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+  ? v.normalize('NFKC').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b\u0300-\u036f]/g,'').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
     .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
     .replace(/^featured12_/, '') : '';
@@ -808,7 +808,7 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
     const slotClaim = readField(slip, 'slot');
-    const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...slip, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
+    const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...slip, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
       || ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
       'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {

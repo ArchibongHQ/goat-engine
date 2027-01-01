@@ -60,7 +60,7 @@ def row_identity(key):
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u0430","a").replace("\u0456","i").replace("\u0443","y")
+    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u0430","a").replace("\u0456","i").replace("\u0443","y").replace("\u0441","c").replace("\u0440","p")
     t="".join(c for c in t if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
     t="".join(c for c in unicodedata.normalize("NFD",t) if not unicodedata.combining(c))
     t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",t)
@@ -74,9 +74,9 @@ def _identity_values(slip):
       ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin","title","kind","delivery","label")]
 
 def _row_strings(v,depth=0):
-    if depth>20: return []
+    if depth>20: return ["feeling_lucky"]
     if isinstance(v,str): return [v]
-    if isinstance(v,dict): return [s for k,x in v.items() if k!="shortfall_reason" for s in _row_strings(x,depth+1)]
+    if isinstance(v,dict): return [s for k,x in v.items() if not (depth==0 and k=="shortfall_reason") for s in ([str(k)]+_row_strings(x,depth+1))]
     if isinstance(v,(list,tuple)): return [s for x in v for s in _row_strings(x,depth+1)]
     return []
 
