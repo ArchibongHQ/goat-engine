@@ -736,14 +736,14 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
   // lowercase codes and bare domains included.
   const lowerCode = (reason
       ? /\b(code|link|sharecode|url|http|www)\b/i.test(t)
-        || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{6}(?![a-z0-9])/g) || [])
+        || ((t || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
           .some((w) => !['lawful', 'strict', 'padded', 'target',
             'rebind', 'source', 'within', 'before', 'market',
             'single', 'double', 'chance', 'steady', 'basket',
             'rushes', 'exceed', 'demand', 'supply'].includes(w))
       : /^[a-z0-9]{6}$/.test(t)
         || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
-    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{6}(?![a-z0-9])/g) || [])
+    || ((t || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
       .some((w) => !['lawful', 'strict', 'padded', 'target', 'rebind',
         'source', 'within', 'before', 'market', 'single', 'double',
         'chance', 'steady', 'basket', 'united', 'madrid', 'arsenal',
@@ -757,7 +757,10 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9])/gi) || [])
       .some((w) => w.replace(/-/g, '').length === 6)
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
-    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t);
+    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t)
+    || (() => { const toks = (t || '').split(/[^a-z0-9]+/i).filter(Boolean);
+        return toks.length >= 2 && toks.every((x) => x.length <= 3)
+          && toks.join('').length === 6; })();
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'

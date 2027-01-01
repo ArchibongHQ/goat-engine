@@ -112,7 +112,7 @@ def _strip_code_link(slip):
         slip[field]=[] if field=="booking_codes" else None
     for field in list(slip):
         c=_canon_identity(field)
-        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect")) \
+        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket")) \
                 and field not in CODE_LINK_FIELDS:
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
@@ -150,6 +150,9 @@ def _code_shaped_text(v):
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
             if len(tok.replace("-",""))==6: return True
+    toks=[x for x in re.split(r"[^A-Za-z0-9]+",t) if x]
+    if len(toks)>=2 and all(len(x)<=3 for x in toks) and sum(len(x) for x in toks)==6:
+        return True
     return False
 
 def _refuse_row(slip,reason):
@@ -673,11 +676,11 @@ def render_featured12_html(board):
               "Featured slot 12 category not named yet; named exception row, never padded")
         title=SPEC[slip["key"]][1]
         if slip.get("status")=="SHORT_SHIPPED":
-            title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
+            title += " (%s/%s legs shipped)"%(_f(slip.get("legs_count")) or 0,_f(slip.get("target_legs")) or 0)
         out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
-          _esc(slip.get("status") if slip.get("status") in ("BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE","NAMED_EXCEPTION") else "EMPTY"),slip.get("legs_count",0),
-          _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
+          _esc(slip.get("status") if slip.get("status") in ("BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE","NAMED_EXCEPTION") else "EMPTY"),_f(slip.get("legs_count")) or 0,
+          _esc(_f(slip.get("combined_odds"))),_esc(_f(slip.get("joint_hit_prob"))),_esc(_f(slip.get("slip_ev")))))
         if slip.get("shortfall_reason") and not _code_shaped_text(str(slip["shortfall_reason"])):
             out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
@@ -691,8 +694,8 @@ def render_featured12_html(board):
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture") if not _code_shaped_text(str(leg.get("fixture") or "")) else ""),
               _esc(leg.get("market") if not _code_shaped_text(str(leg.get("market") or "")) else ""),
-              _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
-              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at"))))
+              _esc(_f(leg.get("bookie_odds"))),_esc(_f(leg.get("devig_prob"))),
+              _esc(_f(leg.get("model_prob"))),_esc(_f(leg.get("calibrated_ev"))),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at") if not _code_shaped_text(str(leg.get("sharp_captured_at") or "")) else "")))
         out.append('</tbody></table></article>')
     rejected=(board or {}).get("rejected_audit_log") or []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))

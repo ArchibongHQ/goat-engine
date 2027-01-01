@@ -171,7 +171,7 @@ export function produceMobileProofArtefact(capture, options = {}) {
 // understand can never be silently treated as an empty row.
 const EMPTY_ROW_STATUSES = new Set([
   'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
-  'shadow-stripped', 'retired-stripped', 'unknown-stripped', 'named_exception',
+  'shadow-stripped', 'retired-stripped', 'unknown-stripped', 'named_exception', 'external_dispatch',
   'not-live', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION', 'whatsapp_only',
 ]);
 // The explicit-empty subset: the only statuses an unnamed row may
@@ -222,7 +222,7 @@ function bookedPopulation(board) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .toLowerCase();
         if (!aliasFields.includes(f)
-          && !/(code|link|url|href|share|promo|voucher|redirect)/.test(c)) return false;
+          && !/(code|link|url|href|share|promo|voucher|redirect|ticket)/.test(c)) return false;
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
           && !(Array.isArray(v) && v.length === 0);
@@ -242,14 +242,14 @@ function bookedPopulation(board) {
         || (canon(r?.section) && canon(r?.section) !== 'featured12')
         || (r?.slot !== undefined && r?.slot !== null
           && r?.slot !== registrySlot)
-        || ['external_dispatch', 'named_exception', 'whatsapp'].some(
+        || ['external_dispatch', 'named_exception', 'external_dispatch', 'whatsapp'].some(
           (w) => canon(r?.type).includes(w))
         || (canon(r?.name).includes('featured_slot_12')
           && key !== 'slot12_pending_category');
       const aliasCodes = new Set();
       for (const [f, v] of Object.entries(r || {})) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-        if (!/(code|link|url|href|share|promo|voucher|redirect)/.test(c)) continue;
+        if (!/(code|link|url|href|share|promo|voucher|redirect|ticket)/.test(c)) continue;
         const vals = Array.isArray(v) ? v : [v];
         for (const x of vals) {
           if (typeof x !== 'string') continue;
