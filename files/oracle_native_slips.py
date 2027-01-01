@@ -509,30 +509,50 @@ def _scoreless_concept(compact):
 
     A zero word joined to all, draw, score, goal or another
     zero, an empty word joined to score or draw either way, a
-    negated scorer, without or free of a goal, or being unable
-    to score all name the same banned direction
-    whatever synonym spells it. Lawful NoDraw and DrawNoBet
-    carry no zero, empty or scorer concept and pass.
+    negated or unable scorer, absence of a goal, a both-teams
+    zero, or an under direction spelled as a cap or a low
+    count all name the same banned direction whatever synonym
+    spells it. Lawful NoDraw, DrawNoBet, AtLeastTwoGoals and
+    HighScoring carry no banned concept and pass.
     """
-    zero = r"(?:nil|zero|nought|0+)"
-    empty = r"(?:blank|empty|void)"
+    zero_word = r"(?:nil|zero|nought|zilch|nada|love|nothing)"
+    zero = r"(?:" + zero_word + r"|0+)"
+    empty = r"(?:blank|empty|void|barren|vacant)"
+    number = (r"(?:one|two|three|four|five|six|seven|eight"
+              r"|nine|ten|[0-9]+)")
     return bool(re.search(
         zero + r"(?:all|draw|scores?|goals?)"
-        r"|(?:nil|zero|nought)(?:nil|zero|nought)"
-        r"|all" + zero
+        + r"|" + zero_word + zero_word
+        + r"|" + empty + empty
+        + r"|all" + zero
         + r"|(?:goals?|draw)" + zero
-        + r"|scores?(?:nil|zero|nought|0+(?![0-9]))"
+        + r"|scores?(?:" + zero_word + r"|0+(?![0-9]))"
         + r"(?!(?:a|an|to|vs)(?:one|two|three|four|five|six|seven"
         r"|eight|nine|ten|[1-9])|[1-9])"
         + r"|" + empty + r"(?:scores?|draw|goals?|" + zero + r")"
-        r"|(?:scores?|goals?|draw)" + empty
-        + r"|(?:btts|gg|bothteams)" + empty
-        + r"|without(?:scores?|goals?)"
+        + r"|(?:scores?|goals?|draw)" + empty
+        + r"|(?:btts|gg|bothteams)"
+        + r"(?:no|ng|none|" + empty + r"|" + zero_word + r")"
+        + r"|without(?:a|an|any|the)?(?:scores?|scoring|goals?)"
+        r"|(?:freeof|freefrom|devoidof|lacking|absent)"
+        r"(?:scores?|goals?)"
+        r"|(?:scores?|goals?)absent"
+        r"|(?:goals?|scoring)drought"
         r"|(?:scores?|goals?)free"
         r"|(?:no|none|neither|nobody|noone)"
-        r"(?:team|side|one)?(?:scores?|scored|goals?)"
-        r"|(?:fail(?:s|ed|ing)?|unable)toscore"
-        r"|(?:cannot|cant)(?:to)?score",
+        r"(?:team|side|one)?(?:scores?|scored|scoring|goals?)"
+        r"|(?:not|never|wont|willnot|doesnot|donot|didnot"
+        r"|hasnot|havenot)(?:scores?|scored|scoring|goals?)"
+        r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless)"
+        r"(?:to|of)?(?:find|get)?(?:a|an|any)?"
+        r"(?:scores?|scoring|goals?)"
+        r"|(?:cannot|cant)(?:to)?(?:scores?|scoring|goals?)"
+        + r"|(?:below|lessthan|fewerthan|atmost|nomorethan"
+        r"|maximum|max)" + number + r"(?:goals?|scores?)"
+        + r"|" + number + r"(?:goals?|scores?)(?:maximum|max)"
+        + r"|" + number + r"orfewer(?:goals?|scores?)"
+        + r"|low(?:scoring|scores?|goals?)"
+        r"|few(?:goals?|scores?)",
         compact))
 
 
@@ -555,6 +575,13 @@ def _banned_text(text):
     # removing every separator cannot change the verdict.
     compact = "".join(tokens)
     if _scoreless_concept(compact):
+        return True
+    # An exact zero pair in digits, 0-0 or 00:00, is the same
+    # scoreless direction. A lawful 10-0 or 0-10 pair carries
+    # a non-zero token beside the zero and passes.
+    if any(a.isdigit() and int(a) == 0
+           and b.isdigit() and int(b) == 0
+           for a, b in zip(tokens, tokens[1:])):
         return True
     if any(name in compact for name in (
             "bttsno", "bttsng", "bttsang", "bttsanng",
