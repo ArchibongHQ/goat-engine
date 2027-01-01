@@ -182,9 +182,14 @@ def banned_direction(market, outcome, specifier=""):
             "x 5" in market_n and "1.5" in spec_n.split())
         if line_15:
             return "yes" in outcome_set
-        # No is allowed only at 1.5; every other line is an
-        # Under proposition and stays banned in both outcomes.
-        return True
+        # No is allowed only at 1.5. An explicit other line is
+        # an Under proposition and stays banned in both
+        # outcomes. The template market with no line stated
+        # keeps the named exception, its specifier carries 1.5
+        # in production shape.
+        explicit = re.search(r"\b\d+\.\d+\b",
+                             market_n + " " + spec_n)
+        return bool(explicit) or "yes" in outcome_set
     if "under" in outcome_set or "under" in spec_n.split():
         return True
     market_tokens = set(market_n.split())
