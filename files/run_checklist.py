@@ -2169,6 +2169,44 @@ def checklist_name_for(early, prebooking):
 SLIPS_STATES = ("present", "empty", "absent", "corrupt")
 
 
+def _slips_shape_ok(sdata):
+    """True when a parsed document is a slips document shape.
+
+    The daily shape carries a slips list whose entries hold legs
+    or singles lists. The re-run shape maps category names to
+    entries with legs, beside scalar metadata. A bare list of
+    slip entries is the third shape. Anything else, a stray
+    object, a legs field that is not a list, a list of numbers,
+    is corrupt, never honestly empty.
+    """
+    def entry_ok(entry):
+        return isinstance(entry, dict) and (
+            isinstance(entry.get("legs"), list)
+            or isinstance(entry.get("singles"), list))
+    if isinstance(sdata, list):
+        return all(entry_ok(entry) for entry in sdata)
+    if not isinstance(sdata, dict):
+        return False
+    if "slips" in sdata:
+        return isinstance(sdata.get("slips"), list) and all(
+            entry_ok(entry) for entry in sdata["slips"])
+    if not sdata:
+        return True
+    categories = 0
+    for entry in sdata.values():
+        if entry_ok(entry):
+            categories += 1
+        elif isinstance(entry, list) and all(
+                isinstance(leg, (dict, str)) for leg in entry):
+            categories += 1
+        elif isinstance(entry, (str, int, float, bool)) \
+                or entry is None:
+            continue
+        else:
+            return False
+    return categories > 0
+
+
 def slips_state_for(path, sdata=None, slips_error=None):
     """Explicit slips state: present, empty, absent or corrupt.
 
@@ -2192,10 +2230,7 @@ def slips_state_for(path, sdata=None, slips_error=None):
                 sdata = json.load(handle)
         except (OSError, ValueError):
             return "corrupt"
-    if not isinstance(sdata, (dict, list)):
-        return "corrupt"
-    if isinstance(sdata, dict) and "slips" in sdata \
-            and not isinstance(sdata.get("slips"), list):
+    if not _slips_shape_ok(sdata):
         return "corrupt"
     legs = sum(len(v) for v in slip_legs_by_name(sdata).values())
     slips = sdata.get("slips") if isinstance(sdata, dict) else sdata

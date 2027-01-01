@@ -274,3 +274,111 @@ class EmitterAbsentStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewRound2Tests(EmitterAbsentStateTests):
+    """Fresh and security review blocks at head 2fe46b63."""
+
+    def test_absent_beside_early_booking_records_refuses(self):
+        for name in ("early_booking.json",
+                     "early_booking_journal.json",
+                     "booking_journal.json",
+                     "booking_2027-01-01_extra.json"):
+            with self.subTest(name=name):
+                tmp = self._run_dir([_item("an-dnb", "FAIL")])
+                with open(os.path.join(tmp, name), "w") as fh:
+                    json.dump({"slips": {"x": {"code": "ABC123"}}}, fh)
+                self.assertEqual(self._emit(tmp), 1)
+                self.assertFalse(os.path.exists(
+                    os.path.join(tmp, "withheld.html")))
+
+    def test_explicit_blocker_cannot_defeat_absent_refusal(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")])
+        with open(os.path.join(tmp, "codes.json"), "w") as fh:
+            json.dump({"slips": [{"code": "ABC123"}]}, fh)
+        with open(os.path.join(tmp, "hard_blockers.json"), "w") as fh:
+            json.dump({"blockers": [{
+                "id": "owner-ruling", "title": "Owner ruling",
+                "evidence": "waiting"}]}, fh)
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+
+    def test_blocked_gate_and_validator_failure_honoured(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")],
+                            slips_state="present",
+                            slips_sha=_sha(json.dumps(
+                                {"slips": [{"name": "x", "legs": [
+                                    {"eventId": "sr:match:1"}]}]}
+                            ).encode()))
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            json.dump({"slips": [{"name": "x", "legs": [
+                {"eventId": "sr:match:1"}]}]}, fh)
+        path = os.path.join(tmp, "checklist.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc["final_gate"] = {"blocked": True,
+                             "slips_state": "present"}
+        doc["validator_result_write_failure"] = "forced failure"
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertIn("checklist-final-gate",
+                      [c["id"] for c in event["failing_checks"]])
+
+    def test_wrong_shape_slips_are_corrupt_not_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for body in ('{"foo": 1}',
+                         '{"slips": [{"legs": "bad"}]}',
+                         '[1, 2]'):
+                path = os.path.join(tmp, "slips.json")
+                with open(path, "w") as fh:
+                    fh.write(body)
+                self.assertEqual(
+                    run_checklist.slips_state_for(path), "corrupt",
+                    body)
+
+    def test_malformed_state_and_hash_refuse_without_crash(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")],
+                            slips_state=["absent"])
+        self.assertEqual(self._emit(tmp), 0)
+        tmp = self._run_dir([_item("an-dnb", "FAIL")],
+                            slips_state="present", slips_sha=123)
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            fh.write("{}")
+        self.assertEqual(self._emit(tmp), 0)
+
+    def test_absent_broken_symlink_and_bad_name_refuse(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")])
+        os.symlink(os.path.join(tmp, "nowhere.json"),
+                   os.path.join(tmp, "slips.json"))
+        self.assertEqual(self._emit(tmp), 1)
+        tmp = self._run_dir([_item("an-dnb", "FAIL")],
+                            slips_name="../slips.json")
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+
+    def test_page_lowercase_code_and_link_never_emitted(self):
+        item = _item("an-dnb", "FAIL")
+        item["evidence"] = "see abc123 at sportybet.example/abc123"
+        tmp = self._run_dir([item])
+        self.assertEqual(self._emit(tmp), 3)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+
+    def test_prebooking_variant_beside_booking_not_used(self):
+        body = json.dumps({"slips": [{"name": "x", "legs": [
+            {"eventId": "sr:match:1"}]}]}).encode()
+        tmp = self._run_dir(
+            [_item("an-dnb", "FAIL")],
+            checklist_name="checklist_prebooking.json",
+            slips_state="present", slips_sha=_sha(body))
+        with open(os.path.join(tmp, "slips.json"), "wb") as fh:
+            fh.write(body)
+        with open(os.path.join(tmp, "booking.json"), "w") as fh:
+            json.dump({"slips": {"x": {"code": "ABC123"}}}, fh)
+        self.assertNotEqual(self._emit(tmp), 0)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
