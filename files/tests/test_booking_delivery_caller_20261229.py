@@ -34,11 +34,69 @@ import booking_delivery_caller as caller  # noqa: E402
 import booking_journal  # noqa: E402
 import booking_links  # noqa: E402
 import delivery_receipts  # noqa: E402
+import frozen_booking_receipt  # noqa: E402
 import oracle_native_booking as native_booking  # noqa: E402
 import oracle_native_slips as native  # noqa: E402
 
 GEN = "2026-12-29-main-000001-abcd1234"
 DATE = "2026-12-29"
+
+def freeze_test_receipt(run_dir):
+    """Frozen receipt fixture: board sends refuse without one."""
+    files = {"journal": "booking_%s_journal.json" % DATE,
+             "booking_file": "booking_%s.json" % DATE,
+             "codes": "codes.json", "slips": "slips.json",
+             "report": "report.html", "verdicts": "verdicts.json",
+             "enrichment_census": "aimode_enrichment_census.json",
+             "checklist": "checklist.json"}
+    paths = {}
+    for name, filename in files.items():
+        path = os.path.join(run_dir, filename)
+        if not os.path.exists(path):
+            with open(path, "w") as fh:
+                if filename in ("verdicts.json", "slips.json"):
+                    json.dump({"generation_id": GEN}, fh)
+                else:
+                    fh.write(filename + " bytes\n")
+        paths[name] = path
+    rows = []
+    for slot in range(1, 13):
+        rows.append({"section": "featured12", "slot": slot,
+                     "source_key": "featured12_%d" % slot,
+                     "display_name": "Featured %d" % slot,
+                     "state": "lawful_empty",
+                     "reason": "no lawful sharp source named"})
+    for order in range(1, 52):
+        rows.append({"section": "adopted", "slot": order,
+                     "source_key": "adopted_%d" % order,
+                     "display_name": "Adopted %d" % order,
+                     "state": "lawful_empty",
+                     "reason": "thin pool, ships short"})
+    head = "a" * 40
+    # Trusted release binding: environment pair only, never the
+    # run folder record beside the receipt.
+    os.environ["GOAT_RELEASE_SHA"] = head
+    os.environ["GOAT_RELEASE_DIGEST"] = "d" * 64
+    os.environ.pop("GOAT_RELEASE_RECORD", None)
+    doc = frozen_booking_receipt.build_receipt(
+        board_date=DATE, generation_id=GEN, settled_head=head,
+        live_head=head, manifest_digest="d" * 64,
+        owner_claim="test-board-owner",
+        created_at="2026-12-29T10:30:00+01:00", rows=rows,
+        artefact_paths=paths, reload_calls=0,
+        signed_final_coverage={"signed_finals": 0,
+                               "exact_covered": 0,
+                               "exact_exceptions": 0,
+                               "uncovered": 0, "recount_ok": True},
+        arbiter={"degraded": True, "decided": 0, "routed": 0,
+                 "degraded_count": 0, "judge_claim_allowed": False,
+                 "label": "degraded deterministic Arbiter, "
+                          "no judge claim"},
+        enrichment={"generation_id": GEN, "queried": 0,
+                    "answered": 0, "consumed": 0, "pending": 0,
+                    "unavailable": 0},
+        run_dir=run_dir)
+    return frozen_booking_receipt.freeze_receipt(run_dir, doc)
 
 
 def leg(i=1, market="Draw No Bet", spec="", outcome="Home",
@@ -1181,6 +1239,7 @@ class DeliveryCallerTest(TempDirCase):
 
     def test_send_board_once_records_once_and_never_resends(self):
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1223,6 +1282,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertEqual(len(delivery_receipts.load_delivery_receipts(
             run_dir)["receipts"]), 1)
         guarded_run = self.ready_run()
+        freeze_test_receipt(guarded_run)
         delivery_receipts.declare_correction(
             guarded_run, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1281,6 +1341,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertFalse(missing["sent"])
         self.assertTrue(missing["refused"])
         self.assertEqual(sent, [])
+        freeze_test_receipt(run_dir)
         good = caller.send_board_once(
             run_dir, sender=sender, supersedes_message_id=777,
             **base)
@@ -1593,6 +1654,7 @@ class ReviewFixesTest(TempDirCase):
         import threading
         import time
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1625,6 +1687,10 @@ class ReviewFixesTest(TempDirCase):
         for bad_id in (None, "", "  ", 0, True, {"id": "x"}, 1.5):
             with self.subTest(bad_id=repr(bad_id)):
                 bad_dir = self.ready_run()
+                # Test-change-reason: board sends refuse without a
+                # frozen receipt from 1 Jan 2027, so the bad-id
+                # sender path needs the receipt fixture first.
+                freeze_test_receipt(bad_dir)
                 delivery_receipts.declare_correction(
                     bad_dir, correction_id="board-2026-12-29",
                     generation_id=GEN)
@@ -1680,9 +1746,9 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 853 closure, 917 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(manifest["import_closure"]), 853)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 917)
+        # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)
+        self.assertEqual(len(names), 921)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 
