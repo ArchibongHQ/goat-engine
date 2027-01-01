@@ -1596,3 +1596,36 @@ test('108 board split cue after many filler words', () => {
   'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('109 long piece leet embedded split cue', () => {
+  for (const selections of [
+    [{ story: 'acknowledgeme' }, { story: 'nt' }, { pick: 'teston' }],
+    [{ story: 'vouc' }, { story: 'h3r' }, { pick: 'teston' }],
+    [{ story: 'xvouc' }, { story: 'herx' }, { pick: 'teston' }]]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: 'plain' }],
+      selections });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  }
+});
+
+test('110 fused orphan and synonyms', () => {
+  for (const cue of ['recordlocator', 'bookingreference', 'accesskey',
+    'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('111 board embedded whole cue', () => {
+  for (const home of ['xvoucher', 'vouch3r', 'pnr']) {
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      counts: {}, fixtures: [{ eventId: 'sr:match:1', home,
+        away: 'Chelsea', league: 'teston' }],
+      slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+    'odogwu');
+    assert.ok(!/teston/i.test(JSON.stringify(view)), home);
+  }
+});

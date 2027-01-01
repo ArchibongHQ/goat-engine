@@ -458,7 +458,7 @@ const codePhrasing = (t) => {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -884,7 +884,7 @@ const cleanAliasTarget = (value) => {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1557,7 +1557,8 @@ export function sanitizeBoardPayload(payload) {
   const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is (a strict positive-value view\. Empty stays empty, never padded\. Chance is judgement until calibration proof|not served on this tier or board state\. Nothing is padded)\.|Feeling Lucky is sent on WhatsApp once daily\. It is never served in the app or dashboard\.|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract \([a-z0-9-]+\)\. Reported here with code stripped because this copy did not arrive as a served row\.|Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it\. It stays visible for 24 hours, then disappears\.)$/;
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
-    'aliasOf', 'alias_of', 'aliasTarget', 'alias_target']);
+    'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+    'categoryVersion', 'version']);
   const entries = [];
   const collect = (value, key = '', parent = null, path = []) => {
     if (typeof value === 'string') {
@@ -1568,6 +1569,7 @@ export function sanitizeBoardPayload(payload) {
           || (['name', 'display_name'].includes(key)
             && /^[a-z]{6,}$/i.test(value)))
         && !fixedText.has(value)
+        && !(path[0] === 'codes' && path[1] === 'codes')
         && !fixedPrefix.test(value)
         && !(['name', 'display_name'].includes(key) && parent?.category
           && value.trim().includes(' ')
@@ -1600,7 +1602,7 @@ export function sanitizeBoardPayload(payload) {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1636,7 +1638,7 @@ export function sanitizeBoardPayload(payload) {
     }
   }
   const allWords = entries.flatMap((e) => wordsOf(e.value)
-    .filter((w) => w.length <= 11).map((w) => ({ w, e })));
+    .filter((w) => w.length <= 15).map((w) => ({ w, e })));
   let partials = new Map([['', []]]);
   for (const { w, e } of allWords) {
     const next = new Map(partials);
@@ -1646,7 +1648,7 @@ export function sanitizeBoardPayload(payload) {
       if (contributors.length && (stems.includes(joined) || joined === 'id')) {
         splitCue = true;
         for (const c of [...contributors, e]) {
-          if (!c.path.some((x) => ['rationale', 'name', 'display_name', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target'].includes(x))) {
+          if (!c.path.some((x) => ['rationale', 'name', 'display_name', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target', 'categoryVersion', 'version', 'codes'].includes(x))) {
             splitContributors.add(c);
           }
         }
@@ -1659,7 +1661,20 @@ export function sanitizeBoardPayload(payload) {
   }
   {
     const counts = new Map();
-    for (const { w } of allWords) counts.set(w, (counts.get(w) ?? 0) + 1);
+    const addCount = (w) => { if (w) counts.set(w, (counts.get(w) ?? 0) + 1); };
+    for (const { w } of allWords) {
+      addCount(w);
+      const leet = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
+      addCount(leet);
+      addCount(w.replace(/[0-9]/g, ''));
+      for (let i = 0; i < w.length; i += 1) {
+        for (let j = i + 3; j <= w.length; j += 1) {
+          const sub = w.slice(i, j);
+          if (w.length - sub.length <= 1 && stems.some((stem) => stem.startsWith(sub)
+              || stem.endsWith(sub))) addCount(sub);
+        }
+      }
+    }
     const canSegment = (stem) => {
       const memo = new Map();
       const go = (pos, used) => {
@@ -1703,7 +1718,9 @@ export function sanitizeBoardPayload(payload) {
       'faceid', 'touchid', 'fingerprint', 'biometric', 'acknowledgement']
       .includes(norm) || norm === 'id'
       || /^[a-z]+(code|link|pass)$/.test(norm)
-      || norm === 'confirmationnumber' || norm === 'bookinglocator';
+      || norm === 'confirmationnumber' || norm === 'bookinglocator'
+      || ['locator', 'reference', 'key', 'pnr', 'itinerary', 'folio',
+        'stub', 'docket', 'checkin'].some((stem) => norm.includes(stem));
   });
   const wholeJoin = (rawCue && payloadEntries.length > 0)
     || entries.some((e) => codePhrasing(e.value))
