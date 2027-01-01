@@ -1003,6 +1003,78 @@ def verify_seed_hashes():
     return True
 
 
+# Confirmed football-data alias entries seeded by plumbing into
+# the run copy of team_map.json, the map the verbatim Oracle
+# matcher already tries first. Oracle code is never edited.
+# Each entry is division and league scoped, and the fd_team name
+# was verified present in recent division rows on 1 Jan 2027:
+# Peterboro and Bradford in E2, Rotherham in E3, all with rows
+# through 26 Dec 2026. The generic-word refusal stays in force
+# for every unconfirmed name.
+CONFIRMED_FD_ALIASES = (
+    {"key": "E2|lg:24|peterborough united", "div": "E2",
+     "fd_team": "Peterboro", "sporty_names": ["Peterborough United"]},
+    {"key": "E2|lg:24|bradford city fc", "div": "E2",
+     "fd_team": "Bradford", "sporty_names": ["Bradford City FC"]},
+    {"key": "E3|lg:25|rotherham united", "div": "E3",
+     "fd_team": "Rotherham", "sporty_names": ["Rotherham United"]},
+)
+
+def seed_confirmed_fd_aliases(fd_dir):
+    """Merge confirmed alias entries into the run team_map copy.
+
+    Returns how many entries were added. Existing entries are
+    never overwritten, a second seed adds nothing, and a symlinked
+    team_map refuses by raising ValueError. The supplied Oracle
+    seed tree is never written.
+    """
+    fd_dir = Path(fd_dir)
+    if any(part.is_symlink()
+           for part in [fd_dir] + list(fd_dir.parents)):
+        raise ValueError("football_data_team_map_dir_symlink_refused")
+    path = fd_dir / "team_map.json"
+    if path.is_symlink():
+        raise ValueError("football_data_team_map_symlink_refused")
+    if not path.is_file():
+        raise ValueError("football_data_team_map_missing")
+    if path.stat().st_size > MAX_JSON_BYTES:
+        raise ValueError("football_data_team_map_oversize")
+    try:
+        team_map = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        # Never wipe a corrupt map to three keys: the Oracle
+        # loader would refuse that file and learned mappings
+        # would vanish silently. Refuse by name, file untouched.
+        raise ValueError("football_data_team_map_corrupt")
+    if not isinstance(team_map, dict) \
+            or not isinstance(team_map.get("teams"), dict) \
+            or not isinstance(team_map.get("leagues"), dict):
+        raise ValueError("football_data_team_map_shape_refused")
+    teams = team_map["teams"]
+    added = 0
+    for alias in CONFIRMED_FD_ALIASES:
+        existing = teams.get(alias["key"])
+        if existing is not None:
+            names = existing.get("sporty_names") \
+                if isinstance(existing, dict) else None
+            if not isinstance(existing, dict) \
+                    or existing.get("fd_team") != alias["fd_team"] \
+                    or existing.get("div") != alias["div"] \
+                    or not isinstance(names, list) \
+                    or not all(isinstance(n, str) for n in names) \
+                    or alias["sporty_names"][0] not in names:
+                raise ValueError(
+                    "football_data_alias_conflict:" + alias["key"])
+            continue
+        teams[alias["key"]] = {
+            "div": alias["div"], "fd_team": alias["fd_team"],
+            "how": "plumbing-confirmed",
+            "sporty_names": list(alias["sporty_names"])}
+        added += 1
+    if added:
+        _atomic_write_text(path, json.dumps(team_map))
+    return added
+
 def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     """Seed database, stale catch-up fetch, features join. Fail-open named.
 
@@ -1130,6 +1202,16 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         slate_events = [dict(e, leagueId=e.get("leagueId")
                              or e.get("tournament_id")) for e in events]
         _atomic_write_text(slate, json.dumps({"events": slate_events}))
+        # Seed confirmed aliases after any catch-up fetch, right
+        # before the verbatim features matcher reads the run map.
+        try:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "added": seed_confirmed_fd_aliases(fd)})
+        except Exception as exc:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "error": type(exc).__name__})
         out = fd / ("features_%s.json" % board_date)
         features_rc = None
         try:
@@ -1180,13 +1262,82 @@ def apply_football_data(events, payload):
     feats = payload.get("features") if isinstance(payload, dict) else None
     if not isinstance(feats, dict):
         feats = {}
-    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
-              "malformed": 0}
+    if not isinstance(events, (list, tuple)):
+        events = []
+    counts = {"fixtures": len(events), "matched": 0, "by_src": {},
+              "malformed": 0, "matched_fixtures": [],
+              "refused_fixtures": [], "partial_fixtures": []}
+    matched_keys = set()
+    refused_keys = set()
+    # One shared identity rule for scan, refusal and lookup.
+    # Both identity fields normalise the same way, missing
+    # value spellings are missing in any case, and a conflicting
+    # duplicate key in either field refuses before any stamp.
+    _missing_spellings = {"", "none", "null", "undefined", "nan"}
+    def _identity(ev):
+        keys, missing = [], False
+        for field in ("eventId", "id"):
+            raw = ev.get(field)
+            if raw is None:
+                continue
+            if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+                missing = True
+                continue
+            key = str(raw).strip()
+            if key.lower() in _missing_spellings:
+                missing = True
+            elif key not in keys:
+                keys.append(key)
+        return keys, missing
+    def _fixture_name(ev):
+        return "%s v %s" % (ev.get("home"), ev.get("away"))
+    _names_by_key = {}
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        keys, _missing = _identity(ev)
+        for key in keys:
+            _names_by_key.setdefault(key, set()).add(
+                (str(ev.get("home")), str(ev.get("away"))))
+    _conflict_keys = {k for k, v in _names_by_key.items()
+                      if len(v) > 1}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
             counts["malformed"] += 1; continue
-        block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
+        _keys, _missing = _identity(ev)
+        if not isinstance(ev.get("home"), str) \
+                or not isinstance(ev.get("away"), str) \
+                or not ev.get("home").strip() \
+                or not ev.get("away").strip():
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0] if _keys else None,
+                "reason": "event_name_malformed"})
+            continue
+        if _missing or not _keys:
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": None,
+                "reason": "event_identity_missing"})
+            continue
+        if any(k in _conflict_keys for k in _keys):
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0],
+                "reason": "duplicate_conflicting_fixture"})
+            continue
+        block = None
+        for _key in _keys:
+            if _key in feats:
+                block = feats.get(_key)
+                break
         if not isinstance(block, dict):
             if block is not None: counts["malformed"] += 1
             continue
@@ -1205,6 +1356,13 @@ def apply_football_data(events, payload):
                 validated[side] = (float(xgf), float(xga), fd_side.get("elo"))
         if not validated:
             continue
+        if len(validated) < 2:
+            counts["partial_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"),
+                                        ev.get("away")),
+                "eventId": ev.get("eventId"),
+                "reason": "one_side_values_invalid_or_missing"})
+        matched_keys.update(_keys)
         ev["oracle_football_data"] = {
             k: v for k, v in block.items()
             if isinstance(k, str) and (isinstance(v, (str, int, float, bool))
@@ -1214,6 +1372,8 @@ def apply_football_data(events, payload):
             ev["statscoverage"] = {}
         ev["statscoverage"]["football_data"] = True
         counts["matched"] += 1
+        counts["matched_fixtures"].append(
+            "%s v %s" % (ev.get("home"), ev.get("away")))
         counts["by_src"]["football-data"] = \
             counts["by_src"].get("football-data", 0) + 1
         if not isinstance(ev.get("xg"), dict):
@@ -1229,6 +1389,65 @@ def apply_football_data(events, payload):
                                   "measured": bool(fd_cls["measured"]),
                                   "low_confidence": bool(fd_cls["low_confidence"]),
                                   "provenance_reason": fd_cls["reason"]}
+    # Counts reconcile by fixture name: covered fixtures are the
+    # matched names plus the refused covered names, so a split
+    # like verdicts 32 against Oracle applied 29 can never hide
+    # behind bare totals again.
+    refused = payload.get("refused_covered") if isinstance(
+        payload, dict) else None
+    by_id = {}
+    for ev in events or []:
+        if isinstance(ev, dict):
+            for _k in _identity(ev)[0]:
+                by_id.setdefault(_k, ev)
+    matched_ids = matched_keys
+    if isinstance(refused, dict):
+        for eid in sorted(refused, key=str):
+            _ek = str(eid).strip() if isinstance(
+                eid, (str, int)) and not isinstance(eid, bool) else None
+            if _ek is None or _ek.lower() in _missing_spellings \
+                    or _ek in matched_keys or _ek in refused_keys:
+                continue
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid, "reason": refused[eid]})
+    # A fixture the Oracle matched but whose values failed
+    # validation is named here, never a silent count gap.
+    for eid in sorted(feats, key=str):
+        _ek = str(eid).strip() if isinstance(
+            eid, (str, int)) and not isinstance(eid, bool) else None
+        if _ek is None or _ek.lower() in _missing_spellings:
+            continue
+        if _ek not in matched_ids and _ek not in refused_keys:
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid,
+                "reason": "matched_values_invalid_or_malformed"})
+    covered = payload.get("covered") if isinstance(payload, dict) else None
+    if not isinstance(covered, int) or isinstance(covered, bool):
+        covered = counts["matched"] + len(counts["refused_fixtures"])
+    gap = covered - counts["matched"] - len(counts["refused_fixtures"])
+    counts["reconciliation"] = {
+        "covered": covered,
+        "matched": counts["matched"],
+        "refused_covered": len(counts["refused_fixtures"]),
+        "partial": len(counts["partial_fixtures"]),
+        "gap_count": gap,
+        "gap_reason": ("covered_excess_unnamed_by_payload"
+                       if gap > 0 else
+                       "refused_exceeds_covered" if gap < 0
+                       else None),
+        "reconciles": gap == 0}
     return counts
 
 

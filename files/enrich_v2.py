@@ -130,6 +130,40 @@ try:
         APWIN_SHADOW = (json.load(_fh) or {}).get("fixtures") or {}
 except Exception:
     APWIN_SHADOW = {}
+try:
+    import apwin_xg as _apwin
+except ImportError:  # pragma: no cover - module lands with this file
+    _apwin = None
+
+def _apwin_side(ev, side):
+    """Shadow side only when identity proof passes for this team.
+
+    A stale shadow file must never print the wrong club as
+    verified (1 Jan 2027 wrong-team rows). Refused or unproven
+    sides read as unavailable, never as a value.
+    """
+    row = APWIN_SHADOW.get(ev.get("eventId")) or {}
+    block = row.get(side)
+    if not isinstance(block, dict) or _apwin is None:
+        return {}
+    other = row.get("away" if side == "home" else "home") or {}
+    if block.get("slug") and block.get("slug") == other.get("slug") \
+            and _apwin.norm(ev.get("home")) != _apwin.norm(ev.get("away")):
+        return {}
+    ok, _reason = _apwin.identity_proof(
+        ev.get(side), block.get("slug"), block.get("page_title"))
+    if not ok:
+        return {}
+    fresh_ok, _why = _apwin.freshness_ok(
+        block, datetime.now(timezone.utc).date().isoformat())
+    if not fresh_ok:
+        return {}
+    if not _apwin.league_ok(block.get("performance"),
+                            ev.get("league"),
+                            category=ev.get("category_name")):
+        return {}
+    return block
+
 GISMO_DIR = os.path.join(RAW, "gismo")
 LIVESCORE_DIR = os.path.join(RAW, "livescore")  # FIX2: livescore SSR HTML cache
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
@@ -2782,9 +2816,9 @@ for ev in events:
             # F-355 shadow only: separate field, never blended into xg,
             # never a selection input until Peter promotion.
             "apwin_xg": val(
-                ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xg"),
+                _apwin_side(ev, side).get("apwin_xg"),
                 "APWin season xG (method unknown, shadow)",
-                "Verified" if ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xg") is not None else NPA,
+                "Shadow only" if _apwin_side(ev, side).get("apwin_xg") is not None else NPA,
                 note_text="F-355 shadow: identity+freshness gated; not used in selections"),
             "npxg": val(None, "none", NPA,
                         note_text="No keyless source exposes npxG for this slate (Understat returns HTML not JSON; FBref no longer an xG source)"),
@@ -2815,9 +2849,9 @@ for ev in events:
                        "Verified" if xg and (xg.get("xg_conceded") is not None) else NPA,
                        retrieved_at=fot_ts),
             "apwin_xga": val(
-                ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xga"),
+                _apwin_side(ev, side).get("apwin_xga"),
                 "APWin season xGA (method unknown, shadow)",
-                "Verified" if ((APWIN_SHADOW.get(ev.get("eventId")) or {}).get(side) or {}).get("apwin_xga") is not None else NPA,
+                "Shadow only" if _apwin_side(ev, side).get("apwin_xga") is not None else NPA,
                 note_text="F-355 shadow: identity+freshness gated; not used in selections"),
             "goals_conceded_per_match": val(
                 (lambda uq: (uq.get("goals_conceded") or {}).get("average") if uq else None)(

@@ -126,6 +126,9 @@ def _default_builder_inner(events, board_date, run_dir):
         _write_json_atomic(os.path.join(run_dir, "football_data_chain.json"),
                            {"results": fd_results, "counts": fd_counts,
                             "matched": fd_payload.get("matched") if isinstance(fd_payload, dict) else None,
+                            "covered": fd_payload.get("covered") if isinstance(fd_payload, dict) else None,
+                            "refused_covered": fd_payload.get("refused_covered") if isinstance(fd_payload, dict) else None,
+                            "reconciliation": fd_counts.get("reconciliation"),
                             "refusals": fd_payload.get("refusals") if isinstance(fd_payload, dict) else None})
     chain_results = None
     chain_status = None
