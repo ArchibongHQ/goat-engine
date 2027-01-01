@@ -91,6 +91,10 @@ Notes
 - Full board with every fixture, market and rationale: attached report."""
 
 
+def _proof(date, artifact):
+    return dl.proof_for_text(date + artifact)
+
+
 class LedgerTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -106,9 +110,10 @@ class TestDedupe(LedgerTestBase):
     def test_pre_send_dedupe_blocks_duplicate(self):
         """A crashed-then-restarted run must not double-post."""
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_REPORT, self.chat)
-        status = dl.record_result(self.ledger, key, ok=True,
-                                  message_id=42, http_code=200)
+                               dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
+        status = dl.record_result(
+            self.ledger, key, ok=True, message_id=42, http_code=200,
+            content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         self.assertEqual(status, dl.SENT)
         ledger = dl.load_ledger(self.ledger)
         allowed, reason, existing = dl.check_before_send(
@@ -118,13 +123,15 @@ class TestDedupe(LedgerTestBase):
         self.assertIn("already SENT", reason)
         with self.assertRaises(dl.AlreadyDeliveredError):
             dl.record_intent(self.ledger, "2026-12-02",
-                             dl.ARTIFACT_REPORT, self.chat)
+                             dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
 
     def test_dedupe_key_is_per_artifact(self):
         """report.html SENT does not block the codes_text companion."""
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_REPORT, self.chat)
-        dl.record_result(self.ledger, key, ok=True, message_id=42)
+                               dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
+        dl.record_result(self.ledger, key, ok=True, message_id=42,
+                         content=_proof("2026-12-02",
+                                        dl.ARTIFACT_REPORT))
         # Companion artifact is a different key: allowed.
         allowed, _, _ = dl.check_before_send(
             dl.load_ledger(self.ledger), "2026-12-02",
@@ -140,7 +147,7 @@ class TestDedupe(LedgerTestBase):
         """Intent recorded, sender crashed before a result: no blind
         re-send; only an operator resolve clears it."""
         dl.record_intent(self.ledger, "2026-12-02",
-                         dl.ARTIFACT_REPORT, self.chat)
+                         dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         ledger = dl.load_ledger(self.ledger)
         allowed, reason, existing = dl.check_before_send(
             ledger, "2026-12-02", dl.ARTIFACT_REPORT, self.chat)
@@ -148,7 +155,7 @@ class TestDedupe(LedgerTestBase):
         self.assertEqual(existing, dl.INTENDED)
         with self.assertRaises(dl.UnresolvedAttemptError):
             dl.record_intent(self.ledger, "2026-12-02",
-                             dl.ARTIFACT_REPORT, self.chat)
+                             dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         # Operator read-back: nothing went out -> NOT_SENT -> allowed.
         key = dl.make_key("2026-12-02", dl.ARTIFACT_REPORT, self.chat)
         self.assertEqual(
@@ -166,9 +173,11 @@ class TestLedgerOverride(LedgerTestBase):
 
     def _send_once(self, artifact, message_id):
         key = dl.record_intent(self.ledger, "2026-12-04", artifact,
-                               self.chat)
-        status = dl.record_result(self.ledger, key, ok=True,
-                                  message_id=message_id)
+                               self.chat,
+                               content=_proof("2026-12-04", artifact))
+        status = dl.record_result(
+            self.ledger, key, ok=True, message_id=message_id,
+            content=_proof("2026-12-04", artifact))
         self.assertEqual(status, dl.SENT)
         return key
 
@@ -199,10 +208,11 @@ class TestLedgerOverride(LedgerTestBase):
         self.assertTrue(allowed)
         self.assertEqual(existing, dl.SUPERSEDED)
         key2 = dl.record_intent(self.ledger, "2026-12-04",
-                                dl.ARTIFACT_CODES_TEXT, self.chat)
+                                dl.ARTIFACT_CODES_TEXT, self.chat, content=_proof("2026-12-04", dl.ARTIFACT_CODES_TEXT))
         self.assertNotEqual(key2, key)
-        status = dl.record_result(self.ledger, key2, ok=True,
-                                  message_id=2901)
+        status = dl.record_result(
+            self.ledger, key2, ok=True, message_id=2901,
+            content=_proof("2026-12-04", dl.ARTIFACT_CODES_TEXT))
         self.assertEqual(status, dl.SENT)
         # The old entry is byte-identical after the re-send.
         after = json.dumps(
@@ -229,13 +239,15 @@ class TestLedgerOverride(LedgerTestBase):
                                dl.ARTIFACT_CODES_TEXT, self.chat, "note")
         # INTENDED (unresolved) is never overridden.
         dl.record_intent(self.ledger, "2026-12-04",
-                         dl.ARTIFACT_CODES_TEXT, self.chat)
+                         dl.ARTIFACT_CODES_TEXT, self.chat, content=_proof("2026-12-04", dl.ARTIFACT_CODES_TEXT))
         with self.assertRaises(dl.LedgerError):
             dl.record_override(self.ledger, "2026-12-04",
                                dl.ARTIFACT_CODES_TEXT, self.chat, "note")
         # A SENT entry with no note is refused.
         key = dl.make_key("2026-12-04", dl.ARTIFACT_CODES_TEXT, self.chat)
-        dl.record_result(self.ledger, key, ok=True, message_id=2828)
+        dl.record_result(
+            self.ledger, key, ok=True, message_id=2828,
+            content=_proof("2026-12-04", dl.ARTIFACT_CODES_TEXT))
         with self.assertRaises(ValueError):
             dl.record_override(self.ledger, "2026-12-04",
                                dl.ARTIFACT_CODES_TEXT, self.chat, "")
@@ -244,10 +256,11 @@ class TestLedgerOverride(LedgerTestBase):
 class TestTwoXxIsNotDelivery(LedgerTestBase):
     def test_ok_false_is_not_delivered(self):
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_REPORT, self.chat)
-        status = dl.record_result(self.ledger, key, ok=False,
-                                  http_code=200, error_code=400,
-                                  error="Bad Request: chat not found")
+                               dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
+        status = dl.record_result(
+            self.ledger, key, ok=False, http_code=200, error_code=400,
+            error="Bad Request: chat not found",
+            content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         self.assertNotEqual(status, dl.SENT)
         self.assertEqual(status, dl.AMBIGUOUS)
         entry = dl.load_ledger(self.ledger)["entries"][key]
@@ -265,9 +278,10 @@ class TestTwoXxIsNotDelivery(LedgerTestBase):
             dl.classify_outcome(ok=True, message_id=None, http_code=200),
             dl.AMBIGUOUS)
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_CODES_TEXT, self.chat)
-        status = dl.record_result(self.ledger, key, ok=True,
-                                  message_id=None, http_code=200)
+                               dl.ARTIFACT_CODES_TEXT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_CODES_TEXT))
+        status = dl.record_result(
+            self.ledger, key, ok=True, message_id=None, http_code=200,
+            content=_proof("2026-12-02", dl.ARTIFACT_CODES_TEXT))
         self.assertEqual(status, dl.AMBIGUOUS)
 
     def test_ok_true_with_message_id_is_delivered(self):
@@ -295,11 +309,13 @@ class TestAmbiguousNeverRetried(LedgerTestBase):
         """After an ambiguous result, record_intent refuses: the send
         may have gone through. Only resolve_attempt clears it."""
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_REPORT, self.chat)
-        dl.record_result(self.ledger, key, ok=None, kind="timeout")
+                               dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
+        dl.record_result(
+            self.ledger, key, ok=None, kind="timeout",
+            content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         with self.assertRaises(dl.UnresolvedAttemptError):
             dl.record_intent(self.ledger, "2026-12-02",
-                             dl.ARTIFACT_REPORT, self.chat)
+                             dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         # Operator read-back found the message: resolve delivered.
         self.assertEqual(
             dl.resolve_attempt(self.ledger, key, "delivered",
@@ -315,14 +331,15 @@ class TestAmbiguousNeverRetried(LedgerTestBase):
             dl.classify_outcome(ok=False, http_code=401, error_code=401),
             dl.FAILED_TERMINAL)
         key = dl.record_intent(self.ledger, "2026-12-02",
-                               dl.ARTIFACT_REPORT, self.chat)
-        status = dl.record_result(self.ledger, key, ok=False,
-                                  http_code=403, error_code=403,
-                                  error="Forbidden: bot was blocked")
+                               dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
+        status = dl.record_result(
+            self.ledger, key, ok=False, http_code=403, error_code=403,
+            error="Forbidden: bot was blocked",
+            content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         self.assertEqual(status, dl.FAILED_TERMINAL)
         with self.assertRaises(dl.UnresolvedAttemptError):
             dl.record_intent(self.ledger, "2026-12-02",
-                             dl.ARTIFACT_REPORT, self.chat)
+                             dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
 
     def test_429_honours_retry_after_capped_one_retry(self):
         self.assertEqual(dl.retry_delay_429(30), 30)
@@ -340,7 +357,7 @@ class TestLedgerIntegrity(LedgerTestBase):
             dl.load_ledger(self.ledger)
         with self.assertRaises(dl.CorruptLedgerError):
             dl.record_intent(self.ledger, "2026-12-02",
-                             dl.ARTIFACT_REPORT, self.chat)
+                             dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         # Wrong shape is corrupt too.
         with open(self.ledger, "w", encoding="utf-8") as f:
             json.dump({"entries": []}, f)
@@ -367,19 +384,24 @@ class TestLedgerIntegrity(LedgerTestBase):
         self.assertEqual(dl.load_ledger(missing), dl._empty_ledger())
         # Init never overwrites an existing ledger.
         dl.record_intent(missing, "2026-12-02",
-                         dl.ARTIFACT_REPORT, self.chat)
+                         dl.ARTIFACT_REPORT, self.chat, content=_proof("2026-12-02", dl.ARTIFACT_REPORT))
         dl.init_ledger(missing)
         self.assertEqual(len(dl.load_ledger(missing)["entries"]), 1)
 
     def test_atomic_write_leaves_no_partial_file(self):
         for i in range(5):
-            dl.record_intent(self.ledger, "2026-12-0%d" % (i + 1),
-                             dl.ARTIFACT_REPORT, self.chat)
+            dl.record_intent(
+                self.ledger, "2026-12-0%d" % (i + 1),
+                dl.ARTIFACT_REPORT, self.chat,
+                content=_proof("2026-12-0%d" % (i + 1),
+                               dl.ARTIFACT_REPORT))
             dl.record_result(
                 self.ledger,
                 dl.make_key("2026-12-0%d" % (i + 1),
                             dl.ARTIFACT_REPORT, self.chat),
-                ok=True, message_id=100 + i)
+                ok=True, message_id=100 + i,
+                content=_proof("2026-12-0%d" % (i + 1),
+                               dl.ARTIFACT_REPORT))
         leftovers = [n for n in os.listdir(self.tmp.name)
                      if n.endswith(".tmp") or n.startswith(".delivery_ledger_")]
         self.assertEqual(leftovers, [])
