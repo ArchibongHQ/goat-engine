@@ -30,6 +30,7 @@ def lawful(unit, event, value):
         "joined_bucket": True,
         "consumed_verdict": True,
         "affected_selection": True,
+        "generation_id": "g1",
     }
 
 
@@ -353,8 +354,12 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
 
     def test_release_gate_production_caller_prints_block(self):
         board = {
-            "cards": [{"eventId": "sr:1", "home": "H", "away": "A",
-                       "verdict": "NO_BET"}],
+            "cards": [{"eventId": "sr:1", "home": "Home FC",
+                       "away": "Away FC", "verdict": "NO_BET",
+                       "generation_id": "g1", "xg_kind": "proxy",
+                       "xg_src": "google_ai",
+                       "xg_home_source": "google_ai",
+                       "xg_w_home": 0.5}],
             "slips": [],
             "aimode_consumption_records": [
                 lawful("Home FC", "sr:1", 1.62), breach()],
