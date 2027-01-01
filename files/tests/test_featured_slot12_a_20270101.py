@@ -2077,3 +2077,59 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(league=league):
                 self.assertIn("TEST09", render(row(
                     legs=[leg(league=league)])))
+
+    def test_round43_finer_splits_and_generation_fillers(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"legs": [leg(fixture="Feel v Chelsea"),
+                          leg(fixture="Inglucky v Chelsea")]},
+                {"legs": [leg(fixture="Feelingluck v Chelsea"),
+                          leg(fixture="Y v Chelsea")]},
+                {"legs": [leg(fixture="Slo v Chelsea"),
+                          leg(fixture="Ttwelve v Chelsea")]},
+                {"legs": [leg(fixture="Namedexcep v Chelsea"),
+                          leg(fixture="Tion v Chelsea")]},
+                {"legs": [leg(fixture="Externaldis v Chelsea"),
+                          leg(fixture="Patch v Chelsea")]},
+                {"legs": [leg(fixture="Whaats v Chelsea"),
+                          leg(fixture="App v Chelsea")]},
+                {"legs": [leg(fixture="Whats v Chelsea"),
+                          leg(fixture="Appp v Chelsea")]},
+                {"legs": [leg(sharp_record={
+                    "outcomes": {"Whats": 1.8}}),
+                          leg(sharp_record={
+                    "outcomes": {"App": 1.8}})]},
+                {"generation_id": "xyz-gen-123"},
+                {"generation_id": "xyz-early-123"},
+                {"generation_id": "xyz-main-123"},
+                {"generation_id": "xyz-board-123"},
+                {"generation_id": "123-gen-xyz"},
+                {"generation_id": "xyz-a-123"},
+                {"generation_id": "xyz-1-123"}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for generation in ("g1", "gen-20270101-0500",
+                           "20270101-0500"):
+            with self.subTest(generation=generation):
+                self.assertIn("TEST09", render(row(
+                    generation_id=generation)))

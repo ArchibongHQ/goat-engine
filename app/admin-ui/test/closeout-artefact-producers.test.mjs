@@ -1741,3 +1741,37 @@ test('round42 honest numeric leg and fragment gaps receipts', () => {
     assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
   }
 });
+
+test('round43 finer splits and generation fillers receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const patch of [
+      { legs: [leg({ fixture: 'Feel v Chelsea' }),
+        leg({ fixture: 'Inglucky v Chelsea' })] },
+      { legs: [leg({ fixture: 'Feelingluck v Chelsea' }),
+        leg({ fixture: 'Y v Chelsea' })] },
+      { legs: [leg({ fixture: 'Slo v Chelsea' }),
+        leg({ fixture: 'Ttwelve v Chelsea' })] },
+      { legs: [leg({ fixture: 'Namedexcep v Chelsea' }),
+        leg({ fixture: 'Tion v Chelsea' })] },
+      { legs: [leg({ fixture: 'Externaldis v Chelsea' }),
+        leg({ fixture: 'Patch v Chelsea' })] },
+      { legs: [leg({ fixture: 'Whaats v Chelsea' }),
+        leg({ fixture: 'App v Chelsea' })] },
+      { legs: [leg({ fixture: 'Whats v Chelsea' }),
+        leg({ fixture: 'Appp v Chelsea' })] },
+      { generation_id: 'xyz-gen-123' },
+      { generation_id: 'xyz-a-123' },
+      { generation_id: 'xyz-1-123' }]) {
+    assert.equal(ok(row(patch)), false, JSON.stringify(patch));
+  }
+  assert.equal(ok(row({ generation_id: 'gen-20270101-0500' })), true);
+});

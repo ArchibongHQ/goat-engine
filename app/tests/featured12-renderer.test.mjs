@@ -2581,3 +2581,49 @@ test('round42 honest numeric leg and fragment gaps', () => {
     assert.equal(client({ legs: [leg({ league })] }), true, league);
   }
 });
+
+test('round43 finer splits and generation fillers', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [
+      { legs: [leg({ fixture: 'Feel v Chelsea' }),
+        leg({ fixture: 'Inglucky v Chelsea' })] },
+      { legs: [leg({ fixture: 'Feelingluck v Chelsea' }),
+        leg({ fixture: 'Y v Chelsea' })] },
+      { legs: [leg({ fixture: 'Slo v Chelsea' }),
+        leg({ fixture: 'Ttwelve v Chelsea' })] },
+      { legs: [leg({ fixture: 'Namedexcep v Chelsea' }),
+        leg({ fixture: 'Tion v Chelsea' })] },
+      { legs: [leg({ fixture: 'Externaldis v Chelsea' }),
+        leg({ fixture: 'Patch v Chelsea' })] },
+      { legs: [leg({ fixture: 'Whaats v Chelsea' }),
+        leg({ fixture: 'App v Chelsea' })] },
+      { legs: [leg({ fixture: 'Whats v Chelsea' }),
+        leg({ fixture: 'Appp v Chelsea' })] },
+      { legs: [leg({ sharp_record: { outcomes: { Whats: 1.8 } } }),
+        leg({ sharp_record: { outcomes: { App: 1.8 } } })] },
+      { generation_id: 'xyz-gen-123' },
+      { generation_id: 'xyz-early-123' },
+      { generation_id: 'xyz-main-123' },
+      { generation_id: 'xyz-board-123' },
+      { generation_id: '123-gen-xyz' },
+      { generation_id: 'xyz-a-123' },
+      { generation_id: 'xyz-1-123' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const generation of ['g1', 'gen-20270101-0500',
+      '20270101-0500']) {
+    assert.equal(served(row({ generation_id: generation })), 'TEST09',
+      generation);
+    assert.equal(client({ generation_id: generation }), true,
+      generation);
+  }
+});

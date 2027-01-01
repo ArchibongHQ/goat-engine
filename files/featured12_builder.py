@@ -889,13 +889,17 @@ def _classify_code_refuse(slip):
                                        "board","date"))
                                for a,b in zip(
                                    [t for t in _code_tokens(x)
-                                    if t.lower() not in (
+                                    if len(t)>=2 and t.lower() not in (
                                         "v","vs","x","versus","at",
-                                        "and","the","against")],
+                                        "and","the","against","gen",
+                                        "early","main","late","board",
+                                        "date")],
                                    [t for t in _code_tokens(x)
-                                    if t.lower() not in (
+                                    if len(t)>=2 and t.lower() not in (
                                         "v","vs","x","versus","at",
-                                        "and","the","against")][1:]))))):
+                                        "and","the","against","gen",
+                                        "early","main","late","board",
+                                        "date")][1:]))))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 _short_val=isinstance(x,bool) and (
@@ -1363,16 +1367,28 @@ def _fragment_matches(word,part):
     the fragment sequence, not only adjacently.
     """
     return word==part or (len(word)>=3 and part.startswith(word)) \
-        or (part=="app" and word=="ap")
+        or (part=="app" and word=="ap") \
+        or (len(word)>=3 and _edit_within(word,part,1))
+_IDENTITY_TARGETS_JOINED=("whatsapp","slottwelve","namedexception",
+    "externaldispatch","feelinglucky")
 def _is_identity_fragment(word):
     return word=="ing" or any(
         _fragment_matches(word,part)
-        for pair in _IDENTITY_FRAGMENT_PAIRS for part in pair)
+        for pair in _IDENTITY_FRAGMENT_PAIRS for part in pair) \
+        or any((len(word)>=3 and (target.startswith(word)
+                or target.endswith(word)))
+               or (len(word)==1 and target.endswith(word))
+               for target in _IDENTITY_TARGETS_JOINED)
 def _fragment_pair_claim(a,b):
-    return any(
+    if any(
         (_fragment_matches(a,p1) and _fragment_matches(b,p2))
         or (_fragment_matches(a,p2) and _fragment_matches(b,p1))
-        for p1,p2 in _IDENTITY_FRAGMENT_PAIRS)
+        for p1,p2 in _IDENTITY_FRAGMENT_PAIRS):
+        return True
+    return any(abs(len(joined)-len(target))<=1
+               and _edit_within(joined,target,1)
+               for joined in (a+b,b+a)
+               for target in _IDENTITY_TARGETS_JOINED)
 
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
@@ -1483,16 +1499,22 @@ def _forbidden_identity(slip,kind="feeling"):
     if slip.get("key")=="slot12_pending_category":
         return False
     fragments=[]
-    def collect(v,depth=0):
+    def collect(v,depth=0,parent=None):
         if depth>20 or len(fragments)>200: return
         if isinstance(v,str):
             for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
                 if _is_identity_fragment(w.lower()):
                     fragments.append(w.lower())
         elif isinstance(v,dict):
-            for x in v.values(): collect(x,depth+1)
+            for k,x in v.items():
+                if parent in ("outcomes","declared_partition") \
+                        or str(k).lower() in ("whats","app","feeling",
+                            "lucky","named","exception","external",
+                            "dispatch","twelve"):
+                    collect(str(k),depth+1)
+                collect(x,depth+1,str(k))
         elif isinstance(v,(list,tuple)):
-            for x in v: collect(x,depth+1)
+            for x in v: collect(x,depth+1,parent)
     collect(slip)
     if any(_fragment_pair_claim(fragments[i],fragments[j])
            for i in range(len(fragments))
@@ -2226,7 +2248,7 @@ def _cross_row_fragment_indexes(slips):
                 slip.get("booking_code") or slip.get("code")
                 or slip.get("status") in ("BOOKED","SHORT_SHIPPED")):
             continue
-        def collect(v,depth=0):
+        def collect(v,depth=0,parent=None):
             if depth>20 or len(fragments)>2000: return
             if isinstance(v,str):
                 for w in re.findall(r"[A-Za-z]+",
@@ -2234,9 +2256,15 @@ def _cross_row_fragment_indexes(slips):
                     if _is_identity_fragment(w.lower()):
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):
-                for x in v.values(): collect(x,depth+1)
+                for k,x in v.items():
+                    if parent in ("outcomes","declared_partition") \
+                            or str(k).lower() in ("whats","app",
+                                "feeling","lucky","named","exception",
+                                "external","dispatch","twelve"):
+                        collect(str(k),depth+1)
+                    collect(x,depth+1,str(k))
             elif isinstance(v,(list,tuple)):
-                for x in v: collect(x,depth+1)
+                for x in v: collect(x,depth+1,parent)
         collect(slip)
     marked=set()
     for n in range(len(fragments)):

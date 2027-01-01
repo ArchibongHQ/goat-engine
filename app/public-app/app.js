@@ -97,17 +97,26 @@ function featured12Cards(featured){
    ['external', 'dispatch'], ['feeling', 'lucky']];
  const fragmentMatches = (word, part) => word === part
    || (word.length >= 3 && part.startsWith(word))
-   || (part === 'app' && word === 'ap');
+   || (part === 'app' && word === 'ap')
+  || (word.length >= 3 && editWithin(word, part, 1));
+ const IDENTITY_TARGETS_JOINED = ['whatsapp', 'slottwelve',
+   'namedexception', 'externaldispatch', 'feelinglucky'];
  const isIdentityFragment = (word) => word === 'ing'
    || IDENTITY_FRAGMENT_PAIRS.some(([a, b]) => fragmentMatches(word, a)
-     || fragmentMatches(word, b));
+     || fragmentMatches(word, b))
+   || IDENTITY_TARGETS_JOINED.some((target) => (word.length >= 3
+       && (target.startsWith(word) || target.endsWith(word)))
+     || (word.length === 1 && target.endsWith(word)));
  const fragmentPairClaim = (a, b) => IDENTITY_FRAGMENT_PAIRS.some(
    ([p1, p2]) => (fragmentMatches(a, p1) && fragmentMatches(b, p2))
-     || (fragmentMatches(a, p2) && fragmentMatches(b, p1)));
+     || (fragmentMatches(a, p2) && fragmentMatches(b, p1)))
+   || [a + b, b + a].some((joined) => IDENTITY_TARGETS_JOINED.some(
+     (target) => Math.abs(joined.length - target.length) <= 1
+       && editWithin(joined, target, 1)));
  const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
-  const collect = (v, depth = 0) => {
+  const collect = (v, depth = 0, parent = null) => {
     if (depth > 20 || fragments.length > 200) return;
     if (typeof v === 'string') {
       for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
@@ -116,9 +125,16 @@ function featured12Cards(featured){
         }
       }
     } else if (Array.isArray(v)) {
-      for (const x of v) collect(x, depth + 1);
+      for (const x of v) collect(x, depth + 1, parent);
     } else if (v && typeof v === 'object') {
-      for (const x of Object.values(v)) collect(x, depth + 1);
+      for (const [k, x] of Object.entries(v)) {
+        if (parent === 'outcomes' || parent === 'declared_partition'
+          || ['whats', 'app', 'feeling', 'lucky', 'named', 'exception',
+            'external', 'dispatch', 'twelve'].includes(k.toLowerCase())) {
+          collect(k, depth + 1);
+        }
+        collect(x, depth + 1, k);
+      }
     }
   };
   collect(slip);
@@ -136,7 +152,7 @@ const crossRowIdentityKeys = (rows) => {
     if (key === 'slot12_pending_category'
       && !slip.booking_code && !slip.code
       && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)) return;
-    const collect = (v, depth = 0) => {
+    const collect = (v, depth = 0, parent = null) => {
       if (depth > 20 || fragments.length > 2000) return;
       if (typeof v === 'string') {
         for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
@@ -148,9 +164,17 @@ const crossRowIdentityKeys = (rows) => {
           }
         }
       } else if (Array.isArray(v)) {
-        for (const x of v) collect(x, depth + 1);
+        for (const x of v) collect(x, depth + 1, parent);
       } else if (v && typeof v === 'object') {
-        for (const x of Object.values(v)) collect(x, depth + 1);
+        for (const [k, x] of Object.entries(v)) {
+          if (parent === 'outcomes' || parent === 'declared_partition'
+            || ['whats', 'app', 'feeling', 'lucky', 'named',
+              'exception', 'external', 'dispatch', 'twelve']
+              .includes(k.toLowerCase())) {
+            collect(k, depth + 1);
+          }
+          collect(x, depth + 1, k);
+        }
       }
     };
     collect(slip);
@@ -1042,9 +1066,10 @@ const classifyCodeRefuse = (slip, rowCode) => {
               || codeTokens(x).some((tok) => /[A-Za-z]/.test(tok)
                 && /\d/.test(tok) && !/^[0-9a-f]{8}$/.test(tok)
                 && tok !== 'g1')
-              || codeTokens(x).filter((tok) => !['v', 'vs', 'x',
-                  'versus', 'at', 'and', 'the', 'against']
-                  .includes(tok.toLowerCase()))
+              || codeTokens(x).filter((tok) => tok.length >= 2
+                  && !['v', 'vs', 'x', 'versus', 'at', 'and', 'the',
+                    'against', 'gen', 'early', 'main', 'late', 'board',
+                    'date'].includes(tok.toLowerCase()))
                 .some((tok, i, toks) => i + 1 < toks.length
                   && ((/^[A-Za-z]{2,}$/.test(tok)
                     && !['gen', 'early', 'main', 'late', 'board', 'date']
