@@ -423,12 +423,36 @@ def _normalise_content(content, source_file=None):
     return out
 
 
+def _canonical_artifact(artifact):
+    """Artifact label with spelling variants collapsed, so a
+    padded or re-separated board name keeps its family."""
+    name = str(artifact or "").strip().lower()
+    name = re.sub(r"[\s_-]+", "_", name)
+    return name
+
+
+def _is_withheld_artifact(artifact):
+    return _canonical_artifact(artifact) in (
+        "withheld.html", "withheld_html", "withheld")
+
+
+def _validate_key_fields(run_date, artifact, channel):
+    """Pipe and control characters in key fields would let one
+    label parse as another label plus an attempt suffix."""
+    for value in (run_date, artifact, channel):
+        text = str(value or "")
+        if "|" in text or any(ord(c) < 32 for c in text):
+            raise ValueError(
+                "delivery key field %r contains a pipe or control "
+                "character; refused" % (value,))
+
+
 def _require_bound_claim(artifact, content, channel=None):
     """Board intents, dashboard receipts and the withheld page need
     a payload hash. A hashless claim cannot be deduplicated by
     identity. Legacy WhatsApp/main evidence receipts stay recordable
     and are named by fingerprint completeness instead."""
-    if artifact == NOTICE_ARTIFACT or (
+    if _is_withheld_artifact(artifact) or (
             artifact_family(artifact)
             and (channel is None or channel_kind(channel) == "dashboard")):
         if not content or not content.get("content_sha256"):
@@ -441,6 +465,7 @@ def _validate_channel_label(channel):
     """Named label required for prefixed kinds. Bare numeric ids
     stay legacy Telegram; bare dashboard/whatsapp/main refuse."""
     text = str(channel or "").strip()
+    _validate_key_fields("", "", text)
     kind = channel_kind(text)
     if kind == "telegram" and not re.match(
             r"(?i)^telegram\s*[:/_-]\s*$", text):
@@ -448,8 +473,8 @@ def _validate_channel_label(channel):
             raise ValueError("channel label is required")
         return text
     match = re.match(
-        r"(?i)^(dashboard|whatsapp|whats-app|main|telegram)"
-        r"\s*[:/_-]\s*(.+)$", text)
+        r"(?i)^(dashboard|whats[\s_-]?app|main|telegram)"
+        r"[\s:/_-]+(.+)$", text)
     if not match or not match.group(2).strip():
         raise ValueError(
             "channel %r must name a label, for example "
@@ -810,6 +835,7 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         artifact = derive_artifact_label(source_file)
         if content is None:
             content = proof_for_file(source_file)
+    _validate_key_fields(run_date, artifact, chat_id)
     _validate_channel_label(chat_id)
     content = _normalise_content(content, source_file=source_file)
     _require_bound_claim(artifact, content)
@@ -1719,9 +1745,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         evidence,
         run_dir or (os.path.dirname(os.path.abspath(source_file))
                     if source_file else None))
+    _validate_key_fields(run_date, artifact, channel)
     _validate_channel_label(channel)
     if channel_kind(channel) == "telegram" and not re.match(
-            r"(?i)^telegram\s*[:/_-]", str(channel).strip()):
+            r"(?i)^telegram[\s:/_-]", str(channel).strip()):
         raise ValueError(
             "channel must be prefixed whatsapp:/main:/telegram:/"
             "dashboard:")
@@ -1907,8 +1934,8 @@ def artifact_family(artifact):
     """Canonical delivery family for a ledger artifact label, or None
     for sends outside the board set (corrections, late-added, agent
     replies, withheld notices)."""
-    name = str(artifact or "").lower().replace("-", "_")
-    if "feeling_lucky" in name or "feeling-lucky" in name:
+    name = _canonical_artifact(artifact)
+    if "feeling_lucky" in name:
         return "feeling_lucky"
     if name.startswith("whatsapp_board") or name == "board" \
             or name.startswith("board_"):
@@ -1917,10 +1944,9 @@ def artifact_family(artifact):
             or (name.startswith("main_chat_")
                 and name.endswith("_delivery.txt")):
         return "codes"
-    if name.startswith("all_fixtures") or "all fixtures" in name:
+    if name.startswith("all_fixtures"):
         return "all_fixtures"
-    if "punter_report" in name or "punter report" in name \
-            or name.startswith("report"):
+    if "punter_report" in name or name.startswith("report"):
         return "report"
     return None
 
@@ -2005,10 +2031,14 @@ def delivery_completeness(ledger_or_path, run_date,
         if entry.get("run_date") != run_date:
             continue
         try:
-            _date, _artifact, chat_id, attempt = parse_key(key)
+            _date, _artifact, key_chat, attempt = parse_key(key)
         except (ValueError, IndexError):
-            chat_id = str(entry.get("chat_id") or "unknown")
+            key_chat = None
             attempt = 1
+        # Entry fields win over the key: a crafted key must not
+        # union receipts recorded under distinct labels.
+        chat_id = str(entry.get("channel") or entry.get("chat_id")
+                      or key_chat or "unknown")
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
                                              "stale_sent": set(),
@@ -2480,6 +2510,7 @@ def record_main_chat_presentation(path, run_date, chat_id,
     so a retry deduplicates and a distinct presentation does not).
     Never call before presentation, never from package existence
     alone. Returns {artifact: result}."""
+    _validate_key_fields(run_date, "", chat_id)
     artifacts = tuple(artifacts or ("codes_text", "report",
                                     "all_fixtures"))
     families = {artifact_family(a) for a in artifacts}

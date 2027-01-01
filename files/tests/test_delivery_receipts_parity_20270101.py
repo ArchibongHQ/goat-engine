@@ -237,6 +237,18 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
             dl.record_intent(
                 self.path, "2027-01-01", "all-fixtures.html", "123")
 
+    def test_pipe_label_and_artifact_spelling_refuse(self):
+        with self.assertRaises(ValueError):
+            dl.record_channel_delivery(
+                self.path, "2027-01-01", "dashboard:primary|attempt-2",
+                "report.html", "readback", content=proof("report.html"),
+                generation="gen-1")
+        for artifact in (" codes_text", " withheld.html ",
+                         "feeling lucky", "all  fixtures"):
+            with self.assertRaises(ValueError, msg=artifact):
+                dl.record_intent(
+                    self.path, "2027-01-01", artifact, "123")
+
 
 if __name__ == "__main__":
     unittest.main()
