@@ -969,3 +969,38 @@ test('64 id padded split segments refuse', () => {
     assert.ok(!JSON.stringify(clean).includes(id), id);
   }
 });
+
+test('65 compound triggers padding split filler scrubbed', () => {
+  for (const text of ['code xtestonxxxxxx',
+    'reference tes international ton', 'sharecode teston',
+    'passcode teston', 'token teston', 'key teston', 'pin teston',
+    'use teston', 'apply teston', 'unlock teston', 'claim teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston|tes international ton/i
+      .test(JSON.stringify(clean.selections)), text);
+  }
+  const labelled = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'sr:1', home: 'code', away: 'B',
+      market: 'Over 1.5', pick: 'Over', rationale: 'teston',
+      labels: ['code', 'teston'] }] });
+  assert.ok(!/teston/i.test(JSON.stringify(labelled.selections)));
+});
+
+test('66 id padding split refuse canonical ids pass', () => {
+  for (const id of ['sr:xtestonxxxxxx', 'sr:tes-ton-abc-defg',
+    'sr:tes-international-ton', 'sr:tes-single-ton']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: id, home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }] });
+    assert.ok(!JSON.stringify(clean).includes(id), id);
+  }
+  for (const id of ['sr:match:1', 'sr:match:12345678', 'gen-2026-12-27',
+    '550e8400-e29b-41d4-a716-446655440000', 'hundred_odds']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: id, home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }] });
+    assert.ok(JSON.stringify(clean).includes(id), id);
+  }
+});

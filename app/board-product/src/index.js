@@ -445,18 +445,18 @@ const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
   const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
-    'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref'];
-  if (!words.some((w) => stems.some((stem) => w.startsWith(stem)))) {
-    return false;
-  }
-  if (words.some((w) => /^[a-z0-9]{6,12}$/.test(w)
-    && !stems.some((stem) => w.startsWith(stem)))) return true;
-  for (let i = 0; i < words.length; i += 1) {
+    'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
+    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim'];
+  const isTrigger = (w) => w.includes('code')
+    || stems.some((stem) => w.startsWith(stem));
+  if (!words.some(isTrigger)) return false;
+  if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
+  const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
+  for (let i = 0; i < shorts.length; i += 1) {
     let joined = '';
-    for (let j = i; j < words.length && joined.length < 12; j += 1) {
-      joined += words[j];
-      if (j > i && joined.length >= 6 && joined.length <= 12
-        && words.slice(i, j + 1).every((w) => w.length < 6)) return true;
+    for (let j = i; j < shorts.length && joined.length < 12; j += 1) {
+      joined += shorts[j];
+      if (j > i && joined.length >= 6) return true;
     }
   }
   return false;
@@ -796,17 +796,29 @@ export const boundTimestamp = (value) => {
 // Lane 4958: exported so the admin board runs incident id
 // shares this one id shape instead of a local free text bound.
 export const boundId = (value) => typeof value === 'string'
-  && (BOARD_51_DEFS.some((d) => d.category === value
+  && (/^sr:match:\d+$/.test(value)
+    || /^gen-\d{4}-\d{2}-\d{2}$/.test(value)
+    || /^\d{4}-\d{2}-\d{2}-(main|early)_\d+$/.test(value)
+    || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    || value === 'hundred_odds'
+    || BOARD_51_DEFS.some((d) => d.category === value
     || d.aliases.includes(value))
     || FEATURED12_DEFS.some(([k]) => k === value)
     || (/^[A-Za-z0-9._:-]{1,128}$/.test(value)
-  && !/^[A-Za-z0-9]{6,12}$/.test(value)
-  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,12}$/.test(seg)
+  && !/^[A-Za-z0-9]{6,}$/.test(value)
+  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,}$/.test(seg)
     && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
       'oracle', 'native', 'matchx'].includes(seg.toLowerCase()))
-  && !(() => { const segs = value.split(/[._:-]+/).filter(Boolean);
-    return segs.length > 1 && segs.every((seg) => seg.length < 6)
-      && segs.join('').length >= 6 && segs.join('').length <= 12; })()
+  && !(() => { const shorts = value.split(/[._:-]+/).filter(Boolean)
+      .filter((seg) => seg.length < 6);
+    for (let i = 0; i < shorts.length; i += 1) {
+      let joined = '';
+      for (let j = i; j < shorts.length && joined.length < 12; j += 1) {
+        joined += shorts[j];
+        if (j > i && joined.length >= 6) return true;
+      }
+    }
+    return false; })()
   && !scriptScheme(value))) ? value : null;
 const boundNum = (value) => Number.isFinite(value) ? value : null;
 const boundStrings = (value, max = 20) => Array.isArray(value)
@@ -1009,6 +1021,15 @@ export function cleanSelection(selection) {
       && readField(selection, 'rationale').trim()
       ? 'Rationale withheld: code shaped text refused.' : ''));
   put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)));
+  if (codePhrasing([out.home, out.away, out.fixture, out.market,
+    out.pick, out.rationale, ...(out.labels ?? [])]
+    .filter(Boolean).join(' '))) {
+    out.rationale = 'Rationale withheld: code shaped text refused.';
+    out.labels = [];
+    for (const f of ['home', 'away', 'fixture']) {
+      if (codePhrasing(`${out[f] ?? ''} teston`)) out[f] = null;
+    }
+  }
   return out;
 }
 export function cleanEarlyReport(report) {
