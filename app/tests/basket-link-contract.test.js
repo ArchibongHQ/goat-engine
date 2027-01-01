@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanServedRow } from '../board-product/src/index.js';
+import { cleanFeatured12, cleanServedRow } from '../board-product/src/index.js';
 
 const leg = (i) => ({ event_id: `e${i}`, market: 'Over/Under',
   specifier: 'total=2.5', outcome: 'Over' });
@@ -64,4 +64,31 @@ test('served basket alias coherence fails closed', () => {
     assert.equal(got.status, 'empty');
     assert.deepEqual(got.subentries.map((x) => x.code), [null, null]);
   }
+});
+
+
+test('served duplicate leg whitespace and specifier formats refuse', () => {
+  for (const subs of [
+    [sub(1, 'TEST01', [{ event_id: 'e1', market: 'm', outcome: 'over  2.5' }]),
+      sub(2, 'TEST02', [{ event_id: 'e1', market: 'm', outcome: 'over 2.5' }])],
+    [sub(1, 'TEST01', [{ event_id: 'e1', market: 'm', specifier: 'total=2.50', outcome: 'over' }]),
+      sub(2, 'TEST02', [{ event_id: 'e1', market: 'm', specifier: 2.5, outcome: 'over' }])],
+  ]) {
+    const got = row(subs);
+    assert.deepEqual(got.subentries.map((x) => x.code), [null, null]);
+  }
+});
+
+test('empty plain rows serve no code', () => {
+  const adopted = cleanServedRow(
+    { category: 'steady_5', status: 'booked', code: 'TEST01', legs: 0 },
+    { category: 'steady_5', name: 'Steady 5' });
+  assert.equal(adopted.code, null);
+  assert.equal(adopted.loadUrl, null);
+  const featured = cleanFeatured12({ slips: [{
+    key: 'single_pick', status: 'BOOKED', code: 'TEST01', legs: [],
+  }] }).slips[0];
+  assert.equal(featured.code, null);
+  assert.equal(featured.loadUrl, null);
+  assert.equal(featured.legsCount, 0);
 });

@@ -17,6 +17,33 @@ ADOPTED_CAP = 10
 ROW_DENOMINATOR = 63
 
 
+def _canon_text(value):
+    return " ".join(str(value).split()).lower()
+
+
+def _canon_specifier(value):
+    text = _canon_text(value)
+    if not text:
+        return ""
+    raw = text.rsplit("=", 1)[-1].strip()
+    try:
+        from decimal import Decimal
+        number = Decimal(raw)
+    except Exception:
+        return text
+    if not number.is_finite():
+        return None
+    return "0" if number == 0 else format(number.normalize(), "f")
+
+
+def canonical_identity_tuple(values):
+    """Canonical (event, market, specifier, outcome) tuple."""
+    vals = list(values or [])
+    vals += [""] * (4 - len(vals))
+    return (_canon_text(vals[0]), _canon_text(vals[1]),
+            _canon_specifier(vals[2]), _canon_text(vals[3]))
+
+
 def leg_identity(leg):
     """Booking identity tuple for one leg, never id alone.
 
@@ -31,9 +58,9 @@ def leg_identity(leg):
             if field not in leg or leg.get(field) in (None, ""):
                 continue
             value = leg.get(field)
-            if not isinstance(value, (str, int)) or isinstance(value, bool):
+            if not isinstance(value, (str, int, float)) or isinstance(value, bool):
                 return None
-            text = str(value).strip().lower()
+            text = " ".join(str(value).split()).lower()
             if text:
                 values.append(text)
         if not values:
@@ -42,7 +69,7 @@ def leg_identity(leg):
     event = part("event_id", "eventId") if ("event_id" in leg or "eventId" in leg) else part("fixture", "game")
     market = part("market", "market_name", "marketName")
     outcome = part("outcome", "selection")
-    specifier = part("specifier")
+    specifier = _canon_specifier(part("specifier"))
     if not event or not market or not outcome or specifier is None:
         return ("", "", "", "")
     return (event, market, specifier, outcome)

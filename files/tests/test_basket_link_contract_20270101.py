@@ -208,5 +208,24 @@ class BasketContractTest(unittest.TestCase):
                     case["url"], case)
 
 
+
+class LegIdentityCanonicalTest(unittest.TestCase):
+    def test_whitespace_and_specifier_format_one_identity(self):
+        self.assertEqual(
+            basket_contract.leg_identity(
+                {"event_id": "e1", "market": "m",
+                 "outcome": "over  2.5"}),
+            basket_contract.leg_identity(
+                {"event_id": "e1", "market": "m",
+                 "outcome": "over 2.5"}))
+        self.assertEqual(
+            basket_contract.leg_identity(
+                {"event_id": "e1", "market": "m",
+                 "specifier": "total=2.50", "outcome": "over"}),
+            basket_contract.leg_identity(
+                {"event_id": "e1", "market": "m",
+                 "specifier": 2.5, "outcome": "over"}))
+
+
 if __name__ == "__main__":
     unittest.main()

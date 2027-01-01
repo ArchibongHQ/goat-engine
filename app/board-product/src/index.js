@@ -520,7 +520,7 @@ function servedLegIdentity(sub) {
       const value = readField(leg, field);
       if (value == null || value === '') continue;
       if (typeof value !== 'string' && typeof value !== 'number') return null;
-      const text = String(value).trim().toLowerCase();
+      const text = String(value).trim().toLowerCase().replace(/\s+/g, ' ');
       if (text) values.push(text);
     }
     return values.length && values.every((x) => x === values[0])
@@ -529,7 +529,16 @@ function servedLegIdentity(sub) {
   const event = hasField(leg, 'event_id') || hasField(leg, 'eventId') ? part('event_id', 'eventId') : part('fixture', 'game');
   const market = part('market', 'market_name', 'marketName');
   const outcome = part('outcome', 'selection');
-  const specifier = part('specifier');
+  let specifier = part('specifier');
+  if (specifier) {
+    const raw = specifier.split('=').pop().trim();
+    const num = Number(raw);
+    if (raw !== '' && Number.isFinite(num)) {
+      specifier = String(num);
+    } else if (/^(nan|infinity|-infinity)$/.test(raw)) {
+      specifier = null;
+    }
+  }
   return event && market && outcome && specifier !== null
     ? [event, market, specifier, outcome].join('\u0000') : null;
 }
@@ -562,7 +571,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     .map((f) => String(f ?? '')).join(' ');
   const isBasketRow = cat === 'singles_basket'
     || basketLabel.toLowerCase().replace(/[^a-z0-9]/g,'').includes('singlesbasket');
-  const code = isBasketRow ? null : validBookingCode(rawCode);
+  const code = isBasketRow || boundLegs(readField(row, 'legs')) < 1 ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
     readField(row, 'linkStatus'));
@@ -947,8 +956,10 @@ export function cleanFeatured12(raw) {
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
-    const code = claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED'
-      ? validBookingCode(rawCode) : null;
+    const rawLegs = snapshotRows(readField(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean);
+    const code = (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+      && rawLegs.length >= 1 ? validBookingCode(rawCode) : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
     // serves no legs, so subscribers never see selections with no
@@ -956,8 +967,7 @@ export function cleanFeatured12(raw) {
     // the same invalid-code label the adopted surface uses.
     const status = code ? claimed : claimed === 'UNAVAILABLE'
       ? 'UNAVAILABLE' : 'EMPTY';
-    const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
-      .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const legs = code ? rawLegs : [];
     const shortfallReason = !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       ? INVALID_CODE_LABEL

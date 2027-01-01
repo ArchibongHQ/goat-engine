@@ -634,7 +634,7 @@ def render_featured12_html(board):
                 if x.get("code") and (not lid or len(lid)!=4 or not lid[0] or not lid[1] or not lid[3] or (lid not in parent_legids)): bad=True
                 supplied=x.get("leg_identity")
                 if supplied is not None:
-                    if not isinstance(supplied,(list,tuple)) or tuple(str(y).strip().lower() for y in supplied)!=lid: bad=True
+                    if not isinstance(supplied,(list,tuple)) or _basket.canonical_identity_tuple(supplied)!=lid: bad=True
                 for f in ("name","display_name","displayName"):
                     v=x.get(f)
                     if isinstance(v,str):
@@ -719,7 +719,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                 if code:
                     if reload_code is not None:
                         try:
-                            reloaded=[tuple(str(y).strip().lower() for y in x) for x in reload_code(code)]
+                            reloaded=[_basket.canonical_identity_tuple(x) for x in reload_code(code)]
                         except Exception:
                             reloaded=[]
                         if sorted(reloaded)!=sorted(identity):

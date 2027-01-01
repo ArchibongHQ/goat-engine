@@ -37,7 +37,7 @@ test('non grammar shapes refuse: no code, no link, code_refused', () => {
     assert.equal(sportyBetLoadUrl(shape), null, shape);
     assert.equal(linkStatusFor(shape, null), 'code_refused', shape);
     const row = cleanServedRow(
-      { category: 'steady_5', code: shape },
+      { category: 'steady_5', code: shape, legs: 5 },
       { category: 'steady_5', name: 'Steady 5' });
     assert.equal(row.code, null, shape);
     assert.equal(row.loadUrl, null, shape);
@@ -53,7 +53,7 @@ test('six character mixed and all letter shapes still book with exact link', () 
       sportyBetLoadUrl(shape),
       `https://www.sportybet.com/ng/?shareCode=${shape}`);
     const row = cleanServedRow(
-      { category: 'steady_5', code: shape },
+      { category: 'steady_5', code: shape, legs: 5 },
       { category: 'steady_5', name: 'Steady 5' });
     assert.equal(row.code, shape);
     assert.equal(
@@ -315,4 +315,39 @@ test('duplicate leg identity canonicalises key order case aliases', () => {
     }),
   ])] };
   assert.doesNotMatch(featured12Cards(featured), /data-copy=/);
+});
+
+
+test('leg identity whitespace specifier list forms duplicate', () => {
+  const { slipCards, dailyBoardSummary } = clientRender();
+  const exact = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: ['e1', 'm', '', 'o'],
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+  ])];
+  const spaced = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'e1', market: 'm', specifier: 'total=2.50', outcome: 'over  2.5' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', specifier: 2.5, outcome: 'over 2.5' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(spaced), /data-copy=/);
+  assert.doesNotMatch(slipCards(exact), /data-copy=/);
+  assert.equal(dailyBoardSummary({ slips: exact }).ready, 0);
+});
+
+test('empty plain slip renders no code on cards', () => {
+  const { slipCards, featured12Cards } = clientRender();
+  assert.doesNotMatch(slipCards([
+    { name: 'Empty', status: 'booked', code: 'TEST01', legs: 0 },
+  ]), /data-copy=/);
+  assert.doesNotMatch(featured12Cards({ slips: [{
+    name: 'Empty', key: 'single_pick', status: 'BOOKED',
+    code: 'TEST01', legs: [],
+  }] }), /data-copy=/);
 });
