@@ -352,5 +352,41 @@ class ReviewRepairFourTest(unittest.TestCase):
                             "bookable")
 
 
+class ReviewRepairFiveTest(unittest.TestCase):
+    def exception_leg(self):
+        return leg("e1", "HALVES", 1.80,
+                   market="Both Halves Under 1.5",
+                   outcome="No", specifier="")
+
+    def test_exception_leg_ships(self):
+        entries = by_kind(build([self.exception_leg()]))
+        self.assertEqual(entries["STATS_BEST"]["state"],
+                         "bookable")
+
+    def test_banned_beside_exception_refused(self):
+        for field, text in (
+                ("selection",
+                 "Both Halves Under 1.5 Both Teams To Score No"),
+                ("outcome",
+                 "Both Halves Both Teams To Score No"),
+                ("key",
+                 "Both Halves Under 1.5|Both Teams To Score|No")):
+            bad = self.exception_leg()
+            bad[field] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", field)
+
+    def test_correct_score_spaced_spellings_refused(self):
+        for text in ("Correct Score 0 - 0",
+                     "Correct Score nil - nil",
+                     "Correct Score 0/0"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()

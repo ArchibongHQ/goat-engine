@@ -513,11 +513,12 @@ def _banned_text(text):
             or "gg/ng" in low or "gg / ng" in low) and (
             " no " in low or " ng " in low):
         return True
-    if "correct score" in low and (
-            "0:0" in low or "0-0" in low or "0 : 0" in low
-            or "00:00" in low or "nil-nil" in low
-            or "nil nil" in low):
-        return True
+    if "correct score" in low:
+        compact = low.replace(" ", "")
+        if any(t in compact for t in (
+                "0:0", "0-0", "00:00", "0/0",
+                "nil-nil", "nilnil")):
+            return True
     return False
 
 
@@ -569,10 +570,16 @@ def _family_leg_lawful(leg):
         "both halves" in market.lower()
         and "under 1.5" in market.lower()
         and outcome.strip().lower() == "no")
+    def strip_exception(text):
+        low = str(text).lower()
+        for phrase in ("both halves under 1.5 no",
+                       "both halves under 1.5|no",
+                       "both halves under 1.5"):
+            low = low.replace(phrase, " ")
+        return low
     if lawful_exception:
-        fields = [f for f in fields
-                  if "both halves" not in (f[0] + f[1]).lower()
-                  or f[0] == market]
+        fields = [(m, strip_exception(o), sp)
+                  for m, o, sp in fields]
     if any(banned_direction(m, o, sp)
            for m, o, sp in fields if m or o):
         return False
@@ -581,8 +588,7 @@ def _family_leg_lawful(leg):
              str(leg.get("outcome") or ""),
              str(leg.get("selection") or "")]
     if lawful_exception:
-        texts = [t for t in texts
-                 if "both halves" not in t.lower()]
+        texts = [strip_exception(t) for t in texts]
     return not any(_banned_text(t) for t in texts if t)
 
 
