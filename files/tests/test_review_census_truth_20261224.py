@@ -153,7 +153,7 @@ class StampTruthTest(unittest.TestCase):
                    "injuries": {"status": "none_reported",
                                 "home": {"missing_usual_starters": None},
                                 "away": {"missing_usual_starters": None}},
-                   "xg": {"home": {"xgf": 1.6, "xga": 1.0}}}]
+                   "xg": {"home": {"xgf": 1.6, "xga": 1.0, "src": "google_ai", "kind": "proxy", "weight": 0.5, "measured": False}}}]
         stamped = gam.stamp_consumption_records(records, events)
         by_field = {r["field"]: r for r in stamped}
         self.assertEqual(by_field["referee"]["joined_bucket"], 1)

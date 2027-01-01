@@ -529,6 +529,16 @@ def _stamp_xg_presence(event):
         else {}
     if not all(_usable_xg_side(pair.get(side))
                for side in ("home", "away")):
+        _oracle = event.get("oracle_xg")
+        if isinstance(_oracle, dict) and any(
+                str((_oracle.get(side) or {}).get("src")
+                    or (_oracle.get(side) or {}).get("source")
+                    or "").lower() == "google_ai"
+                for side in ("home", "away")):
+            event.pop("oracle_xg", None)
+            coverage = event.get("statscoverage")
+            if isinstance(coverage, dict):
+                coverage["xg_present"] = False
         return False
     _oracle = event.get("oracle_xg") or {}
     _oracle_google = any(
@@ -564,29 +574,33 @@ def join_applied_xg(events, applied):
     """
     by_id = {}
     for row in applied or []:
-        if isinstance(row, dict) and row.get("eventId"):
-            if row["eventId"] in by_id:
+        if isinstance(row, dict) and row.get("eventId") is not None:
+            key = str(row["eventId"])
+            if key in by_id:
                 raise ValueError(
                     "duplicate applied expected-goals row for "
                     "event %r refuses by name" % row["eventId"])
-            by_id[row["eventId"]] = row
+            by_id[key] = row
     counts = {"fixtures_joined": 0, "sides_filled": 0,
+              "sides_cleared": 0,
               "applied_rows_unmatched": 0}
     matched = set()
     seen_targets = set()
     for event in events or []:
-        if isinstance(event, dict) and event.get("eventId") in by_id:
-            if event["eventId"] in seen_targets:
+        if not isinstance(event, dict):
+            continue
+        event_key = str(event.get("eventId")) \
+            if event.get("eventId") is not None else None
+        if event_key in by_id:
+            if event_key in seen_targets:
                 raise ValueError(
                     "duplicate analysis expected-goals row for "
                     "event %r refuses by name" % event["eventId"])
-            seen_targets.add(event["eventId"])
-        if not isinstance(event, dict):
-            continue
-        source = by_id.get(event.get("eventId"))
+            seen_targets.add(event_key)
+        source = by_id.get(event_key)
         if source is None:
             continue
-        matched.add(event["eventId"])
+        matched.add(event_key)
         pair = event.get("xg")
         if not isinstance(pair, dict):
             pair = {}
@@ -607,9 +621,14 @@ def join_applied_xg(events, applied):
                 if existing_src == "google_ai":
                     pair.pop(side, None)
                     event["xg"] = pair
+                    counts["sides_cleared"] += 1
                 continue
             if str(block.get("src") or block.get("source") or "") \
                     .lower() != "google_ai":
+                if existing_src == "google_ai":
+                    pair.pop(side, None)
+                    event["xg"] = pair
+                    counts["sides_cleared"] += 1
                 continue
             # Rebuild from validated fields with the fixed stamp.
             # A forged kind, weight, measured flag or extra key in
@@ -621,6 +640,10 @@ def join_applied_xg(events, applied):
                     or not RATE_MIN <= xgf <= RATE_MAX \
                     or not RATE_MIN <= xga <= RATE_MAX \
                     or sample < SAMPLE_MIN or sample > 200:
+                if existing_src == "google_ai":
+                    pair.pop(side, None)
+                    event["xg"] = pair
+                    counts["sides_cleared"] += 1
                 continue
             pair[side] = {
                 "xgf": xgf, "xga": xga, "n": int(sample),
@@ -639,8 +662,8 @@ def join_applied_xg(events, applied):
             event["xg"] = pair
             counts["fixtures_joined"] += 1
             counts["sides_filled"] += filled
-        if filled or _usable_xg_side(pair.get("home")):
-            _stamp_xg_presence(event)
+        event["xg"] = pair
+        _stamp_xg_presence(event)
     counts["applied_rows_unmatched"] = len(
         [event_id for event_id in by_id if event_id not in matched])
     return counts
@@ -737,9 +760,8 @@ def apply_to_events(events, cache):
                     "reason": "expected goals not publicly available "
                               "from structured sources or AI Mode yet",
                 })
-        if pair:
-            ev["xg"] = pair
-            _stamp_xg_presence(ev)
+        ev["xg"] = pair
+        _stamp_xg_presence(ev)
         if filled_here == 2:
             census["fixtures_both_sides"] += 1
     return census

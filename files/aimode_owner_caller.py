@@ -186,9 +186,7 @@ def _verify_reader_ids(reader_ids, verdicts, generation_id, tasks):
     so a supplied id list alone never stamps reader consumed.
     """
     rows = verdicts
-    doc_gen = None
     if isinstance(rows, dict):
-        doc_gen = rows.get("generation_id") or rows.get("generation")
         rows = rows.get("verdicts") or []
     by_id = {}
     for verdict in rows or []:
@@ -200,11 +198,11 @@ def _verify_reader_ids(reader_ids, verdicts, generation_id, tasks):
         task = tasks.get(task_id) or {}
         verdict = by_id.get(str(task.get("event_id") or ""))
         side = task.get("side")
-        ok = bool(verdict) and side in ("home", "away")
+        ok = bool(verdict) and side in ("home", "away") \
+            and task.get("field") in ("xg", "expected_goals")
         if ok:
             gen = str(verdict.get("generation_id")
-                      or verdict.get("generation")
-                      or doc_gen or "").strip()
+                      or verdict.get("generation") or "").strip()
             side_src = str(
                 verdict.get("xg_%s_source" % side) or "").lower()
             src = str(verdict.get("xg_src")

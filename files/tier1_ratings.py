@@ -452,7 +452,7 @@ def expected_goals_split(event, enrichment):
     ph, pa = pair.get("home") or {}, pair.get("away") or {}
     vals = [_f(ph.get("xgf")), _f(ph.get("xga")),
             _f(pa.get("xgf")), _f(pa.get("xga"))]
-    if None not in vals:
+    if None not in vals and all(0.05 <= v <= 4.5 for v in vals):
         mu_h = (vals[0] + vals[3]) / 2.0
         mu_a = (vals[2] + vals[1]) / 2.0
         _sources = []
@@ -568,6 +568,9 @@ def combined_xg(event, enrichment, league_mean_total):
             split = expected_goals_split(event, enrichment)
             if split["kind"] != "none":
                 val, src = split["total"], split["source"]
+                if split["kind"] == "proxy" and league_mean_total:
+                    val = league_mean_total + (
+                        val - league_mean_total) * 0.5
             else:
                 val, src = league_mean_total, "league_prior"
     band = "strong" if val >= XG_STRONG else ("acceptable" if val >= XG_ACCEPT else "reject")

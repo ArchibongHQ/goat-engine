@@ -1082,7 +1082,9 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
             if trace and trace[0].get("written_to"):
                 gapfill_joined[task["task_id"]] = 1
     join_counts = join_applied_xg(events, applied)
-    if join_counts["sides_filled"] and packet is not None:
+    if (join_counts["sides_filled"]
+            or join_counts.get("sides_cleared")) \
+            and packet is not None:
         if isinstance(packet, dict):
             if isinstance(packet.get("events"), list):
                 packet["events"] = events

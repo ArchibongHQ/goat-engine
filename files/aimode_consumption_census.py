@@ -1042,20 +1042,9 @@ def _verdict_rows(verdicts):
     a stale row inside a fresh document still fails the reader
     generation check by name.
     """
-    generation = None
     if isinstance(verdicts, dict):
-        generation = verdicts.get("generation_id") \
-            or verdicts.get("generation")
         verdicts = verdicts.get("verdicts") or []
-    rows = []
-    for verdict in verdicts or []:
-        if not isinstance(verdict, dict):
-            continue
-        if generation and not (verdict.get("generation_id")
-                               or verdict.get("generation")):
-            verdict = dict(verdict, generation_id=generation)
-        rows.append(verdict)
-    return rows
+    return [v for v in verdicts or [] if isinstance(v, dict)]
 
 
 def _event_rows(events):
@@ -1788,6 +1777,12 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get("affected_selection")
                 if value is None:
                     value = record.get("affected_selections")
+                if field == "expected_goals" and value and (
+                        record.get("_xg_claim_vetoed")
+                        or not (record.get("consumed")
+                                or record.get("consumed_verdict")
+                                or record.get("consumed_arbiter"))):
+                    value = 0
             elif stage == "consumed":
                 value = record.get("consumed")
                 if value is None and (record.get("consumed_verdict")
@@ -1996,9 +1991,11 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     not _present(record.get("value"))
                     or _same_value(bucket_value, record.get("value"))):
                 rec["joined_bucket"] += 1
-        consumed_here = bool(record.get("consumed")
-                             or record.get("consumed_verdict")
-                             or record.get("consumed_arbiter"))
+        consumed_here = bool(
+            (record.get("consumed")
+             or record.get("consumed_verdict")
+             or record.get("consumed_arbiter"))
+            and not record.get("_xg_claim_vetoed"))
         if verdict is not None and not consumed_here:
             verdict_value = _verdict_value(verdict, field)
             if _xg_reader_consumed(verdict, record, field) or (
