@@ -506,6 +506,10 @@ test('paren field, comment terminator, keyword name leak nothing',
 
 test('primary state and alias survive the served allowlist', () => {
   const featured = cleanFeatured12({ slips: [
+    { key: 'double_pick', row_id: 'featured12_double_pick',
+      section: 'featured12', slot: 4, source_key: 'double_pick',
+      name: 'Double Pick', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
       name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123',
@@ -542,4 +546,33 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
       legs: claim.legs }] });
   assert.equal(bare.slips[0].code, null);
   assert.equal(bare.slips[0].primary_state, 'named_exception');
+});
+
+test('alias pointer must name earlier row with same code', () => {
+  const claim = (key, slot, name, extra = {}) => ({
+    key, row_id: 'featured12_' + key, section: 'featured12', slot,
+    source_key: key, name, status: 'BOOKED', booking_code: 'ABC123',
+    legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }],
+    ...extra });
+  const mutual = cleanFeatured12({ slips: [
+    claim('double_pick', 4, 'Double Pick',
+      { alias_of: 'featured12_steady_5' }),
+    claim('steady_5', 5, 'Steady 5',
+      { alias_of: 'featured12_double_pick' }),
+  ] });
+  assert.equal(mutual.slips[3].primary_state, 'named_exception');
+  assert.equal(mutual.slips[3].shortfallReason,
+    'ALIAS_TARGET_REFUSED');
+  assert.equal(mutual.slips[4].primary_state, 'named_exception');
+  const lawful = cleanFeatured12({ slips: [
+    claim('double_pick', 4, 'Double Pick'),
+    claim('steady_5', 5, 'Steady 5',
+      { alias_of: 'featured12_double_pick' }),
+  ] });
+  assert.equal(lawful.slips[4].primary_state, 'alias');
+  const circular = claim('single_pick', 1, 'Single Pick (Anchor)');
+  circular.self = circular;
+  const dup = cleanFeatured12({ slips: [circular,
+    claim('single_pick', 1, 'Single Pick (Anchor)')] });
+  assert.equal(dup.slips[0].primary_state, 'named_exception');
 });

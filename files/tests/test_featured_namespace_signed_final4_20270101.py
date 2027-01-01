@@ -135,7 +135,7 @@ class NamespaceIdentity(unittest.TestCase):
         calls = []
         booked = f.book_featured12(
             board, lambda leg_: {"odds": 1.5},
-            lambda chunk: calls.append(chunk) or "CODE", now=NOW)
+            lambda chunk: calls.append(chunk) or "CODE01", now=NOW)
         self.assertEqual(calls, [])
         self.assertEqual(booked["booking_codes"], [])
         self.assertTrue(all(s["booking_code"] is None
@@ -270,7 +270,7 @@ class SignedFinal4(unittest.TestCase):
 
         def mint(chunk):
             calls.append(chunk)
-            return "CODE%d" % len(calls)
+            return "C%05d" % len(calls)
 
         booked = f.book_featured12(
             board, lambda leg_: {"odds": leg_["bookie_odds"]}, mint,
@@ -294,16 +294,12 @@ class SignedFinal4(unittest.TestCase):
         calls = []
         booked = f.book_featured12(
             board, lambda leg_: {"odds": leg_["bookie_odds"]},
-            lambda chunk: calls.append(chunk) or "LUCKYCODE", now=NOW,
+            lambda chunk: calls.append(chunk) or "LUCKY1", now=NOW,
             link_builder=lambda code: "https://example.invalid/" + code)
         self.assertEqual(calls, [])
         self.assertIsNone(booked["slips"][0]["booking_code"])
-        self.assertNotIn("LUCKYCODE", booked["presentation_html"])
+        self.assertNotIn("LUCKY1", booked["presentation_html"])
         self.assertNotIn("Feeling Lucky", booked["presentation_html"])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReviewBlockers(unittest.TestCase):
@@ -402,3 +398,39 @@ class ReviewBlockers(unittest.TestCase):
             s["primary_state"] == "named_exception"
             and s["shortfall_reason"] == "MINT_FAILED_REFUSED"
             for s in booked["slips"]))
+
+    def test_booking_tail_past_cap_refused_cleared(self):
+        board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
+        forged = [{"key": "feeling_lucky_whatsapp", "status": "BOOKED",
+                   "booking_code": "LUCKY1",
+                   "sportybet_link": "https://evil.example/LUCKY1",
+                   "legs": []} for _ in range(25)]
+        board["slips"] = board["slips"] + forged
+        booked = f.book_featured12(
+            board, lambda l: {"odds": l["bookie_odds"]},
+            lambda chunk: "ABC123", now=NOW)
+        tail = booked["slips"][32:]
+        self.assertTrue(tail)
+        for row in tail:
+            self.assertIsNone(row["booking_code"])
+            self.assertIsNone(row["sportybet_link"])
+            self.assertEqual(row["primary_state"], "named_exception")
+
+    def test_validate_unhashable_row_id_refuses(self):
+        self.assertEqual(
+            f.validate_identity_rows([{"row_id": ["x"]}]),
+            "ROW_IDENTITY_MISMATCH_REFUSED")
+
+    def test_render_code_only_on_booked_rows(self):
+        board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
+        row = slot12(board)
+        row.update(status="EMPTY", primary_state="lawful_empty",
+                   booking_code="ABC123")
+        html = f.render_featured12_html(
+            {"slips": [row], "rejected_audit_log": []})
+        self.assertNotIn("ABC123", html)
+        self.assertNotIn("shareCode", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

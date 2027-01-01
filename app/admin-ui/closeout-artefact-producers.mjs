@@ -184,7 +184,22 @@ const EXPLICIT_EMPTY_STATUSES = new Set([
 ]);
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket', 'double_pick']);
+const FEATURED_REGISTRY = new Map([
+  ['single_pick', ['Single Pick (Anchor)', 1]],
+  ['singles_basket', ['Singles Basket', 2]],
+  ['3_odds', ['3 Odds (Priority)', 3]],
+  ['double_pick', ['Double Pick', 4]],
+  ['steady_5', ['Steady 5', 5]],
+  ['consensus_8', ['Consensus 8', 6]],
+  ['value_six', ['Value Six (EV+)', 7]],
+  ['goal_rush', ['Goal Rush', 8]],
+  ['xg_edge_6', ['xG Edge 6', 9]],
+  ['halves_tempo_6', ['Halves & Tempo 6', 10]],
+  ['lottery_ticket', ['Lottery Ticket (Priority)', 11]],
+  ['signed_final_4', ['Signed Final 4', 12]],
+]);
 const normaliseIdentityText = (value) => typeof value === 'string'
+  && value.length <= 128
   ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
     .replace(/\s+/g, ' ') : '';
 const isFeelingLuckyClaim = (row) => [
@@ -201,6 +216,9 @@ function bookedPopulation(board) {
   const containers = [board?.slips, board?.board51, featuredRows];
   if (!containers.every((container) => Array.isArray(container))) {
     return 'booking_receipts_board_surface_missing';
+  }
+  if (containers.some((container) => container.length > 256)) {
+    return 'booking_receipts_board_row_malformed';
   }
   const rows = [
     ...containers[0].map((row) => {
@@ -221,7 +239,11 @@ function bookedPopulation(board) {
       // never guessed into the Featured section.
       const identity = nonEmpty(r?.row_id) ? r.row_id
         : nonEmpty(key) ? `featured12_${key}` : key;
-      const mismatch = (nonEmpty(r?.row_id)
+      const registry = FEATURED_REGISTRY.get(key);
+      const mismatch = (key != null && !registry)
+        || (registry && r?.name != null && r.name !== registry[0])
+        || (registry && r?.slot != null && r.slot !== registry[1])
+        || (nonEmpty(r?.row_id)
           && r.row_id !== `featured12_${key}`)
         || (r?.source_key != null && r.source_key !== key)
         || (r?.key != null && r.key !== key)

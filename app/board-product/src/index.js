@@ -736,6 +736,7 @@ const FEATURED_STATUSES = new Set(
 const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
   ([key, name], index) => [key, { name, slot: index + 1 }]));
 const normaliseIdentityText = (value) => typeof value === 'string'
+  && value.length <= 128
   ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
     .replace(/\s+/g, ' ') : '';
 const isFeelingLuckyClaim = (value) => [
@@ -819,7 +820,12 @@ export function cleanFeatured12(raw) {
     if (byKey.has(key)) {
       // A second claim for one row identity refuses the row,
       // unless it is byte identical to the first claim.
-      if (JSON.stringify(byKey.get(key)) !== JSON.stringify(slip)) {
+      let identical = false;
+      try {
+        identical = JSON.stringify(byKey.get(key))
+          === JSON.stringify(slip);
+      } catch { identical = false; }
+      if (!identical) {
         refused.set(key, 'DUPLICATE_ROW_ID_REFUSED');
         byKey.delete(key);
       }
@@ -886,6 +892,20 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'combinedOdds')) : null,
       shortfallReason };
   });
+  // Alias pointer cross-check: target must be an earlier row
+  // carrying the same valid code, else the claim refuses by name.
+  for (const row of slips) {
+    if (!row.alias_of) continue;
+    const target = slips.find((x) => x.row_id === row.alias_of);
+    if (!target || target.slot >= row.slot
+        || target.code !== row.code) {
+      Object.assign(row, { status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null,
+        shortfallReason: 'ALIAS_TARGET_REFUSED' });
+    }
+  }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };

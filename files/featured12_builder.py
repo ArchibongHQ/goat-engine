@@ -94,6 +94,8 @@ def validate_identity_rows(rows):
             if _is_feeling_lucky(row.get(field)):
                 return "FEELING_LUCKY_BOARD_REFUSED"
         row_id=row.get("row_id")
+        if row_id is not None and not isinstance(row_id,str):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
         if not row_id:
             key=row.get("source_key") or row.get("key")
             if key in COLLIDING_KEYS: return "BARE_COLLIDING_SLUG_REFUSED"
@@ -661,7 +663,7 @@ def rebind_featured(slip,live,now=None):
             "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
 
 def _esc(v):
-    return html.escape("" if v is None else str(v))
+    return html.escape(("" if v is None else str(v))[:240])
 
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped.
@@ -682,7 +684,7 @@ def render_featured12_html(board):
         title=identity["name"]
         legs_count=slip.get("legs_count")
         legs_count=legs_count if isinstance(legs_count,int) \
-            and not isinstance(legs_count,bool) else 0
+            and not isinstance(legs_count,bool) and 0<=legs_count<=50 else 0
         if slip.get("status")=="SHORT_SHIPPED":
             target=slip.get("target_legs")
             target=target if isinstance(target,int) else 0
@@ -694,7 +696,9 @@ def render_featured12_html(board):
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
-        code=code if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) else None
+        code=code if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) \
+            and slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
+            and slip.get("primary_state") in (None,"bookable","alias") else None
         if code:
             out.append('<p>Code %s</p>'%_esc(code))
             link="https://www.sportybet.com/ng/?shareCode="+code
@@ -732,6 +736,12 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     def slot_of(slip):
         identity,_refusal=_slip_identity(slip)
         return identity["slot"] if identity else 99
+    for slip in slips[32:]:
+        if isinstance(slip,dict):
+            slip.update(status="EMPTY",primary_state="named_exception",
+              alias_of=None,booking_code=None,booking_codes=[],
+              sportybet_link=None,booking_eligible=False,legs=[],
+              legs_count=0,shortfall_reason="ROW_CAP_REFUSED")
     for slip in sorted(slips[:32],key=slot_of):
         if not isinstance(slip,dict): continue
         identity,refusal=_slip_identity(slip)
@@ -770,7 +780,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
             prior=minted.get(leg_identity)
             if prior is None:
                 code=mint_code(deepcopy(chunk))
-                if not code:
+                if not isinstance(code,str) or not re.fullmatch(
+                        r"[A-Z0-9]{6}",code):
                     mint_refusal="MINT_FAILED_REFUSED"; break
                 if code in code_owner and code_owner[code]!=leg_identity:
                     mint_refusal="MINT_CODE_REUSE_REFUSED"; break
@@ -791,6 +802,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
         if mint_refusal:
             for code in fresh_codes:
                 if code in codes: codes.remove(code)
+                owner=code_owner.pop(code,None)
+                if owner is not None and minted.get(owner,(None,))[0]==code:
+                    del minted[owner]
             slip.update(status="EMPTY",primary_state="named_exception",
               alias_of=None,booking_code=None,booking_codes=[],
               sportybet_link=None,booking_eligible=False,
