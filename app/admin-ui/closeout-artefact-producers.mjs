@@ -377,7 +377,7 @@ const leaguePhraseRefuse = (text, league = false) => {
   if (/\bgeo:/i.test(text) || /[A-Za-z]+:(?![0-9])/.test(text)
       || (league && /[()]/.test(text))
       || toks.some((t) => ['javascript', 'vbscript',
-        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example'].includes(t))
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous'].includes(t))
       || (league && toks.some((t) => ['data', 'chrome',
         'about', 'intent', 'market'].includes(t)))
       || ['qwerty', 'asdfgh', 'zxcvbn']
@@ -1878,7 +1878,7 @@ const crossSegmentIdentity = (slip) => {
           fragments.push(d);
         }
       }
-      for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
+      for (const w of foldConfusables(v).match(/[A-Za-z]+[0-9]*|[0-9]+[A-Za-z]+/g) || []) {
         wordsSeen += 1;
         if (wordsSeen > 10000) { overCap = true; return; }
         if (w.length === 1 && !['narrative_summary',
@@ -1971,7 +1971,7 @@ const crossRowIdentityKeys = (rows) => {
                 : key]);
           }
         }
-        for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
+        for (const w of foldConfusables(v).match(/[A-Za-z]+[0-9]*|[0-9]+[A-Za-z]+/g) || []) {
           wordsSeen += 1;
           if (wordsSeen > 20000) { overCap = true; return; }
           if (w.length === 1 && !['narrative_summary',

@@ -3060,3 +3060,34 @@ class ReviewRound12(unittest.TestCase):
                 row(legs=[leg(**over)])]})
             self.assertNotIn("TEST09", html)
             self.assertLess(time.time() - start, 2)
+
+    def test_round58_filler_variants_digit_fragment(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(key="single_pick", code="TEST09", **over):
+            base = {"key": key, "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": 1,
+                    "source_key": key, "type": "single",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        for fixture in ("Test v Demo", "Examples v Samples",
+                        "Dummies v Placeholders",
+                        "Foobars v Bazquxes", "TBD v Arsenal",
+                        "Unknown v Arsenal"):
+            with self.subTest(fixture=fixture):
+                html = f.render_featured12_html({"slips": [
+                    row(legs=[leg(fixture=fixture)])]})
+                self.assertNotIn("TEST09", html)
+        html = f.render_featured12_html({"slips": [
+            row(narrative_summary="sl"),
+            row("double_pick", "TEST66",
+                narrative_summary="ot12")]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)

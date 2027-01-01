@@ -526,7 +526,10 @@ def _league_phrase_refuse(text,league=False):
             or any(t in ("javascript","vbscript","foo",
                          "bar","baz","tes","t09","qwerty","asdfgh","foobar",
                          "lorem","ipsum","dummy","placeholder",
-                         "bazqux","sample","example")
+                         "bazqux","sample","example","test","demo",
+                         "examples","samples","dummies",
+                         "placeholders","foobars","bazquxes",
+                         "testing","tbd","unknown","anonymous")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -2313,7 +2316,7 @@ def _forbidden_identity(slip,kind="feeling"):
                     "shortfallReason","reason","name","title","label"):
                 for d in re.findall(r"(?<![A-Za-z0-9])(?:12|[12])(?![A-Za-z0-9])",v):
                     fragments.append(d)
-            for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
+            for w in re.findall(r"[A-Za-z]+[0-9]*|[0-9]+[A-Za-z]+",_fold_confusables(v)):
                 words_seen[0]+=1
                 if words_seen[0]>10000:
                     over_cap[0]=True; return
@@ -3138,7 +3141,7 @@ def _cross_row_fragment_indexes(slips):
                     for d in re.findall(
                             r"(?<![A-Za-z0-9])(?:12|[12])(?![A-Za-z0-9])",v):
                         fragments.append((d,index))
-                for w in re.findall(r"[A-Za-z]+",
+                for w in re.findall(r"[A-Za-z]+[0-9]*|[0-9]+[A-Za-z]+",
                                     _fold_confusables(v)):
                     words_seen[0]+=1
                     if words_seen[0]>20000:

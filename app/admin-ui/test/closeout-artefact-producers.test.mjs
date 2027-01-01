@@ -2353,3 +2353,27 @@ test('round57 builder suffix and long varied receipts', () => {
     assert.ok(Date.now() - start < 2000, 'long varied timing');
   }
 });
+
+test('round58 filler variants digit fragment receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  for (const fixture of ['Test v Demo', 'Examples v Samples',
+      'Dummies v Placeholders', 'Foobars v Bazquxes',
+      'TBD v Arsenal', 'Unknown v Arsenal']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), false, fixture);
+  }
+  assert.equal(ok([row({ narrative_summary: 'sl' }),
+    row({ key: 'double_pick', name: 'Double Pick', code: 'TEST66',
+      narrative_summary: 'ot12' })]), false);
+});

@@ -3323,3 +3323,29 @@ test('round57 builder suffix and long varied', () => {
     assert.ok(Date.now() - start < 2000, 'long varied timing');
   }
 });
+
+test('round58 filler variants digit fragment', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  for (const fixture of ['Test v Demo', 'Examples v Samples',
+      'Dummies v Placeholders', 'Foobars v Bazquxes',
+      'TBD v Arsenal', 'Unknown v Arsenal']) {
+    const rows = [row({ legs: [leg({ fixture })] })];
+    assert.equal(served(rows).includes('TEST09'), false, fixture);
+    assert.equal(clientCards(rows).includes('TEST09'), false, fixture);
+  }
+  const rows = [row({ narrative_summary: 'sl' }),
+    row({ key: 'double_pick', name: 'Double Pick',
+      booking_code: 'TEST66', code: 'TEST66',
+      narrative_summary: 'ot12' })];
+  assert.equal(served(rows).includes('TEST09'), false);
+  assert.equal(served(rows).includes('TEST66'), false);
+  assert.equal(clientCards(rows).includes('TEST09'), false);
+  assert.equal(clientCards(rows).includes('TEST66'), false);
+});
