@@ -1664,3 +1664,38 @@ test('114 board leet split embedded short stems', () => {
     assert.ok(!/teston/i.test(JSON.stringify(view)), home);
   }
 });
+
+test('115 pad leet embedded dropped long piece', () => {
+  for (const selections of [
+    [{ story: 'xxv0uc' }, { story: 'herxx' }, { pick: 'teston' }],
+    [{ story: 'xxxvouc' }, { story: 'herxxx' }, { pick: 'teston' }],
+    [{ story: 'xauthentica' }, { story: 'torx' }, { pick: 'teston' }]]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: 'plain' }],
+      selections });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  }
+});
+
+test('116 fused orphan synonyms bet story', () => {
+  for (const cue of ['confirmationnumberx', 'passcodex', 'embarkation',
+    'shipment', 'parcel', 'tracking', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('117 board bet fused synonyms', () => {
+  for (const home of ['bet', 'b3t', 'xbet', 'recordl0cator', 'bagtag',
+    'gatepass', 'embarkation']) {
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      counts: {}, fixtures: [{ eventId: 'sr:match:1', home,
+        away: 'Chelsea', league: 'teston' }],
+      slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+    'odogwu');
+    assert.ok(!/teston/i.test(JSON.stringify(view)), home);
+  }
+});

@@ -1002,7 +1002,9 @@ const codePhrasing = (t) => {
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
     'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading'];
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
+    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem)
       || (w.length - stem.length <= 2 && (w.includes(stem)
@@ -1160,7 +1162,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       s.trimmer?.warning,
       ...(s.trimmer?.weakestLegs ?? []).flatMap((l) => [l.game, l.market,
         l.selection])]),
-    ...(view.coverage?.problems ?? []).flatMap((p) => [p.eventId, p.issue]),
+    ...(view.coverage?.problems ?? []).flatMap((p) => [p.eventId,
+      p.issue === 'no-bet-missing-reason' ? null : p.issue]),
     ...(view.coverage?.missingEventIds ?? []),
     ...(view.coverage?.extraEventIds ?? []),
     ...(view.coverage?.duplicateEventIds ?? []),
@@ -1209,7 +1212,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
       'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
       'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading', 'id'];
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
+    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet', 'id'];
     let partials = new Set(['']);
     for (const w of splitPieces) {
       const next = new Set(partials);
@@ -1230,7 +1235,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       for (let i = 0; i < normW.length; i += 1) {
         for (let j = i + 3; j <= normW.length; j += 1) {
           const sub = normW.slice(i, j);
-          if (normW.length - sub.length <= 2 && stemList.some((stem) => stem.startsWith(sub)
+          if (normW.length - sub.length <= 3 && stemList.some((stem) => stem.startsWith(sub)
               || stem.endsWith(sub))) addCount(sub);
         }
       }

@@ -459,7 +459,9 @@ const codePhrasing = (t) => {
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
     'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading'];
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
+    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -886,7 +888,9 @@ const cleanAliasTarget = (value) => {
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
     'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading'];
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
+    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1605,7 +1609,9 @@ export function sanitizeBoardPayload(payload) {
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
     'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading'];
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
+    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
+    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1674,7 +1680,7 @@ export function sanitizeBoardPayload(payload) {
       for (let i = 0; i < normW.length; i += 1) {
         for (let j = i + 3; j <= normW.length; j += 1) {
           const sub = normW.slice(i, j);
-          if (normW.length - sub.length <= 2 && stems.some((stem) => stem.startsWith(sub)
+          if (normW.length - sub.length <= 3 && stems.some((stem) => stem.startsWith(sub)
               || stem.endsWith(sub))) addCount(sub);
         }
       }
@@ -1726,14 +1732,25 @@ export function sanitizeBoardPayload(payload) {
       || /^[a-z]+(code|link|pass)$/.test(norm)
       || norm === 'confirmationnumber' || norm === 'bookinglocator'
       || ['locator', 'reference', 'key', 'pnr', 'itinerary', 'folio',
-        'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill', 'seatassignment', 'traveldocument', 'baggage', 'lading'].some((stem) => norm.includes(stem)) || norm === 'bet';
+        'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill', 'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'passengerrecord', 'entrypermit', 'confirmationnumber', 'passcode'].some((stem) => norm.includes(stem)) || norm === 'bet';
   });
   const rawWords = rawTexts.flatMap((t) => t.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean)
     .map((w) => w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))));
   const rawCounts = new Map();
-  for (const w of rawWords) rawCounts.set(w, (rawCounts.get(w) ?? 0) + 1);
-  const rawSplitCue = stems.filter((stem) => stem.length >= 9).some((stem) => {
+  const addRaw = (w) => { if (w) rawCounts.set(w, (rawCounts.get(w) ?? 0) + 1); };
+  for (const w of rawWords) {
+    addRaw(w);
+    for (let i = 0; i < w.length; i += 1) {
+      for (let j = i + 3; j <= w.length; j += 1) {
+        const sub = w.slice(i, j);
+        if (w.length - sub.length <= 3
+            && stems.some((stem) => stem.startsWith(sub)
+              || stem.endsWith(sub))) addRaw(sub);
+      }
+    }
+  }
+  const rawSplitCue = stems.filter((stem) => stem.length >= 7).some((stem) => {
     const go = (pos, used) => pos === stem.length ? used.length > 1
       : [...Array(stem.length - pos)].some((_, i) => {
         const piece = stem.slice(pos, pos + i + 1);
