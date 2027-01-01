@@ -78,7 +78,7 @@ def _is_feeling_lucky(slip):
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
     vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
-    vals+= [_canon_identity(x) for x in str(slip).split() ]
+    vals+= [_canon_identity(x) for x in str({k:v for k,v in slip.items() if k!='shortfall_reason'}).split()]
     return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
                for v in vals)
 
