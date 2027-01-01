@@ -762,7 +762,15 @@ const subGateInvalid = (obj) => {
   const idA = readField(obj, 'subentry_id'); const idB = readField(obj, 'subentryId');
   if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
   const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
-  return ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB;
+  if (ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB) return true;
+  const cat = readField(obj, 'category');
+  const m = typeof cat === 'string' ? /^singles_basket_(\d+)$/.exec(cat) : null;
+  if (m) {
+    const eff = ixA ?? ixB;
+    if (eff === null || eff === undefined || Number(m[1]) !== eff) return true;
+    if (!['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(st)) return true;
+  }
+  return false;
 };
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -1436,7 +1444,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
             && ((rawId !== `singles_basket:${String(idx).padStart(2, '0')}`
               && !(numberedId && !rawId)) || !legIdentity || flatBad
               || subGateInvalid(row) || aliasInvalid
-              || (aliasTarget !== null && aliasTarget === rawId))),
+              || (aliasTarget !== null && aliasTarget === (rawId || `singles_basket:${String(idx).padStart(2, '0')}`)))),
           state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),

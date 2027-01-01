@@ -383,7 +383,9 @@ def slip_lines(run_dir, date_str):
                 nested = []
                 break
             for sub in subs:
+                _cm = re.fullmatch(r"singles_basket_(\d+)", str(sub.get("category") or ""))
                 nested.append({**sub, "category": name,
+                               "_category_index": int(_cm.group(1)) if _cm else sub.get("_category_index"),
                                "subentry_id": sub.get("subentry_id")
                                if sub.get("subentry_id") is not None
                                else sub.get("subentryId"),
@@ -428,7 +430,9 @@ def slip_lines(run_dir, date_str):
                     leg_invalid = True
                 _catidx = e.get("_category_index")
                 _effidx = e.get("subentry_index") if e.get("subentry_index") is not None else e.get("subentryIndex")
-                if _catidx is not None and _effidx is not None and _catidx != _effidx:
+                if _catidx is not None and (_effidx is None or _catidx != _effidx
+                        or not isinstance(_sstatus, str)
+                        or _sstatus.strip().lower() not in ("booked", "short", "short_shipped")):
                     leg_invalid = True
                 _idx = e.get("subentry_index")
                 if _idx is None:
@@ -469,6 +473,8 @@ def slip_lines(run_dir, date_str):
                             leg_keys.append(tuple(str(x or "").strip().lower() for x in leg))
                         else:
                             leg_invalid = True
+                    if _lid is not None and leg_keys and tuple(str(x or "").strip().lower() for x in _lid) != leg_keys[-1]:
+                        leg_invalid = True
                 elif e.get("legs") is not None:
                     leg_invalid = True
                 elif isinstance(e.get("leg_identity"), (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in e["leg_identity"]):
