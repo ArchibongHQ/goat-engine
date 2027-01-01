@@ -837,6 +837,7 @@ function cleanFeaturedLeg(leg) {
       || Number(specifierText) > 0);
   const knownWord = (token) => ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
     || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
+      && !'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(token)
       && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN', 'WINDOW',
         'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN'].includes(token));
   const tokenBad = (token, field) => {

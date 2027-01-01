@@ -344,6 +344,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
         const knownWord = ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
           || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
+            && !'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(token)
             && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN',
               'WINDOW', 'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN']
               .includes(token));
@@ -361,10 +362,8 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         return letterDigit || (upperToken && (!knownWord || repeated))
           || (/^[a-z]{6}$/.test(token)
             && ['fixture', 'note', 'reason'].includes(key)
-            && !['fulham', 'wolves', 'celtic', 'united', 'laliga',
-              'bayern', 'monaco', 'empoli', 'verona', 'rennes',
-              'alaves', 'twente', 'brugge', 'werder', 'morton',
-              'queens', 'albion', 'rovers', 'bolton', 'oxford']
+            && ['banana', 'orange', 'silver', 'purple', 'golden',
+              'window', 'castle', 'bridge', 'market', 'garden']
               .includes(token));
       };
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {

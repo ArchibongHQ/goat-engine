@@ -751,6 +751,7 @@ def _leg_text_clean(leg):
     def known_word(token):
         return token in known or (token.isupper() and token.isalpha()
             and any(c in "AEIOU" for c in token)
+            and token not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
             and token not in {"BANANA","ORANGE","SILVER","PURPLE",
                 "GOLDEN","WINDOW","CASTLE","BRIDGE","MARKET",
                 "GARDEN"})
