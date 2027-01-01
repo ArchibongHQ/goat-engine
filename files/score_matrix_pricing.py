@@ -109,7 +109,8 @@ def _total_band(outcome, lam_total):
         return _pois(lam_total, 0)
     m = _RANGE.match(outcome)
     if m:
-        return _pois_range(lam_total, int(m.group(1)), int(m.group(2)))
+        lo, hi = int(m.group(1)), int(m.group(2))
+        return _pois_range(lam_total, lo, hi) if lo <= hi else None
     m = _PLUS.match(outcome)
     if m:
         return _pois_range(lam_total, int(m.group(1)), None)
@@ -211,14 +212,18 @@ def price_market(name, outcomes, lh, la):
         listed_home, listed_away = set(), set()
         for outcome in outcomes:
             scores = []
-            ok = True
-            for part in re.split(r",| or ", outcome):
+            ok = len(outcome) <= 200
+            parts = re.split(r",| or ", outcome) if ok else []
+            if len(parts) > 20:
+                ok = False
+            for part in parts:
                 m = _SCORE.match(part.strip())
                 if not m:
                     ok = False
                     break
                 scores.append((int(m.group(1)), int(m.group(2))))
             if ok and scores:
+                scores = list(dict.fromkeys(scores))
                 priced[outcome] = sum(_pois(lh, h) * _pois(la, a)
                                       for h, a in scores)
                 for h, a in scores:
@@ -351,9 +356,9 @@ def enrich_candidate_files(run_dir, events):
                "fixtures_without_lambdas": 0, "candidate_files": 0}
     markets_by_id = {}
     for ev in (events or [])[:2000] if isinstance(events, list) else []:
-        if isinstance(ev, dict) and ev.get("eventId"):
-            markets_by_id[ev["eventId"]] = \
-                (ev.get("odds") or {}).get("markets") or []
+        if isinstance(ev, dict) and isinstance(ev.get("eventId"), (str, int)):
+            odds = ev.get("odds") if isinstance(ev.get("odds"), dict) else {}
+            markets_by_id[ev["eventId"]] = odds.get("markets") or []
     paths = sorted(glob.glob(os.path.join(
         run_dir, "analysis_results", "batch_*_candidates.json*")))
     paths = paths[:100]
