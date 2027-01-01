@@ -1076,40 +1076,69 @@ def apply_football_data(events, payload):
               "malformed": 0, "matched_fixtures": [],
               "refused_fixtures": [], "partial_fixtures": []}
     matched_keys = set()
-    # Duplicate conflicting fixtures refuse before any stamp, and
-    # string forms of missing identity are unnamed, never a key.
+    # One shared identity rule for scan, refusal and lookup.
+    # Both identity fields normalise the same way, missing
+    # value spellings are missing in any case, and a conflicting
+    # duplicate key in either field refuses before any stamp.
+    _missing_spellings = {"", "none", "null", "undefined", "nan"}
+    def _identity(ev):
+        keys, missing = [], False
+        for field in ("eventId", "id"):
+            raw = ev.get(field)
+            if raw is None:
+                continue
+            key = str(raw).strip()
+            if key.lower() in _missing_spellings:
+                missing = True
+            elif key not in keys:
+                keys.append(key)
+        return keys, missing
+    def _fixture_name(ev):
+        return "%s v %s" % (ev.get("home"), ev.get("away"))
     _names_by_key = {}
     for ev in events or []:
         if not isinstance(ev, dict):
             continue
-        for key in (ev.get("eventId"), ev.get("id")):
-            if key and str(key) not in ("None", "null", "undefined"):
-                _names_by_key.setdefault(str(key), set()).add(
-                    (ev.get("home"), ev.get("away")))
+        keys, _missing = _identity(ev)
+        for key in keys:
+            _names_by_key.setdefault(key, set()).add(
+                (str(ev.get("home")), str(ev.get("away"))))
     _conflict_keys = {k for k, v in _names_by_key.items()
                       if len(v) > 1}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
             counts["malformed"] += 1; continue
-        _eid = ev.get("eventId") or ev.get("id")
-        if not _eid or str(_eid) in ("None", "null", "undefined"):
+        _keys, _missing = _identity(ev)
+        if not isinstance(ev.get("home"), str) \
+                or not isinstance(ev.get("away"), str) \
+                or not ev.get("home").strip() \
+                or not ev.get("away").strip():
             counts["malformed"] += 1
             counts["refused_fixtures"].append({
-                "fixture": "%s v %s" % (ev.get("home"),
-                                        ev.get("away")),
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0] if _keys else None,
+                "reason": "event_name_malformed"})
+            continue
+        if _missing or not _keys:
+            counts["malformed"] += 1
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
                 "eventId": None,
                 "reason": "event_identity_missing"})
             continue
-        if str(_eid) in _conflict_keys:
+        if any(k in _conflict_keys for k in _keys):
             counts["malformed"] += 1
             counts["refused_fixtures"].append({
-                "fixture": "%s v %s" % (ev.get("home"),
-                                        ev.get("away")),
-                "eventId": _eid,
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0],
                 "reason": "duplicate_conflicting_fixture"})
             continue
-        block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
+        block = None
+        for _key in _keys:
+            if _key in feats:
+                block = feats.get(_key)
+                break
         if not isinstance(block, dict):
             if block is not None: counts["malformed"] += 1
             continue
@@ -1134,8 +1163,7 @@ def apply_football_data(events, payload):
                                         ev.get("away")),
                 "eventId": ev.get("eventId"),
                 "reason": "one_side_values_invalid_or_missing"})
-        matched_keys.add(str(ev.get("eventId")))
-        matched_keys.add(str(ev.get("id")))
+        matched_keys.update(_keys)
         ev["oracle_football_data"] = {
             k: v for k, v in block.items()
             if isinstance(k, str) and (isinstance(v, (str, int, float, bool))
