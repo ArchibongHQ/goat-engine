@@ -918,6 +918,27 @@ export function cleanFeatured12(raw) {
     } else if (typeof key === 'string') byKey.set(key, slip);
   }
   const slot12Raw = byKey.get('slot12_pending_category');
+  // Slot 12 claimed by slot number alone, with no registry key
+  // naming another row, is still a slot 12 claim: a code, link
+  // or booked status on it refuses the whole board.
+  const slotClaimForged = rawList.some((rawSlip) => {
+    if (!rawSlip || typeof rawSlip !== 'object') return false;
+    if (readField(rawSlip, 'slot') !== 12) return false;
+    const k = readField(rawSlip, 'key');
+    if (typeof k === 'string'
+      && FEATURED12_DEFS.some(([d]) => d === k
+        && d !== 'slot12_pending_category')) return false;
+    return ['BOOKED', 'SHORT_SHIPPED'].includes(
+      readField(rawSlip, 'status'))
+      || ['booking_code', 'bookingCode', 'code', 'shareCode',
+        'share_code', 'booking_codes', 'bookingCodes', 'loadUrl',
+        'load_url', 'loadURL', 'url', 'link', 'href',
+        'booking_link', 'sportybet_link', 'sportyBetLink',
+        'sportybetLink', 'share_url', 'booking_url']
+        .some((f) => { const v = readField(rawSlip, f);
+          return v !== undefined && v !== null && v !== ''
+            && !(Array.isArray(v) && v.length === 0); });
+  });
   const slot12Alias = slot12Raw && [
     'booking_code', 'bookingCode', 'code', 'shareCode',
     'share_code', 'booking_codes', 'bookingCodes', 'loadUrl',
@@ -928,6 +949,7 @@ export function cleanFeatured12(raw) {
     return v !== undefined && v !== null && v !== ''
       && !(Array.isArray(v) && v.length === 0); });
   if (duplicateKeys.has('slot12_pending_category')
+      || slotClaimForged
       || slot12Alias
       || (slot12Raw && ['BOOKED', 'SHORT_SHIPPED'].includes(
           readField(slot12Raw, 'status')))

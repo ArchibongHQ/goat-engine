@@ -286,5 +286,24 @@ class StructuralConvergence(unittest.TestCase):
         self.assertNotIn("TEST99", html)
         self.assertTrue(self._shown([self._row()]))
 
+    def test_structural_rereview3_invisible_and_slot_claim(self):
+        # An invisible character inside a code token is still an
+        # actual code claim, and slot 12 claimed by slot number
+        # alone with a share code refuses the whole board.
+        for fixture in ("TEST\u200b99 v Chelsea",
+                        "TEST\u00ad99 v Chelsea"):
+            leg = dict(self._row()["legs"][0], fixture=fixture)
+            html = f.render_featured12_html({"slips": [
+                self._row(legs=[leg])]})
+            self.assertNotIn("TEST09", html, fixture)
+            self.assertNotIn(fixture, html, fixture)
+        slot12 = {"slot": 12, "status": "NAMED_EXCEPTION",
+                  "shareCode": "TEST99"}
+        html = f.render_featured12_html(
+            {"slips": [self._row(), slot12]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST99", html)
+        self.assertTrue(self._shown([self._row()]))
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,11 @@ def _fold_confusables(v):
     t=unicodedata.normalize("NFKC",t)
     t="".join(c for c in unicodedata.normalize("NFD",t)
               if not unicodedata.combining(c))
+    # Invisible joiners and soft hyphens inside a code token do
+    # not break the claim: fold them out before judging, as the
+    # served and admin surfaces already do.
+    t="".join(c for c in t
+              if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
     return t.translate(_CONFUSABLES)
 
 def _leg_text_valid(v):
@@ -250,6 +255,7 @@ def _slot12_forged(slip):
     if not isinstance(slip,dict): return False
     key=slip.get("key")
     claimed=key=="slot12_pending_category" or (
+        key not in SLOT and slip.get("slot")==12) or (
         key not in SLOT and any(
             _canon_identity(slip.get(f)) in (
                 "slot_12_pending_category","featured_slot_12")
