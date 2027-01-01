@@ -529,7 +529,8 @@ def _league_phrase_refuse(text,league=False):
                          "bazqux","sample","example","test","demo",
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
-                         "testing","tbd","unknown","anonymous")
+                         "testing","tbd","unknown","anonymous","mock","stub",
+                         "trial","fake")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -600,7 +601,7 @@ def _honest_league(text):
         return bool(re.search(r"[aeiouy]",w,re.I))
     for i,tok in enumerate(toks):
         low=tok.lower()
-        if low in _LEAGUE_ABBREV or low in _CLUB_ABBREV \
+        if low in _LEAGUE_ABBREV \
                 or low in _LEAGUE_COUNTRY_CODES \
                 or low in _FRAGMENT_WORDS or low in _HONEST_LONG \
                 or low in _HONEST_SIX or low in _LEAGUE_DIGIT_TOKENS \
@@ -616,6 +617,8 @@ def _honest_league(text):
             continue
         if len(tok)==1 and tok.isalpha():
             continue
+        if len(tok)==2 and tok.isupper() and tok.isalpha():
+            return False
         if len(tok)>=3 and _is_title_word(tok) and vowel_word(tok) \
                 and not _sequence_word(tok):
             continue
@@ -803,6 +806,14 @@ def _league_refuse(text):
     if _honest_league(text):
         return False
     toks=_code_tokens(text)
+    if any(len(t)==2 and t.isupper() and t.isalpha()
+           and t.lower() not in _LEAGUE_ABBREV
+           and t.lower() not in _LEAGUE_COUNTRY_CODES
+           and t.lower() not in _LEAGUE_PARTICLES
+           and t.lower() not in _LEAGUE_SPONSORS
+           and t.lower() not in _LEAGUE_GENERIC_WORDS
+           for t in toks):
+        return True
     coded=[t for t in toks if _league_coded_token(t)]
     if len(coded)>=2:
         return True
@@ -1610,7 +1621,7 @@ def _classify_code_refuse(slip):
         if is_reason and _builder_shortfall(text):
             continue
         if is_reason and len(text)>500: return True
-        if len(text)>5000: return True
+        if len(text)>2000: return True
         if not is_leg and re.fullmatch(
                 r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:?\d{2}|Z)?)?",
                 text):
@@ -2231,12 +2242,41 @@ def _forbidden_identity(slip,kind="feeling"):
         if any(isinstance(leg,dict) and any(
                 isinstance(leg.get(f),str) and len(leg[f])>240
                 for f in ("fixture","home","away","league","market",
-                          "outcome","specifier","selection"))
+                          "outcome","specifier","selection",
+                          "target_outcome"))
                for leg in legs):
             return True
+        _filler_sides={"test","demo","mock","stub","trial","fake",
+            "team a","team b","team 1","team 2","home","away",
+            "club","player","name","unknown","anonymous",
+            "placeholder","sample","example","dummy","foobar",
+            "lorem","ipsum","testing","tbd"}
+        for leg in legs:
+            if not isinstance(leg,dict):
+                continue
+            for field in ("home","away"):
+                if isinstance(leg.get(field),str) and \
+                        leg[field].strip().lower() in _filler_sides:
+                    return True
+            if isinstance(leg.get("fixture"),str):
+                sides=re.split(r"\s+(?:v|vs)\.?\s+",
+                               leg["fixture"].strip().lower())
+                if len(sides)>=2 and (
+                        any(side.strip() in _filler_sides
+                            for side in sides)
+                        or all(len(side.strip())==1
+                               for side in sides)):
+                    return True
         if _league_phrase_refuse(leg_text):
             return True
         if _forbidden_text(leg_text):
+            return True
+    for _f in ("name","title","label","status","type","key",
+               "category","source_key","sourceKey","row_id","rowId",
+               "slug","id","channel","source","origin","product",
+               "kind","delivery","generation_id","generationId",
+               "reason","narrative_summary","summary","note"):
+        if isinstance(slip.get(_f),str) and len(slip[_f])>500:
             return True
     reason_text=slip.get("shortfall_reason") or slip.get("shortfallReason")
     if isinstance(reason_text,str) and (len(reason_text)>500
@@ -3119,10 +3159,30 @@ def _cross_row_fragment_indexes(slips):
     their code. The lawful slot 12 named-exception row is exempt.
     """
     fragments=[]; over_cap=[False]; words_seen=[0]
+    def _slot12_like(x):
+        if not isinstance(x,dict):
+            return False
+        for f in ("key","category","source_key","sourceKey",
+                  "row_id","rowId","name","id","slug"):
+            v=x.get(f)
+            if isinstance(v,str):
+                canon=re.sub(r"[^a-z0-9]+","_",
+                             _fold_confusables(v).lower())
+                if "slot12_pending_category" in canon \
+                        or "featured_slot_12" in canon:
+                    return True
+        return False
     slot12_indexes={i for i,x in enumerate(slips or [])
-                    if isinstance(x,dict) and x.get("key")
-                    =="slot12_pending_category"}
+                    if _slot12_like(x)}
     slot12_whole=[False]
+    for i in slot12_indexes:
+        x=slips[i]
+        if (isinstance(x.get("legs"),(list,tuple)) and x["legs"]) \
+                or any(x.get(f) for f in (
+                    "code","booking_code","bookingCode","shareCode",
+                    "share_code","link","loadUrl","load_url","href",
+                    "url","booking_codes","bookingCodes")):
+            slot12_whole[0]=True
     unique_fragments=set()
     for index,slip in enumerate(slips or []):
         if not isinstance(slip,dict): continue
@@ -3152,9 +3212,20 @@ def _cross_row_fragment_indexes(slips):
                             "label","fixture","home","away","league",
                             "market","outcome","selection"):
                         continue
-                    if index in slot12_indexes and w.lower() in (
+                    if w.lower() in (
                             "whatsapp","feelinglucky","sharecode",
-                            "sportybet","externaldispatch"):
+                            "sportybet","externaldispatch") and (
+                            index in slot12_indexes or parent in (
+                                "shortfall_reason","shortfallReason")):
+                        slot12_whole[0]=True
+                    if index in slot12_indexes and parent in (
+                            "narrative_summary","shortfall_reason",
+                            "shortfallReason","reason") and re.fullmatch(
+                            r"[A-Za-z0-9]{6}",w) and any(
+                            c.isalpha() for c in w) and any(
+                            c.isdigit() for c in w):
+                        slot12_whole[0]=True
+                    if index in slot12_indexes and w.lower()=="twelve":
                         slot12_whole[0]=True
                     if index in slot12_indexes and w.lower() in (
                             "slot","pending","category","named",
@@ -3199,9 +3270,15 @@ def _cross_row_fragment_indexes(slips):
     marked.update(_fragment_sequence_rows(fragments))
     marked.update(_fragment_shuffled_rows(fragments))
     slot12_words={w for w,i in fragments if i in slot12_indexes}
+    slot12_frags=[w for w,i in fragments if i in slot12_indexes]
     if slot12_whole[0] or any(pair<=slot12_words for pair in (
             {"feeling","lucky"},{"share","code"},{"sporty","bet"},
-            {"whats","app"},{"external","dispatch"})):
+            {"whats","app"},{"external","dispatch"})) or any(
+            _fragment_pair_claim(a,b)
+            for a in slot12_words for b in slot12_words) or (
+            slot12_frags and (
+                _fragment_sequence_claim(slot12_frags)
+                or _fragment_shuffled_claim(slot12_frags))):
         marked.update(i for i,x in enumerate(slips or [])
                       if isinstance(x,dict))
     return marked

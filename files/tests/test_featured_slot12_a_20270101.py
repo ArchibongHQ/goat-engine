@@ -3091,3 +3091,61 @@ class ReviewRound12(unittest.TestCase):
                 narrative_summary="ot12")]})
         self.assertNotIn("TEST09", html)
         self.assertNotIn("TEST66", html)
+
+    def test_round59_neighbour_filler_tail_slot12_caps(self):
+        import time
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(key="single_pick", code="TEST09", **over):
+            base = {"key": key, "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": 1,
+                    "source_key": key, "type": "single",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            html = f.render_featured12_html({"slips": rows})
+            return "TEST09" in html
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0}
+        for fixture in ("Mock v Stub", "Team A v Team B",
+                        "Home v Away", "Club v Club", "X v Y",
+                        "Trial v Test", "Fake v Chelsea"):
+            with self.subTest(fixture=fixture):
+                self.assertFalse(shown([row(legs=[leg(
+                    fixture=fixture)])]))
+        for league in ("Bundesliga KF", "Ligue 1 KF",
+                       "Matchday 10 KF", "Week 10 KF",
+                       "Mock League", "Fake League"):
+            with self.subTest(league=league):
+                self.assertFalse(shown([row(legs=[leg(
+                    league=league)])]))
+        for reason in ("feel luck", "whats ap", "share cod",
+                       "extern dispatch", "slot twelve"):
+            with self.subTest(reason=reason):
+                self.assertFalse(shown([row(), dict(
+                    slot12, shortfall_reason=reason)]))
+        self.assertFalse(shown([row(), dict(slot12,
+            legs=[leg()])]))
+        self.assertTrue(shown([row(), dict(slot12,
+            shortfall_reason="Awaiting category name")]))
+        varied = "".join(chr(97 + (i * 7) % 26)
+                         for i in range(5000))
+        start = time.time()
+        self.assertFalse(shown([row(reason=varied)]))
+        self.assertFalse(shown([row(legs=[leg(
+            target_outcome=varied)])]))
+        self.assertLess(time.time() - start, 2)

@@ -2377,3 +2377,44 @@ test('round58 filler variants digit fragment receipts', () => {
     row({ key: 'double_pick', name: 'Double Pick', code: 'TEST66',
       narrative_summary: 'ot12' })]), false);
 });
+
+test('round59 neighbour filler tail slot12 caps receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const fixture of ['Mock v Stub', 'Team A v Team B',
+      'Home v Away', 'Club v Club', 'X v Y', 'Trial v Test',
+      'Fake v Chelsea']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), false, fixture);
+  }
+  for (const league of ['Bundesliga KF', 'Ligue 1 KF',
+      'Matchday 10 KF', 'Week 10 KF', 'Mock League',
+      'Fake League']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
+  }
+  for (const reason of ['feel luck', 'whats ap', 'share cod',
+      'extern dispatch', 'slot twelve']) {
+    assert.equal(ok([row(),
+      { ...slot12, shortfall_reason: reason }]), false, reason);
+  }
+  assert.equal(ok([row(), { ...slot12, legs: [leg()] }]), false);
+  assert.equal(ok([row(), { ...slot12,
+    shortfall_reason: 'Awaiting category name' }]), true);
+});

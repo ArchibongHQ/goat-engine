@@ -377,7 +377,7 @@ const leaguePhraseRefuse = (text, league = false) => {
   if (/\bgeo:/i.test(text) || /[A-Za-z]+:(?![0-9])/.test(text)
       || (league && /[()]/.test(text))
       || toks.some((t) => ['javascript', 'vbscript',
-        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous'].includes(t))
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
       || (league && toks.some((t) => ['data', 'chrome',
         'about', 'intent', 'market'].includes(t)))
       || ['qwerty', 'asdfgh', 'zxcvbn']
@@ -442,7 +442,7 @@ const honestLeague = (text) => {
   const vowelWord = (w) => /[aeiouy]/i.test(w);
   if (!toks.every((tok, i) => {
     const low = tok.toLowerCase();
-    if (LEAGUE_ABBREV.has(low) || CLUB_ABBREV.has(low)
+    if (LEAGUE_ABBREV.has(low)
         || LEAGUE_COUNTRY_CODES.has(low)
         || FRAGMENT_WORDS.has(low) || HONEST_LONG.has(low)
         || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)
@@ -456,6 +456,7 @@ const honestLeague = (text) => {
     if (low === 'abc' && i + 1 < toks.length
         && toks[i + 1].toLowerCase() === 'motsepe') return true;
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
+    if (tok.length === 2 && /^[A-Z]+$/.test(tok)) return false;
     if (tok.length >= 3 && isTitleWord(tok) && vowelWord(tok)
         && !sequenceWord(tok)) return true;
     if (/^(?:Mc[A-Z][a-z]+|Super[A-Z][a-z]+|[A-Z][a-z]+Liga|HaAl)$/.test(tok)
@@ -608,6 +609,12 @@ const leagueRefuse = (text) => {
   if (leaguePhraseRefuse(text, true)) return true;
   if (honestLeague(text)) return false;
   const toks = codeTokens(text);
+  if (toks.some((t) => t.length === 2 && /^[A-Z]+$/.test(t)
+      && !LEAGUE_ABBREV.has(t.toLowerCase())
+      && !LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
+      && !LEAGUE_PARTICLES.has(t.toLowerCase())
+      && !LEAGUE_SPONSORS.has(t.toLowerCase())
+      && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase()))) return true;
   if (toks.filter(leagueCodedToken).length >= 2) return true;
   if (toks.some(leagueCodedToken) && toks.some((t) =>
       !(t.toLowerCase() === 'abc' && toks.some((x) =>
@@ -1323,10 +1330,10 @@ const classifyCodeRefuse = (slip, rowCode) => {
     if (entry.reason && slip.key === 'slot12_pending_category'
         && entry.text.toLowerCase().match(/[a-z0-9]+/g)
           ?.every((w) => ['featured', 'slot', '12', 'category',
-            'not', 'named', 'yet', 'exception', 'row', 'never',
+            'not', 'named', 'yet', 'exception', 'row', 'never', 'awaiting', 'waiting', 'for', 'name', 'pending',
             'padded'].includes(w))) continue;
     if (entry.reason && entry.text.length > 500) return true;
-    if (entry.text.length > 5000) return true;
+    if (entry.text.length > 2000) return true;
     if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
     if (digitSequenceCode(entry.text, entry.field)) return true;
     entry.text = scrubDigitSequences(entry.text, entry.field);
@@ -1953,8 +1960,23 @@ const crossRowIdentityKeys = (rows) => {
   let slot12Whole = false;
   let overCap = false;
   let wordsSeen = 0;
+  const slot12Indexes = new Set();
   (rows || []).forEach((slip, index) => {
     if (!slip || typeof slip !== 'object') return;
+    const slot12Like = ['key', 'category', 'source_key',
+      'sourceKey', 'row_id', 'rowId', 'name', 'id', 'slug']
+      .some((f) => typeof slip[f] === 'string'
+        && /slot12_pending_category|featured_slot_12/.test(
+          foldConfusables(slip[f]).toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')));
+    if (slot12Like) {
+      slot12Indexes.add(index);
+      if ((Array.isArray(slip.legs) && slip.legs.length)
+          || ['code', 'booking_code', 'bookingCode', 'shareCode',
+            'share_code', 'link', 'loadUrl', 'load_url', 'href',
+            'url', 'booking_codes', 'bookingCodes']
+            .some((f) => slip[f])) slot12Whole = true;
+    }
     const key = slip.key ?? slip.category;
     const collect = (v, depth = 0, parent = null) => {
       if (depth > 20 || overCap) return;
@@ -1980,13 +2002,26 @@ const crossRowIdentityKeys = (rows) => {
               'market', 'outcome', 'selection'].includes(parent)) {
             continue;
           }
-          if (key === 'slot12_pending_category'
-              && ['whatsapp', 'feelinglucky', 'sharecode',
+          if (['whatsapp', 'feelinglucky', 'sharecode',
                 'sportybet', 'externaldispatch']
-                .includes(w.toLowerCase())) {
+                .includes(w.toLowerCase())
+              && (slot12Indexes.has(index)
+                || ['shortfall_reason', 'shortfallReason']
+                  .includes(parent))) {
             slot12Whole = true;
           }
-          if (key === 'slot12_pending_category'
+          if (slot12Indexes.has(index)
+              && ['narrative_summary', 'shortfall_reason',
+                'shortfallReason', 'reason'].includes(parent)
+              && /^[A-Za-z0-9]{6}$/.test(w)
+              && /[A-Za-z]/.test(w) && /[0-9]/.test(w)) {
+            slot12Whole = true;
+          }
+          if (slot12Indexes.has(index)
+              && w.toLowerCase() === 'twelve') {
+            slot12Whole = true;
+          }
+          if (slot12Indexes.has(index)
               && ['slot', 'pending', 'category', 'named',
                 'exception'].includes(w.toLowerCase())) {
             continue;
@@ -2055,15 +2090,20 @@ const crossRowIdentityKeys = (rows) => {
     .forEach((k) => marked.add(k));
   fragmentShuffledRows(fragments)
     .forEach((k) => marked.add(k));
-  const slot12Words = new Set(fragments
-    .filter(([, , k]) => k === 'slot12_pending_category')
-    .map(([w]) => w));
+  const slot12Frags = fragments
+    .filter(([, i]) => slot12Indexes.has(i)).map(([w]) => w);
+  const slot12Words = new Set(slot12Frags);
   if (slot12Whole
       || [['feeling', 'lucky'], ['share', 'code'],
         ['sporty', 'bet'], ['whats', 'app'],
         ['external', 'dispatch']]
         .some(([a, b]) => slot12Words.has(a)
-          && slot12Words.has(b))) {
+          && slot12Words.has(b))
+      || [...slot12Words].some((a) => [...slot12Words]
+          .some((b) => fragmentPairClaim(a, b)))
+      || (slot12Frags.length
+          && (fragmentSequenceClaim(slot12Frags)
+            || fragmentShuffledClaim(slot12Frags)))) {
     for (const slip of rows || []) {
       if (slip && typeof slip === 'object') {
         const k = slip.key ?? slip.category;
@@ -2111,8 +2151,34 @@ const forbiddenIdentity = (row) => {
     if (legText.length > 5000) return true;
     if (Array.isArray(row.legs) && row.legs.some((l) => l
       && typeof l === 'object' && ['fixture', 'home', 'away', 'league', 'market', 'outcome',
-        'specifier', 'selection'].some((f) => typeof l[f] === 'string'
+        'specifier', 'selection', 'target_outcome'].some((f) => typeof l[f] === 'string'
         && l[f].length > 240))) return true;
+    const fillerSides = new Set(['test', 'demo', 'mock', 'stub',
+      'trial', 'fake', 'team a', 'team b', 'team 1', 'team 2',
+      'home', 'away', 'club', 'player', 'name', 'unknown',
+      'anonymous', 'placeholder', 'sample', 'example', 'dummy',
+      'foobar', 'lorem', 'ipsum', 'testing', 'tbd']);
+    if (Array.isArray(row.legs) && row.legs.some((l) => {
+      if (!l || typeof l !== 'object') return false;
+      if (['home', 'away'].some((f) => typeof l[f] === 'string'
+          && fillerSides.has(l[f].trim().toLowerCase()))) return true;
+      if (typeof l.fixture !== 'string') return false;
+      const sides = l.fixture.trim().toLowerCase()
+        .split(/\s+(?:v|vs)\.?\s+/);
+      return sides.length >= 2 && (sides.some((side) =>
+        fillerSides.has(side.trim()))
+        || sides.every((side) => side.trim().length === 1));
+    })) return true;
+    for (const f of ['name', 'title', 'label', 'status', 'type',
+        'key', 'category', 'source_key', 'sourceKey', 'row_id',
+        'rowId', 'slug', 'id', 'channel', 'source', 'origin',
+        'product', 'kind', 'delivery', 'generation_id',
+        'generationId', 'reason', 'narrative_summary', 'summary',
+        'note']) {
+      if (typeof row[f] === 'string' && row[f].length > 500) {
+        return true;
+      }
+    }
     if (leaguePhraseRefuse(legText)) return true;
     if (Array.isArray(row.legs) && row.legs.some((l) => l
         && typeof l === 'object' && forbiddenText(

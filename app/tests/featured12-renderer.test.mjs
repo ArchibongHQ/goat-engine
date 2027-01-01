@@ -3349,3 +3349,56 @@ test('round58 filler variants digit fragment', () => {
   assert.equal(clientCards(rows).includes('TEST09'), false);
   assert.equal(clientCards(rows).includes('TEST66'), false);
 });
+
+test('round59 neighbour filler tail slot12 caps', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const fixture of ['Mock v Stub', 'Team A v Team B',
+      'Home v Away', 'Club v Club', 'X v Y', 'Trial v Test',
+      'Fake v Chelsea']) {
+    const rows = [row({ legs: [leg({ fixture })] })];
+    assert.equal(served(rows).includes('TEST09'), false, fixture);
+    assert.equal(clientCards(rows).includes('TEST09'), false, fixture);
+  }
+  for (const league of ['Bundesliga KF', 'Ligue 1 KF',
+      'Matchday 10 KF', 'Week 10 KF', 'Mock League',
+      'Fake League']) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, league);
+    assert.equal(clientCards(rows).includes('TEST09'), false, league);
+  }
+  for (const reason of ['feel luck', 'whats ap', 'share cod',
+      'extern dispatch', 'slot twelve']) {
+    const rows = [row(), { ...slot12, shortfall_reason: reason }];
+    assert.equal(served(rows).includes('TEST09'), false, reason);
+    assert.equal(clientCards(rows).includes('TEST09'), false, reason);
+  }
+  const legsRows = [row(), { ...slot12, legs: [leg()] }];
+  assert.equal(served(legsRows).includes('TEST09'), false);
+  assert.equal(clientCards(legsRows).includes('TEST09'), false);
+  const honest = [row(), { ...slot12,
+    shortfall_reason: 'Awaiting category name' }];
+  assert.equal(served(honest).includes('TEST09'), true);
+  assert.equal(clientCards(honest).includes('TEST09'), true);
+  const varied = Array.from({ length: 5000 },
+    (_, i) => String.fromCharCode(97 + (i * 7) % 26)).join('');
+  const start = Date.now();
+  assert.equal(served([row({ reason: varied })])
+    .includes('TEST09'), false);
+  assert.equal(clientCards([row({ reason: varied })])
+    .includes('TEST09'), false);
+  assert.ok(Date.now() - start < 2000, 'long reason timing');
+});
