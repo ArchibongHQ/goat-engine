@@ -255,7 +255,8 @@ def withholding_reasons(document):
     return reasons
 
 
-def fresh_census_result_reasons(result):
+def fresh_census_result_reasons(result,
+                                require_result_generation=True):
     """Named reasons for the fresh census slot on a result mapping.
 
     Absent key -> arbiter_fresh_census_missing; None ->
@@ -283,8 +284,9 @@ def fresh_census_result_reasons(result):
                    for r in reasons):
             reasons.append("generation_missing")
     result_generation = result.get("generation_id")
-    if not isinstance(result_generation, str) \
-            or not result_generation.strip():
+    if require_result_generation and (
+            not isinstance(result_generation, str)
+            or not result_generation.strip()):
         if not any(str(r).startswith("generation_missing")
                    for r in reasons):
             reasons.append("generation_missing")

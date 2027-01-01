@@ -4540,7 +4540,11 @@ def promotion_allowed(result, slips_built):
         return False
     try:
         import arbiter_census_recount
-        if arbiter_census_recount.fresh_census_result_reasons(result):
+        # Pre-promotion: governing generation is minted or
+        # adopted at promotion and required by the contract
+        # and booking boundaries after stamping.
+        if arbiter_census_recount.fresh_census_result_reasons(
+                result, require_result_generation=False):
             return False
     except Exception:
         return False
@@ -4671,6 +4675,18 @@ def main(argv=None):
         return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
+    try:
+        if board_generation.current_generation(
+                args.run_dir, early=args.early) is None:
+            # Standalone producer run: mint the provisional
+            # generation before building, so the census binds
+            # to a real governing identity from the start.
+            board_generation.begin_generation(
+                args.run_dir, early=args.early,
+                run_date=os.path.basename(
+                    os.path.abspath(args.run_dir)))
+    except Exception:  # noqa: BLE001 - census faults by name
+        pass
     judge_environ = _judge_environ_from_args(
         args, dict(os.environ))
     try:

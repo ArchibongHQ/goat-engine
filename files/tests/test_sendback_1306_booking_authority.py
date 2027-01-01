@@ -75,6 +75,7 @@ def result_for(census, fixtures="valid"):
         "judge_contract": {"judge_present_class_census": census},
         "board_verification": {"ok": True, "booking_allowed": True,
                                "withheld": False, "failures": []},
+        "generation_id": "fixture-board-gen-20261225-1",
         "arbiter_fresh_census": fresh_census_doc(),
         "final_picks": [{"event_id": "sr:match:1"}],
     }
