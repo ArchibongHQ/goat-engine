@@ -162,11 +162,15 @@ def _early_carried(run_dir, generation_id, rows):
     entries = booking.get("slips")
     if not isinstance(entries, dict):
         _refuse("early booking record malformed; freeze refused")
-    reloaded = {row.get("code") for row in rows
-                if row.get("state") in ("booked", "alias")
-                and row.get("reload_verified") is True}
+    in_emit = {row.get("code") for row in rows
+               if row.get("state") in ("booked", "alias")}
     carried = []
     for slip in coded:
+        if slip.get("code") in in_emit:
+            # Already a booked or alias row in the 63 emit with
+            # its own reload proof; carrying it again would
+            # duplicate the code in the receipt.
+            continue
         category = slip.get("category")
         source_gen = slip.get("generation_id") \
             or doc.get("generation_id")
@@ -177,7 +181,7 @@ def _early_carried(run_dir, generation_id, rows):
                 or source_gen == generation_id \
                 or not isinstance(proof, dict) \
                 or proof.get("code") != slip.get("code") \
-                or slip.get("code") not in reloaded:
+                or proof.get("verified") is not True:
             _refuse("early carried provenance broken; "
                     "freeze refused")
         carried.append({
@@ -234,13 +238,20 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
         _refuse("board date malformed; freeze refused")
     rows = _rows(run_dir, generation_id)
     if booked_rows is not None:
-        emit_codes = {row.get("code") for row in rows
-                      if row.get("state") in ("booked", "alias")}
-        booked_codes = {row.get("code") for row in booked_rows
-                        if isinstance(row, dict)
-                        and row.get("decision") in ("booked", "alias")
-                        and row.get("reload_verified") is True}
-        if emit_codes != booked_codes:
+        emit = {(row.get("source_key"), row.get("state"),
+                 row.get("code"), len(row.get("legs") or []))
+                for row in rows
+                if row.get("state") in ("booked", "alias")}
+        booked = set()
+        for row in booked_rows:
+            if not isinstance(row, dict):
+                _refuse("booked row malformed; freeze refused")
+            if row.get("decision") in ("booked", "alias") \
+                    and row.get("reload_verified") is True:
+                booked.add((row.get("category"),
+                            row.get("decision"),
+                            row.get("code"), row.get("legs")))
+        if emit != booked:
             _refuse("codes emit disagrees with booked rows; "
                     "freeze refused")
     arbiter, coverage = _arbiter_and_coverage(

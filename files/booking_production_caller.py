@@ -736,22 +736,16 @@ def run_production_booking(run_dir, *, board_date, generation_id,
             # Board owner freeze call, packet order: codes and
             # final report already exist in the run folder,
             # freeze the receipt, verify readback, then deliver.
-            # Caller-supplied freeze_inputs win; otherwise the
-            # board owner assembles them from the run folder.
+            # Freeze inputs always assemble from the run
+            # folder; caller-supplied freeze_inputs never win.
             # No freeze, no send: delivery refuses by name.
             try:
-                if freeze_inputs is not None:
-                    frozen_booking_receipt.freeze_board_receipt(
-                        run_dir, board_date=board_date,
-                        generation_id=generation_id,
-                        **freeze_inputs)
-                else:
-                    board_owner_freeze.freeze_from_run_folder(
-                        run_dir, board_date=board_date,
-                        generation_id=generation_id,
-                        owner_claim=(delivery or {}).get(
-                            "owner_claim"),
-                        booked_rows=out["rows"])
+                board_owner_freeze.freeze_from_run_folder(
+                    run_dir, board_date=board_date,
+                    generation_id=generation_id,
+                    owner_claim=(delivery or {}).get(
+                        "owner_claim"),
+                    booked_rows=out["rows"])
             except frozen_booking_receipt.ReceiptRefused as exc:
                 gate = gate + [str(exc)]
         gate = gate + frozen_booking_receipt.\

@@ -146,10 +146,7 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         inputs = freeze_call.assemble_freeze_inputs(
             self.dir, board_date=DATE, generation_id=GEN,
             owner_claim="board-owner-2027-01-01")
-        self.assertEqual(len(inputs["early_carried"]), 1)
-        self.assertEqual(
-            inputs["early_carried"][0]["source_generation"],
-            "early-gen-1")
+        self.assertEqual(inputs["early_carried"], [])
 
     def test_08_supersedes_malformed_refuses(self):
         with open(os.path.join(
@@ -258,7 +255,7 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         inputs = freeze_call.assemble_freeze_inputs(
             self.dir, board_date=DATE, generation_id=GEN,
             owner_claim="board-owner-2027-01-01")
-        self.assertEqual(len(inputs["early_carried"]), 1)
+        self.assertEqual(inputs["early_carried"], [])
 
     def test_19_early_crash_shapes_refuse_by_name(self):
         with open(os.path.join(self.dir, "early_codes.json"),
@@ -286,6 +283,37 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
             freeze_call.assemble_freeze_inputs(
                 self.dir, board_date=DATE, generation_id=GEN,
                 owner_claim="board-owner-2027-01-01")
+
+
+    def test_21_booked_binding_category_and_legs(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01",
+                booked_rows=[{"decision": "booked",
+                              "category": "other_row",
+                              "code": "ABC123", "legs": 2,
+                              "reload_verified": True},
+                             {"decision": "alias",
+                              "category": "adopted_2",
+                              "code": "ABC123", "legs": 2,
+                              "reload_verified": True}])
+
+    def test_22_early_code_inside_emit_not_carried_twice(self):
+        with open(os.path.join(self.dir, "early_codes.json"),
+                  "w") as fh:
+            json.dump({"generation_id": "early-gen-1", "slips": [
+                {"category": "overnight", "code": "ABC123",
+                 "status": "booked",
+                 "generation_id": "early-gen-1"}]}, fh)
+        with open(os.path.join(self.dir, "early_booking.json"),
+                  "w") as fh:
+            json.dump({"slips": {"overnight": {
+                "code": "ABC123", "verified": False}}}, fh)
+        inputs = freeze_call.assemble_freeze_inputs(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01")
+        self.assertEqual(inputs["early_carried"], [])
 
 
 if __name__ == "__main__":
