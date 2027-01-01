@@ -9,8 +9,10 @@ accepted, or workflow drift away from standard hosted runners
 fails the suite before merge.
 """
 import glob
+import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -125,6 +127,49 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", text)
         self.assertNotIn("paths-ignore", text)
         self.assertNotIn("draft ==", text)
+
+
+class ImportErrorRecordingTests(unittest.TestCase):
+    def test_broken_module_records_one_named_error(self):
+        """A module that fails to import is one error, never swallowed.
+
+        Purpose: the canonical aggregate must turn red when a test
+        module cannot import, instead of reporting zero tests and
+        zero errors for it. Inputs: a temporary broken module beside
+        a temporary good module. Output: exactly two tests run, one
+        error naming the broken module with its traceback in details,
+        the good test runs once, and the worker verdict is red.
+        Failure behaviour: a swallowed import error fails this test.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "runner_broken_probe.py").write_text(
+                "raise RuntimeError('probe import boom')\n",
+                encoding="utf-8")
+            Path(tmp, "runner_good_probe.py").write_text(
+                "import unittest\n"
+                "class GoodProbe(unittest.TestCase):\n"
+                "    def test_good(self):\n"
+                "        self.assertTrue(True)\n",
+                encoding="utf-8")
+            result_path = os.path.join(tmp, "result.json")
+            sys.path.insert(0, tmp)
+            try:
+                code = run_tests._worker(
+                    ["runner_broken_probe", "runner_good_probe"],
+                    result_path)
+            finally:
+                sys.path.remove(tmp)
+                sys.modules.pop("runner_broken_probe", None)
+                sys.modules.pop("runner_good_probe", None)
+            payload = json.loads(
+                Path(result_path).read_text(encoding="utf-8"))
+        self.assertEqual(code, 1)
+        self.assertFalse(payload["wasSuccessful"])
+        self.assertEqual(payload["testsRun"], 2)
+        self.assertEqual(len(payload["errors"]), 1)
+        self.assertIn("runner_broken_probe", payload["errors"][0])
+        self.assertTrue(any("probe import boom" in detail
+                            for detail in payload["details"]))
 
 
 if __name__ == "__main__":

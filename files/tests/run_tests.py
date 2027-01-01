@@ -257,10 +257,19 @@ def _worker(modules, result_path):
         suite = unittest.TestSuite()
         try:
             suite.addTests(loader.loadTestsFromName(mod))
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
-            suite.addTests(loader.loadTestsFromName(
-                "unittest.loader._FailedTest"))
+            # Exactly one error test naming the module. The empty
+            # _FailedTest suite used before recorded zero tests and
+            # zero errors, so an import-broken module was swallowed
+            # and the aggregate could stay green. Re-raising the
+            # captured exception carries the original traceback into
+            # totals details for the aggregate log.
+            def _reraise(exc=exc):
+                raise exc
+            case = unittest.FunctionTestCase(_reraise)
+            case._testMethodName = "import_error:%s" % mod
+            suite.addTest(case)
         started = time.time()
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         totals["durations"][mod] = time.time() - started
