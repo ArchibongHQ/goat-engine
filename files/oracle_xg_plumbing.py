@@ -813,6 +813,58 @@ def verify_seed_hashes():
     return True
 
 
+# Confirmed football-data alias entries seeded by plumbing into
+# the run copy of team_map.json, the map the verbatim Oracle
+# matcher already tries first. Oracle code is never edited.
+# Each entry is division and league scoped, and the fd_team name
+# was verified present in recent division rows on 1 Jan 2027:
+# Peterboro and Bradford in E2, Rotherham in E3, all with rows
+# through 26 Dec 2026. The generic-word refusal stays in force
+# for every unconfirmed name.
+CONFIRMED_FD_ALIASES = (
+    {"key": "E2|lg:24|peterborough united", "div": "E2",
+     "fd_team": "Peterboro", "sporty_names": ["Peterborough United"]},
+    {"key": "E2|lg:24|bradford city fc", "div": "E2",
+     "fd_team": "Bradford", "sporty_names": ["Bradford City FC"]},
+    {"key": "E3|lg:25|rotherham united", "div": "E3",
+     "fd_team": "Rotherham", "sporty_names": ["Rotherham United"]},
+)
+
+def seed_confirmed_fd_aliases(fd_dir):
+    """Merge confirmed alias entries into the run team_map copy.
+
+    Returns how many entries were added. Existing entries are
+    never overwritten, a second seed adds nothing, and a symlinked
+    team_map refuses by raising ValueError. The supplied Oracle
+    seed tree is never written.
+    """
+    fd_dir = Path(fd_dir)
+    path = fd_dir / "team_map.json"
+    if path.is_symlink():
+        raise ValueError("football_data_team_map_symlink_refused")
+    try:
+        team_map = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        team_map = {}
+    if not isinstance(team_map, dict):
+        team_map = {}
+    teams = team_map.get("teams")
+    if not isinstance(teams, dict):
+        teams = {}
+        team_map["teams"] = teams
+    added = 0
+    for alias in CONFIRMED_FD_ALIASES:
+        if alias["key"] in teams:
+            continue
+        teams[alias["key"]] = {
+            "div": alias["div"], "fd_team": alias["fd_team"],
+            "how": "plumbing-confirmed",
+            "sporty_names": list(alias["sporty_names"])}
+        added += 1
+    if added:
+        _atomic_write_text(path, json.dumps(team_map))
+    return added
+
 def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     """Seed database, stale catch-up fetch, features join. Fail-open named.
 
@@ -940,6 +992,16 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         slate_events = [dict(e, leagueId=e.get("leagueId")
                              or e.get("tournament_id")) for e in events]
         _atomic_write_text(slate, json.dumps({"events": slate_events}))
+        # Seed confirmed aliases after any catch-up fetch, right
+        # before the verbatim features matcher reads the run map.
+        try:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "added": seed_confirmed_fd_aliases(fd)})
+        except Exception as exc:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "error": type(exc).__name__})
         out = fd / ("features_%s.json" % board_date)
         features_rc = None
         try:
@@ -991,7 +1053,8 @@ def apply_football_data(events, payload):
     if not isinstance(feats, dict):
         feats = {}
     counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
-              "malformed": 0}
+              "malformed": 0, "matched_fixtures": [],
+              "refused_fixtures": []}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
@@ -1024,6 +1087,8 @@ def apply_football_data(events, payload):
             ev["statscoverage"] = {}
         ev["statscoverage"]["football_data"] = True
         counts["matched"] += 1
+        counts["matched_fixtures"].append(
+            "%s v %s" % (ev.get("home"), ev.get("away")))
         counts["by_src"]["football-data"] = \
             counts["by_src"].get("football-data", 0) + 1
         if not isinstance(ev.get("xg"), dict):
@@ -1039,4 +1104,30 @@ def apply_football_data(events, payload):
                                   "measured": bool(fd_cls["measured"]),
                                   "low_confidence": bool(fd_cls["low_confidence"]),
                                   "provenance_reason": fd_cls["reason"]}
+    # Counts reconcile by fixture name: covered fixtures are the
+    # matched names plus the refused covered names, so a split
+    # like verdicts 32 against Oracle applied 29 can never hide
+    # behind bare totals again.
+    refused = payload.get("refused_covered") if isinstance(
+        payload, dict) else None
+    by_id = {}
+    for ev in events or []:
+        if isinstance(ev, dict):
+            by_id[str(ev.get("eventId"))] = ev
+            by_id[str(ev.get("id"))] = ev
+    if isinstance(refused, dict):
+        for eid in sorted(refused, key=str):
+            ev = by_id.get(str(eid)) or {}
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid, "reason": refused[eid]})
+    covered = payload.get("covered") if isinstance(payload, dict) else None
+    if not isinstance(covered, int) or isinstance(covered, bool):
+        covered = counts["matched"] + len(counts["refused_fixtures"])
+    counts["reconciliation"] = {
+        "covered": covered,
+        "matched": counts["matched"],
+        "refused_covered": len(counts["refused_fixtures"]),
+        "reconciles": covered == counts["matched"]
+        + len(counts["refused_fixtures"])}
     return counts
