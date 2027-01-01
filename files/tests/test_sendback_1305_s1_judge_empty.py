@@ -26,7 +26,8 @@ import arbiter_producer as producer
 import book_slips_api
 import release_gate_composition as comp
 from judge_authority_fixture import (
-    fresh_census_doc, passing_fixtures, passing_records)
+     census_slips, fresh_census_doc, passing_fixtures,
+    passing_records)
 
 
 def passing_census(**over):
@@ -66,6 +67,7 @@ def result_with(census, fixtures=None, **over):
         "judge_contract": {"judge_present_class_census": census},
         "generation_id": "fixture-board-gen-20261225-1",
         "arbiter_fresh_census": fresh_census_doc(),
+        "repository_slips": census_slips(),
         "board_verification": {"ok": True, "booking_allowed": True,
                                "withheld": False, "failures": []},
     }

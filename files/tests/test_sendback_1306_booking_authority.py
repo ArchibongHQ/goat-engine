@@ -34,7 +34,8 @@ import book_slips_api
 import release_gate_composition as comp
 from gate_composition_fixture import write_passing_gate_composition
 from judge_authority_fixture import (
-    fresh_census_doc, passing_fixtures, passing_judge_census,
+    census_slips, fresh_census_doc, passing_fixtures,
+    passing_judge_census,
     passing_records)
 
 HEAD = "d" * 40
@@ -77,6 +78,7 @@ def result_for(census, fixtures="valid"):
                                "withheld": False, "failures": []},
         "generation_id": "fixture-board-gen-20261225-1",
         "arbiter_fresh_census": fresh_census_doc(),
+        "repository_slips": census_slips(),
         "final_picks": [{"event_id": "sr:match:1"}],
     }
     if fixtures is not None:

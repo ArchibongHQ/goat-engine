@@ -4632,6 +4632,7 @@ def fresh_census_from_result(result, applied=None, now=None,
     finals = []
     judgements = []
     skipped_no_bet_ids = []
+    skipped_no_bet_proof = []
     skipped_buffer_ids = []
     for fixture in result.get("fixtures") or []:
         if not isinstance(fixture, dict):
@@ -4656,6 +4657,9 @@ def fresh_census_from_result(result, applied=None, now=None,
         applied_row = applied_by_id.get(event_id) or {}
         if applied_row and applied_row.get("verdict") != "SELECTION":
             skipped_no_bet_ids.append(event_id)
+            skipped_no_bet_proof.append({
+                "event_id": event_id,
+                "verdict": applied_row.get("verdict")})
             continue
         final_id = final.get("event_id") or final.get("eventId")
         mismatched = bool(
@@ -4733,18 +4737,16 @@ def fresh_census_from_result(result, applied=None, now=None,
             "no_lawful_home": bool(no_lawful_home),
             "exception": exception,
         }))
-    hashes = artefact_hashes
-    if not acr.valid_artefact_hashes(hashes):
-        # Separate named hashes recomputed from the artefacts
-        # themselves. The census is built before sidecars are
-        # written, so hashing files on disk would bind a stale
-        # earlier pass; the in-memory artefacts are this pass.
-        # A supplied blob or stale shape is never trusted.
-        hashes = {
-            "verdicts": acr.artefact_hash(list(applied)),
-            "slips": acr.artefact_hash(slips_artefact),
-            "signed_finals": acr.artefact_hash(finals),
-        }
+    # Separate named hashes always recomputed from the
+    # artefacts themselves, never trusted from a caller. The
+    # census is built before sidecars are written, so hashing
+    # files on disk would bind a stale earlier pass; the
+    # in-memory artefacts are this pass.
+    hashes = {
+        "verdicts": acr.artefact_hash(list(applied)),
+        "slips": acr.slips_artefact_hash(slips_artefact),
+        "signed_finals": acr.artefact_hash(finals),
+    }
     # Bind the census to the governing generation from every
     # artefact that carries one. Disagreement refuses by name;
     # a generation is never invented or backfilled.
@@ -4788,6 +4790,7 @@ def fresh_census_from_result(result, applied=None, now=None,
     census["skipped_buffer_event_ids"] = skipped_buffer_ids
     census["skipped_no_bet_finals"] = len(skipped_no_bet_ids)
     census["skipped_buffer_finals"] = len(skipped_buffer_ids)
+    census["skipped_no_bet_proof"] = skipped_no_bet_proof
     census["census_hash"] = acr.census_hash(census)
     census["recount"] = acr.recount_census(
         census, signed_finals=finals, slips=slips_artefact)

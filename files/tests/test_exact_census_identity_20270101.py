@@ -336,6 +336,55 @@ class ReviewBlockTests(unittest.TestCase):
         self.assertTrue(doc["withheld"])
         self.assertTrue(acr.withholding_reasons(doc))
 
+    def test_gate_skipped_forgery_and_source_missing_refuse(self):
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        result["arbiter_fresh_census"] = census
+        result["generation_id"] = "2027-01-01-main-test"
+        # Lawful persisted shape: generation stamped after census.
+        result["repository_slips"]["generation_id"] = \
+            "2027-01-01-main-test"
+        self.assertEqual(
+            acr.fresh_census_result_reasons(result), [])
+        forged = copy.deepcopy(result)
+        forged["arbiter_fresh_census"]["skipped_buffer_event_ids"] = [EVENT]
+        forged["arbiter_fresh_census"]["skipped_buffer_finals"] = 1
+        forged["arbiter_fresh_census"]["census_hash"] = \
+            acr.census_hash(forged["arbiter_fresh_census"])
+        self.assertTrue(acr.fresh_census_result_reasons(forged))
+        bare = {"generation_id": "2027-01-01-main-test",
+                "arbiter_fresh_census": census}
+        self.assertIn("census_source_missing",
+                      acr.fresh_census_result_reasons(bare))
+
+    def test_gate_exception_record_must_recompute(self):
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        forged = copy.deepcopy(census)
+        row = forged["rows"][0]
+        row.update({
+            "covered": False, "exact_covered": False,
+            "claiming_categories": [], "exact_claim_count": 0,
+            "exception": "signed_final_lottery_fence_exception",
+            "exception_record": {
+                "exception_code":
+                    "signed_final_lottery_fence_exception",
+                "event_id": EVENT,
+                "exact_identity": dict(FINAL),
+                "reasons": ["lottery_odds_out_of_band"]}})
+        forged["counts"].update({"covered": 0, "exact_covered": 0,
+                                 "exceptions": 1})
+        forged["exceptions"] = [
+            "signed_final_lottery_fence_exception"]
+        forged["census_hash"] = acr.census_hash(forged)
+        result["arbiter_fresh_census"] = forged
+        result["generation_id"] = "2027-01-01-main-test"
+        reasons = acr.fresh_census_result_reasons(result)
+        self.assertTrue(any(r.startswith("exception_unproven")
+                            for r in reasons), reasons)
+
 
 if __name__ == "__main__":
     unittest.main()
