@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import build_report  # noqa: E402
 import oracle_native_booking as native_booking  # noqa: E402
+import booking_production_caller as production  # noqa: E402
 import oracle_native_slips as native  # noqa: E402
 
 
@@ -98,6 +99,37 @@ class PrintOnlyBookTests(unittest.TestCase):
             "NONSENIOR", "Women's, youth & reserve"))
         self.assertIsNone(build_report._report51_never_book_state(
             "TOP39_PRICE_ONLY", "Top best 40 (price only)"))
+
+
+class LawfulEmptyNativeTest(unittest.TestCase):
+    """Empty native rows ship short; they never refuse the
+    population and never count as mintable."""
+
+    def test_empty_native_beside_goat_no_problem(self):
+        goat = [{"category": "singles", "legs": [leg()]}]
+        native_rows = [entry("NONSENIOR", []),
+                       entry("TOP39_PRICE_ONLY", [])]
+        self.assertEqual(
+            production._population_problems(goat, native_rows), [])
+
+    def test_only_empty_native_refuses_no_mintable(self):
+        problems = production._population_problems(
+            [], [entry("NONSENIOR", [])])
+        self.assertTrue(any("no mintable" in p for p in problems))
+
+    def test_goat_empty_still_refused(self):
+        problems = production._population_problems(
+            [{"category": "singles", "legs": []}],
+            [entry("NONSENIOR", [leg()])])
+        self.assertTrue(any("GOAT entry 0 carries no legs" in p
+                            for p in problems))
+
+    def test_native_missing_legs_still_refused(self):
+        problems = production._population_problems(
+            [{"category": "singles", "legs": [leg()]}],
+            [{"category": "NONSENIOR"}])
+        self.assertTrue(any("Oracle native entry 0" in p
+                            for p in problems))
 
 
 if __name__ == "__main__":

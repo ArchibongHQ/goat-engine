@@ -192,12 +192,6 @@ def write_passing_gate_composition(run_dir, booking_artefacts=True):
     verdicts_doc.setdefault("fixture_universe_event_ids", event_ids)
     if not os.path.isfile(os.path.join(
             run_dir, "oracle_native_categories.json")):
-        first_leg = None
-        for slip in slips_doc.get("slips") or []:
-            legs = (slip or {}).get("legs") or []
-            if legs:
-                first_leg = legs[0]
-                break
         _write(run_dir, "oracle_native_categories.json", {
             "generation_id": GENERATION_ID,
             # Test-change-reason: Peter, 1 Jan 2027, NONSENIOR
