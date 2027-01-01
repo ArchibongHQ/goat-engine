@@ -184,7 +184,7 @@ const EXPLICIT_EMPTY_STATUSES = new Set([
 const FEATURED12_KEYS = new Set([
   'single_pick', 'singles_basket', '3_odds', 'double_pick',
   'steady_5', 'consensus_8', 'value_six', 'goal_rush',
-  'xg_edge_6', 'halves_tempo_6', 'lottery_ticket',
+  'xg_edge_6', 'halves_tempo_6', 'lottery_ticket|coupon|token|reference|betslip|slipid|booking_ref|bet_id|qr',
   'slot12_pending_category',
 ]);
 function bookedPopulation(board) {
@@ -222,7 +222,7 @@ function bookedPopulation(board) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .toLowerCase();
         if (!aliasFields.includes(f)
-          && !/(code|link|url|href|share|promo|voucher|redirect|ticket)/.test(c)) return false;
+          && !/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slipid|booking_ref|bet_id|qr)/.test(c)) return false;
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
           && !(Array.isArray(v) && v.length === 0);
@@ -253,7 +253,7 @@ function bookedPopulation(board) {
       const aliasCodes = new Set();
       for (const [f, v] of Object.entries(r || {})) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-        if (!/(code|link|url|href|share|promo|voucher|redirect|ticket)/.test(c)) continue;
+        if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slipid|booking_ref|bet_id|qr)/.test(c)) continue;
         const walk = (x) => {
           if (typeof x === 'string') {
             for (const m of x.matchAll(/(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])/g)) {

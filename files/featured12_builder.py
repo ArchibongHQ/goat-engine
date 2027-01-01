@@ -112,7 +112,7 @@ def _strip_code_link(slip):
         slip[field]=[] if field=="booking_codes" else None
     for field in list(slip):
         c=_canon_identity(field)
-        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket")) \
+        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slipid","booking_ref","bet_id","load","qr")) \
                 and field not in CODE_LINK_FIELDS:
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
@@ -150,6 +150,9 @@ def _code_shaped_text(v):
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
             if len(tok.replace("-",""))==6: return True
+    if sum(c.isupper() or c.isdigit() for c in t)>=6 and \
+            re.search(r"[A-Z0-9]{2,}",t) and len(re.sub(r"[^A-Za-z0-9]","",t))<=12:
+        return True
     toks=[x for x in re.split(r"[^A-Za-z0-9]+",t) if x]
     for i in range(len(toks)):
         total=0
@@ -695,7 +698,8 @@ def render_featured12_html(board):
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
-        for leg in (slip.get("legs") or []) if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []:
+        legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
+        for leg in [x for x in legs if isinstance(x,dict)] if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []:
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture") if not _code_shaped_text(str(leg.get("fixture") or "")) else ""),
               _esc(leg.get("market") if not _code_shaped_text(str(leg.get("market") or "")) else ""),
