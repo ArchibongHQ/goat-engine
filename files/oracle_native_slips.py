@@ -552,7 +552,32 @@ def _scoreless_concept(compact):
         + r"|" + number + r"(?:goals?|scores?)(?:maximum|max)"
         + r"|" + number + r"orfewer(?:goals?|scores?)"
         + r"|low(?:scoring|scores?|goals?)"
-        r"|few(?:goals?|scores?)",
+        r"|few(?:goals?|scores?)"
+        # Mutual blank: both or each side empty, a mutual or
+        # double clean sheet or shutout, and a shutout draw
+        # all name 0-0. One side clean sheet stays lawful.
+        + r"|(?:both|each|mutual|double)(?:teams?|sides?)?"
+        r"(?:cleansheets?|shutouts?|" + empty + r"|none|"
+        + zero_word + r")"
+        + r"|(?:teams?|sides?)(?:" + empty + r"|none)"
+        r"|shutoutdraw"
+        + r"|(?:goals?|scores?|draw)none"
+        + r"|(?:" + zero + r"|" + empty + r")(?:each|apiece)"
+        + r"|" + zero_word + r"(?:home|away)" + zero_word
+        + r"|scoresheets?(?:" + empty + r"|" + zero + r")"
+        + r"|(?:stalemate|deadlock)" + zero
+        + r"|" + zero + r"(?:stalemate|deadlock)"
+        # Under direction spelled as a cap: or less, capped
+        # at, a goal cap, or up to a count of goals.
+        + r"|" + number + r"orless(?:goals?|scores?)"
+        + r"|(?:cappedat|upto)" + number + r"(?:goals?|scores?)"
+        + r"|(?:goals?|scores?)cappedat" + number
+        + r"|(?:goals?|scores?)cap" + number
+        # Negated or unable netting is a negated scorer.
+        + r"|(?:aint|isnt|arent|wasnt|werent)"
+        r"(?:scores?|scored|scoring|goals?)"
+        r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless"
+        r"|cannot|cant)(?:to|of)?(?:net|netting)",
         compact))
 
 

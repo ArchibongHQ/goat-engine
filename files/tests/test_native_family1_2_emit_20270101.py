@@ -825,5 +825,54 @@ class ReviewRepairTwentyTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairTwentyOneTest(unittest.TestCase):
+    """Concept neighbours: mutual blank, caps, negated netting."""
+
+    def test_banned_concept_neighbours_refused(self):
+        for text in ("BothSidesBlank", "EachSideBlank",
+                     "TeamsBlank", "MutualCleanSheet",
+                     "BothCleanSheets", "DoubleCleanSheet",
+                     "DoubleShutout", "ShutoutDraw",
+                     "GoalsNone", "ScoreNone", "DrawNone",
+                     "NilEach", "ZeroEach", "NothingEach",
+                     "BlankEach", "EachTeamNil",
+                     "HomeNilAwayNil", "NilApiece",
+                     "ZeroApiece", "BlankApiece",
+                     "TwoOrLessGoals", "OneOrLessGoal",
+                     "2OrLessGoals", "CappedAtOneGoal",
+                     "GoalCapOne", "GoalsCappedAtTwo",
+                     "UpToOneGoal", "UpToTwoGoals",
+                     "AintScoring", "IsntScoring",
+                     "ArentScoring", "UnableToNet",
+                     "FailToNet", "ScoresheetBlank",
+                     "StalemateNil", "DeadlockNil",
+                     "NilDeadlock"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_neighbours_ship(self):
+        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
+                     "ShutoutYes", "HomeCleanSheet",
+                     "OneCleanSheet", "AtLeastOneGoal",
+                     "AtLeastTwoGoals", "TwoOrMoreGoals",
+                     "OverTwoGoals", "BothScore",
+                     "EachTeamScores", "NoDraw", "DrawNoBet",
+                     "Sunderland", "Underdog", "BTTSYes",
+                     "GGYes", "CorrectScoreNilAOne",
+                     "CorrectScore10to0", "BlanketScore",
+                     "VoidBet", "EmptyNetGoal", "HighScoring",
+                     "ManyGoals", "HomeScores",
+                     "TeamToScoreYes", "DoubleChance",
+                     "OneNilWin"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
