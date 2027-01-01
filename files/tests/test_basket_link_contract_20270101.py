@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import basket_contract
 import booking_links
 import json
+import create_whatsapp_jobs
 import featured12_builder as fb
 import scoring
 from slip_contract import expand_singles_basket
@@ -236,6 +237,25 @@ class LegIdentityCanonicalTest(unittest.TestCase):
         self.assertNotEqual(
             basket_contract.canonical_identity_tuple([None, "m", "", "o"]),
             basket_contract.canonical_identity_tuple(["none", "m", "", "o"]))
+    def test_whatsapp_duplicate_specifier_spellings_gate(self):
+        import tempfile
+        def sub(i, code, spec):
+            return {"subentry_id": "singles_basket:%02d" % i,
+                    "subentry_index": i, "state": "bookable",
+                    "code": code,
+                    "legs": [{"event_id": "e1", "market": "Total",
+                              "specifier": spec, "outcome": "Over"}]}
+        doc = {"codes": {}, "slips": [{
+            "category": "singles_basket", "status": "booked",
+            "state": "bookable",
+            "subentries": [sub(1, "ABC123", "total=1.50"),
+                           sub(2, "DEF456", "1.5")]}]}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "codes.json"), "w") as f:
+                json.dump(doc, f)
+            lines = create_whatsapp_jobs.slip_lines(d, "2027-01-01")
+        self.assertFalse(any("ABC123" in x or "DEF456" in x
+                             for x in lines), lines)
 
 
 if __name__ == "__main__":

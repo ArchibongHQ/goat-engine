@@ -229,6 +229,21 @@ def codes_leg_count(entry):
     return None
 
 
+def _canon_leg_key(values):
+    """Canonical leg identity, specifier folded like basket_contract.
+
+    total=1.50, 1.5 and numeric 1.5 are one leg. Underscore and
+    exponent spellings stay distinct, matching the contract.
+    """
+    vals = list(values or []) + [""] * 4
+    text = [" ".join(str(v or "").split()).lower() for v in vals[:4]]
+    raw = text[2].rsplit("=", 1)[-1].strip()
+    if re.fullmatch(r"[+-]?\d+(\.\d+)?", raw):
+        from decimal import Decimal
+        number = Decimal(raw)
+        text[2] = "0" if number == 0 else format(number.normalize(), "f")
+    return tuple(text)
+
 def load_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -513,17 +528,17 @@ def slip_lines(run_dir, date_str):
                                    _part("specifier"), _part("outcome", "selection"))
                             if any(x is None for x in key):
                                 leg_invalid = True
-                            leg_keys.append(tuple(x or "" for x in key))
+                            leg_keys.append(_canon_leg_key(key))
                         elif isinstance(leg, (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in leg):
-                            leg_keys.append(tuple(str(x or "").strip().lower() for x in leg))
+                            leg_keys.append(_canon_leg_key(leg))
                         else:
                             leg_invalid = True
-                    if _lid is not None and leg_keys and tuple(str(x or "").strip().lower() for x in _lid) != leg_keys[-1]:
+                    if _lid is not None and leg_keys and _canon_leg_key(_lid) != leg_keys[-1]:
                         leg_invalid = True
                 elif e.get("legs") is not None:
                     leg_invalid = True
                 elif isinstance(e.get("leg_identity"), (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in e["leg_identity"]):
-                    leg_keys.append(tuple(str(x or "").strip().lower() for x in e["leg_identity"]))
+                    leg_keys.append(_canon_leg_key(e["leg_identity"]))
                 elif e.get("leg_identity") is not None:
                     leg_invalid = True
                 elif e.get("code"):
