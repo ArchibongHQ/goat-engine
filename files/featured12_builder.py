@@ -75,7 +75,9 @@ _CONFUSABLES=str.maketrans({
  "ß":"ss","œ":"oe","Œ":"Oe"})
 def _fold_confusables(v):
     """Fold lookalikes and accents to Latin, case preserved."""
-    t=unicodedata.normalize("NFKC",v)
+    t="".join(str(unicodedata.digit(c)) if c.isdigit()
+              and ord(c)>127 else c for c in v)
+    t=unicodedata.normalize("NFKC",t)
     t="".join(c for c in unicodedata.normalize("NFD",t)
               if not unicodedata.combining(c))
     return t.translate(_CONFUSABLES)
@@ -170,8 +172,8 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
- "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","not","race","title","sharp","event","after",
+ "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -317,7 +319,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","hb","cp","sl","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
+ "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -542,7 +544,7 @@ def _digit_sequence_lawful(match,field):
     if struct:
         if field in ("fixture","home","away","league") \
                 and len(chunks)==1 and chunks[0]==":" \
-                and len(groups)==2 and len(groups[0])==2 \
+                and len(groups)==2 and len(groups[0])<=2 \
                 and len(groups[1])==2 and int(groups[0])<24 \
                 and int(groups[1])<60:
             return True
@@ -557,6 +559,7 @@ def _digit_sequence_lawful(match,field):
     if total<4:
         return all(len(c)==1 for c in chunks)
     if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
+    if re.fullmatch(r"\d{1,2}:\d{2}",match): return True
     if re.fullmatch(r"\d{4}-\d{4}",match): return True
     if re.fullmatch(r"\d{4}/\d{2}/\d{2}",match): return True
     if re.fullmatch(r"\d{2}-\d{2}-\d{4}",match): return True
@@ -590,6 +593,14 @@ def _scrub_digit_sequences(text,field):
         folded=re.sub(r"\b[WDL]\d\b"," odds ",folded)
         folded=re.sub(r"\b\d+\s+wins\s+from\s+\d+\b",
                       " odds ",folded,flags=re.I)
+        folded=re.sub(r"(?<![\d.])\d-\d(?![\d.])"," odds ",folded)
+    folded=re.sub(r"\b\d{1,2}:\d{2}\b"," odds ",folded)
+    folded=re.sub(
+        r"\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:\s+\d{4})?\b",
+        " odds ",folded,flags=re.I)
+    folded=re.sub(
+        r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{4}\b",
+        " odds ",folded,flags=re.I)
     return re.sub(
         r"(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~\'|\\]+\s*\d+)+(?![A-Za-z0-9])",
         lambda m: " odds " if _digit_sequence_lawful(
@@ -808,27 +819,38 @@ def _classify_code_refuse(slip):
         try:
             if isinstance(v,(list,tuple)):
                 if len(v)>3000: return True
+                if ctx=="freeArray" and any(
+                        isinstance(x,bool) for x in v):
+                    return True
                 return any(walk(x,ctx,depth+1) for x in v)
             for k,x in v.items():
                 nodes[0]+=1
                 if nodes[0]>3000: return True
                 k=str(k)
-                if k in ("generation_id","generationId") \
-                        and isinstance(x,str) and (
+                if k in ("generation_id","generationId") and (
+                        isinstance(x,bool) or (isinstance(x,str) and (
                         _hyphen_pair_code(x) or any(
                         len(tok)>=3 and tok.isalpha()
                         and any(c.isupper() for c in tok)
                         for tok in _code_tokens(x)) or any(
                         len(tok)>=6 and any(c.isdigit() for c in tok)
                         and any(c.isupper() for c in tok)
-                        for tok in _code_tokens(x))):
+                        for tok in _code_tokens(x))
+                        or any(any(c.isalpha() for c in tok)
+                               and any(c.isdigit() for c in tok)
+                               and not re.fullmatch(
+                                   r"[0-9a-f]{8}",tok)
+                               and tok not in ("g1",)
+                               for tok in _code_tokens(x))))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 _short_val=isinstance(x,bool) and (
                         k in _STRICT_FREE
                         or _known0 is None or k not in _known0) or (
                         isinstance(x,(list,tuple)) and any(
-                        (isinstance(el,(int,float))
+                        isinstance(el,bool)
+                        or isinstance(el,(list,tuple))
+                        or (isinstance(el,(int,float))
                          and not isinstance(el,bool))
                         or (isinstance(el,str)
                             and len(_code_tokens(el))==1
@@ -868,6 +890,7 @@ def _classify_code_refuse(slip):
                         or k in ("fixture","market","outcome",
                               "selection","target_outcome",
                               "home","away")
+                        or (isinstance(x,bool) and ctx=="outcomes")
                         or (ctx not in ("structural","outcomes",
                                          "odds")
                             and (_known0 is None
@@ -986,6 +1009,8 @@ def _classify_code_refuse(slip):
         if len(toks)>200: return True
         for _i,tok in enumerate(toks):
             if field=="specifier" and tok.isalpha() and tok!="odds":
+                return True
+            if re.fullmatch(r"0(st|nd|rd|th)",tok,re.I):
                 return True
             if field in _LEG_STRUCT_FIELDS and re.fullmatch(
                     r"(\d+)(st|nd|rd|th)",tok,re.I) and int(
@@ -1182,15 +1207,20 @@ def _structural_refuse(slip):
                         not isinstance(x,str)
                         or re.search(r"&#x?[0-9a-f]+;?",x,re.I)):
                     return True
-                if k=="section" and x is not None \
-                        and not isinstance(x,str):
+                if k=="section" and x is not None and (
+                        not isinstance(x,str) or x!=x.strip()):
+                    return True
+                if depth==0 and k in ("key","category","row_id",
+                        "rowId","source_key","sourceKey") \
+                        and isinstance(x,str) and x!=x.strip():
                     return True
                 if k in ("event_id","eventId") and x is not None \
                         and not isinstance(x,str):
                     return True
                 if k in ("event_id","eventId") and isinstance(x,str) \
                         and x and not re.fullmatch(r"sr:match:\d+",x) \
-                        and not re.fullmatch(r"[a-z]{1,3}\d+",x):
+                        and not re.fullmatch(
+                            r"[a-z]\d+|[a-z]{2,3}\d{3,}",x):
                     return True
                 if k in ("sharp_captured_at","captured_at",
                          "kickoff_iso","kickoff_wat") \
@@ -1236,12 +1266,14 @@ def _structural_refuse(slip):
                     if k in ("specifier","outcome") and x>1000:
                         return True
                 if k in ("confidence","c_hat","oracle_prob",
-                         "combined_odds","legs_count","target_legs",
-                         "slip_ev","joint_hit_prob","jointHitProb",
-                         "combined_xg","ev","p_win","raw_prob",
-                         "fair_odds") \
-                        and x is not None \
-                        and not isinstance(x,(int,float)):
+                         "combined_odds","combinedOdds","legs_count",
+                         "legsCount","target_legs","targetLegs",
+                         "slip_ev","slipEv","joint_hit_prob",
+                         "jointHitProb","combined_xg","ev","p_win",
+                         "raw_prob","fair_odds","model_prob","odds",
+                         "bookie_odds") and x is not None and (
+                        isinstance(x,bool)
+                        or not isinstance(x,(int,float))):
                     return True
                 if walk(x,depth+1,k): return True
             return False
@@ -1265,6 +1297,9 @@ def _forbidden_identity(slip,kind="feeling"):
     if _structural_refuse(slip): return True
     legs=slip.get("legs")
     if isinstance(legs,list) and len(legs)>50: return True
+    if isinstance(legs,list) and any(
+            not isinstance(leg,dict) for leg in legs):
+        return True
     for k,v in slip.items():
         if k not in ("legs","booking_codes","bookingCodes",
                      "guidance") \
@@ -1310,7 +1345,9 @@ def _forbidden_identity(slip,kind="feeling"):
         if isinstance(v,bool):
             return True
         if isinstance(v,str):
-            if "sportybet.com" not in v.lower() and re.search(
+            if not re.fullmatch(
+                    r"https://www\.sportybet\.com/ng/\?shareCode="
+                    r"[A-Z0-9]{6}",v) and re.search(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9]{1,5}/"
                     r"[A-Za-z0-9]{1,5}(?![A-Za-z0-9])",v):
                 return True
@@ -1331,20 +1368,30 @@ def _forbidden_identity(slip,kind="feeling"):
                     "sportybet","sharecode","example","evil","dashboard",
                     "featured","booking","load","href","url")],False,False,False,True):
                 return True
-    keys=[]; budget=[80000,0]; sequence=[]
-    values=_identity_region_strings(slip,budget=budget,keys=keys,
-                                     sequence=sequence)
-    joined=" ".join(values)
-    joined_keys=" ".join(keys)
-    if budget[0]<0: return True
-    if re.search(r"%[0-9a-f]{2}",joined+joined_keys,re.I): return True
-    if any(ord(c)>127 for c in _fold_confusables(joined+joined_keys)):
-        return True
+    budget=[80000,0]
+    segments=[{k:v for k,v in slip.items() if k!="legs"}]
+    if isinstance(legs,list):
+        segments+=[leg for leg in legs if isinstance(leg,dict)]
+    for segment in segments:
+        keys=[]; sequence=[]
+        values=_identity_region_strings(
+            segment,budget=budget,keys=keys,sequence=sequence)
+        joined=" ".join(values)
+        joined_keys=" ".join(keys)
+        if budget[0]<0: return True
+        if re.search(r"%[0-9a-f]{2}",joined+joined_keys,re.I):
+            return True
+        if any(ord(c)>127
+               for c in _fold_confusables(joined+joined_keys)):
+            return True
+        if (_forbidden_text(joined)
+                or _forbidden_text(joined_keys)
+                or _forbidden_text(" ".join(sequence))):
+            return True
     if _booking_codes_refuse(slip,row_code) \
             or _classify_code_refuse(slip):
         return True
-    return (_forbidden_text(joined) or _forbidden_text(joined_keys)
-            or _forbidden_text(" ".join(sequence)))
+    return False
 
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""

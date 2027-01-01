@@ -2326,3 +2326,77 @@ test('round36 alias specifier duplicate hostile honest prose', () => {
       true, value);
   }
 });
+
+test('round37 builder neighbours honest prose', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [
+      { legs: [leg({ fixture: 'Arsenal \u{1E951}\u{1E952} v Chelsea' })] },
+      { guidance: { x: [true] } },
+      { guidance: { probability_summary: [true] } },
+      { generation_id: true },
+      { guidance: { probability_summary: [['f']] } },
+      { guidance: { probability_summary: [[12]] } },
+      { url: 'https://sportybet.com/ab/12' },
+      { generation_id: 'gen-ab12' },
+      { generation_id: '2027-ab12' },
+      { generation_id: 'early-ab12' },
+      { legs: [leg({ market: 'Over 0th goals' })] },
+      { legs: [leg({ event_id: 'ab12' })] },
+      { legs: [leg({ model_prob: 'ab12' })] },
+      { legs: [leg({ odds: 'ab12' })] },
+      { legs_count: true },
+      { legs: [leg({ bookie_odds: true })] },
+      { legs: [leg(), 'ab12'] },
+      { legs: [leg(), null] },
+      { legs: [leg(), ['ab12']] },
+      { section: 'featured12 ' },
+      { section: ' featured12' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const fixture of ['GD Estoril v CD Nacional',
+      'UD Leiria v CF Os Belenenses', 'SK Rapid Wien v FK Austria Wien',
+      'GNK Dinamo Zagreb v HNK Hajduk Split', 'NK Maribor v NK Olimpija',
+      'Malmo FF v IF Elfsborg', 'BK Hacken v IFK Goteborg',
+      'Rosenborg BK v Viking FK', 'FK Bodo/Glimt v Tromso IL',
+      'Lillestrom SK v Valerenga', 'SK Slovan Bratislava v MSK Zilina',
+      'AEK Athens v PAOK', 'Arsenal v Chelsea 9:05']) {
+    assert.equal(served(row({ legs: [leg({ fixture })] })), 'TEST09',
+      fixture);
+    assert.equal(client({ legs: [leg({ fixture })] }), true, fixture);
+  }
+  for (const league of ['EFL Championship', 'EFL Cup', 'Copa del Rey',
+      'DFB Pokal', 'Kickoff 9:05']) {
+    assert.equal(served(row({ legs: [leg({ league })] })), 'TEST09',
+      league);
+    assert.equal(client({ legs: [leg({ league })] }), true, league);
+  }
+  for (const value of ['fair price and closing line value',
+      'break even at 55 percent', 'implied probability 55 percent',
+      'expected value is positive', 'sharp money today',
+      'closing line value is positive',
+      'dates 2027/01/01 to 2027/01/02', 'kickoff 1 Jan 2027',
+      'kickoff January 1 2027', 'form is strong at home',
+      'both teams score often', 'won 3-1 today']) {
+    assert.equal(served(row({ legs: [leg({ narrative_summary: value })] })),
+      'TEST09', value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] }),
+      true, value);
+  }
+  const many = Array.from({ length: 7 }, (_, i) => leg({
+    fixture: `Arsenal${''} v Chelsea`, league: `L${i}`,
+    narrative_summary: 'combined expected goals 3.0; expected goals '
+      + 'source fotmob; motivation Not publicly available' }));
+  assert.equal(cleanFeatured12({ slips: [{ key: 'consensus_8',
+    status: 'SHORT_SHIPPED', booking_code: 'TEST09', legs: many,
+    shortfall_reason: 'pool exhausted at 7 lawful legs, never padded' }] })
+    .slips[5].code, 'TEST09');
+});

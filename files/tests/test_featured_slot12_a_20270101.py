@@ -1727,3 +1727,96 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("TEST09", render(row(legs=[
                     leg(narrative_summary=value)])))
+
+    def test_round37_honest_builder_and_neighbours(self):
+        sys.path.insert(0, os.path.dirname(__file__))
+        import test_featured12_prd_20261229 as prd
+        board = f.build_featured12([prd.leg3(i) for i in range(10)],
+                                   prd.NOW)
+        consensus = board["slips"][5]
+        self.assertEqual(consensus["key"], "consensus_8")
+        self.assertFalse(f._is_feeling_lucky(consensus))
+        booked = f.book_featured12(
+            board, lambda leg: {"odds": leg["bookie_odds"]},
+            lambda chunk: "TEST09", now=prd.NOW)
+        self.assertEqual(booked["slips"][5]["booking_code"], "TEST09")
+
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"legs": [leg(fixture="Arsenal \U0001e951\U0001e952 v Chelsea")]},
+                {"guidance": {"x": [True]}},
+                {"guidance": {"probability_summary": [True]}},
+                {"generation_id": True},
+                {"guidance": {"probability_summary": [["f"]]}},
+                {"guidance": {"probability_summary": [[12]]}},
+                {"url": "https://sportybet.com/ab/12"},
+                {"generation_id": "gen-ab12"},
+                {"generation_id": "2027-ab12"},
+                {"generation_id": "early-ab12"},
+                {"legs": [leg(market="Over 0th goals")]},
+                {"legs": [leg(event_id="ab12")]},
+                {"legs": [leg(model_prob="ab12")]},
+                {"legs": [leg(odds="ab12")]},
+                {"legs_count": True},
+                {"legs": [leg(bookie_odds=True)]},
+                {"legs": [leg(), "ab12"]},
+                {"legs": [leg(), None]},
+                {"legs": [leg(), ["ab12"]]},
+                {"section": "featured12 "},
+                {"section": " featured12"}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for fixture in ("GD Estoril v CD Nacional",
+                        "UD Leiria v CF Os Belenenses",
+                        "SK Rapid Wien v FK Austria Wien",
+                        "GNK Dinamo Zagreb v HNK Hajduk Split",
+                        "NK Maribor v NK Olimpija",
+                        "Malmo FF v IF Elfsborg",
+                        "BK Hacken v IFK Goteborg",
+                        "Rosenborg BK v Viking FK",
+                        "FK Bodo/Glimt v Tromso IL",
+                        "Lillestrom SK v Valerenga",
+                        "SK Slovan Bratislava v MSK Zilina",
+                        "AEK Athens v PAOK",
+                        "Arsenal v Chelsea 9:05"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(fixture=fixture)])))
+        for league in ("EFL Championship", "EFL Cup", "Copa del Rey",
+                       "DFB Pokal", "Kickoff 9:05"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        for value in ("fair price and closing line value",
+                      "break even at 55 percent",
+                      "implied probability 55 percent",
+                      "expected value is positive",
+                      "sharp money today",
+                      "closing line value is positive",
+                      "dates 2027/01/01 to 2027/01/02",
+                      "kickoff 1 Jan 2027",
+                      "kickoff January 1 2027",
+                      "form is strong at home",
+                      "both teams score often",
+                      "won 3-1 today"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
