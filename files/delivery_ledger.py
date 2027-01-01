@@ -305,6 +305,15 @@ def _locked_ledger(func):
         # writes its target, never replaces the symlink and splits
         # history between aliases.
         canonical = os.path.realpath(str(path))
+        try:
+            links = os.stat(canonical).st_nlink
+        except OSError:
+            links = 1
+        if links > 1:
+            raise LedgerError(
+                "delivery ledger %s has %d hard links; aliased "
+                "paths would split history, refusing the write"
+                % (canonical, links))
         with _ledger_lock(canonical):
             return func(canonical, *args, **kwargs)
     return wrapper
@@ -853,20 +862,28 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if entry.get("status") not in statuses:
             continue
         entry_hash = _canonical_hash(entry.get("content_sha256"))
-        attempt_sources = [
-            _canonical_hash((a.get("content") or {}).get(
-                "source_sha256"))
-            for a in entry.get("attempts") or []
-            if isinstance(a, dict)]
+        attempt_hashes = []
+        for a in entry.get("attempts") or []:
+            if isinstance(a, dict):
+                content = a.get("content") or {}
+                attempt_hashes.append(
+                    _canonical_hash(content.get("source_sha256")))
+                attempt_hashes.append(
+                    _canonical_hash(content.get("content_sha256")))
         entry_identity = {h for h in (
             [entry_hash,
-             _canonical_hash(entry.get("source_sha256"))]
-            + attempt_sources) if h}
+             _canonical_hash(entry.get("source_sha256")),
+             _canonical_hash(entry.get("evidence_sha256"))]
+            + attempt_hashes) if h}
+        hashless = not entry_identity
         matched = (
             bool(new_identity & entry_identity)
-            or (entry_hash is None and family is not None
-                and artifact_family(entry_artifact) == family
-                and not _later_settled_attempt(ledger, key)))
+            or (hashless and not _later_settled_attempt(ledger, key)
+                and ((family is not None
+                      and artifact_family(entry_artifact) == family)
+                     or (_is_withheld_artifact(artifact)
+                         and _is_withheld_artifact(
+                             entry_artifact)))))
         if matched:
             # An unresolved claim anywhere outranks a SENT claim:
             # first-match order must not mask it.
