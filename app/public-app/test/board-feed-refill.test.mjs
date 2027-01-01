@@ -42,18 +42,31 @@ test('Promise 4: explanation uses bundle fields only, gaps labelled', () => {
   assert.equal(explainPick(null).probabilityPct, null);
 });
 
-test('Promise 13/14: tiered daily report, 13 categories, overnight fenced', () => {
+test('Promise 13/14: tiered daily report, all 63 rows, overnight fenced', () => {
   const jjc = boardForTier(board, 'jjc');
   assert.equal(jjc.dailyReport.tier, 'jjc');
-  assert.equal(jjc.dailyReport.categories.length, 13);
+  assert.equal(jjc.board63.length, 63);
+  assert.equal(jjc.board51.length, 51);
+  // Daily report categories are the adopted rows minus Overnight,
+  // which stays named locked on board51 and board63 for non-Odogwu.
+  assert.equal(jjc.dailyReport.categories.length, 50);
   assert.ok(jjc.dailyReport.sections.includes('daily-board'));
   assert.ok(!JSON.stringify(jjc).includes('TESTON'));
+  const jjcOvernight = jjc.board63.find((r) => r.category === 'overnight');
+  assert.equal(jjcOvernight.status, 'locked');
+  assert.equal(jjcOvernight.code, null);
+  assert.equal(jjcOvernight.loadUrl, null);
   const odogwu = boardForTier(board, 'odogwu');
+  assert.equal(odogwu.board63.length, 63);
   assert.ok(odogwu.dailyReport.sections.includes('early-report'));
   assert.ok(JSON.stringify(odogwu).includes('TESTON'));
+  assert.equal(odogwu.board63.find((r) => r.category === 'overnight').code,
+    'TESTON');
   const obong = boardForTier(board, 'obong-owo');
+  assert.equal(obong.board63.length, 63);
   assert.ok(obong.dailyReport.sections.includes('specialist'));
   assert.ok(!obong.dailyReport.sections.includes('early-report'));
+  assert.ok(!JSON.stringify(obong).includes('TESTON'));
 });
 
 // Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.

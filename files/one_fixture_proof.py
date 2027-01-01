@@ -196,13 +196,17 @@ def run_one_fixture_proof(fixture, census, final):
     gaps = _census_gaps(census)
     featured = [{
         "key": cat[0],
+        "row_id": "featured12_" + cat[0],
+        "section": "featured12",
+        "slot": slot,
+        "source_key": cat[0],
         "name": cat[1],
         "legs": [],
         "empty_reason": ("No bet: " + str(final.get("reason"))
                          if no_bet else
                          "One fixture only, thin ships short"),
         "code": None,
-    } for cat in featured12_builder.CATS]
+    } for slot, cat in enumerate(featured12_builder.CATS, 1)]
     adopted = build_report.ensure_report51_slips([])
     if not no_bet:
         leg = {"event_id": event_id, "eventId": event_id,

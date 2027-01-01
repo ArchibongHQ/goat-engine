@@ -58,7 +58,7 @@ test('fixture scan: app tree carries synthetic labelled codes only', () => {
   assert.equal(findBookingCodes('split ZZ9' + '-ZZ9').length, 1);
 });
 
-test('synthetic label: Telegram Feeling Lucky carries the synthetic label', () => {
+test('Feeling Lucky is WhatsApp only on Telegram; synthetic slips keep the synthetic label', () => {
   const fixture = JSON.parse(readFileSync(
     new URL('../board-product/fixtures/board-2026-12-16.json', import.meta.url), 'utf8',
   ));
@@ -72,6 +72,15 @@ test('synthetic label: Telegram Feeling Lucky carries the synthetic label', () =
     update: { update_id: 1, message: { text: '/lucky' } },
     tier: 'obong-owo', now: '2026-12-16T08:00:00Z',
   });
-  assert.match(r.reply, /TEST99/);
-  assert.match(r.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/);
+  assert.ok(!r.reply.includes('TEST99'), 'Feeling Lucky code must never reach Telegram');
+  assert.match(r.reply, /Feeling Lucky is sent on WhatsApp once daily/);
+  assert.match(r.reply, /never served in the app or dashboard/);
+  const slips = tg.webhook({
+    headers: { 'x-telegram-bot-api-secret-token': 'tg' },
+    update: { update_id: 2, message: { text: '/slips' } },
+    tier: 'obong-owo', now: '2026-12-16T08:00:00Z',
+  });
+  assert.match(slips.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.ok(!slips.reply.includes('TEST99'), 'Feeling Lucky code must never reach Telegram');
+  assert.match(slips.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/);
 });
