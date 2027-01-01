@@ -229,6 +229,15 @@ class DeliveryCallerTest(unittest.TestCase):
         self.assertEqual([step for step, _ in self.order],
                          ["freeze"])
 
+    def test_12b_kind_and_override_refuse(self):
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.deliver(payload=self.payload(
+                kind="feeling_lucky"))
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.deliver(payload=self.payload(
+                receipts=[{"status": "sent"}]))
+        self.assertEqual(self.order, [])
+
     def test_12_payload_generation_mismatch_refuses(self):
         with self.assertRaises(emit_delivery.EmitRefused):
             self.deliver(payload=self.payload(

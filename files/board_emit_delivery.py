@@ -319,6 +319,24 @@ def deliver_board(run_dir, *, board_date, generation_id, payload,
     if missing:
         _refuse("delivery payload missing %s; delivery refused"
                 % ", ".join(missing))
+    allowed = set(PAYLOAD_FIELDS) | {
+        "board_date", "generation_id", "correction_id",
+        "supersedes_message_id", "prior_receipts", "limit_bytes"}
+    extra = sorted(set(payload) - allowed)
+    if extra:
+        _refuse("delivery payload override fields %s; "
+                "delivery refused" % ", ".join(extra))
+    if payload["kind"] not in ("board", "correction"):
+        _refuse("delivery kind is not a board kind; "
+                "delivery refused")
+    if payload["channel"] not in ("telegram", "whatsapp", "main"):
+        _refuse("delivery channel unknown; delivery refused")
+    if not isinstance(payload["text"], str) \
+            or not isinstance(payload["size_bytes"], int) \
+            or isinstance(payload["size_bytes"], bool) \
+            or payload["size_bytes"] < 0:
+        _refuse("delivery payload text or size malformed; "
+                "delivery refused")
     if not callable(payload["sender"]):
         _refuse("delivery sender not callable; delivery refused")
     owner_claim = payload["owner_claim"]
