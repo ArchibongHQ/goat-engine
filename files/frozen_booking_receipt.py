@@ -280,6 +280,11 @@ def freeze_receipt(run_dir, doc):
         _refuse("receipt document carries no frozen schema")
     if doc.get("content_hash") != content_hash(doc):
         _refuse("receipt content hash mismatch; freeze refused")
+    problems = validate_receipt_doc(doc)
+    if problems:
+        _refuse("receipt document refused: %s" % "; ".join(problems))
+    if len(json.dumps(doc).encode()) > MAX_RECEIPT_BYTES:
+        _refuse("receipt document oversized; freeze refused")
     path = receipt_path(run_dir, doc.get("board_date"))
     folder = os.path.realpath(str(run_dir))
     if os.path.dirname(os.path.abspath(path)) != folder \
@@ -289,7 +294,10 @@ def freeze_receipt(run_dir, doc):
         _refuse("receipt path collides with a final artefact")
     os.makedirs(folder, exist_ok=True)
     lock_path = path + ".lock"
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    if os.path.islink(lock_path):
+        _refuse("frozen receipt lock path is a symlink; refused")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR
+                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         existing = _load_existing(path)
@@ -317,6 +325,15 @@ def delivery_receipt_problems(run_dir, *, board_date,
         return ["frozen booking receipt path is a symlink; "
                 "delivery refused"]
     if not os.path.exists(path):
+        try:
+            others = [name for name in os.listdir(str(run_dir))
+                      if name.startswith("booking_receipt_")
+                      and name.endswith(".json")]
+        except OSError:
+            others = []
+        if others:
+            return ["frozen receipt board date mismatch; "
+                    "delivery refused"]
         return ["frozen booking receipt absent; delivery refused "
                 "even with reload-verified rows"]
     try:
@@ -327,7 +344,8 @@ def delivery_receipt_problems(run_dir, *, board_date,
             or doc.get("schema_version") != SCHEMA_VERSION:
         return ["frozen booking receipt schema mismatch; "
                 "delivery refused"]
-    problems = []
+    problems = ["%s; delivery refused" % p
+                for p in validate_receipt_doc(doc)]
     if doc.get("content_hash") != content_hash(doc):
         problems.append("frozen receipt content hash mismatch; "
                         "delivery refused")
@@ -346,6 +364,19 @@ def delivery_receipt_problems(run_dir, *, board_date,
     if live_head and doc.get("live_head") != live_head:
         problems.append("frozen receipt live head mismatch; "
                         "delivery refused")
+    expected_head, expected_digest = expected_release(run_dir)
+    if not expected_head or not expected_digest:
+        problems.append("live release head or manifest digest "
+                        "unproven; delivery refused")
+    else:
+        if doc.get("live_head") != expected_head \
+                or doc.get("settled_head") != expected_head:
+            problems.append("frozen receipt head disagrees with "
+                            "live release; delivery refused")
+        if doc.get("manifest_digest") != expected_digest:
+            problems.append("frozen receipt manifest digest "
+                            "disagrees with live release; "
+                            "delivery refused")
     rows = doc.get("rows") or []
     if len(rows) != 63 or sum(
             (doc.get("state_counts") or {}).values()) != 63:
@@ -414,3 +445,218 @@ def resume_state(run_dir, *, board_date, journal_exists,
                 "resend": False}
     return {"action": "no_booking_state", "remint": False,
             "resend": False}
+
+
+def validate_receipt_doc(doc):
+    """Shared strict validator for build, freeze and delivery.
+
+    A forged receipt with a recomputed unkeyed hash must still
+    refuse: every row field, count, code, alias, artefact entry
+    and authority field is checked, never trusted from storage.
+    Returns named problems; empty means the document is lawful.
+    """
+    problems = []
+    if not isinstance(doc, dict):
+        return ["frozen receipt is not a record"]
+    if doc.get("schema") != SCHEMA \
+            or doc.get("schema_version") != SCHEMA_VERSION:
+        problems.append("frozen receipt schema mismatch")
+    if not isinstance(doc.get("board_date"), str) \
+            or not _DATE_RE.fullmatch(doc.get("board_date") or ""):
+        problems.append("frozen receipt board date malformed")
+    for field in ("generation_id", "owner_claim", "created_at"):
+        value = doc.get(field)
+        if not isinstance(value, str) or not value.strip() \
+                or len(value) > 200:
+            problems.append("frozen receipt %s absent or oversized"
+                            % field)
+    for field in ("settled_head", "live_head"):
+        if not isinstance(doc.get(field), str) \
+                or not _HEAD_RE.fullmatch(doc.get(field) or ""):
+            problems.append("frozen receipt %s malformed" % field)
+    if doc.get("settled_head") != doc.get("live_head"):
+        problems.append("frozen receipt settled head and live "
+                        "head differ")
+    if not isinstance(doc.get("manifest_digest"), str) \
+            or not re.fullmatch(r"[0-9a-f]{64}",
+                                doc.get("manifest_digest") or ""):
+        problems.append("frozen receipt manifest digest malformed")
+    rows = doc.get("rows")
+    if not isinstance(rows, list) or len(rows) != 63:
+        problems.append("frozen receipt rows do not reconcile to 63")
+        rows = rows if isinstance(rows, list) else []
+    counts = {state: 0 for state in STATES}
+    seen, booked, aliases = set(), {}, []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            problems.append("frozen receipt row is not a record")
+            continue
+        section = "featured12" if index < 12 else "adopted"
+        slot = index + 1 if index < 12 else index - 11
+        if row.get("section") != section or row.get("slot") != slot:
+            problems.append("frozen receipt row order broken")
+        state = row.get("state")
+        if state not in STATES:
+            problems.append("frozen receipt row unknown state")
+            continue
+        counts[state] += 1
+        source_key = row.get("source_key")
+        display = row.get("display_name")
+        if not isinstance(source_key, str) \
+                or not isinstance(display, str) \
+                or len(source_key) > 200 or len(display) > 200:
+            problems.append("frozen receipt row identity malformed")
+            continue
+        if "feelinglucky" in re.sub(
+                r"[^a-z]", "", (source_key + display).lower()):
+            problems.append("Feeling Lucky is never a board row")
+        identity = _row_id(row)
+        if identity in seen or row.get("row_id") != identity:
+            problems.append("duplicate frozen receipt row identity")
+        seen.add(identity)
+        if state in ("lawful_empty", "named_exception"):
+            if row.get("code") or row.get("link"):
+                problems.append("codeless row carries borrowed code")
+            if not isinstance(row.get("reason"), str) \
+                    or not row["reason"].strip() \
+                    or len(row["reason"]) > 500:
+                problems.append("codeless row reason absent")
+        else:
+            try:
+                code = booking_links.validate_share_code(
+                    row.get("code"))
+            except ValueError:
+                problems.append("coded row code malformed")
+                continue
+            if row.get("link") != booking_links.load_url(code):
+                problems.append("coded row link not canonical")
+            if row.get("reload_verified") is not True \
+                    or not isinstance(row.get("booked_leg_count"),
+                                      int) \
+                    or row["booked_leg_count"] < 1 \
+                    or row.get("reload_leg_count") != \
+                    row["booked_leg_count"]:
+                problems.append("coded row reload proof absent")
+            for field in ("leg_set_hash", "leg_identity_hash"):
+                if not isinstance(row.get(field), str) \
+                        or not re.fullmatch(r"[0-9a-f]{64}",
+                                            row.get(field) or ""):
+                    problems.append("coded row leg hash malformed")
+            if state == "booked":
+                if code in booked:
+                    problems.append("duplicate canonical claim")
+                booked[code] = row
+            else:
+                aliases.append(row)
+    if doc.get("state_counts") != counts:
+        problems.append("frozen receipt state counts disagree "
+                        "with rows")
+    by_id = {row.get("row_id"): row for row in rows
+             if isinstance(row, dict)}
+    for alias in aliases:
+        canonical = by_id.get(alias.get("canonical_row_id") or "")
+        if canonical is None or canonical.get("state") != "booked" \
+                or canonical.get("code") != alias.get("code") \
+                or canonical.get("link") != alias.get("link"):
+            problems.append("alias row canonical claim broken")
+    if doc.get("unique_codes") != sorted(booked):
+        problems.append("frozen receipt unique codes disagree "
+                        "with booked rows")
+    if doc.get("reload_calls") != len(booked):
+        problems.append("unique codes do not equal reload calls")
+    artefacts = doc.get("artefacts")
+    if not isinstance(artefacts, dict) \
+            or set(artefacts) != set(ARTEFACT_NAMES):
+        problems.append("frozen receipt artefact set incomplete")
+    else:
+        for name in ARTEFACT_NAMES:
+            entry = artefacts[name]
+            if not isinstance(entry, dict) \
+                    or not isinstance(entry.get("file"), str) \
+                    or entry["file"] != os.path.basename(
+                        entry["file"]) \
+                    or entry["file"] in ("", ".", "..") \
+                    or not re.fullmatch(r"[0-9a-f]{64}",
+                                        entry.get("sha256") or "") \
+                    or not isinstance(entry.get("bytes"), int) \
+                    or entry["bytes"] < 0:
+                problems.append("frozen artefact entry malformed")
+    coverage = doc.get("signed_final_coverage") or {}
+    if coverage.get("uncovered") != 0 \
+            or coverage.get("recount_ok") is not True:
+        problems.append("signed-final coverage not exact")
+    arbiter = doc.get("arbiter") or {}
+    if arbiter.get("degraded") is True and (
+            arbiter.get("judge_claim_allowed") is not False
+            or "degraded deterministic Arbiter" not in str(
+                arbiter.get("label") or "")):
+        problems.append("degraded Arbiter judge claim forged")
+    enrichment = doc.get("enrichment") or {}
+    if enrichment.get("generation_id") != doc.get("generation_id"):
+        problems.append("enrichment census generation mismatch")
+    return problems
+
+
+def expected_release(run_dir):
+    """Live release head and digest from env or run folder record.
+
+    Absent values refuse at delivery: invented equal heads never
+    pass because the caller binds the receipt to the recorded
+    live release, not to itself.
+    """
+    head = os.environ.get("GOAT_RELEASE_SHA")
+    digest = os.environ.get("GOAT_RELEASE_DIGEST")
+    path = os.path.join(str(run_dir), "release_sha.json")
+    if (not head or not digest) and os.path.isfile(path) \
+            and not os.path.islink(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                recorded = booking_journal.strict_json_load(fh)
+            head = head or recorded.get("sha")
+            digest = digest or recorded.get("manifest_digest")
+        except (ValueError, OSError, AttributeError):
+            return None, None
+    return head, digest
+
+
+def freeze_board_receipt(run_dir, *, board_date, generation_id,
+                         owner_claim, created_at, rows,
+                         reload_calls, signed_final_coverage,
+                         arbiter, enrichment, early_carried=(),
+                         supersedes=None):
+    """Freeze seam after codes and final report, before any send.
+
+    Resolves artefact paths and the live release record from the
+    run folder, builds, freezes identical-or-refuse, then verifies
+    by reading back. The board owner calls this exactly once in
+    packet order; it never mints, reloads or sends.
+    """
+    head, digest = expected_release(run_dir)
+    if not head or not digest:
+        _refuse("live release head or manifest digest unproven; "
+                "freeze refused")
+    files = {
+        "journal": "booking_%s_journal.json" % board_date,
+        "booking_file": "booking_%s.json" % board_date,
+        "codes": "codes.json", "slips": "slips.json",
+        "report": "report.html", "verdicts": "verdicts.json",
+        "enrichment_census": "aimode_enrichment_census.json",
+        "checklist": "checklist.json"}
+    paths = {name: os.path.join(str(run_dir), filename)
+             for name, filename in files.items()}
+    doc = build_receipt(
+        board_date=board_date, generation_id=generation_id,
+        settled_head=head, live_head=head, manifest_digest=digest,
+        owner_claim=owner_claim, created_at=created_at, rows=rows,
+        artefact_paths=paths, reload_calls=reload_calls,
+        signed_final_coverage=signed_final_coverage,
+        arbiter=arbiter, enrichment=enrichment,
+        early_carried=early_carried, supersedes=supersedes)
+    frozen = freeze_receipt(run_dir, doc)
+    problems = delivery_receipt_problems(
+        run_dir, board_date=board_date,
+        generation_id=generation_id)
+    if problems:
+        _refuse("frozen receipt readback refused: %s"
+                % "; ".join(problems))
+    return frozen

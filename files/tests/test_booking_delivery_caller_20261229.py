@@ -53,8 +53,11 @@ def freeze_test_receipt(run_dir):
     for name, filename in files.items():
         path = os.path.join(run_dir, filename)
         if not os.path.exists(path):
-            with open(path, "wb") as fh:
-                fh.write((filename + " bytes\n").encode())
+            with open(path, "w") as fh:
+                if filename in ("verdicts.json", "slips.json"):
+                    json.dump({"generation_id": GEN}, fh)
+                else:
+                    fh.write(filename + " bytes\n")
         paths[name] = path
     rows = []
     for slot in range(1, 13):
@@ -70,6 +73,8 @@ def freeze_test_receipt(run_dir):
                      "state": "lawful_empty",
                      "reason": "thin pool, ships short"})
     head = "a" * 40
+    write_json(os.path.join(run_dir, "release_sha.json"),
+               {"sha": head, "manifest_digest": "d" * 64})
     doc = frozen_booking_receipt.build_receipt(
         board_date=DATE, generation_id=GEN, settled_head=head,
         live_head=head, manifest_digest="d" * 64,
@@ -1332,6 +1337,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertFalse(missing["sent"])
         self.assertTrue(missing["refused"])
         self.assertEqual(sent, [])
+        freeze_test_receipt(run_dir)
         good = caller.send_board_once(
             run_dir, sender=sender, supersedes_message_id=777,
             **base)

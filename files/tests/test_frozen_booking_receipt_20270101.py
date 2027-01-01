@@ -84,6 +84,8 @@ def artefacts(run_dir):
 
 
 def build(run_dir, **over):
+    with open(os.path.join(run_dir, "release_sha.json"), "w") as fh:
+        json.dump({"sha": HEAD, "manifest_digest": "d" * 64}, fh)
     kw = dict(
         board_date=DATE, generation_id=GEN, settled_head=HEAD,
         live_head=HEAD, manifest_digest="d" * 64,
@@ -346,6 +348,21 @@ class FrozenReceiptTest(unittest.TestCase):
         self.assertEqual(entry["sha256"],
                          hashlib.sha256(raw).hexdigest())
         self.assertEqual(entry["bytes"], len(raw))
+
+    def test_21_forged_receipt_refuses_at_delivery(self):
+        doc = build(self.dir)
+        doc["rows"] = [dict(r, state="invented") for r in doc["rows"]]
+        doc["state_counts"] = {"invented": 63}
+        doc["artefacts"] = {}
+        doc["content_hash"] = receipt_mod.content_hash(doc)
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(self.dir, doc)
 
     def test_20_heads_must_agree(self):
         with self.assertRaises(receipt_mod.ReceiptRefused):

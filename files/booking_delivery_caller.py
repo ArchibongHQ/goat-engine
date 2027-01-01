@@ -2341,7 +2341,7 @@ def _send_board_once_locked(
         run_dir, board_date=board_date, generation_id=generation_id)
     if not report["ready"]:
         return _refuse_send(report["reasons"], report=report)
-    if str(kind or "").strip().lower() in delivery_receipts.BOARD_KINDS:
+    if str(kind or "").strip().lower() in delivery_receipts.BOARD_KINDS + ("all_fixtures",):
         # Frozen receipt gate: no board send before the receipt
         # freezes after the final report. Absent, malformed, stale
         # or mismatched refuses by name before sender invocation.
