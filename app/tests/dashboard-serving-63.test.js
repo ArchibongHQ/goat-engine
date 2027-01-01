@@ -243,18 +243,18 @@ test('15 slot 12 and unlawful alias strip in sanitised codes list', () => {
 
 test('16 featured states reasons and legs survive codes list', () => {
   const doc = codes63();
-  doc.codes[0] = { ...doc.codes[0], status: 'alias',
-    aliasOf: 'singles_basket', code: doc.codes[1].code, legs: 3,
-    reason: 'Same set as Singles Basket.' };
+  doc.codes[1] = { ...doc.codes[1], status: 'alias',
+    aliasOf: 'single_pick', code: doc.codes[0].code, legs: 3,
+    reason: 'Same set as Single Pick.' };
   doc.codes[2] = { ...doc.codes[2], status: 'short',
     reason: 'Short: three legs qualified.' };
   doc.codes[3] = { ...doc.codes[3], status: 'lawful-empty',
     code: null, legs: 0, reason: 'No clean pair today.' };
   const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
-  assert.equal(rows[0].status, 'alias');
-  assert.equal(rows[0].aliasOf, 'singles_basket');
-  assert.ok(rows[0].code && rows[0].legs === 3 && rows[0].linkStatus);
-  assert.equal(rows[1].legs, 3);
+  assert.equal(rows[1].status, 'alias');
+  assert.equal(rows[1].aliasOf, 'single_pick');
+  assert.ok(rows[1].code && rows[1].legs === 3 && rows[1].linkStatus);
+  assert.equal(rows[0].legs, 3);
   assert.match(rows[2].label, /Short: three legs/);
   assert.match(rows[3].label, /No clean pair/);
 });
@@ -286,4 +286,137 @@ test('18 code shaped text never rides trimmer or withheld selections', () => {
     rationale: 'code TEST99 here', labels: [] }] };
   const rm = tierReadModel(withheld, 'jjc');
   assert.ok(!JSON.stringify(rm).includes('TEST99'));
+});
+
+test('19 withheld and unknown tier trial slip never serves board63', () => {
+  const slip = { category: 'three_odds', code: 'TEST03', legs: 3 };
+  for (const rows of [
+    dashboard51Surface({ status: 'withheld', categories: [] },
+      { tier: 'free-trial', freeTrialSlip: slip }),
+    dashboard63Surface({ status: 'withheld', categories: [] },
+      { tier: 'free-trial', freeTrialSlip: slip }),
+    dashboard63Surface({ status: 'withheld', categories: [] },
+      { tier: 'jjc', freeTrialSlip: slip }),
+    dashboard63Surface({ status: 'published', categories: [] },
+      { tier: 'nobody', freeTrialSlip: slip }),
+  ]) assert.ok(rows.every((r) => !r.code && !r.loadUrl));
+});
+
+test('20 featured alias direction agrees codes list and board63', () => {
+  const doc = codes63();
+  doc.codes[0] = { ...doc.codes[0], status: 'alias',
+    aliasOf: 'singles_basket', code: doc.codes[1].code, legs: 3 };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
+  assert.equal(clean.codes.codes[0].status, rows[0].status);
+  assert.equal(clean.codes.codes[0].code, rows[0].code);
+  if (rows[0].status !== 'alias') assert.equal(rows[0].aliasOf, undefined);
+});
+
+test('21 alias status and target ride daily report and tier slips', () => {
+  const board = boardFromCodes({ date: '2027-01-01', codes: {}, slips: [
+    { category: 'STATS_BEST', status: 'booked', code: 'TEST01', legs: 3 },
+    { category: 'STATS_BEST_TOP5', status: 'alias', aliasOf: 'STATS_BEST', code: 'TEST01', legs: 3 },
+  ] });
+  const rm = tierReadModel(board, 'jjc');
+  const slip = rm.slips.find((s) => s.category === 'STATS_BEST_TOP5');
+  assert.equal(slip.status, 'alias');
+  assert.equal(slip.aliasOf, 'STATS_BEST');
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: board.categories, fixtures: [], counts: {} }, 'jjc');
+  const cat = view.dailyReport.categories
+    .find((s) => s.category === 'STATS_BEST_TOP5');
+  assert.equal(cat.status, 'alias');
+  assert.equal(cat.aliasOf, 'STATS_BEST');
+});
+
+test('22 slot 12 normalised and invalid booked code downgrades', () => {
+  const doc = codes63();
+  doc.codes[11] = { section: 'featured12',
+    category: 'featured12_signed_final_4', slot: 12,
+    status: 'booked', code: 'TEST99', legs: 4 };
+  doc.codes[12] = { ...doc.codes[12], code: 'bad!', legs: 3 };
+  doc.slips = [];
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  assert.equal(clean.codes.codes[11].category, 'feeling_lucky_whatsapp');
+  assert.equal(clean.codes.codes[11].status, 'named-exception');
+  assert.equal(clean.codes.codes[11].code, null);
+  assert.notEqual(clean.codes.codes[12].status, 'booked');
+  assert.equal(clean.codes.codes[12].code, null);
+  assert.equal(clean.codes.codes[12].legs, 0);
+});
+
+test('23 generation checked everywhere, slips omitted included', () => {
+  const mixed = codes63();
+  mixed.codes = mixed.codes.map((c) => ({ ...c, generation_id: 'gen-2' }));
+  mixed.slips = [];
+  assert.throws(() => boardFromCodes(mixed), /generation/);
+  assert.throws(() => sanitizeBoardPayload(
+    { date: '2027-01-01', generation_id: 'gen-1', codes: mixed }),
+  /generation/);
+  const alt = codes63();
+  alt.slips = alt.slips.map((s) => ({ ...s, board_generation: 'gen-2' }));
+  assert.throws(() => boardFromCodes(alt), /generation/);
+  const dup = codes63();
+  dup.generationId = 'gen-2';
+  assert.throws(() => boardFromCodes(dup), /generation/);
+});
+
+test('24 code shaped text scrubbed adjacent fields and withheld docs', () => {
+  const board = boardFromCodes(codes63());
+  board.selections = [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+    market: 'Over 1.5', pick: 'Over 1.5', odds: 1.4, confidence: 0.8,
+    rationale: 'plain', story: 'code TEST98 here', labels: ['TEST97'] }];
+  const rm = tierReadModel(board, 'jjc');
+  assert.ok(!JSON.stringify(rm.selections).includes('TEST98'));
+  assert.ok(!JSON.stringify(rm.selections).includes('TEST97'));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    status: 'withheld', selections: board.selections,
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'sr:1',
+      rationale: 'code TEST96 here' }] } });
+  assert.ok(!JSON.stringify(clean).includes('TEST98'));
+  assert.ok(!JSON.stringify(clean).includes('TEST96'));
+  const rows = dashboard63Surface({ featured12: { slips: [
+    { key: 'single_pick', status: 'LOCKED', code: null,
+      reason: 'overnight code TESTON here' }] }, categories: [] },
+  { tier: 'jjc' });
+  assert.ok(!JSON.stringify(rows).includes('TESTON'));
+});
+
+test('25 hostile getter trial slip snapshot in tier read model', () => {
+  let reads = 0;
+  const slip = { category: 'three_odds', legs: 3 };
+  Object.defineProperty(slip, 'code', { get() {
+    reads += 1;
+    if (reads > 2) throw new Error('boom');
+    return 'TEST03';
+  } });
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: [] }, 'free-trial',
+  { now: '2027-01-01T08:00:00Z', freeTrialSlip: slip });
+  assert.ok(rm.slips.length <= 1);
+});
+
+test('26 feed refuses list slip disagreement, fixture text scrubbed', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadBoard } = await import('../public-app/board-feed.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'dash63-'));
+  const doc = codes63();
+  doc.codes[12] = { ...doc.codes[12], status: 'lawful-empty',
+    code: null, legs: 0 };
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(doc));
+  writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
+    date: '2027-01-01', generation_id: 'gen-1', verdicts: [{
+      eventId: 'sr:1', home: 'A', away: 'B', league: 'L',
+      verdict: 'SELECTION', market: 'Over 1.5', outcome: 'Over 1.5',
+      rationale: 'overnight code TESTON', story_runner_up: 'slot TEST99',
+    }] }));
+  assert.throws(() => loadBoard({ dir }), /disagree|mismatch/);
+  const doc2 = codes63();
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(doc2));
+  const view = boardForTier(loadBoard({ dir }), 'jjc');
+  assert.ok(!JSON.stringify(view.fixtures).includes('TESTON'));
+  assert.ok(!JSON.stringify(view.fixtures).includes('TEST99'));
 });

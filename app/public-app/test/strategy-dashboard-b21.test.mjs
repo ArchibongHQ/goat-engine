@@ -29,7 +29,7 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
       loadUrl: `https://www.sportybet.com/ng/?shareCode=B21C${String(i).padStart(2, '0')}`,
     })),
     { category: 'xg_10', display_name: 'xG 10', code: '', legs: 0 },
-    { category: 'nonsenior', display_name: 'NONSENIOR', code: 'B21NS', legs: 1 },
+    { category: 'nonsenior', display_name: 'NONSENIOR', code: 'TEST21', legs: 1 },
   ],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
@@ -54,10 +54,10 @@ test('B21 paid dashboard: 51 categories in 63 rows, NONSENIOR and xg_10 serve', 
   const coded = paid.slips.filter((s) => s.code);
   assert.ok(coded.every((s) => s.bookmaker === 'SportyBet' && s.loadUrl.includes(s.code)));
   // The 13 shipped coded categories plus nonsenior now serve.
-  assert.equal(coded.length, 13);
+  assert.equal(coded.length, 14);
   const nonsenior = paid.slips.find((s) => s.category === 'nonsenior');
   assert.equal(nonsenior.name, 'NONSENIOR');
-  assert.equal(nonsenior.code, 'B21NS');
+  assert.equal(nonsenior.code, 'TEST21');
   const xg = paid.slips.find((s) => s.category === 'xg_10');
   assert.ok(xg, 'xg_10 row serves');
   assert.equal(xg.code, null, 'empty xg_10 ships empty, never padded');

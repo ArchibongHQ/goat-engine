@@ -423,6 +423,19 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       present.set(def[0], def);
       entryById.set(def[0], entry);
       if (field(entry, 'code')) codeById.set(def[0], field(entry, 'code'));
+      const slip = slipById.get(def[0]);
+      if (slip && slip !== entry) {
+        const listState = field(entry, 'status') ?? field(entry, 'state');
+        const slipState = field(slip, 'status') ?? field(slip, 'state');
+        const listCode = validBookingCode(field(entry, 'code'));
+        const slipCode = validBookingCode(field(slip, 'code'));
+        if ((slipState && listState && slipState !== listState)
+            || (slipCode && listCode && slipCode !== listCode)
+            || (slipCode && !listCode && ['lawful-empty',
+              'named-exception', 'empty', 'locked'].includes(listState))) {
+          throw new Error(`codes list and slip disagree for ${def[0]}`);
+        }
+      }
       if (!slipById.has(def[0])) slipById.set(def[0], entry);
     }
   } else {
@@ -569,8 +582,8 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     lbEv: num(v.lb_ev), thinData: Boolean(v.thin_data),
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
     xgLabel: xgLabelForVerdict(v), xgProvenance: xgProvenance(v),
-    rationale: clean(v.rationale || v.no_bet_reason || null),
-    runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
+    rationale: boundFeedText(clean(v.rationale || v.no_bet_reason || null), 1000),
+    runnerUp: v.story_runner_up ? boundFeedText(clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)), 1000) : null,
     // Promise 25: presence only, raw research text stays in the bundle.
     research: Object.fromEntries(RESEARCH_FIELDS.map(([key]) => [key,
       researchCoverage(v).present.includes(key)])),
@@ -747,8 +760,12 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
               field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
-            status: validBookingCode(x.code) ? 'booked'
-              : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
+            status: validBookingCode(x.code)
+              ? (['alias', 'short'].includes(x.status) ? x.status : 'booked')
+              : (['empty', 'lawful-empty', 'named-exception', 'locked']
+                .includes(x.status) ? x.status : 'empty'),
+            ...(x.status === 'alias' && validBookingCode(x.code)
+              ? { aliasOf: field(x, 'aliasOf') ?? field(x, 'alias_of') } : {}),
             codeIssuedAt: field(x, 'codeIssuedAt') ?? null,
             codeExpired: field(x, 'codeExpired') === true,
             locked: false, trimmer: x.trimmer ?? null })),
@@ -770,9 +787,11 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
 // Lane 4824: scheme boundary, honest Metadata: passes,
 // java script: obfuscation refuses.
 const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
+const codeShapedText = (value) =>
+  (value.match(/[A-Z0-9]/g) ?? []).length >= 6;
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
-  && !scriptScheme(value) ? value : null;
+  && !scriptScheme(value) && !codeShapedText(value) ? value : null;
 // Exact shape researchCoverage generates: three named fields, each
 // present or not publicly available, fixed closing sentence.
 const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
