@@ -124,6 +124,23 @@ class LawfulEmptyNativeTest(unittest.TestCase):
         self.assertTrue(any("GOAT entry 0 carries no legs" in p
                             for p in problems))
 
+    def test_empty_row_does_not_block_delivery(self):
+        rows = [
+            {"decision": "booked", "name": "Stats Best",
+             "reload_verified": True, "code": "ABC123",
+             "loadUrl": "https://www.sportybet.com/ng/?shareCode=ABC123"},
+            {"decision": "empty", "name": "Nonsenior"}]
+        self.assertEqual(production.delivery_gate(rows), [])
+
+    def test_unknown_decision_still_blocks_delivery(self):
+        rows = [
+            {"decision": "booked", "name": "Stats Best",
+             "reload_verified": True, "code": "ABC123",
+             "loadUrl": "https://www.sportybet.com/ng/?shareCode=ABC123"},
+            {"decision": "print_only", "name": "Nonsenior"}]
+        reasons = production.delivery_gate(rows)
+        self.assertTrue(any("unknown decision" in r for r in reasons))
+
     def test_native_missing_legs_still_refused(self):
         problems = production._population_problems(
             [{"category": "singles", "legs": [leg()]}],

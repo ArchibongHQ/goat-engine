@@ -524,9 +524,13 @@ def delivery_gate(rows):
             reasons.append(
                 "%s is %s; delivery refused until resolved by "
                 "name" % (name, decision))
-        elif decision not in ("print_only", "benchmark",
-                              "failed_retryable", "bind_refused",
-                              "mint_failed"):
+        elif decision not in ("empty", "failed_retryable",
+                              "bind_refused", "mint_failed"):
+            # Lawful empty is a named codeless exception: thin
+            # ships short and never blocks delivery of the
+            # verified rows. Print-only and benchmark decisions
+            # no longer exist; Peter wired both rows to book on
+            # 1 Jan 2027, so either word now refuses as unknown.
             reasons.append(
                 "%s carries unknown decision %r; delivery "
                 "refused" % (name, decision))
