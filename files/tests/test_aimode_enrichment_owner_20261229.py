@@ -410,7 +410,7 @@ class EnrichmentOwnerTest(unittest.TestCase):
                              "Arbiter census and ledger closure")]
         self.assertTrue(arbiter_notes)
         self.assertIn("851 import closure", arbiter_notes[-1])
-        self.assertIn("914 unique names", arbiter_notes[-1])
+        self.assertIn("915 unique names", arbiter_notes[-1])
         score_notes = [note for note in manifest["notes"]
                        if note.startswith("Score matrix record-only")]
         self.assertTrue(score_notes)
