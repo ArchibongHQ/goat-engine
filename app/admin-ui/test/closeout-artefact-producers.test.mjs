@@ -561,7 +561,7 @@ test('round 19 lawful caps pass and split codes refuse', () => {
   for (const mutate of [
     (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'FULHAM v WOLVES'; },
     (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'MAN UNITED v CELTIC'; },
-    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LALIGA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LaLiga'; },
     (row) => { if (row.category === 'steady_2') row.note = 'UNITED won at home'; },
     (row) => { if (row.category === 'steady_2') row.legs[0].event_id = 'sr:match:123456'; },
   ]) {
@@ -672,12 +672,12 @@ test('round 37 descriptive leg fields carry no extra code claim', () => {
   // Honest descriptive text serves: a league or club name is not
   // a code claim merely for being one uppercase word.
   for (const mutate of [
-    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LALIGA'; },
-    (row) => { if (row.category === 'steady_2') row.legs[0].home = 'BAYERN'; },
-    (row) => { if (row.category === 'steady_2') row.legs[0].away = 'DORTMUND'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LaLiga'; },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'BAYERN v DORTMUND'; row.legs[0].home = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'BAYERN v DORTMUND'; row.legs[0].away = 'DORTMUND'; } },
     (row) => { if (row.category === 'steady_2') row.legs[0].pick = 'Over 1.5 Yes'; },
-    (row) => { if (row.category === 'steady_2') row.league = 'LALIGA'; },
-    (row) => { if (row.category === 'steady_2') row.home = 'BAYERN'; },
+    (row) => { if (row.category === 'steady_2') row.league = 'LaLiga'; },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'BAYERN v DORTMUND'; row.home = 'BAYERN'; } },
   ]) {
     const mutated = mirror(mutate);
     assert.equal(
@@ -696,5 +696,51 @@ test('round 37 descriptive leg fields carry no extra code claim', () => {
         produceBookingReceipts(mutated, reloadFor(mutated)).ok, false,
         field + ' ' + claim);
     }
+  }
+});
+
+test('round 38 descriptive whole token binds to leg identity', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // Honest bound descriptive text serves.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'BAYERN v DORTMUND'; row.legs[0].fixture = 'BAYERN v DORTMUND'; row.legs[0].home = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'ENG Premier League'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LaLiga'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].pick = 'Over 1.5 Yes'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+  // A whole-field uppercase token in a descriptive field that
+  // no leg identity proves is an extra code claim, wherever it
+  // sits, including nested under a descriptive key name.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].home = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].pick = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].family = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.league = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.meta = { league: 'BANANA' }; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = ['BANANA']; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
   }
 });
