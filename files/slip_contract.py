@@ -894,7 +894,7 @@ def _numbered_basket_token(obj):
         value = obj.get(field)
         if isinstance(value, str):
             norm = re.sub(r"[^a-z0-9]+", "_", value.strip().lower())
-            match = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", norm)
+            match = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", norm)
             if match:
                 found.add(int(match.group(1)))
     if not found:

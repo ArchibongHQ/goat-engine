@@ -573,7 +573,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const basketSubs = cat === 'singles_basket' ? dedupeSubentries((() => {
     const raw = snapshotRows(readField(row, 'subentries'), 32);
     const parentState = readField(row, 'state');
-    if (raw.length > 10 || (parentState !== null && parentState !== undefined && parentState !== 'bookable')
+    if (raw.length > 10 || parentTokenInvalid(row, raw) || (parentState !== null && parentState !== undefined && parentState !== 'bookable')
         || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
     return raw.map((sub) => {
       const subCode = validBookingCode(readField(sub, 'code'));
@@ -755,6 +755,20 @@ const aliasGate = (obj, state, ownId) => {
     && vals[0] !== ownId ? vals[0] : null;
   return { target, invalid: state === 'alias' ? !target : vals.length > 0 };
 };
+const parentTokenInvalid = (obj, subs) => {
+  const nums = new Set();
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId']) {
+    const v = readField(obj, f);
+    if (typeof v !== 'string') continue;
+    const m = /^_?(?:featured12_?)?singles_?basket_?(\d+)_?$/.exec(v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+    if (m) nums.add(Number(m[1]));
+  }
+  if (!nums.size) return false;
+  if (nums.size !== 1 || subs.length !== 1) return true;
+  const sub = subs[0];
+  const idx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
+  return idx !== [...nums][0];
+};
 const subGateInvalid = (obj) => {
   const st = readField(obj, 'status');
   if (st !== null && st !== undefined
@@ -767,7 +781,7 @@ const subGateInvalid = (obj) => {
     const v = readField(obj, f);
     if (typeof v !== 'string') continue;
     const norm = v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    const m = /^_?(?:featured12_)?singles_?basket_(\d+)_?$/.exec(norm);
+    const m = /^_?(?:featured12_?)?singles_?basket_?(\d+)_?$/.exec(norm);
     if (!m) continue;
     const eff = ixA ?? ixB;
     if (eff === null || eff === undefined || Number(m[1]) !== eff) return true;
@@ -1414,6 +1428,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const parentStatus = readField(sourceRow, 'status');
       const parentState = readField(sourceRow, 'state');
       const eligible = (!sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus))
+        && !(sourceRow && parentTokenInvalid(sourceRow, allRows))
         && (parentState === null || parentState === undefined || parentState === 'bookable');
       const rows = eligible && allRows.length <= 10 ? allRows : [];
       const subentries = rows.map((row, i) => {

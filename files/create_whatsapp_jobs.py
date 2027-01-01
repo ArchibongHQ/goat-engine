@@ -379,6 +379,22 @@ def slip_lines(run_dir, date_str):
                     break
                 continue
             subs = parent.get("subentries") or []
+            _pnums = set()
+            for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
+                _v = parent.get(_f)
+                if isinstance(_v, str):
+                    _m3 = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                    if _m3:
+                        _pnums.add(int(_m3.group(1)))
+            if _pnums:
+                _cidx = None
+                if isinstance(subs, list) and len(subs) == 1 and isinstance(subs[0], dict):
+                    _cidx = subs[0].get("subentry_index")
+                    if _cidx is None:
+                        _cidx = subs[0].get("subentryIndex")
+                if len(_pnums) != 1 or _cidx not in _pnums:
+                    nested = []
+                    break
             if not isinstance(subs, list) \
                     or any(not isinstance(x, dict) for x in subs) \
                     or len(subs) > 10 or len(nested) + len(subs) > 10:
@@ -389,7 +405,7 @@ def slip_lines(run_dir, date_str):
                 for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
                     _v = sub.get(_f)
                     if isinstance(_v, str):
-                        _m2 = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                        _m2 = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
                         if _m2: _nums.add(int(_m2.group(1)))
                 _cm = type("M", (), {"group": lambda self, i, n=_nums: str(n.pop() if len(n) == 1 else -1)})() if _nums else None
                 nested.append({**sub, "category": name,
@@ -444,7 +460,7 @@ def slip_lines(run_dir, date_str):
                     _v = e.get(_f)
                     if isinstance(_v, str):
                         _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
-                        _mm = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", _norm)
+                        _mm = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", _norm)
                         if _mm:
                             _nums.add(int(_mm.group(1)))
                 if len(_nums) > 1:
