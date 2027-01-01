@@ -862,6 +862,12 @@ export const protectedShapeOk = (key, value) => {
       return /^\d+(\.\d+){0,3}$/.test(value)
         || /^\d{4}-\d{2}-\d{2}(-[a-z]+)?$/.test(value);
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(value);
+    // The mint stamp is honest metadata a paid tier is entitled
+    // to see. It is protected only in exact ISO timestamp shape,
+    // so a code-shaped value under the stamp key still scrubs.
+    case 'codeIssuedAt':
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
+        .test(value) && !Number.isNaN(Date.parse(value));
     case 'code': return validBookingCode(value);
     case 'loadUrl':
       return /^https:\/\/www\.sportybet\.com\/ng\/\?shareCode=[A-Z0-9]{6}$/.test(value);
@@ -896,7 +902,7 @@ export const scrubServedPayload = (root, codes) => {
     'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
     'bookingCodes', 'booking_codes', 'reload_code',
     'categoryVersion', 'version', 'generation_id', 'tier',
-    'access', 'section']);
+    'access', 'section', 'codeIssuedAt']);
   const fixed = new Set(['Booked.',
     'Lottery ticket: long slip, honest hit rate is low.',
     'Empty today: no clean legs qualified. Ships empty, never padded.',
@@ -991,6 +997,11 @@ export const scrubServedPayload = (root, codes) => {
       || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
         .includes('FEELINGLUCKY')
         && !e.text.includes('Feeling Lucky is sent on WhatsApp'));
+    if (e.key === 'codeIssuedAt'
+      && !protectedShapeOk(e.key, e.text)) {
+      e.parent[e.key] = null;
+      return;
+    }
     if (!whole && !scrubbed.has(i)) return;
     if (['status', 'linkStatus', 'bookmaker', 'date',
       'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
@@ -1014,9 +1025,13 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   const loss = () => out.add('\u0000collect-loss');
   const normKey = (k) => foldConfusables(String(k ?? ''))
     .toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Stamp and expiry fields name the code without carrying one.
+  // Treating them as code carriers window-scans the honest mint
+  // timestamp into spurious codes and scrubs the stamp itself.
   const isCodeKey = (nk) => ['share', 'booking', 'coupon']
     .includes(nk)
-    || (!['codelabel', 'linkstatus'].includes(nk)
+    || (!['codelabel', 'linkstatus', 'codeissuedat',
+      'codeexpired'].includes(nk)
     && (nk.startsWith('code')
     || nk.startsWith('codes') || nk.endsWith('code')
     || nk.endsWith('codes') || nk.includes('sharecode')
@@ -1070,8 +1085,15 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
     if (value == null) continue;
     if (d > 64) { loss(); continue; }
     if (typeof value === 'string') {
-      if (context?.endsWith('code')) addSquashed(value);
-      if (context) fromLink(value);
+      // An exact ISO timestamp is date metadata, never a padded
+      // code, wherever it sits. Its six-character windows are
+      // date fragments and must not enter the collected set.
+      const isTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
+        .test(value.trim());
+      if (!isTimestamp && context?.endsWith('code')) {
+        addSquashed(value);
+      }
+      if (!isTimestamp && context) fromLink(value);
       continue;
     }
     if (typeof value !== 'object') continue;

@@ -2339,3 +2339,28 @@ test('136 sibling wrapper scrambled identity synonyms', () => {
       .includes('TEST08'), field);
   }
 });
+
+test('137 honest mint stamp survives collect and scrub', () => {
+  // The paid daily report carries codeIssuedAt beside the code.
+  // Collection must not window-scan the timestamp into spurious
+  // codes, and the scrub must not null the stamp a paid tier is
+  // entitled to see. A code-shaped stamp value still scrubs.
+  const stamp = '2027-01-01T19:30:00.000Z';
+  const row = { category: 'steady_2', status: 'booked',
+    code: 'TEST32', legs: 2, codeIssuedAt: stamp,
+    codeExpired: false };
+  const codes = collectBoardCodes({ categories: [row] });
+  assert.ok(codes.has('TEST32'));
+  assert.ok(!codes.has('\u0000collect-loss'));
+  for (const code of codes) {
+    assert.ok(!stamp.replace(/[^A-Za-z0-9]/g, '')
+      .toUpperCase().includes(code), code);
+  }
+  const served = scrubServedPayload(
+    { categories: [{ ...row }] }, codes);
+  assert.equal(served.categories[0].code, 'TEST32');
+  assert.equal(served.categories[0].codeIssuedAt, stamp);
+  const forged = scrubServedPayload({ categories: [{
+    ...row, codeIssuedAt: 'TEST99' }] }, codes);
+  assert.equal(forged.categories[0].codeIssuedAt, null);
+});
