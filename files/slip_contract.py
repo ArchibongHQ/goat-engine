@@ -889,6 +889,7 @@ def expand_singles_basket(slips):
     its own within-day slip id and P7 label."""
     out = []
     aggregate = 0
+    seen_indexes = set()
     for slip in slips or []:
         if not isinstance(slip, dict) or \
                 slip.get("category") != "singles_basket":
@@ -926,8 +927,11 @@ def expand_singles_basket(slips):
             continue
         for pos, leg in enumerate(legs, 1):
             i = leg.get("subentry_index") or pos
-            if not isinstance(i, int) or i < 1 or i > 10:
+            if isinstance(i, bool) or not isinstance(i, int) or i < 1 or i > 10:
                 raise ValueError("adopted basket subentry index invalid: %r" % (i,))
+            if i in seen_indexes:
+                raise ValueError("adopted basket duplicate subentry index: %d" % i)
+            seen_indexes.add(i)
             one = dict(slip)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)

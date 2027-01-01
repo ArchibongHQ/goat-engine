@@ -649,7 +649,10 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                     code=None
                 if code:
                     if reload_code is not None:
-                        reloaded=[tuple(x) for x in reload_code(code)]
+                        try:
+                            reloaded=[tuple(x) for x in reload_code(code)]
+                        except Exception:
+                            reloaded=[]
                         if sorted(reloaded)!=sorted(identity):
                             state="named_exception"; reason="exact_reload_mismatch"; failed_code=code; code=None
                     if code and any(c==code for c,_t in minted.values()):

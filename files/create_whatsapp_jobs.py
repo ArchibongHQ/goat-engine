@@ -293,7 +293,8 @@ def slip_lines(run_dir, date_str):
         except ValueError:
             booking = {}
     lines = []
-    for name in board_order(config, slips, codes):
+    for raw_name in board_order(config, slips, codes):
+        name = "singles_basket" if str(raw_name).startswith("singles_basket") else raw_name
         entries = by_category.get(name) or []
         # Basket subentries each emit their own line and code.
         # Parent codes map fallback never resurrects a stale
@@ -316,7 +317,12 @@ def slip_lines(run_dir, date_str):
                                "combined_odds": sub.get("combined_odds")})
         if name == "singles_basket":
             ids = [e.get("subentry_id") for e in nested]
-            if len(ids) != len(set(ids)):
+            codes_seen = [e.get("code") for e in nested if e.get("code")]
+            indexes = [e.get("subentry_index") for e in nested
+                       if e.get("subentry_index") is not None]
+            if len(ids) != len(set(ids)) \
+                    or len(codes_seen) != len(set(codes_seen)) \
+                    or len(indexes) != len(set(indexes)):
                 nested = []
             queue = nested
             if not queue:
