@@ -63,6 +63,8 @@ def subentries(row_id, legs, cap, state="bookable"):
     seen_indexes = set()
     seen_legs = set()
     for pos, leg in enumerate(legs, 1):
+        if not isinstance(leg, dict):
+            raise ValueError("basket leg must be an object")
         index = leg.get("subentry_index")
         if index is None:
             index = leg.get("subentryIndex")
@@ -151,6 +153,6 @@ def scoring_denominator(entries):
             continue
         code = entry.get("code")
         if isinstance(code, str) \
-                and re.fullmatch(r"[A-Z0-9]+", code):
+                and re.fullmatch(r"[A-Z0-9]{6}", code):
             seen.add(code)
     return len(seen)

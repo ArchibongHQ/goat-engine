@@ -787,7 +787,7 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
             continue
         code = entry.get("code")
         if not isinstance(code, str) \
-                or not re.fullmatch(r"[A-Z0-9]+", code) \
+                or not re.fullmatch(r"[A-Z0-9]{6}", code) \
                 or code in seen_codes:
             continue
         booked = entry.get("booked_legs")

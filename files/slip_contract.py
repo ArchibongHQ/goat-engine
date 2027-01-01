@@ -989,7 +989,7 @@ def expand_singles_basket(slips):
                 not isinstance(value, str)
                 or value.strip().lower() in
                 ("empty", "unavailable", "named_exception", "lawful_empty",
-                 "reload_failed", "alias"))
+                 "reload_failed", "alias", "withheld", "failed"))
         if (_excepted(parent_status) or _excepted(parent_state)) \
                 and (singles or slip.get("legs")):
             raise ValueError("adopted basket empty status with legs refused")
