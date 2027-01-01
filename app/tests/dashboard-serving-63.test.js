@@ -2399,3 +2399,60 @@ test('138 feeling lucky basket subentry serves no code', () => {
     codes: doc });
   assert.ok(!JSON.stringify(clean).includes(claimedCode));
 });
+
+test('139 feeling lucky basket fallback serves no claimed code', () => {
+  // Unproved honest siblings must not let the claiming first
+  // subentry code survive as the basket parent through the
+  // Featured cross-check fallback, and no live subentry at all
+  // must serve no basket code.
+  const claim = { name: 'Feeling Lucky', category: 'feeling_lucky' };
+  const doc = codes63();
+  const basket = doc.codes.find((e) => e.category === 'singles_basket');
+  const claimedCode = basket.subentries[0].code;
+  basket.subentries[0] = { ...basket.subentries[0], ...claim };
+  doc.reload_records = doc.reload_records.filter((r) =>
+    !r.category.startsWith('featured12_singles_basket#')
+    || r.category === 'featured12_singles_basket#0');
+  const rows = dashboard63Surface(boardFromCodes(doc),
+    { tier: 'odogwu' });
+  const served = rows.find((r) => r.category === 'singles_basket');
+  assert.ok(!JSON.stringify(served).includes(claimedCode),
+    JSON.stringify(served));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    codes: doc });
+  assert.ok(!JSON.stringify(clean).includes(claimedCode));
+  const direct = sanitizeBoardPayload({ date: '2027-01-01',
+    featured12: { generation_id: 'gen-1',
+      slips: doc.codes.slice(0, 12),
+      reload_records: doc.reload_records } });
+  assert.ok(!JSON.stringify(direct.featured12)
+    .includes(claimedCode), JSON.stringify(direct.featured12));
+  const directSlip = { section: 'featured12',
+    category: 'singles_basket', slot: 2,
+    row_id: 'featured12_singles_basket',
+    source_key: 'singles_basket', status: 'BOOKED',
+    code: claimedCode, booking_reload_exact: true,
+    booking_codes: basket.subentries.map((x) => x.code),
+    subentries: basket.subentries, legs: basket.legs,
+    combinedOdds: 4.5 };
+  const direct2 = sanitizeBoardPayload({ date: '2027-01-01',
+    featured12: { generation_id: 'gen-1', slips: [directSlip],
+      reload_records: doc.reload_records } });
+  assert.ok(!JSON.stringify(direct2.featured12)
+    .includes(claimedCode), JSON.stringify(direct2.featured12));
+  const none = codes63();
+  const noneBasket = none.codes.find(
+    (e) => e.category === 'singles_basket');
+  const noneCodes = noneBasket.subentries.map((x) => x.code);
+  noneBasket.subentries = noneBasket.subentries.map(
+    (x) => ({ ...x, ...claim }));
+  const noneRows = dashboard63Surface(boardFromCodes(none),
+    { tier: 'odogwu' });
+  const noneServed = noneRows.find(
+    (r) => r.category === 'singles_basket');
+  for (const code of noneCodes) {
+    assert.ok(!JSON.stringify(noneServed).includes(code),
+      JSON.stringify(noneServed));
+  }
+  assert.equal(noneServed.code, null);
+});

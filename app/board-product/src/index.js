@@ -2478,10 +2478,17 @@ export function cleanFeatured12(raw, reloadRecords) {
         (entry) => entry.booking_reload_exact || !entry.code);
       const liveCodes = row.subentries.map((entry) => entry.code)
         .filter(Boolean);
-      if (row.subentries.length !== row.legs.length
-          || !liveCodes.length) {
+      if ((row.subentries.length !== row.legs.length
+          || !liveCodes.length) && liveCodes.includes(row.code)) {
         row.subentries = [];
         row.bookingCodes = [row.code];
+      } else if (row.subentries.length !== row.legs.length
+          || !liveCodes.length) {
+        // Fallback never prints a parent code that is not
+        // itself a proved live subentry code: a Feeling Lucky
+        // claiming single code cannot survive here beside
+        // unproved honest siblings.
+        refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
       } else {
         row.code = liveCodes[0];
         row.loadUrl = sportyBetLoadUrl(row.code);
@@ -2587,7 +2594,8 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
     // an earlier single was refused, that subentry exact reload
     // record proves the parent code at its own leg.
     const firstLive = subentries.findIndex((sub) =>
-      validBookingCode(readField(sub, 'code')));
+      validBookingCode(readField(sub, 'code'))
+      && !rowFeelingClaim(sub));
     const basketParentProved = rowId === 'featured12_singles_basket'
       && firstLive >= 0
       && validBookingCode(readField(subentries[firstLive], 'code'))
