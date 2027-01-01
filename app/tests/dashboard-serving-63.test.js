@@ -847,3 +847,42 @@ test('55 codes list alias marker retained fenced leg tuples scrubbed', () => {
   assert.ok(!JSON.stringify(clean.codes.codes[13]).includes('TESTON'));
   assert.ok(!/teston/i.test(JSON.stringify(clean.codes.slips)));
 });
+
+test('56 alias marker never resurrects codeless row', () => {
+  for (const extra of [{ state: 'locked', aliasOf: 'single_pick' },
+    { state: 'lawful-empty', aliasOf: 'single_pick' },
+    { status: 'LOCKED', aliasOf: 'single_pick' }]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      featured12: { slips: [
+        { key: 'single_pick', status: 'BOOKED', code: 'ABC123', legs: 3 },
+        { key: 'singles_basket', code: 'ABC123', legs: 3,
+          status: 'BOOKED', ...extra }] } });
+    const row = clean.featured12.slips[1];
+    assert.equal(row.code, null, JSON.stringify(extra));
+  }
+  const doc = codes63();
+  doc.codes[13] = { ...doc.codes[13], status: 'locked',
+    aliasTarget: doc.codes[12].category, code: doc.codes[12].code };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  assert.equal(clean.codes.codes[13].code, null);
+  assert.equal(clean.codes.codes[13].status, 'locked');
+});
+
+test('57 natural code phrasing variants scrubbed', () => {
+  for (const text of ['teston is your code', 'teston as your code',
+    'teston, the code', 'teston: the code', 'teston - booking code',
+    'code now teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+  }
+});
+
+test('58 leg event id code shaped refuses', () => {
+  const doc = codes63();
+  doc.slips[1] = { ...doc.slips[1], legs: [{ eventId: 'TESTON',
+    market: 'Over', specifier: 1.5, outcome: 'Over' }] };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  assert.ok(!JSON.stringify(clean.codes.slips).includes('TESTON'));
+});

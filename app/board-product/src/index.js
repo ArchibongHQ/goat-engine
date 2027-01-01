@@ -441,8 +441,8 @@ export const snapshotRows = (value, max = 2000) => {
   } catch { return out; }
   return out;
 };
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}\s+(?:is|was|as)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using|now|your)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}(?:\s+(?:is|was|as)\b|[^A-Za-z0-9]{1,3})(?:\s*(?:the|your|booking)\b|[^A-Za-z0-9]{1,3}|\s+){0,4}?codes?\b/i.test(t));
 const mixedCodeToken = (t) => typeof t === 'string'
   && t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
     /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
@@ -779,6 +779,7 @@ export const boundTimestamp = (value) => {
 // shares this one id shape instead of a local free text bound.
 export const boundId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
+  && !/^[A-Za-z0-9]{6}$/.test(value)
   && !scriptScheme(value) ? value : null;
 const boundNum = (value) => Number.isFinite(value) ? value : null;
 const boundStrings = (value, max = 20) => Array.isArray(value)
@@ -852,11 +853,15 @@ export function cleanFeatured12(raw) {
     const featuredAlias = readField(slip, 'aliasOf')
       ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget')
       ?? readField(slip, 'alias_target');
-    const claimed = featuredAlias || stateNorm === 'alias' ? 'ALIAS'
-      : stateNorm === 'locked' ? 'LOCKED'
-      : stateNorm === 'named-exception' ? 'UNAVAILABLE'
-      : ['lawful-empty', 'empty'].includes(stateNorm) ? 'EMPTY'
-      : FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const statusNorm = normaliseRowState(statusRaw);
+    const claimed = stateNorm === 'locked' || statusNorm === 'locked'
+      ? 'LOCKED'
+      : stateNorm === 'named-exception' || statusNorm === 'named-exception'
+        ? 'UNAVAILABLE'
+        : ['lawful-empty', 'empty'].includes(stateNorm)
+          || ['lawful-empty', 'empty'].includes(statusNorm) ? 'EMPTY'
+          : featuredAlias || stateNorm === 'alias' ? 'ALIAS'
+            : FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
     const code = ['BOOKED', 'SHORT_SHIPPED', 'ALIAS'].includes(claimed)
@@ -1070,9 +1075,11 @@ function cleanCodesDoc(doc) {
       const entryAlias = readField(entry, 'aliasOf')
         ?? readField(entry, 'alias_of') ?? readField(entry, 'aliasTarget')
         ?? readField(entry, 'alias_target');
-      const state = entryAlias ? 'alias'
-        : normaliseRowState(readField(entry, 'status')
-          ?? readField(entry, 'state'));
+      const rawState = [readField(entry, 'status'), readField(entry, 'state')]
+        .map(normaliseRowState);
+      const state = rawState.find((x) => ['locked', 'lawful-empty',
+        'named-exception', 'empty'].includes(x))
+        ?? (entryAlias ? 'alias' : rawState.find(Boolean) ?? null);
       const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
         .includes(state) || readField(entry, 'category') === 'feeling_lucky_whatsapp'
         || (rawCodes.length === 63 && i === 11);

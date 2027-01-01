@@ -925,8 +925,8 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}\s+(?:is|was|as)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using|now|your)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}(?:\s+(?:is|was|as)\b|[^A-Za-z0-9]{1,3})(?:\s*(?:the|your|booking)\b|[^A-Za-z0-9]{1,3}|\s+){0,4}?codes?\b/i.test(t));
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)
   && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
