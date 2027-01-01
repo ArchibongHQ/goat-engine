@@ -200,9 +200,14 @@ def write_passing_gate_composition(run_dir, booking_artefacts=True):
                 break
         _write(run_dir, "oracle_native_categories.json", {
             "generation_id": GENERATION_ID,
+            # Test-change-reason: Peter, 1 Jan 2027, NONSENIOR
+            # books with exact reload, so a legged fixture entry
+            # would mint beside the GOAT slips under test. The
+            # lawful empty row keeps this fixture inert honestly.
             "entries": [{
                 "category": "NONSENIOR", "name": "Nonsenior",
-                "legs": [first_leg] if first_leg else []}]})
+                "legs": [],
+                "empty_reason": "no nonsenior legs in fixture"}]})
     if not os.path.isfile(os.path.join(
             run_dir, "aimode_enrichment_census.json")):
         _write(run_dir, "aimode_enrichment_census.json", {

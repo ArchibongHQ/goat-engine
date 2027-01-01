@@ -290,8 +290,11 @@ def _population_problems(goat_entries, native_entries):
                     "nothing booked" % where)
                 continue
             legs = entry.get("legs")
-            if label == "Oracle native" and entry.get(
-                    "category") in PRINT_ONLY_NATIVE:
+            if label == "Oracle native" and type(legs) in (
+                    list, tuple) and not legs:
+                # Lawful empty native row: thin ships short,
+                # never padded, and empty never mints. It is a
+                # named state, not a population refusal.
                 continue
             if type(legs) not in (list, tuple) or not legs:
                 problems.append(

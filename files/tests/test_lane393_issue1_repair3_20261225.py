@@ -224,17 +224,29 @@ class ManifestMalformedTest(unittest.TestCase):
 class PoolExclusionIdentityTest(unittest.TestCase):
     def test_same_label_events_attributed_by_identity(self):
         # Same fixture label, two events: played four is pool
-        # excluded, the normal final is covered. Count is one.
+        # excluded from Stats Best, the normal final is covered.
+        # Test-change-reason: Peter, 1 Jan 2027, TOP39_PRICE_ONLY
+        # books, so the thin final is covered by that row and is
+        # no longer uncovered; identity attribution is asserted
+        # on the pool exclusion record itself.
         thin = verdict(1, home="Same", away="Label", played_min=4)
         normal = verdict(2, home="Same", away="Label")
         held = native.build_held_artefact(
             [thin, normal], generation_id="gen-1")
         self.assertEqual(held["finals_pool_excluded"], 1)
         self.assertTrue(held["coverage_reconciles"])
-        uncovered = held["uncovered_finals"]
-        self.assertEqual(len(uncovered), 1)
-        self.assertEqual(uncovered[0]["eventId"], "sr:match:1")
-        self.assertIn("played_min 4", uncovered[0]["reason"])
+        self.assertEqual(held["uncovered_finals"], [])
+        top39 = [e for e in held["categories"]
+                 if e["category"] == "TOP39_PRICE_ONLY"][0]
+        self.assertEqual(
+            {leg["eventId"] for leg in top39["legs"]},
+            {"sr:match:1", "sr:match:2"})
+        stats_best = [e for e in held["categories"]
+                      if e["category"] == "STATS_BEST"][0]
+        identities = stats_best["pool_exclusion_identities"]
+        self.assertEqual(len(identities), 1)
+        self.assertEqual(identities[0]["eventId"], "sr:match:1")
+        self.assertIn("played_min 4", identities[0]["reason"])
 
     def test_same_label_different_reasons_not_swapped(self):
         played = verdict(1, home="Same", away="Label",
@@ -243,8 +255,15 @@ class PoolExclusionIdentityTest(unittest.TestCase):
         held = native.build_held_artefact(
             [played, priced], generation_id="gen-1")
         self.assertEqual(held["finals_pool_excluded"], 2)
-        by_event = {u["eventId"]: u["reason"]
-                    for u in held["uncovered_finals"]}
+        # Test-change-reason: Peter, 1 Jan 2027, TOP39_PRICE_ONLY
+        # books and covers both finals, so neither is uncovered;
+        # the two exclusion reasons stay attributed by identity
+        # on the Stats Best pool exclusion records.
+        self.assertEqual(held["uncovered_finals"], [])
+        stats_best = [e for e in held["categories"]
+                      if e["category"] == "STATS_BEST"][0]
+        by_event = {u["eventId"]: u["reason"] for u in
+                    stats_best["pool_exclusion_identities"]}
         self.assertIn("played_min 4", by_event["sr:match:1"])
         self.assertNotIn("odds 1.22", by_event["sr:match:1"])
         self.assertIn("odds 1.22", by_event["sr:match:2"])
