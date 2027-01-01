@@ -1,10 +1,11 @@
 """Local CI gate (16 Dec 2026) plus hosted sharded suite (30 Dec 2026).
 
 The exact suite runs on hosted standard runners as four matrix
-shards on every pull request, while the other hosted workflows stay
-manual-only. The local gate script still runs weaken-scan,
-writing-scan and the suites, recording proof bound to the exact
-head commit.
+shards on every pull request and on every push to main, so a merged
+head carries its own hosted proof instead of an empty status. The
+other hosted workflows stay manual-only. The local gate script
+still runs weaken-scan, writing-scan and the suites, recording
+proof bound to the exact head commit.
 """
 import glob
 import hashlib
@@ -29,20 +30,52 @@ class LocalCiGateTests(unittest.TestCase):
             self.assertIn(token, script)
 
     def test_hosted_workflows_are_manual_only(self):
-        # ci.yml is the one hosted exception since 30 Dec 2026: the
-        # exact suite sharded across four standard runners on pull
-        # requests. Every other hosted workflow stays manual-only,
-        # and no workflow triggers on push or schedule.
+        # ci.yml is the hosted exact-suite exception since 30 Dec
+        # 2026, and since 1 Jan 2027 it also runs on push to main
+        # so every merged head gets its own hosted run. ci-gates.yml
+        # runs the cheap gates on pull requests and on push to main.
+        # Every other hosted workflow stays manual-only, no other
+        # workflow triggers on push, and none triggers on schedule.
         for name in ("qa.yml", "ci.yml", "app-ci.yml", "qa-nightly.yml"):
             text = read(os.path.join(".github", "workflows", name))
             self.assertIn("workflow_dispatch", text, name)
-            self.assertNotIn("\n  push:", text, name)
             self.assertNotIn("schedule:", text, name)
             if name == "ci.yml":
                 self.assertIn("\n  pull_request:", text, name)
+                self.assertIn("\n  push:\n    branches: [main]", text, name)
                 self.assertIn("shard: [0, 1, 2, 3]", text, name)
             else:
+                self.assertNotIn("\n  push:", text, name)
                 self.assertNotIn("\n  pull_request:", text, name)
+
+    def test_push_to_main_hosted_proof_shape(self):
+        # A merged head is proven only by a hosted run at that exact
+        # sha, so push runs group by sha and never cancel each
+        # other, while pull request runs keep cancelling superseded
+        # branch heads. Q100 reads the pull request body, so it runs
+        # on pull_request events only and stays full strength there.
+        ci = read(os.path.join(".github", "workflows", "ci.yml"))
+        gates = read(os.path.join(".github", "workflows", "ci-gates.yml"))
+        for text in (ci, gates):
+            self.assertIn("\n  push:\n    branches: [main]", text)
+            self.assertIn("github.event_name == 'push'", text)
+            self.assertIn("github.sha", text)
+            self.assertIn(
+                "cancel-in-progress: ${{ github.event_name != 'push' }}",
+                text)
+        self.assertIn("ci-push-", ci)
+        self.assertIn("ci-gates-push-", gates)
+        self.assertIn(
+            "- name: Q100 Definition of Done checklist in PR body\n"
+            "        if: github.event_name == 'pull_request'",
+            gates)
+        # No other workflow gains a push trigger in this change.
+        for path in sorted(glob.glob(
+                os.path.join(ROOT, ".github", "workflows", "*.yml"))):
+            if os.path.basename(path) in ("ci.yml", "ci-gates.yml"):
+                continue
+            with open(path, encoding="utf-8") as fh:
+                self.assertNotIn("\n  push:", fh.read(), path)
 
     def test_workflow_run_scalars_are_valid_yaml(self):
         # Regression (B45): an unquoted run scalar holding ": " made
