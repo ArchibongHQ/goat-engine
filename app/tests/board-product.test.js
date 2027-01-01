@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CATEGORIES_13, boardFromCodes, signBundle, createBundleConsumer, fingerprint,
+  BOARD_51_DEFS, CATEGORIES_13, boardFromCodes, signBundle, createBundleConsumer, fingerprint,
   tierReadModel, surfaces, challengeView, codeHubView, rewardsView,
   createConversionAudit, telegramParity, whatsappAutoReply, dashboardView,
 } from '../board-product/src/index.js';
@@ -24,15 +24,32 @@ const board = boardFromCodes(fixture, {
 const keys = () => generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
 
-test('13 categories, empty clean honest, synthetic codes only', () => {
+test('51 adopted categories in contract order, empty clean honest', () => {
   assert.equal(CATEGORIES_13.length, 13);
-  assert.equal(board.categories.length, 13);
-  const booked = board.categories.filter(c => c.code);
-  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]), [['Lottery ticket', 'TEST40', 40]]);
-  assert.deepEqual(board.categories.map(c => c.name), ['Steady 2', 'Steady 5', 'Bold 10', 'Bold 20', 'Long 50', 'Long 100+', 'Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet', 'Lottery ticket']);
-  assert.deepEqual(board.shadowStripped.map(c => c.name), ['xG 10', 'NONSENIOR']);
-  assert.ok(!JSON.stringify(board).includes('TEST01'));
-  for (const c of board.categories.filter(c => !c.code)) {
+  assert.deepEqual([...CATEGORIES_13], ['Double Pick', 'Steady 5', 'Bold 10',
+    'Bold 20', 'Long 50', 'Long 100+', 'Goal Rush', 'Corners Rush 10',
+    'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet',
+    'Lottery ticket']);
+  assert.equal(board.categories.length, 51);
+  assert.deepEqual(board.categories.map((c) => c.category),
+    BOARD_51_DEFS.map((d) => d.category));
+  assert.deepEqual(board.categories.map((c) => c.name),
+    BOARD_51_DEFS.map((d) => d.name));
+  assert.equal(board.categories.find((c) => c.category === 'steady_2').name,
+    'Double Pick');
+  assert.equal(board.categories.find((c) => c.category === 'corners_10').name,
+    'Corners Rush 10');
+  const booked = board.categories.filter((c) => c.code);
+  assert.deepEqual(booked.map((c) => [c.category, c.name, c.code, c.layer]), [
+    ['NONSENIOR', "Women's, youth & reserve", 'TEST01', 'oracle-native'],
+    ['lottery_ticket', 'Lottery ticket', 'TEST40', 'goat-core'],
+    ['nonsenior', 'NONSENIOR', 'TEST01', 'goat-optional'],
+  ]);
+  assert.ok(booked.every((c) => c.loadUrl
+    === `https://www.sportybet.com/ng/?shareCode=${c.code}`));
+  assert.deepEqual(board.shadowStripped, []);
+  assert.deepEqual(board.unknownRows, []);
+  for (const c of board.categories.filter((c) => !c.code)) {
     assert.equal(c.status, 'empty');
     assert.match(c.label, /empty.*never padded/i);
   }
@@ -43,8 +60,13 @@ test('fixture codes are synthetic and labelled, no real booking codes in board-p
   assert.match(fixture.code_label, /synthetic/i);
   assert.match(fixture.source, /synthetic/i);
   const booked = board.categories.filter(c => c.code);
-  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]),
-    [['Lottery ticket', 'TEST40', 40]]);
+  assert.deepEqual(booked.map(c => [c.category, c.code, c.layer]), [
+    ['NONSENIOR', 'TEST01', 'oracle-native'],
+    ['lottery_ticket', 'TEST40', 'goat-core'],
+    ['nonsenior', 'TEST01', 'goat-optional'],
+  ]);
+  assert.equal(board.categories
+    .find((c) => c.category === 'lottery_ticket').legs, 40);
   // Split so this guard never re-commits the real codes it bans.
   const banned = ['KA5' + 'KXH', 'HVU' + '50T'];
   const root = fileURLToPath(new URL('../board-product/', import.meta.url));
@@ -64,7 +86,8 @@ test('signed bundle: sequence, expiry, key overlap, anti-replay, fingerprint', (
   ];
   const consumer = createBundleConsumer({ keyring: ring });
   const env1 = signBundle({ payload: board, privateKeyPem: pem(a.privateKey, 'pkcs8'), keyId: 'k1', sequence: 1, issuedAt: '2026-12-16T05:00:00Z', expiresAt: '2026-12-17T00:00:00Z' });
-  assert.equal(env1.fingerprint, fingerprint(board));
+  assert.equal(env1.payload.categories.length, 51);
+  assert.equal(env1.fingerprint, fingerprint(env1.payload));
   assert.equal(consumer.consume(env1, { now: '2026-12-16T06:00:00Z' }).payload.date, '2026-12-16');
   assert.throws(() => consumer.consume(env1, { now: '2026-12-16T06:01:00Z' }), /replay|sequence/);
   // overlap: new key also accepted during overlap window
@@ -92,7 +115,11 @@ test('tier fencing: Free Trial 3 odds code one time only; paid tiers fenced by r
   });
   assert.equal(revealed.pick, null);
   assert.deepEqual(revealed.slips.map((x) => x.code), ['TEST03']);
+  assert.equal(revealed.board63.length, 63);
+  assert.deepEqual(revealed.board63.filter((r) => r.code)
+    .map((r) => r.category), ['three_odds']);
   assert.ok(!JSON.stringify(revealed).includes('TEST40'));
+  assert.ok(!JSON.stringify(revealed).includes('TEST01'));
   const again = tierReadModel(board, 'free-trial', {
     now: '2026-12-16T08:00:00Z', freeTrialRevealState: 'already-revealed',
   });
@@ -100,11 +127,19 @@ test('tier fencing: Free Trial 3 odds code one time only; paid tiers fenced by r
   assert.ok(!JSON.stringify(again).includes('TEST03'));
   const jjc = tierReadModel(board, 'jjc', { now: '2026-12-16T08:00:00Z' });
   assert.ok(jjc.slips.some(s => s.code === 'TEST40'));
+  assert.equal(jjc.board63.length, 63);
+  assert.deepEqual(jjc.board63.filter((r) => r.code).map((r) => r.category),
+    ['NONSENIOR', 'lottery_ticket', 'nonsenior']);
   assert.equal(jjc.feelingLucky, undefined);
   assert.equal(jjc.earlyReport, undefined);
   const od = tierReadModel(board, 'odogwu', { now: '2026-12-16T08:00:00Z' });
   assert.ok(od.earlyReport); assert.ok(od.specialist);
-  assert.deepEqual(od.specialist.categories.map(c => c.name), ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
+  assert.deepEqual(od.specialist.categories.map(c => c.name), ['Goal Rush', 'Corners Rush 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
+  assert.equal(od.board63.length, 63);
+  assert.equal(od.feelingLucky.code, null);
+  assert.equal(od.feelingLucky.loadUrl, null);
+  assert.equal(od.feelingLucky.legs, 0);
+  assert.equal(od.feelingLucky.status, 'whatsapp_only');
   assert.ok(od.bookmakerWall.length >= 8);
   assert.ok(od.bookmakerWall.every(x => x.liveCalls === 'gated-mock-only'));
   assert.throws(() => tierReadModel(board, 'nope'), /tier/);
@@ -181,6 +216,8 @@ test('telegram parity contract, webhook dedupe, failure behaviour, whatsapp shap
   assert.equal(tg.webhook({ headers: {}, update: { update_id: 1, message: { chat: { id: 9 }, text: '/today' } }, tier: 'jjc' }).status, 401);
   const ok = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 2, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'jjc' });
   assert.match(ok.reply, /TEST40/);
+  assert.match(ok.reply, /NONSENIOR: TEST01/);
+  assert.match(ok.reply, /Women's, youth & reserve: TEST01/);
   assert.equal(tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 2, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'jjc' }).deduped, true);
   const free = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 3, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'free-trial' });
   assert.ok(!free.reply.includes('TEST40'));
@@ -189,4 +226,7 @@ test('telegram parity contract, webhook dedupe, failure behaviour, whatsapp shap
   assert.equal(wa.status, 'shape-only-gated'); assert.ok(wa.reply);
   const dash = dashboardView(board, 'obong-owo', { now: '2026-12-16T08:00:00Z', history: [{ date: '2026-12-15', hits: 36, settled: 51 }] });
   assert.ok(dash.today && dash.slips && 'feelingLucky' in dash && dash.history[0].hitRate === 36 / 51);
+  assert.equal(dash.board63.length, 63);
+  assert.equal(dash.feelingLucky.code, null);
+  assert.equal(dash.feelingLucky.legs, 0);
 });

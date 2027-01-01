@@ -88,7 +88,11 @@ test('call site: pre-warmed JJC and Obong stamps do not carry to a different mes
     assert.equal(otherObong.body.route, 'queued', 'different Obong message rode the pre-warmed stamp');
     clockMs += 11_000;
     const waitedObong = await post(base, '/api/board-chat', { message: 'show me today code' }, obong);
-    assert.match(waitedObong.body.reply, /TEST99/);
+    // Feeling Lucky is WhatsApp only: its code never reaches chat on
+    // any tier. Served slips, NONSENIOR included, still arrive.
+    assert.match(waitedObong.body.reply, /TEST40/);
+    assert.match(waitedObong.body.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+    assert.ok(!/TEST99/i.test(JSON.stringify(waitedObong.body)), 'Feeling Lucky code leaked to chat');
     assert.match(waitedObong.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/);
   } finally { await close(app); }
 });

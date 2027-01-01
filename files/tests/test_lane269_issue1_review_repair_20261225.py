@@ -135,15 +135,19 @@ class DefaultsFailClosedTest(unittest.TestCase):
         self.assertFalse(any(e["booked_surface"] for e in entries))
 
     def test_band_min_played_and_thin_exclude_named(self):
+        # Test-change-reason: Peter Stats Best decision
+        # 1 Jan 2027, no 5.00 ceiling, so the 6.5 leg ships.
+        # Thin and min-played exclusions stay named.
         vs = [verdict(1, odds=6.5), verdict(2, thin_data=True),
               verdict(3, played_min=2), verdict(4, played_min=None),
               verdict(5)]
         entries, _ = self.entries(vs, ruling=ruling())
         best = {e["category"]: e for e in entries}["STATS_BEST"]
-        self.assertEqual([l["eventId"] for l in best["legs"]],
-                         ["sr:match:5"])
+        self.assertEqual(
+            sorted(l["eventId"] for l in best["legs"]),
+            ["sr:match:1", "sr:match:5"])
         named = " ".join(best.get("pool_exclusions") or [])
-        for token in ("6.5", "thin", "played_min"):
+        for token in ("thin", "played_min"):
             self.assertIn(token, named)
 
     def test_nonsenior_books_after_peter_ruling_artefact_held(self):

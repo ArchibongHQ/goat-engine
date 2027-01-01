@@ -152,8 +152,14 @@ test('board feed tier fence: free trial gets no codes, paid gets slips, missing 
   const board = loadBoard({ dir });
   const free = boardForTier(board, 'free-trial');
   assert.equal(free.access, 'summary'); assert.deepEqual(free.slips, []); assert.equal(free.freeTrialPick, null); // Test-change-reason: Peter's correction of 20 Dec 2026.
+  assert.ok(!JSON.stringify(free).includes('ABC123'), 'free trial leaked a paid code');
   const paid = boardForTier(board, 'jjc');
-  assert.equal(paid.access, 'full'); assert.equal(paid.slips[0].name, 'Steady 2'); assert.equal(paid.slips[0].code, 'ABC123'); assert.ok(paid.slips[0].loadUrl.includes('ABC123'));
+  assert.equal(paid.access, 'full');
+  // Paid serves the adopted 51 categories and all 63 emitted rows;
+  // steady_2 displays as Double Pick in contract order.
+  assert.equal(paid.board51.length, 51); assert.equal(paid.board63.length, 63);
+  const doublePick = paid.slips.find((s) => s.category === 'steady_2');
+  assert.equal(doublePick.name, 'Double Pick'); assert.equal(doublePick.code, 'ABC123'); assert.ok(doublePick.loadUrl.includes('ABC123'));
   const missing = boardForTier(loadBoard({ dir: join(dir, 'nope') }), 'jjc');
   assert.equal(missing.status, 'empty'); assert.equal(missing.access, 'none'); assert.equal(missing.slips.length, 0);
 });
