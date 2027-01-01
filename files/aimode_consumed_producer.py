@@ -41,6 +41,7 @@ consumed. No agent product or model name is baked in.
 
 import argparse
 import hashlib
+import math
 import json
 import os
 import tempfile
@@ -126,7 +127,42 @@ def _matches(record, task):
     return True
 
 
-def derive_consumed(tasks, evidence, records):
+def _xg_readback_ok(record, joined_events):
+    """True when the joined analysis input carries the xG side.
+
+    Inputs: one apply record and the reopened analysis events.
+    Outputs: True only when the matching event side carries a
+    finite expected-goals for and against figures labelled
+    google_ai. Failure: absent event, absent side, missing or
+    non-finite figure or any other source, backfill included, is
+    False, so a writer claim alone never proves consumption.
+    """
+    event_id = str(record.get("eventId")
+                   or record.get("event_id") or "")
+    side = str(record.get("side") or "")
+    for event in joined_events or []:
+        if not isinstance(event, dict):
+            continue
+        if str(event.get("eventId")
+               or event.get("event_id") or "") != event_id:
+            continue
+        block = (event.get("xg") or {}).get(side) \
+            if isinstance(event.get("xg"), dict) else None
+        if not isinstance(block, dict):
+            return False
+        for key in ("xgf", "xga"):
+            value = block.get(key)
+            if isinstance(value, bool) \
+                    or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value):
+                return False
+        source = str(block.get("src") or block.get("source")
+                     or "").lower()
+        return source == "google_ai"
+    return False
+
+
+def derive_consumed(tasks, evidence, records, joined_events=None):
     """Accepted, joined, consumed ids derived from apply records.
 
     The one derivation both the producer and the caller use, lane
@@ -139,7 +175,11 @@ def derive_consumed(tasks, evidence, records):
     run folder producer limit named in the module header.
     Consumed needs accepted, joined and consumed all 1 on a record
     matching the task and a verbatim answer for its exact query in
-    evidence. Refusals raise ValueError naming the fault.
+    evidence. An expected-goals consumed record also needs
+    readback, with no opt out: the reopened analysis input must
+    carry that side labelled google_ai with finite figures, and
+    a missing joined input refuses by name and counts zero.
+    Refusals raise ValueError naming the fault.
     """
     consumed = []
     accepted = []
@@ -230,6 +270,18 @@ def derive_consumed(tasks, evidence, records):
                 raise ValueError(
                     "consumed task %r has no verbatim evidence for "
                     "its exact query" % (task["task_id"],))
+        field = FIELD_ALIASES.get(
+            str(record.get("field") or ""),
+            str(record.get("field") or ""))
+        if field == "xg" and not _xg_readback_ok(
+                record, joined_events):
+            raise ValueError(
+                "consumed apply record field %r event %r side %r "
+                "has no readback side in the joined analysis "
+                "input: consumed counts zero without readback"
+                % (record.get("field"), record.get("eventId"),
+                   record.get("side")))
+        for task in matched:
             if task["task_id"] in seen:
                 duplicates += 1
                 continue
@@ -243,6 +295,23 @@ def derive_consumed(tasks, evidence, records):
             "consumed": consumed,
             "duplicates_deduped": duplicates,
             "joined_not_consumed": joined_not_consumed}
+
+
+def load_joined_events(run_dir):
+    """Joined analysis events from events.json, empty when absent.
+
+    Inputs: run folder. Outputs: event row list, empty when the
+    file is absent so expected-goals consumed claims fail closed
+    in derive_consumed instead of skipping readback. Failure: a
+    malformed file raises ValueError naming it.
+    """
+    events_path = os.path.join(run_dir, "events.json")
+    if not os.path.exists(events_path):
+        return []
+    packet, _digest = _load_json(events_path, "joined analysis input")
+    rows = packet.get("events") or packet.get("fixtures") or [] \
+        if isinstance(packet, dict) else packet
+    return rows if isinstance(rows, list) else []
 
 
 def produce_consumed(run_dir, pack_path, evidence_path=None,
@@ -271,7 +340,9 @@ def produce_consumed(run_dir, pack_path, evidence_path=None,
         payload, apply_digest = _load_json(apply_path,
                                            "apply records file")
         records = _records_from(payload, apply_path)
-    derived = derive_consumed(tasks, evidence, records)
+    derived = derive_consumed(
+        tasks, evidence, records,
+        joined_events=load_joined_events(run_dir))
     accepted = derived["accepted"]
     joined = derived["joined"]
     consumed = derived["consumed"]

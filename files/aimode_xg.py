@@ -4,11 +4,11 @@
 Peter directive 24 Dec 2026 13:33 WAT: extend AI Mode expected goals
 (xG) to both teams of every fixture acquired daily, missing and
 thin-data fixtures included, only filling gaps that Sportradar,
-gismo or SportyBet do not supply. No query cap. Hits are used as
-data: no downstream google_ai tag and no low-confidence penalty.
-Acquisition provenance lives in the cache envelope for audit only;
-the record analysis consumes carries team, rates, sample,
-competition and source urls, nothing else.
+gismo or SportyBet do not supply. No query cap. Every filled side
+is stamped google_ai, proxy, weight 0.5, measured false and low
+confidence true, so analysis can never read it as measured real
+expected goals at full weight. The stamp is part of the record
+analysis consumes, beside rates, sample, competition and urls.
 
 Flow: build_team_queue(events) -> complete deduplicated team queue
 with exact query per team -> cloud agents run queries, same page
@@ -506,12 +506,164 @@ def ingest_answers(answers, queue, cache=None, fetched_at=None):
     return cache, report
 
 
+def _usable_xg_side(block):
+    """True when one side block carries finite for and against."""
+    return isinstance(block, dict) and _f(block.get("xgf")) \
+        is not None and _f(block.get("xga")) is not None
+
+
+def _stamp_xg_presence(event):
+    """Set oracle_xg and statscoverage from a complete pair.
+
+    Inputs: one event dict. Outputs: True when both sides carry
+    usable figures. Structured oracle_xg already present always
+    wins and is never overwritten. Failure: a one-sided or
+    unusable pair stamps nothing, so trace readers never claim
+    presence the figures do not support.
+    """
+    pair = event.get("xg") if isinstance(event.get("xg"), dict) \
+        else {}
+    if not all(_usable_xg_side(pair.get(side))
+               for side in ("home", "away")):
+        return False
+    if not event.get("oracle_xg"):
+        event["oracle_xg"] = {side: dict(pair[side])
+                               for side in ("home", "away")}
+    coverage = event.get("statscoverage")
+    if not isinstance(coverage, dict):
+        coverage = {}
+        event["statscoverage"] = coverage
+    coverage["xg_present"] = True
+    return True
+
+
+def join_applied_xg(events, applied):
+    """Join applied AI Mode xG into the analysis input rows.
+
+    Inputs: analysis events and applied rows, matched by exact
+    Sportradar eventId only. Outputs: join counts. A google_ai
+    side fills only a side with no usable structured figures, so
+    structured expected goals always win and a measured side is
+    never overwritten. A complete pair also sets oracle_xg where
+    missing and statscoverage xg_present, matching the gapfill
+    writer, so bucket, Arbiter and report traces can see it.
+    Failure: unmatched or unlabelled applied rows join nothing,
+    out-of-bounds figures join nothing, and duplicate applied
+    rows for one eventId raise ValueError naming the event.
+    """
+    by_id = {}
+    for row in applied or []:
+        if isinstance(row, dict) and row.get("eventId"):
+            if row["eventId"] in by_id:
+                raise ValueError(
+                    "duplicate applied expected-goals row for "
+                    "event %r refuses by name" % row["eventId"])
+            by_id[row["eventId"]] = row
+    counts = {"fixtures_joined": 0, "sides_filled": 0,
+              "applied_rows_unmatched": 0}
+    matched = set()
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        source = by_id.get(event.get("eventId"))
+        if source is None:
+            continue
+        matched.add(event["eventId"])
+        pair = event.get("xg")
+        if not isinstance(pair, dict):
+            pair = {}
+        applied_pair = source.get("xg") \
+            if isinstance(source.get("xg"), dict) else {}
+        filled = 0
+        for side in ("home", "away"):
+            block = applied_pair.get(side)
+            if _usable_xg_side(pair.get(side)):
+                continue
+            if not _usable_xg_side(block):
+                continue
+            if str(block.get("src") or block.get("source") or "") \
+                    .lower() != "google_ai":
+                continue
+            # Rebuild from validated fields with the fixed stamp.
+            # A forged kind, weight, measured flag or extra key in
+            # the applied file never rides into analysis, and
+            # figures outside ingest bounds join nothing.
+            xgf, xga = _f(block.get("xgf")), _f(block.get("xga"))
+            sample = _f(block.get("n"))
+            if xgf is None or xga is None or sample is None \
+                    or not RATE_MIN <= xgf <= RATE_MAX \
+                    or not RATE_MIN <= xga <= RATE_MAX \
+                    or sample < SAMPLE_MIN:
+                continue
+            pair[side] = {
+                "xgf": xgf, "xga": xga, "n": int(sample),
+                "competition": block.get("competition"),
+                "season": block.get("season"),
+                "source_urls": block.get("source_urls") or [],
+                "src": "google_ai", "kind": "proxy",
+                "weight": 0.5, "measured": False,
+                "low_confidence": True}
+            filled += 1
+        if filled:
+            event["xg"] = pair
+            counts["fixtures_joined"] += 1
+            counts["sides_filled"] += filled
+        if filled or _usable_xg_side(pair.get("home")):
+            _stamp_xg_presence(event)
+    counts["applied_rows_unmatched"] = len(
+        [event_id for event_id in by_id if event_id not in matched])
+    return counts
+
+
+def reconcile_xg_counts(verdict_names, oracle_names, refused_names):
+    """Reconcile verdict, oracle applied and refusal fixture names.
+
+    Inputs: fixture name lists from the story verdicts carrying
+    football-data xG, the oracle applied file, and the generic
+    word refusal list. Outputs: the three counts with the refusal
+    names in given order. Failure: any drift, a duplicate name,
+    an oracle fixture outside the verdict set, or a refusal that
+    is not exactly the verdict minus oracle difference raises
+    ValueError naming the fixtures, so counts such as 32, 29 and
+    the 3 named refusals cannot drift apart silently. The Oracle
+    matcher itself is not changed here.
+    """
+    sets = {}
+    for label, names in (("verdict", verdict_names),
+                         ("oracle", oracle_names),
+                         ("refused", refused_names)):
+        values = [str(name) for name in names or []]
+        if len(values) != len(set(values)):
+            raise ValueError(
+                "xG count reconciliation: duplicate %s fixture "
+                "names" % label)
+        sets[label] = set(values)
+    if not sets["oracle"] <= sets["verdict"]:
+        raise ValueError(
+            "xG count reconciliation: oracle fixtures outside "
+            "verdict set: %s" % ", ".join(
+                sorted(sets["oracle"] - sets["verdict"])))
+    difference = sets["verdict"] - sets["oracle"]
+    if difference != sets["refused"]:
+        raise ValueError(
+            "xG count reconciliation: verdict minus oracle is %s, "
+            "refusal list is %s" % (
+                ", ".join(sorted(difference)) or "empty",
+                ", ".join(sorted(sets["refused"])) or "empty"))
+    return {"verdict_football_data": len(sets["verdict"]),
+            "oracle_applied": len(sets["oracle"]),
+            "generic_word_refused": list(refused_names or [])}
+
+
 def apply_to_events(events, cache):
     """Write cached xG into event["xg"] for missing sides only.
 
-    Measured sides are never overwritten. Returns a census with
-    denominators: fixtures, sides needed, sides filled, sides
-    still missing named by fixture.
+    Measured sides are never overwritten. Each filled side is
+    stamped google_ai proxy provenance at weight 0.5, measured
+    false, low confidence true. A complete pair sets oracle_xg
+    where missing and statscoverage xg_present. Returns a census
+    with denominators: fixtures, sides needed, sides filled,
+    sides still missing named by fixture.
     """
     census = {"fixtures": 0, "sides_needed": 0, "sides_filled": 0,
               "fixtures_both_sides": 0, "still_missing": []}
@@ -536,6 +688,9 @@ def apply_to_events(events, cache):
                     "competition": record.get("competition"),
                     "season": record.get("season"),
                     "source_urls": record.get("source_urls") or [],
+                    "src": "google_ai", "kind": "proxy",
+                    "weight": 0.5, "measured": False,
+                    "low_confidence": True,
                 }
                 census["sides_filled"] += 1
                 filled_here += 1
@@ -548,6 +703,7 @@ def apply_to_events(events, cache):
                 })
         if pair:
             ev["xg"] = pair
+            _stamp_xg_presence(ev)
         if filled_here == 2:
             census["fixtures_both_sides"] += 1
     return census

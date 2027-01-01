@@ -717,8 +717,10 @@ def _census_view(census, refused, pack=None, tasks=None,
     partition: a task answered but not yet accepted is
     quarantined, refused unknown queries are named apart
     because they were never in the queried universe, and
-    reader-stamped counts only consumed tasks carrying
-    accepted and joined milestones. run_completed is true
+    reader-stamped counts only consumed tasks carrying an
+    explicit reader_consumed milestone beside accepted and
+    joined, stamped from a same-generation verdict, never from
+    the writer milestone list alone. run_completed is true
     only for a claimed owner pass that reached census write;
     duplicate, malformed and empty-pack refusals stay false
     so the booking gate refuses them by name.
@@ -773,7 +775,7 @@ def _census_view(census, refused, pack=None, tasks=None,
         seen = {row for row in milestones
                 if isinstance(row, str)} \
             if isinstance(milestones, (list, tuple)) else set()
-        if {"accepted", "joined"} <= seen:
+        if {"accepted", "joined", "reader_consumed"} <= seen:
             reader_stamped += 1
     return {
         "board_date": census.get("board_date"),
@@ -1008,17 +1010,21 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
                     if isinstance(entry, dict) and entry.get("query"):
                         entries[str(entry["query"])] = entry
     events = []
+    packet = None
     events_path = os.path.join(run_dir, "events.json")
     if os.path.exists(events_path):
         with open(events_path, encoding="utf-8") as handle:
             packet = json.load(handle)
         events = packet.get("events") or packet.get(
             "fixtures") or [] if isinstance(packet, dict) else packet
-    applied = copy.deepcopy(events if isinstance(events, list) else [])
+    if not isinstance(events, list):
+        events = []
+    applied = copy.deepcopy(events)
     by_event = {str(e.get("eventId") or e.get("event_id")): e
                 for e in applied if isinstance(e, dict)}
     # Expected goals through the existing validator and apply.
-    from aimode_xg import apply_to_events, cache_key, ingest_answers
+    from aimode_xg import (apply_to_events, cache_key,
+                           ingest_answers, join_applied_xg)
     queue, answers = [], {}
     for task in tasks:
         if task["field"] != "xg" or task["query"] not in evidence:
@@ -1046,6 +1052,54 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
     if applied:
         apply_to_events(applied, cache)
     accepted_keys = set(report["accepted"])
+    # Non-xG gapfill first, on the applied copy, as before. The
+    # xG join below is the one route into the analysis input:
+    # applied google_ai sides fill missing sides of events.json,
+    # structured sides always win, and no second join route runs.
+    gapfill_joined = {}
+    for task in tasks:
+        if task["field"] == "xg" or task["query"] not in evidence:
+            continue
+        entry = entries.get(task["query"]) or {}
+        event = by_event.get(task["event_id"])
+        status, value, _problems = _task_verdict(
+            task, entry, event, evidence[task["query"]],
+            board_date=board_date)
+        if status == "accepted" and value is not None \
+                and event is not None:
+            from aimode_gapfill import apply_gapfill
+            trace = apply_gapfill(event, [{
+                "field": task["field"], "side": task["side"],
+                "value": value, "status": "accepted"}],
+                run_date=board_date)
+            if trace and trace[0].get("written_to"):
+                gapfill_joined[task["task_id"]] = 1
+    join_counts = join_applied_xg(events, applied)
+    if join_counts["sides_filled"] and packet is not None:
+        if isinstance(packet, dict):
+            if isinstance(packet.get("events"), list):
+                packet["events"] = events
+            elif isinstance(packet.get("fixtures"), list):
+                packet["fixtures"] = events
+            _write_json(events_path, packet)
+        else:
+            _write_json(events_path, events)
+    _write_json(os.path.join(
+        run_dir, "events_aimode_applied.json"), applied)
+    # Readback: consumed for xG is stamped only from the joined
+    # analysis input reopened from disk, never from the copy the
+    # writer just made. A side absent there, or carrying any
+    # other source, counts accepted at most and consumed zero.
+    readback_by_event = {}
+    if os.path.exists(events_path):
+        with open(events_path, encoding="utf-8") as handle:
+            readback = json.load(handle)
+        readback_rows = readback.get("events") or readback.get(
+            "fixtures") or [] if isinstance(readback, dict) \
+            else readback
+        readback_by_event = {
+            str(e.get("eventId") or e.get("event_id")): e
+            for e in readback_rows or [] if isinstance(e, dict)}
     records = []
     for task in tasks:
         accepted = joined = consumed = 0
@@ -1059,26 +1113,35 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
                     event or {}).get("league")) if team else None
                 if key in accepted_keys:
                     accepted = 1
-                    side_block = ((event or {}).get("xg") or {}).get(
+                    readback_event = readback_by_event.get(
+                        task["event_id"]) or {}
+                    side_block = (
+                        readback_event.get("xg") or {}).get(
                         task["side"])
+                    applied_block = (
+                        (event or {}).get("xg") or {}).get(
+                        task["side"]) or {}
+                    # Values must match this run accepted side, so
+                    # a stale google_ai side from an earlier
+                    # generation cannot stamp a fresh task.
                     if isinstance(side_block, dict) and \
-                            side_block.get("xgf") is not None:
+                            side_block.get("xgf") is not None and \
+                            side_block.get("xgf") == \
+                            applied_block.get("xgf") and \
+                            side_block.get("xga") == \
+                            applied_block.get("xga") and \
+                            str(side_block.get("src")
+                                or side_block.get("source")
+                                or "").lower() == "google_ai":
                         joined = consumed = 1
+            elif task["task_id"] in gapfill_joined:
+                accepted = joined = consumed = 1
             else:
                 status, value, _problems = _task_verdict(
                     task, entry, event, evidence[task["query"]],
                     board_date=board_date)
                 if status == "accepted" and value is not None:
                     accepted = 1
-                    if event is not None:
-                        from aimode_gapfill import apply_gapfill
-                        trace = apply_gapfill(event, [{
-                            "field": task["field"],
-                            "side": task["side"], "value": value,
-                            "status": "accepted"}],
-                            run_date=board_date)
-                        if trace and trace[0].get("written_to"):
-                            joined = consumed = 1
         records.append({
             "field": task["field"], "eventId": task["event_id"],
             "side": task["side"], "accepted": accepted,
@@ -1088,8 +1151,6 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
                 evidence)
     _write_json(os.path.join(run_dir, "aimode_apply_records.json"),
                 records)
-    _write_json(os.path.join(
-        run_dir, "events_aimode_applied.json"), applied)
     canonical_pack = os.path.join(
         run_dir, "aimode_cloud_query_pack.json")
     _write_json(canonical_pack, pack)

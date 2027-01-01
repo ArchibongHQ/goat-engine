@@ -2,9 +2,10 @@
 """AI Mode expected goals for every fixture, consumption traces.
 
 Peter directive 24 Dec 2026 13:33 WAT: both teams every daily
-fixture where structured xG is absent, no cap, no downstream
-google_ai tag, no low-confidence penalty, gap-fill only, and
-proof analysis actually consumes the data.
+fixture where structured xG is absent, no cap, gap-fill only,
+and proof analysis actually consumes the data. Provenance law
+since the 1 January 2027 trace: filled sides carry the
+google_ai proxy label at weight 0.5, never measured real.
 """
 import copy
 import json
@@ -182,19 +183,19 @@ class ApplyAndConsume(unittest.TestCase):
         split_low = t1.expected_goals_split(low, None)
         split_high = t1.expected_goals_split(high, None)
         self.assertEqual(split_low["kind"], "xg")
-        self.assertEqual(split_low["source"], "backfill_xg")
+        self.assertEqual(split_low["source"], "google_ai")
         self.assertLess(split_low["total"], split_high["total"])
         rate_low = t1.rate_fixture(low, {}, None, None)
         rate_high = t1.rate_fixture(high, {}, None, None)
-        self.assertEqual(rate_low["attack_home_source"], "backfill_xg")
-        self.assertEqual(rate_low["xg_source"], "backfill_xg")
+        self.assertEqual(rate_low["attack_home_source"], "google_ai")
+        self.assertEqual(rate_low["xg_source"], "google_ai")
         self.assertLess(rate_low["lam_total"], rate_high["lam_total"])
         self.assertLess(rate_low["p_model_pct"],
                         rate_high["p_model_pct"])
         self.assertLess(rate_low["combined_xg"],
                         rate_high["combined_xg"])
 
-    def test_story_features_trace_full_weight(self):
+    def test_story_features_trace_proxy_weight(self):
         low, _ = self.filled(home_xgf=0.8, away_xgf=0.7)
         high, _ = self.filled(home_xgf=2.4, away_xgf=2.1)
         feats_low = story_selector.build_features(copy.deepcopy(low))
@@ -202,9 +203,10 @@ class ApplyAndConsume(unittest.TestCase):
             copy.deepcopy(high))
         self.assertEqual(feats_low["xg_home_pg"], 0.8)
         self.assertEqual(feats_high["xg_home_pg"], 2.4)
-        self.assertEqual(feats_high["xg_w_home"], 1.0)
-        self.assertEqual(feats_high["xg_w_away"], 1.0)
-        self.assertEqual(feats_high["xg_kind"], "real")
+        self.assertEqual(feats_high["xg_w_home"], 0.5)
+        self.assertEqual(feats_high["xg_w_away"], 0.5)
+        self.assertEqual(feats_high["xg_kind"], "proxy")
+        self.assertEqual(feats_high["xg_source"], "google_ai")
         self.assertTrue(feats_high["xg_pair_complete"])
         lam_low = story_selector.stats_lambdas(feats_low)
         lam_high = story_selector.stats_lambdas(feats_high)

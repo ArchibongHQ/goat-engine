@@ -39,11 +39,11 @@ class CensusStatesTest(unittest.TestCase):
         census = job.census()
         self.assertEqual(census["funnel"], {
             "answered": 1, "accepted": 1, "joined": 1,
-            "consumed": 1, "affected": 1})
+            "consumed": 1, "reader_consumed": 0, "affected": 1})
         self.assertEqual(census["xg"]["funnel"]["affected"], 1)
         self.assertEqual(census["by_field"]["referee"]["funnel"], {
             "answered": 0, "accepted": 0, "joined": 0,
-            "consumed": 0, "affected": 0})
+            "consumed": 0, "reader_consumed": 0, "affected": 0})
         self.assertEqual(census["by_state"]["consumed"], 1)
 
     def test_direct_consumed_invents_no_accepted_or_joined(self):
@@ -97,7 +97,8 @@ class CensusStatesTest(unittest.TestCase):
             self.assertEqual(result["exit_code"], 0)
             self.assertEqual(result["census"]["funnel"], {
                 "answered": 1, "accepted": 1, "joined": 1,
-                "consumed": 1, "affected": 1})
+                "consumed": 1, "reader_consumed": 0,
+                "affected": 1})
 
     def test_caller_unknown_stage_id_marks_nothing(self):
         pack = {"tiers": [{"tier": "xg_all_fixtures", "entries": [

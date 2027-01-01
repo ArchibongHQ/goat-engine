@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """AI Mode backfill consumption census (24 Dec 2026).
 
-Peter rule: accepted backfill data is used as data. It carries no
-source tag and no confidence penalty in analysis, slips or the
-board face. Provenance stays in the audit appendix only, so a value
-can still be traced to its query and cache record.
+Accepted backfill data is used as data with truthful provenance.
+Google AI Mode expected goals carry the google_ai proxy label at
+weight 0.5, measured false, and reader consumed counts only from
+a same-generation verdict carrying that label.
 
 This census proves the chain per field instead of counting blocks
 that were merely attached:
@@ -1035,9 +1035,27 @@ def _summary_records(summary):
 
 
 def _verdict_rows(verdicts):
+    """Verdict rows, document generation injected where row lacks it.
+
+    Inputs: verdict list or document dict. Outputs: row dicts.
+    A row generation always wins over the document generation, so
+    a stale row inside a fresh document still fails the reader
+    generation check by name.
+    """
+    generation = None
     if isinstance(verdicts, dict):
+        generation = verdicts.get("generation_id") \
+            or verdicts.get("generation")
         verdicts = verdicts.get("verdicts") or []
-    return [v for v in (verdicts or []) if isinstance(v, dict)]
+    rows = []
+    for verdict in verdicts or []:
+        if not isinstance(verdict, dict):
+            continue
+        if generation and not (verdict.get("generation_id")
+                               or verdict.get("generation")):
+            verdict = dict(verdict, generation_id=generation)
+        rows.append(verdict)
+    return rows
 
 
 def _event_rows(events):
@@ -1093,19 +1111,17 @@ def _xg_reader_consumed(verdict, record, field):
     """Reader proof for one expected-goals team record.
 
     The story and Tier 1 readers stamp the side weight they
-    actually used on the verdict: xg_kind real, the backfill
-    source label, and xg_w_home or xg_w_away above zero for the
-    side this record names. That stamp is reader output, not
-    attachment. A side with weight zero was not consumed, and a
-    record whose team matches neither side proves nothing.
+    actually used on the verdict. A backfill side stamps xg_kind
+    real with the backfill source label. A Google AI Mode side
+    stamps xg_kind proxy, per-side source google_ai, and side
+    weight above zero and at most 0.5, and counts only when the
+    record and verdict carry the same non-empty generation, so
+    a stale generation verdict never stamps reader consumed for
+    this census. That stamp is reader output, not attachment.
+    A side with weight zero was not consumed, and a record whose
+    team matches neither side proves nothing.
     """
     if field != "expected_goals" or not isinstance(verdict, dict):
-        return False
-    if str(verdict.get("xg_kind") or "").lower() != "real":
-        return False
-    source = str(verdict.get("xg_src")
-                 or verdict.get("xg_source") or "").lower()
-    if source not in ("backfill_xg", "backfill", "gapfill"):
         return False
     team = str(record.get("team") or record.get("unit_id")
                or "").strip().lower()
@@ -1118,9 +1134,30 @@ def _xg_reader_consumed(verdict, record, field):
     if side is None:
         return False
     try:
-        return float(verdict.get("xg_w_" + side) or 0) > 0
+        weight = float(verdict.get("xg_w_" + side) or 0)
     except (TypeError, ValueError):
         return False
+    if not math.isfinite(weight) or weight <= 0:
+        return False
+    kind = str(verdict.get("xg_kind") or "").lower()
+    source = str(verdict.get("xg_src")
+                 or verdict.get("xg_source") or "").lower()
+    side_source = str(verdict.get("xg_%s_source" % side)
+                      or "").lower()
+    if side_source == "google_ai" or (
+            not side_source and source == "google_ai"):
+        record_generation = str(
+            record.get("generation_id")
+            or record.get("generation") or "").strip()
+        verdict_generation = str(
+            verdict.get("generation_id")
+            or verdict.get("generation") or "").strip()
+        return bool(record_generation
+                    and record_generation == verdict_generation
+                    and kind == "proxy" and weight <= 0.5)
+    if kind != "real":
+        return False
+    return source in ("backfill_xg", "backfill", "gapfill")
 
 
 def _verdict_value(verdict, field):
@@ -1751,6 +1788,45 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                                       or record.get(
                                           "consumed_arbiter")):
                     value = True
+                if field == "expected_goals" and value \
+                        and not record.get("_summary_count") \
+                        and not record.get("consumed_verdict") \
+                        and not record.get("consumed_arbiter"):
+                    # Writer claim alone never counts. Proof is a
+                    # same-generation reader verdict or readback
+                    # of the labelled side in the joined input.
+                    _eid = _event_id(record)
+                    _verdict = verdict_by_id.get(_eid)
+                    _event = event_by_id.get(_eid) or {}
+                    _pair = _event.get("xg") \
+                        if isinstance(_event.get("xg"), dict) else {}
+                    _team = str(record.get("team")
+                                or record.get("unit_id")
+                                or "").strip().lower()
+                    _side = None
+                    if _team and _team == str(
+                            _event.get("home") or "").strip().lower():
+                        _side = "home"
+                    elif _team and _team == str(
+                            _event.get("away") or "").strip().lower():
+                        _side = "away"
+                    _block = _pair.get(_side) if _side else None
+                    _readback = isinstance(_block, dict) and all(
+                        isinstance(_block.get(k), (int, float))
+                        and not isinstance(_block.get(k), bool)
+                        and math.isfinite(_block[k])
+                        for k in ("xgf", "xga")) and str(
+                        _block.get("src") or _block.get("source")
+                        or "").lower() in (
+                        "google_ai", "backfill_xg", "gapfill",
+                        "backfill", "xg_gapfill")
+                    _reader = _verdict is not None and \
+                        _xg_reader_consumed(_verdict, record, field)
+                    if not (_readback or _reader):
+                        value = 0
+                        rec["_conflicts"].add(
+                            "expected_goals_consumed_without_"
+                            "readback_or_reader:%s" % (_eid or unit))
             else:
                 value = record.get(stage)
             if value is not None:

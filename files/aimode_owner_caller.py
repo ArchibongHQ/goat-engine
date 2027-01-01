@@ -516,6 +516,7 @@ def _rederive(consumed_path, sidecar, pack, lists):
     if not any(lists.values()):
         return
     from aimode_consumed_producer import derive_consumed
+    from aimode_consumed_producer import load_joined_events
     from aimode_consumed_producer import _records_from
     folder = os.path.dirname(os.path.abspath(consumed_path))
     if not sidecar.get("apply_sha256"):
@@ -542,8 +543,9 @@ def _rederive(consumed_path, sidecar, pack, lists):
         raise ValueError(
             "consumed record provenance apply_records count does "
             "not match the apply records file")
-    derived = derive_consumed(tasks_from_tiers(pack), evidence,
-                              records)
+    derived = derive_consumed(
+        tasks_from_tiers(pack), evidence, records,
+        joined_events=load_joined_events(folder))
     for stage in ("accepted", "joined", "consumed"):
         if derived[stage] != lists[stage]:
             raise ValueError(

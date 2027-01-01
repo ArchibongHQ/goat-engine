@@ -65,7 +65,8 @@ KEPT_ANSWERED_STATES = frozenset({"answered", "accepted", "joined"})
 # Census funnel stages in order. Affected is a milestone, not a state:
 # a consumed answer that changed a selection. It never gates analysis,
 # which must already have run for affected to be known.
-FUNNEL_STAGES = ("answered", "accepted", "joined", "consumed", "affected")
+FUNNEL_STAGES = ("answered", "accepted", "joined", "consumed",
+                 "reader_consumed", "affected")
 
 
 class AcquisitionJob:
@@ -311,15 +312,17 @@ class AcquisitionJob:
         received can change a selection. Idempotent per stage.
         """
         self._require_owner(agent_id, now)
-        if stage not in ("accepted", "joined", "affected"):
+        if stage not in ("accepted", "joined", "reader_consumed",
+                         "affected"):
             raise ValueError("unknown milestone stage: %r" % (stage,))
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError("unknown task_id: %r" % (task_id,))
-        if stage == "affected" and task["state"] != "consumed":
+        if stage in ("reader_consumed", "affected") \
+                and task["state"] != "consumed":
             raise ValueError(
-                "task %r in state %r cannot be affected, not consumed"
-                % (task_id, task["state"]))
+                "task %r in state %r cannot be %s, not consumed"
+                % (task_id, task["state"], stage))
         if stage in ("accepted", "joined") and task["state"] in (
                 "pending", "claimed", "unavailable_named", "expired"):
             raise ValueError(

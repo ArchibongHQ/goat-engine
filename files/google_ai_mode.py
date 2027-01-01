@@ -8059,7 +8059,8 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
     """
     if not state or not state.get("claimed"):
         return state
-    from aimode_consumed_producer import FIELD_ALIASES, derive_consumed
+    from aimode_consumed_producer import (FIELD_ALIASES, derive_consumed,
+                                          load_joined_events)
     from aimode_owner_caller import ANSWERS_NAME, run_caller
     tasks = state["tasks"]
     matched = []
@@ -8095,7 +8096,9 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
         return wait
     answers.update(saved or {})
     try:
-        derived = derive_consumed(tasks, answers, matched)
+        derived = derive_consumed(
+            tasks, answers, matched,
+            joined_events=load_joined_events(str(run_dir)))
     except ValueError as exc:
         wait = _owner_wait(
             agent, state["pack"], tasks,
