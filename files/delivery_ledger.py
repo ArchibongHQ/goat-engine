@@ -357,7 +357,7 @@ def make_claim_key(run_date, generation, channel, payload_sha256):
         payload_sha256 or "unhashed")
 
 
-_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+_HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _GENERATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 
@@ -380,7 +380,7 @@ def _canonical_generation(value):
         return None
     if not _GENERATION_RE.match(text):
         raise ValueError("malformed board generation %r" % (value,))
-    return text
+    return re.sub(r"[._:-]+", "-", text.lower())
 
 
 def _generation_of(generation, content):
@@ -444,6 +444,10 @@ _CONFUSABLES = {
     "\u0456": "i", "\u0458": "j", "\u04bb": "h",
     "\u043c": "m", "\u0442": "t", "\u0432": "b",
     "\u043a": "k", "\u043d": "h",
+    "\u03b1": "a", "\u03b5": "e", "\u03bf": "o",
+    "\u03c1": "p", "\u03c4": "t", "\u03b9": "i",
+    "\u03ba": "k", "\u03bd": "v", "\u03c7": "x",
+    "\u03bc": "u", "\u03b7": "n",
 }
 
 
@@ -451,7 +455,8 @@ def _fold_identity(text):
     """Unicode-fold an identity label: compatibility forms and
     common confusables collapse to their ASCII reading."""
     import unicodedata
-    folded = unicodedata.normalize("NFKC", str(text or ""))
+    folded = unicodedata.normalize(
+        "NFKC", str(text or "")).lower()
     folded = "".join(_CONFUSABLES.get(c, c) for c in folded)
     folded = unicodedata.normalize("NFKD", folded)
     return "".join(c for c in folded
@@ -768,7 +773,9 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if (entry.get("run_date") or key_date) != run_date:
             continue
         entry_artifact = entry.get("artifact") or key_artifact
-        if require_artifact and entry_artifact != artifact:
+        if require_artifact and not (
+                _is_withheld_artifact(entry_artifact)
+                and _is_withheld_artifact(artifact)):
             continue
         entry_channel = entry.get("channel") \
             or entry.get("chat_id") or key_chat
@@ -804,7 +811,7 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
 def _withheld_page_hash_entry(ledger, run_date, artifact,
                               chat_id, page_hash):
     """Existing withheld send for this exact page and channel kind."""
-    if artifact != NOTICE_ARTIFACT or not page_hash:
+    if not _is_withheld_artifact(artifact) or not page_hash:
         return None, None
     return _payload_claim_entry(
         ledger, run_date, artifact, chat_id, page_hash,
@@ -829,8 +836,8 @@ def check_before_send(ledger, run_date, artifact, chat_id,
         ledger, run_date, artifact, chat_id, content_sha256,
         generation=generation,
         statuses=(SENT, INTENDED, AMBIGUOUS, FAILED_TERMINAL)
-        if artifact == NOTICE_ARTIFACT else (SENT, INTENDED, AMBIGUOUS),
-        require_artifact=artifact == NOTICE_ARTIFACT)
+        if _is_withheld_artifact(artifact) else (SENT, INTENDED, AMBIGUOUS),
+        require_artifact=_is_withheld_artifact(artifact))
     if page_entry is not None:
         return (False,
                 "payload claim %s already %s for %s channel kind "
@@ -921,9 +928,9 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
             (content or {}).get("content_sha256"),
             generation=generation,
             statuses=(SENT, INTENDED, AMBIGUOUS, FAILED_TERMINAL)
-            if artifact == NOTICE_ARTIFACT
+            if _is_withheld_artifact(artifact)
             else (SENT, INTENDED, AMBIGUOUS),
-            require_artifact=artifact == NOTICE_ARTIFACT)
+            require_artifact=_is_withheld_artifact(artifact))
         if (entry or {}).get("status") == SENT or \
                 (page_entry or {}).get("status") == SENT:
             raise AlreadyDeliveredError(reason)
@@ -1277,13 +1284,17 @@ def notice_business_id(run_date, channel, artifact, content_sha256):
     retained permanently (no dedup time window; a window would let the
     daily-burst duplicate writer back in after it expired).
     """
-    return "%s|%s|%s|%s" % (run_date, channel, artifact, content_sha256)
+    artifact_id = ("withheld" if _is_withheld_artifact(artifact)
+                   else _canonical_artifact(artifact))
+    return "%s|%s|%s|%s" % (
+        run_date, _canonical_label(channel), artifact_id,
+        _canonical_hash(content_sha256) or content_sha256)
 
 
 def _notice_content_hash(content_hash, dedupe_content, source_file,
                          event, note, artifact):
     if content_hash:
-        return content_hash
+        return _canonical_hash(content_hash) or content_hash
     if dedupe_content is not None:
         if isinstance(dedupe_content, (dict, list)):
             raw = json.dumps(dedupe_content, sort_keys=True,
@@ -1361,10 +1372,12 @@ def record_notice(path, run_date, *, artifact=None,
         except OSError:
             source_proof = None
     business_id = notice_business_id(run_date, chat_id, artifact, digest)
-    page_hash = (source_proof or {}).get("content_sha256")
+    page_hash = _canonical_hash(
+        (source_proof or {}).get("content_sha256"))
     page_hashes = {page_hash} if page_hash else set()
-    page_hashes.update(re.findall(r"\b[0-9a-f]{64}\b",
-                                  str(note or "")))
+    page_hashes.update(
+        h.lower() for h in re.findall(
+            r"\b[0-9a-fA-F]{64}\b", str(note or "")))
     page_hash_business_id = (
         notice_business_id(run_date, "withheld-page", artifact,
                            page_hash) if page_hash else None)
@@ -1375,19 +1388,21 @@ def record_notice(path, run_date, *, artifact=None,
             out["business_id"] = business_id
             out["deduplicated"] = True
             return out
-        if artifact != NOTICE_ARTIFACT or not page_hashes:
+        if not _is_withheld_artifact(artifact) or not page_hashes:
             continue
         if existing.get("run_date") != run_date:
             continue
-        if existing.get("artifact") != artifact:
+        if not _is_withheld_artifact(existing.get("artifact")):
             continue
         existing_hashes = {
-            existing.get("source_sha256"),
-            existing.get("page_sha256"),
-            existing.get("content_sha256"),
+            _canonical_hash(existing.get("source_sha256")),
+            _canonical_hash(existing.get("page_sha256")),
+            _canonical_hash(existing.get("content_sha256")),
         }
-        existing_hashes.update(re.findall(
-            r"\b[0-9a-f]{64}\b", str(existing.get("note") or "")))
+        existing_hashes.update(
+            h.lower() for h in re.findall(
+                r"\b[0-9a-fA-F]{64}\b",
+                str(existing.get("note") or "")))
         if page_hashes.intersection(existing_hashes):
             out = dict(existing)
             out["business_id"] = _existing_notice_business_id(existing)
@@ -1552,7 +1567,7 @@ def presentation_id_of(evidence):
 # fields beside the free-text note, so a receipt cannot disagree
 # with itself. WAT is UTC+1 year round (Africa/Lagos, no DST).
 _WAT = timezone(timedelta(hours=1))
-_EVIDENCE_SHA_RE = re.compile(r"artifact sha256:([0-9a-f]{64})")
+_EVIDENCE_SHA_RE = re.compile(r"artifact sha256:([0-9a-fA-F]{64})")
 _PRESENTED_RE = re.compile(
     r"presented[^0-9]*(\d{1,2}):(\d{2})\s*WAT", re.IGNORECASE)
 

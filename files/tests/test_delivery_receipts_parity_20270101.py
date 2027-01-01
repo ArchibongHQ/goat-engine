@@ -312,6 +312,13 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
             dl.record_intent(
                 self.path, "2027-01-01", "w\u0456thheld.html", "123")
 
+    def test_generation_and_greek_identity(self):
+        self.assertEqual(dl._canonical_generation("GEN_1"), "gen-1")
+        self.assertEqual(dl.artifact_family("c\u03bfdes_text"),
+                         "codes")
+        self.assertEqual(dl.channel_kind("dashb\u03bfard:primary"),
+                         "dashboard")
+
 
 if __name__ == "__main__":
     unittest.main()
