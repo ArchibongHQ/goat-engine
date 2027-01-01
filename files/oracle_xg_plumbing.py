@@ -201,6 +201,11 @@ def _primed_urlopen(original, jar):
     return patched
 
 
+def _prime_seasons(seasons, clock_season):
+    """Board seasons plus the Oracle clock seasons, sorted."""
+    return sorted(set(seasons) | {clock_season - 1, clock_season})
+
+
 def _understat_fetch_main(argv):
     """Run verbatim Oracle fetch_xg with a primed session.
 
@@ -216,12 +221,11 @@ def _understat_fetch_main(argv):
     seasons = [int(s) for s in argv[argv.index("--seasons") + 1:]]
     sys.path.insert(0, str(tools))
     import fetch_xg
-    # Oracle advanced fetch uses the clock season, not the argv
-    # seasons, so prime the union of both or priming can miss.
-    import datetime as _dt
-    _now = _dt.datetime.now()
-    _clock = _now.year if _now.month >= 8 else _now.year - 1
-    prime_seasons = sorted(set(seasons) | {_clock - 1, _clock})
+    # Oracle advanced fetch uses its own UTC clock season, not
+    # the argv seasons, so prime the union of both or priming
+    # can miss the pages Oracle actually requests.
+    _clock = fetch_xg.current_understat_season()
+    prime_seasons = _prime_seasons(seasons, _clock)
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(jar))

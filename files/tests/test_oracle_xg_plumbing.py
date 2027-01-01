@@ -1043,8 +1043,11 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
                 json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
                                          "src": "understat"}}),
                 encoding="utf-8")
-            with mock.patch.object(o, "oracle_python",
-                                   return_value="/sentinel/python"):
+            with mock.patch.dict(os.environ,
+                                 {o.AI_MODE_OWNER_ENV:
+                                  o.ORACLE_AI_MODE_OWNER}), \
+                    mock.patch.object(o, "oracle_python",
+                                      return_value="/sentinel/python"):
                 o.run_oracle_chain(run_dir, runner=runner, retries=0,
                                    retry_delay=0)
         browser_steps = {"fetch_xg.py", "fetch_fotmob_xg.py",
@@ -1159,6 +1162,12 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
                     os.environ.pop("ORACLE_XG_PYTHON", None)
                 else:
                     os.environ["ORACLE_XG_PYTHON"] = old
+
+    def test_prime_seasons_union_board_and_clock(self):
+        self.assertEqual(o._prime_seasons([2020, 2021], 2026),
+                         [2020, 2021, 2025, 2026])
+        self.assertEqual(o._prime_seasons([2025, 2026], 2026),
+                         [2025, 2026])
 
     def test_zero_matched_tiers_name_gaps(self):
         def runner(cmd, **kwargs):
