@@ -543,7 +543,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
     status: cat === 'singles_basket' && ['booked','short','BOOKED','SHORT_SHIPPED'].includes(status)
-        && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code')))
+        && snapshotRows(readField(row, 'subentries'), 32).length <= 10
+        && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code'))
+          && ['bookable','alias'].includes(readField(x, 'state'))
+          && Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')))
       ? 'booked'
       : code && (readField(row, 'alias_target')
         ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'))

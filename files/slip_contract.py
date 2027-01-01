@@ -908,11 +908,17 @@ def expand_singles_basket(slips):
             raise ValueError(
                 "adopted basket inherited code or link refused: %s"
                 % ",".join(inherited))
-        if slip.get("singles") and slip.get("subentries"):
+        if slip.get("singles") and slip.get("subentries") \
+                and slip.get("singles") != slip.get("subentries"):
             raise ValueError("adopted basket mixed singles and subentries refused")
         singles = slip.get("singles") or slip.get("subentries") or []
         if singles and slip.get("legs"):
-            raise ValueError("adopted basket mixed legs and subentries refused")
+            single_legs = [x.get("legs", [None])[0] if isinstance(x, dict)
+                           and isinstance(x.get("legs"), list) and x.get("legs")
+                           else None for x in singles]
+            if slip.get("legs") != single_legs:
+                raise ValueError("adopted basket mixed legs and subentries refused")
+            slip = {**slip, "legs": []}
         if slip.get("status") in ("EMPTY", "UNAVAILABLE", "empty") and (singles or slip.get("legs")):
             raise ValueError("adopted basket empty status with legs refused")
         for single in singles:
