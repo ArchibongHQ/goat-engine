@@ -740,7 +740,8 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
           && /(?:^|[^a-z0-9])[a-z0-9]{6}(?:$|[^a-z0-9])/.test(t)
       : /^[a-z0-9]{6}$/.test(t)
         || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
-    || /(?:^|[^a-z0-9])[a-z](?: [a-z]){5}(?:$|[^a-z0-9])/.test(t)
+    || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
+    || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
     || /[a-z]{3}-[a-z]{3}/.test(t)
     || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/.test(t);
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
@@ -787,7 +788,7 @@ export function cleanFeatured12(raw) {
     const identityConflict = ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
-        return v.startsWith('feeling_lucky')
+        return v.includes('feeling_lucky')
           || (f !== 'name' && v && v !== key);
       })
       || (canonFeaturedIdentity(readField(slip, 'section'))
@@ -795,8 +796,11 @@ export function cleanFeatured12(raw) {
           !== 'featured12')
       || (slotClaim !== undefined && slotClaim !== null
         && slotClaim !== identity.slot)
-      || ['external_dispatch', 'named_exception'].includes(
-        canonFeaturedIdentity(readField(slip, 'type')));
+      || ['external_dispatch', 'named_exception', 'whatsapp'].some(
+        (w) => canonFeaturedIdentity(readField(slip, 'type')).includes(w))
+      || (canonFeaturedIdentity(readField(slip, 'name'))
+          .includes('featured_slot_12')
+        && key !== 'slot12_pending_category');
     const statusRaw = identityConflict ? 'EMPTY'
       : readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';

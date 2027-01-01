@@ -43,7 +43,8 @@ SLOT={c[0]:i for i,c in enumerate(CATS,1)}
 FEELING_LUCKY_KEYS={"feeling_lucky","feeling_lucky_whatsapp"}
 CODE_LINK_FIELDS=("booking_code","booking_codes","bookingCode",
  "bookingCodes","code","loadUrl","load_url","loadURL","url","link",
- "href","booking_link","sportybet_link","shareCode","share_code")
+ "href","booking_link","sportybet_link","sportyBetLink","shareCode","share_code",
+ "share_url","booking_url","sportybetLink")
 
 def row_identity(key):
     """Namespaced Featured identity: row_id, section, slot, source_key.
@@ -71,8 +72,9 @@ def _identity_values(slip):
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
     if not isinstance(slip,dict): return False
-    if _canon_identity(slip.get("type"))=="external_dispatch": return True
-    return any(v in FEELING_LUCKY_KEYS or v.startswith("feeling_lucky_")
+    t=_canon_identity(slip.get("type"))
+    if "external_dispatch" in t or "whatsapp" in t: return True
+    return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v
                for v in _identity_values(slip))
 
 def _identity_conflict(slip):
@@ -87,6 +89,9 @@ def _identity_conflict(slip):
     if section and section!="featured12": return True
     slot=slip.get("slot")
     if slot is not None and slot!=SLOT[key]: return True
+    name=_canon_identity(slip.get("name"))
+    if "featured_slot_12" in name and key!="slot12_pending_category":
+        return True
     return False
 
 def _is_named_exception_row(slip):
@@ -103,7 +108,31 @@ def _is_named_exception_row(slip):
 def _strip_code_link(slip):
     for field in CODE_LINK_FIELDS:
         slip[field]=[] if field=="booking_codes" else None
+    for field in list(slip):
+        c=_canon_identity(field)
+        if any(w in c for w in ("code","link","url","href","share")) \
+                and field not in CODE_LINK_FIELDS:
+            slip[field]=None
+    if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
+        slip["note"]=None
     return slip
+
+def _code_shaped_text(v):
+    """True when free text carries a code, link or split code."""
+    if not isinstance(v,str): return False
+    t=v.strip()
+    if re.search(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/\S*)?",t,re.I):
+        return True
+    if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])",t):
+        # Six character token with a digit, or beside code wording.
+        for tok in re.findall(r"[A-Za-z0-9]{6}",t):
+            if any(c.isdigit() for c in tok): return True
+        if re.search(r"\b(code|link|share)\b",t,re.I): return True
+    if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9] ){5}[A-Za-z0-9](?![A-Za-z0-9])",t):
+        return True
+    if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{2} ){2}[A-Za-z0-9]{2}(?![A-Za-z0-9])",t):
+        return True
+    return False
 
 def _refuse_row(slip,reason):
     slip["status"]="NAMED_EXCEPTION"; slip["legs"]=[]
@@ -624,14 +653,15 @@ def render_featured12_html(board):
         if _is_named_exception_row(slip):
             slip=_refuse_row(dict(slip),
               "Featured slot 12 category not named yet; named exception row, never padded")
-        title=str(slip.get("name") or "")
+        title=SPEC[slip["key"]][1]
         if slip.get("status")=="SHORT_SHIPPED":
             title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
         out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
           _esc(slip.get("status")),slip.get("legs_count",0),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
-        if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
+        if slip.get("shortfall_reason") and not _code_shaped_text(str(slip["shortfall_reason"])):
+            out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
         if slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
                 and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code):
