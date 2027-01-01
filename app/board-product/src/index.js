@@ -750,6 +750,9 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
         'chelsea', 'liverpool', 'tottenham', 'newcastle'].includes(w))
     || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
     || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
+    || /(?:^|[^a-z0-9])[a-z0-9]{3} [a-z0-9]{3}(?:$|[^a-z0-9])/i.test(t)
+    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9])/gi) || [])
+      .some((w) => w.replace(/-/g, '').length === 6)
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
     || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t);
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
@@ -757,7 +760,7 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
 const canonFeaturedIdentity = (v) => typeof v === 'string'
   ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-    .toLowerCase().replace('feelinglucky', 'feeling_lucky')
+    .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12')
     .replace(/^featured12_/, '') : '';
 function cleanFeaturedLeg(leg) {
   const fixture = boundFeaturedText(readField(leg, 'fixture'));
@@ -794,10 +797,10 @@ export function cleanFeatured12(raw) {
     }
     const slotClaim = readField(slip, 'slot');
     const identityConflict = ['source_key', 'sourceKey', 'row_id',
-      'rowId', 'category', 'name'].some((f) => {
+      'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
         return v.includes('feeling_lucky')
-          || (f !== 'name' && v && v !== key);
+          || (f !== 'name' && v && v !== canonFeaturedIdentity(key));
       })
       || (canonFeaturedIdentity(readField(slip, 'section'))
         && canonFeaturedIdentity(readField(slip, 'section'))

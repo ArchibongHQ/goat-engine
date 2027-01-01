@@ -61,13 +61,13 @@ def _canon_identity(v):
     if not isinstance(v,str): return ""
     t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",v.strip())
     t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
-    t=t.replace("feelinglucky","feeling_lucky")
+    t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12")
     if t.startswith("featured12_"): t=t[len("featured12_"):]
     return t
 
 def _identity_values(slip):
     return [_canon_identity(slip.get(f)) for f in
-      ("key","source_key","sourceKey","row_id","rowId","category","name")]
+      ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source")]
 
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
@@ -84,7 +84,7 @@ def _identity_conflict(slip):
     if not isinstance(key,str) or key not in SLOT: return True
     for f in ("source_key","sourceKey","row_id","rowId","category"):
         v=_canon_identity(slip.get(f))
-        if v and v!=key: return True
+        if v and v!=_canon_identity(key): return True
     section=_canon_identity(slip.get("section"))
     if section and section!="featured12": return True
     slot=slip.get("slot")
@@ -101,16 +101,18 @@ def _is_named_exception_row(slip):
     forged or stale board claims about its status or eligibility.
     """
     if not isinstance(slip,dict): return False
-    if _canon_identity(slip.get("type"))=="named_exception": return True
+    if "named_exception" in _canon_identity(slip.get("type")): return True
+    st=_canon_identity(slip.get("status"))
+    if "named_exception" in st or "whatsapp" in st or "external_dispatch" in st: return True
     if slip.get("status")=="NAMED_EXCEPTION": return True
-    return "slot12_pending_category" in _identity_values(slip)
+    return "slot_12_pending_category" in _identity_values(slip)
 
 def _strip_code_link(slip):
     for field in CODE_LINK_FIELDS:
         slip[field]=[] if field=="booking_codes" else None
     for field in list(slip):
         c=_canon_identity(field)
-        if any(w in c for w in ("code","link","url","href","share")) \
+        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect")) \
                 and field not in CODE_LINK_FIELDS:
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
@@ -134,10 +136,17 @@ def _code_shaped_text(v):
                        "double","chance","steady","basket","united","script",
                        "madrid"):
             return True
+    if re.search(r"(?<![A-Za-z0-9])[A-Z]{6}(?![A-Za-z0-9])",t):
+        return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9] ){5}[A-Za-z0-9](?![A-Za-z0-9])",t):
         return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{2} ){2}[A-Za-z0-9]{2}(?![A-Za-z0-9])",t):
         return True
+    if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3} [A-Za-z0-9]{3}(?![A-Za-z0-9])",t):
+        return True
+    if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
+        for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
+            if len(tok.replace("-",""))==6: return True
     return False
 
 def _refuse_row(slip,reason):
@@ -675,12 +684,12 @@ def render_featured12_html(board):
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
-        for leg in slip.get("legs") or []:
+        for leg in (slip.get("legs") or []) if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []:
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture") if not _code_shaped_text(str(leg.get("fixture") or "")) else ""),
               _esc(leg.get("market") if not _code_shaped_text(str(leg.get("market") or "")) else ""),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
-              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),_esc(leg.get("sharp_source")),_esc(leg.get("sharp_captured_at"))))
+              _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at"))))
         out.append('</tbody></table></article>')
     rejected=(board or {}).get("rejected_audit_log") or []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))

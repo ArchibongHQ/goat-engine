@@ -171,7 +171,7 @@ export function produceMobileProofArtefact(capture, options = {}) {
 // understand can never be silently treated as an empty row.
 const EMPTY_ROW_STATUSES = new Set([
   'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
-  'shadow-stripped', 'retired-stripped', 'unknown-stripped',
+  'shadow-stripped', 'retired-stripped', 'unknown-stripped', 'named_exception',
   'not-live', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION', 'whatsapp_only',
 ]);
 // The explicit-empty subset: the only statuses an unnamed row may
@@ -196,14 +196,15 @@ function bookedPopulation(board) {
     return 'booking_receipts_board_surface_missing';
   }
   const rows = [
-    ...containers[0].map((row) => {
+    ...containers.slice(0, 2).flatMap((container) => container.map((row) => {
       const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
-    }),
-    ...containers[1].map((row) => {
-      const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
-    }),
+      const cat = typeof r?.category === 'string'
+        ? r.category.toLowerCase().replace(/[^a-z0-9]+/g, '_') : '';
+      const forged = cat.includes('feeling_lucky')
+        || cat.includes('feelinglucky');
+      return [forged ? `forged:${r?.category}` : r?.category,
+        r?.code, r?.status, r !== null, r?.legs];
+    })),
     ...containers[2].map((row) => {
       const r = obj(row);
       const key = r?.key ?? r?.category;
@@ -221,7 +222,7 @@ function bookedPopulation(board) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .toLowerCase();
         if (!aliasFields.includes(f)
-          && !/(code|link|url|href|share)/.test(c)) return false;
+          && !/(code|link|url|href|share|promo|voucher|redirect)/.test(c)) return false;
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
           && !(Array.isArray(v) && v.length === 0);
@@ -229,14 +230,14 @@ function bookedPopulation(board) {
       const canon = (v) => typeof v === 'string'
         ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-          .toLowerCase().replace('feelinglucky', 'feeling_lucky')
+          .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
       const identityConflict = ['source_key', 'sourceKey', 'row_id',
-        'rowId', 'category', 'name'].some((f) => {
+        'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
           const v = canon(r?.[f]);
           return v.includes('feeling_lucky')
-            || (f !== 'name' && v && v !== key);
+            || (f !== 'name' && v && v !== canon(key));
         })
         || (canon(r?.section) && canon(r?.section) !== 'featured12')
         || (r?.slot !== undefined && r?.slot !== null
@@ -245,10 +246,16 @@ function bookedPopulation(board) {
           (w) => canon(r?.type).includes(w))
         || (canon(r?.name).includes('featured_slot_12')
           && key !== 'slot12_pending_category');
-      const aliasCodes = new Set(['code', 'booking_code',
-        'bookingCode', 'shareCode', 'share_code']
-        .map((f) => r?.[f])
-        .filter((v) => typeof v === 'string' && v));
+      const aliasCodes = new Set();
+      for (const [f, v] of Object.entries(r || {})) {
+        const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+        if (!/(code|link|url|href|share|promo|voucher|redirect)/.test(c)) continue;
+        const vals = Array.isArray(v) ? v : [v];
+        for (const x of vals) {
+          if (typeof x !== 'string') continue;
+          for (const m of x.matchAll(/[A-Z0-9]{6}/g)) aliasCodes.add(m[0]);
+        }
+      }
       const forged = identityConflict || aliasCodes.size > 1
         || (!nonEmpty(key) && hasAlias)
         || (nonEmpty(key) && (!FEATURED12_KEYS.has(key)
