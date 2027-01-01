@@ -110,7 +110,7 @@ return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away
 +(e.lowerBoundEv!=null?'Value (lower-bound EV) '+esc(e.lowerBoundEv)+'. ':'Value: not publicly available. ')
 +(e.story?'Story: '+esc(e.story):'Story: not publicly available.')
 +(e.alternative?' Alternative: '+esc(e.alternative):'')
-+(e.coverageLabel?' '+esc(e.coverageLabel):'')+'</small></div>'}
++(e.coverageLabel?' '+esc(e.coverageLabel):'')+(f.xgLabel?' '+esc(f.xgLabel):'')+'</small></div>'}
 function historyLines(label,rows){if(!rows||!rows.length)return [label+' history: none yet.'];
 return rows.slice(0,10).map(r=>label+' '+(r.at||'time not recorded')+': '+JSON.stringify(r.detail||{}))}
 async function loadDashboard(){const r=await api('/api/dashboard',{headers:authHeaders()});
