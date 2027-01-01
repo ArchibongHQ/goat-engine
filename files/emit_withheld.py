@@ -364,12 +364,17 @@ def _normalise_scan_text(text):
         if unescaped == decoded:
             break
         decoded = unescaped
+    ignorable = (
+        (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+        (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+        (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+        (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+        (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB),
+        (0xE0000, 0xE0FFF))
     return "".join(
         ch for ch in decoded
         if unicodedata.category(ch) != "Cf"
-        and not (0xFE00 <= ord(ch) <= 0xFE0F)
-        and not (0xE0100 <= ord(ch) <= 0xE01EF)
-        and ord(ch) not in (0x034F, 0x061C, 0x180E))
+        and not any(lo <= ord(ch) <= hi for lo, hi in ignorable))
 
 
 def _assert_page_code_free(page_html):

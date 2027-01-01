@@ -582,7 +582,8 @@ class ReviewRound3Tests(unittest.TestCase):
 
     def test_invisible_split_code_stripped(self):
         for splitter in ("\u061c", "\U000e0020", "\u034f",
-                         "\ufe0f"):
+                         "\ufe0f", "\u180b", "\u17b4",
+                         "\u115f", "\ufff0"):
             cleaned = emit_withheld._strip_lowercase_codes(
                 "abc" + splitter + "def")
             self.assertNotIn("abcdef", cleaned)
