@@ -760,7 +760,8 @@ def _leg_text_clean(leg):
             token+=groups[j]
             if len(token)>6:
                 break
-            if len(token)==6 and bad(token):
+            if len(token)==6 and all(g.isalpha() or g.isdigit()
+                    for g in groups[i:j+1]) and bad(token):
                 return False
     for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",text):
         for i in range(len(word)-5):

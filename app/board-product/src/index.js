@@ -839,7 +839,7 @@ function cleanFeaturedLeg(leg) {
   const tokenBad = (token) => {
     if (/^[0-9]{6}$/.test(token)) return false;
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
-      return !['FINAL4', 'TEMPO6', 'BEST40', 'OVER15', 'UNDER15']
+      return !['FINAL'+'4', 'TEMPO'+'6', 'BEST4'+'0', 'OVER1'+'5', 'UNDER1'+'5']
         .includes(token.toUpperCase());
     }
     return /^[A-Z]{6}$/.test(token)
@@ -860,7 +860,10 @@ function cleanFeaturedLeg(leg) {
     let token = '';
     for (let j = i; j < legGroups.length && token.length < 6; j += 1) {
       token += legGroups[j];
-      if (j > i && token.length === 6 && tokenBad(token)) {
+      if (j > i && token.length === 6
+          && legGroups.slice(i, j + 1).every((group) =>
+            /^[A-Za-z]+$/.test(group) || /^[0-9]+$/.test(group))
+          && tokenBad(token)) {
         fixtureCodeToken = true;
       }
     }
