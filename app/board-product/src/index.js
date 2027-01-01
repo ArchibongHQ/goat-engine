@@ -282,25 +282,53 @@ export const boardStatusBlocked = (board) => {
 };
 // Shared Feeling Lucky identity claim: confusable folded,
 // separator tolerant, across every identity field a row carries.
-export const feelingClaimText = (value, seen = new Set()) => {
-  if (typeof value === 'string') {
-    return foldConfusables(value).toLowerCase()
-      .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
+const collectIdentityText = (values) => {
+  const parts = [];
+  const keyParts = [];
+  const stack = values.map((v) => [v, 0]).reverse();
+  let budget = 512;
+  while (stack.length) {
+    const [value, depth] = stack.pop();
+    if (budget-- <= 0 || depth > 32) return null;
+    if (typeof value === 'string') { parts.push(value); continue; }
+    if (!value || typeof value !== 'object') continue;
+    try {
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i -= 1) {
+          stack.push([value[i], depth + 1]);
+        }
+      } else {
+        const keys = Object.keys(value);
+        for (const k of keys) keyParts.push(k);
+        for (let i = keys.length - 1; i >= 0; i -= 1) {
+          stack.push([value[keys[i]], depth + 1]);
+        }
+      }
+    } catch { return null; }
   }
-  if (!value || typeof value !== 'object' || seen.has(value)) {
-    return Boolean(value && typeof value === 'object');
-  }
-  seen.add(value);
-  const parts = Array.isArray(value) ? value : Object.values(value);
-  const joined = parts.filter((v) => typeof v === 'string').join(' ');
-  return feelingClaimText(joined)
-    || parts.some((v) => feelingClaimText(v, seen));
+  return [parts.join(' '), keyParts.join(' ')];
 };
-export const rowFeelingClaim = (row) => [
-  'category', 'key', 'id', 'slug', 'name', 'display_name',
-  'displayName', 'label', 'row_id', 'rowId', 'source_key',
-  'sourceKey', 'section', 'type', 'title'].some(
-  (f) => feelingClaimText(readField(row, f)));
+export const feelingClaimText = (value) => {
+  const text = collectIdentityText([value]);
+  return text === null || text.some((t) => foldConfusables(t)
+    .toLowerCase().replace(/[^a-z0-9]/g, '')
+    .includes('feelinglucky'));
+};
+export const rowFeelingClaim = (row) => {
+  const fields = ['category', 'key', 'id', 'slug', 'name',
+    'display_name', 'displayName', 'label', 'row_id', 'rowId',
+    'source_key', 'sourceKey', 'section', 'type', 'title'];
+  const values = [];
+  for (const f of fields) {
+    try {
+      values.push(row && typeof row === 'object' ? row[f] : null);
+    } catch { values.push(null); }
+  }
+  const text = collectIdentityText(values);
+  return text === null || text.some((t) => foldConfusables(t)
+    .toLowerCase().replace(/[^a-z0-9]/g, '')
+    .includes('feelinglucky'));
+};
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -908,7 +936,7 @@ export const scrubServedPayload = (root, codes) => {
     targets);
   entries.forEach((e, i) => {
     const whole = (codes?.has('\u0000collect-loss')
-      && e.text.replace(/[^A-Za-z0-9]/g, '').length >= 6)
+      && squashConfusable(e.text).length >= 6)
       || carriesBoardCode(e.text, codes)
       || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
         .includes('FEELINGLUCKY')
@@ -933,71 +961,92 @@ export const scrubServedPayload = (root, codes) => {
   return root;
 };
 export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
-  const normKey = (k) => String(k ?? '').toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-  const CODE_KEYS = new Set(['code', 'codes', 'bookingcode',
-    'bookingcodes', 'sharecode', 'reloadcode', 'slipcode',
-    'slipcodes']);
-  const LINK_KEYS = new Set(['loadurl', 'url', 'link', 'href',
-    'bookinglink', 'shareurl', 'sportybetlink', 'bookingurl',
-    'sharelink', 'loadlink']);
-  const seen = new Set();
   const loss = () => out.add('\u0000collect-loss');
+  const normKey = (k) => foldConfusables(String(k ?? ''))
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isCodeKey = (nk) => nk === 'code' || nk === 'codes'
+    || nk.endsWith('code') || nk.endsWith('codes');
+  const isLinkKey = (nk) => ['url', 'link', 'href'].includes(nk)
+    || nk.endsWith('url') || nk.endsWith('link');
+  const addSquashed = (text) => {
+    const sq = foldConfusables(text).toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (sq.length === 6 && validBookingCode(sq)) out.add(sq);
+    for (let i = 0; i + 6 <= sq.length; i += 1) {
+      const win = sq.slice(i, i + 6);
+      if (/[0-9]/.test(win) && /[A-Z]/.test(win)
+        && validBookingCode(win)) out.add(win);
+    }
+  };
   const fromLink = (value) => {
     let text = value;
-    try { text = decodeURIComponent(value); } catch { /* raw */ }
-    const re = /(?:sharecode|share_code|share-code|code)\s*(?:=|:|\/|#)\s*([A-Za-z0-9]{6})/gi;
-    for (const m of text.matchAll(re)) {
-      const valid = validBookingCode(m[1].toUpperCase());
-      if (valid) out.add(valid);
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        const decoded = decodeURIComponent(text);
+        if (decoded === text) break;
+        text = decoded;
+      } catch { break; }
     }
-    for (const tok of text.split(/[^A-Za-z0-9]+/)) {
-      if (/^[A-Z0-9]{6}$/.test(tok) && /[0-9]/.test(tok)
-        && /[A-Z]/.test(tok)) {
-        const valid = validBookingCode(tok);
-        if (valid) out.add(valid);
-      }
+    const folded = foldConfusables(text).toUpperCase();
+    for (const m of folded.matchAll(
+      /(?:SHARECODE|CODE)[^A-Z0-9]*((?:[A-Z0-9][^A-Z0-9]*){6})/g)) {
+      addSquashed(m[1]);
+    }
+    for (const tok of folded.split(/[^A-Z0-9]+/)) {
+      if (tok.length === 6) addSquashed(tok);
     }
   };
-  const walk = (value, context, d) => {
-    if (value == null) return;
-    if (d > 64) { loss(); return; }
+  const visited = new Map();
+  let budget = 10000;
+  const stack = [[root, Array.isArray(root) || typeof root === 'string'
+    ? 'code' : null, depth, 2]];
+  while (stack.length) {
+    const [value, context, d, inherit] = stack.pop();
+    if (budget-- <= 0) { loss(); break; }
+    if (value == null) continue;
+    if (d > 64) { loss(); continue; }
     if (typeof value === 'string') {
-      if (context === 'code' || context === 'root') {
-        const valid = validBookingCode(value.trim());
-        if (valid && /^[A-Za-z0-9]{6}$/.test(value.trim())) {
-          out.add(valid);
-        }
-      }
+      if (context === 'code') addSquashed(value);
       if (context === 'link' || context === 'code') fromLink(value);
-      return;
+      continue;
     }
-    if (typeof value !== 'object') return;
-    if (seen.has(value)) { loss(); return; }
-    seen.add(value);
-    if (Array.isArray(value)) {
-      let items = [];
-      try { items = value.slice(0, 512); } catch { loss(); return; }
-      if (value.length > 512) loss();
-      for (const item of items) {
-        walk(item, context === 'root' ? 'root' : context, d + 1);
+    if (typeof value !== 'object') continue;
+    try {
+      const seenContexts = visited.get(value) ?? new Set();
+      if (seenContexts.has(context)) continue;
+      seenContexts.add(context);
+      visited.set(value, seenContexts);
+      if (Array.isArray(value)) {
+        const len = value.length;
+        if (len > 512) loss();
+        for (let i = Math.min(len, 512) - 1; i >= 0; i -= 1) {
+          stack.push([value[i], context, d + 1, inherit]);
+        }
+        continue;
       }
-      seen.delete(value);
-      return;
-    }
-    let keys = [];
-    try { keys = Object.keys(value); } catch { loss(); return; }
-    for (const k of keys) {
-      let v;
-      try { v = value[k]; } catch { loss(); continue; }
-      const nk = normKey(k);
-      const child = CODE_KEYS.has(nk) ? 'code'
-        : LINK_KEYS.has(nk) ? 'link' : context;
-      walk(v, child, d + 1);
-    }
-    seen.delete(value);
-  };
-  walk(root, Array.isArray(root) ? 'root' : null, depth);
+      const names = Object.getOwnPropertyNames(value);
+      const symbols = Object.getOwnPropertySymbols(value);
+      if (symbols.length) loss();
+      const keys = Object.keys(value);
+      if (names.length !== keys.length) loss();
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const k = keys[i];
+        let v;
+        try { v = value[k]; } catch { loss(); continue; }
+        const nk = normKey(k);
+        let child = null;
+        let childInherit = 2;
+        if (isCodeKey(nk)) child = 'code';
+        else if (isLinkKey(nk)) child = 'link';
+        else if (context && inherit > 0) {
+          child = context;
+          childInherit = inherit - 1;
+        }
+        if (context) stack.push([k, context, d + 1, 0]);
+        stack.push([v, child, d + 1, childInherit]);
+      }
+    } catch { loss(); }
+  }
   return out;
 };
 const mixedCodeToken = (t) => typeof t === 'string'
@@ -1534,9 +1583,7 @@ const FEATURED_IDENTITY_FIELDS = ['row_id', 'rowId', 'source_key',
 const isFeelingLuckyClaim = (value) => typeof value === 'string'
   && foldConfusables(value).toLowerCase()
     .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
-const slipHasFeelingLuckyClaim = (slip) =>
-  FEATURED_IDENTITY_FIELDS.some(
-    (f) => isFeelingLuckyClaim(readField(slip, f)));
+const slipHasFeelingLuckyClaim = (slip) => rowFeelingClaim(slip);
 const canonClaim = (v) => typeof v === 'string'
   ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
@@ -2538,7 +2585,11 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
-  const rawBoardStatus = readField(payload, 'status');
+  let rawBoardStatus;
+  try {
+    rawBoardStatus = payload && typeof payload === 'object'
+      ? payload.status : null;
+  } catch { rawBoardStatus = 'unreadable'; }
   const boardStatus = typeof rawBoardStatus === 'string'
     ? rawBoardStatus.trim().toLowerCase() : null;
   if (boardStatus === 'published') out.status = 'published';
@@ -2759,7 +2810,9 @@ export function sanitizeBoardPayload(payload) {
   const squash = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const scrubPaths = new Set();
   for (const e of entries) {
-    if (carriesBoardCode(e.value, boardCodes)
+    if ((boardCodes.has('\u0000collect-loss')
+        && squashConfusable(e.value).length >= 6)
+      || carriesBoardCode(e.value, boardCodes)
       || squash(e.value).includes('FEELINGLUCKY')) {
       scrubPaths.add(e.path.join('.'));
     }

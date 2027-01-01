@@ -2227,3 +2227,54 @@ test('133 sanitize trial identity collect hostile variants', () => {
   assert.ok(dashboard51Surface(board, { tier: 'jjc' })
     .every((r) => !r.code));
 });
+
+test('134 deep split identity status collect loss variants', () => {
+  const names = [{ a: 'Feeling', b: { c: 'Lucky' } },
+    [['Feeling'], ['Lucky']],
+    { a: { b: { c: 'Feeling' } }, d: { e: 'Lucky' } },
+    { 'Feeling Lucky': 1 }, { Feeling: 1, Lucky: 2 }];
+  for (const name of names) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  for (const extra of [{ label: 'Lucky' }, { title: 'Lucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name: 'Feeling',
+        status: 'booked', code: 'TEST08', legs: 3, ...extra }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  const board = { categories: [{ category: 'goal_rush',
+    status: 'booked', code: 'TEST08', legs: 3 }] };
+  Object.defineProperty(board, 'status', {
+    enumerable: true, get() { throw new Error('x'); } });
+  assert.ok(!JSON.stringify(sanitizeBoardPayload(board))
+    .includes('TEST08'));
+  assert.ok(!JSON.stringify(tierReadModel(board, 'jjc'))
+    .includes('TEST08'));
+  for (const shape of ['TEST09', { code: 'test09' },
+    { code: 'TES-T09' }, { code: 'xxTEST09xx' },
+    { couponCode: 'TEST09' }, { bet_code: 'TEST09' },
+    { shareCodes: ['TEST09'] }, { codes: { TEST09: true } },
+    { sportybetUrl: 'https://x/test09' },
+    { linkUrl: 'https://x/#test09' },
+    { deepLink: 'https://x/?shareCode=TES-T09' },
+    { url: 'https://x/?shareCode%253DTEST09' }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  let deep = { code: 'TEST09' };
+  for (let i = 0; i < 80; i += 1) deep = { child: deep };
+  const clean = sanitizeBoardPayload({ status: 'published',
+    deep, categories: [{ category: 'goal_rush',
+      label: 'hint t e s t 0 9 done', status: 'booked',
+      code: 'TEST08', legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('t e s t'));
+  const shared = { code: 'TEST09' };
+  let graph = shared;
+  for (let i = 0; i < 24; i += 1) graph = { a: graph, b: graph };
+  const started = Date.now();
+  assert.ok(collectBoardCodes(graph).has('TEST09'));
+  assert.ok(Date.now() - started < 2000);
+});
