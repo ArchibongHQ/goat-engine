@@ -34,7 +34,7 @@ test("Q23 reconciliation reports, never adjusts; poller gated without account", 
   assert.equal(err.status, "error"); assert.ok(err.retryInMs >= 1000);
 });
 
-test("Q24 no refunds credit only and Q25 chargeback logic fail closed", () => {
+test("Q24 no refunds credit only and Q24 chargeback logic fail closed", () => {
   assert.equal(M.refundDecision({ reason: "duplicate_charge", amountKobo: 500 }).decision, "credit_only");
   assert.equal(M.refundDecision({ reason: "never_activated", amountKobo: 500 }).decision, "credit_only");
   assert.equal(M.refundDecision({ reason: "duplicate_charge", amountKobo: 500, lawRequiresRefund: true }).decision, "refund_full");
@@ -78,20 +78,20 @@ test("Q25 second rail and Q26 crypto stay gated until evidence is on record", ()
   assert.ok(rails.audit.some((a) => a.action === "routed"));
 });
 
-test("Q28 no KYC at all and Q29 VAT gate", () => {
+test("Q27 no KYC at all and Q28 VAT gate", () => {
   // Decision: no KYC at any amount, so this module exports no KYC
   // tiers, requirement or vendor gate for a caller to wire in.
   assert.equal(M.KYC_TIERS, undefined);
   assert.equal(M.kycRequirement, undefined);
   const s = M.sliceStatus();
-  assert.ok(s.builtLocal.some((x) => /Q28 no KYC/.test(x)), s.builtLocal.join(", "));
+  assert.ok(s.builtLocal.some((x) => /Q27 no KYC/.test(x)), s.builtLocal.join(", "));
   assert.ok(!s.gated.some((x) => /KYC/i.test(x)), s.gated.join(", "));
   assert.equal(M.vatBreakdown({ grossKobo: 107500 }).status, "GATED");
   const v = M.vatBreakdown({ grossKobo: 107500, rateBps: 750 });
   assert.equal(v.vatKobo, 7500); assert.equal(v.netKobo, 100000);
 });
 
-test("Q30 email audit, Q31 support, Q32 lifecycle, Q33 conversion", () => {
+test("Q29 email audit, Q31 support, Q32 lifecycle, Q34 conversion", () => {
   const email = new M.EmailAudit();
   assert.equal(email.canSend("a@b.ng", "winback").allowed, false);
   assert.equal(email.canSend("a@b.ng", "receipt").allowed, true);
@@ -110,7 +110,7 @@ test("Q30 email audit, Q31 support, Q32 lifecycle, Q33 conversion", () => {
   assert.equal(M.conversionGuard({ priceShownBeforePay: false, renewalTermsShown: true, cancelPathSteps: 9, preTickedUpsell: true }).problems.length, 3);
 });
 
-test("Q34 RLS pooling guard", () => {
+test("Q35 RLS pooling guard", () => {
   const pool = new M.PoolGuard();
   assert.throws(() => pool.checkout("c1", null), /without a user id/);
   const lease = pool.checkout("c1", "u1");
@@ -123,7 +123,7 @@ test("Q34 RLS pooling guard", () => {
   assert.throws(() => pool.policySql("passes; drop table x"), /bad table/);
 });
 
-test("Q35 quota ledger never goes negative and is idempotent", () => {
+test("Q36 quota ledger never goes negative and is idempotent", () => {
   const q = new M.QuotaLedger();
   q.post({ idempotencyKey: "g1", userId: "u1", quota: "chat", delta: 10, reason: "grant" });
   const spend = q.post({ idempotencyKey: "s1", userId: "u1", quota: "chat", delta: -4 });
@@ -135,7 +135,7 @@ test("Q35 quota ledger never goes negative and is idempotent", () => {
   assert.equal(q.verify().ok, true);
 });
 
-test("Q36 pass windows, stacking and Lagos display", () => {
+test("Q37 pass windows, stacking and Lagos display", () => {
   const pass = M.passWindow({ startsAt: "2026-12-15T22:59:00Z", days: 1 });
   assert.equal(M.passActive(pass, "2026-12-15T22:59:00Z"), true);
   assert.equal(M.passActive(pass, pass.endsAt), false);
@@ -147,7 +147,7 @@ test("Q36 pass windows, stacking and Lagos display", () => {
   assert.ok(M.passEdgeCases().length >= 5);
 });
 
-test("Q37 backup health, Q38 retention, Q39 erasure", () => {
+test("Q40 backup health, Q41 retention and erasure", () => {
   const now = "2026-12-15T12:00:00Z";
   assert.equal(M.backupHealth({ lastBackupAt: "2026-12-15T11:30:00Z", lastDrillAt: "2026-12-01T00:00:00Z", now }).ok, true);
   assert.equal(M.backupHealth({ now }).problems.length, 2);
@@ -158,7 +158,7 @@ test("Q37 backup health, Q38 retention, Q39 erasure", () => {
   assert.ok(M.erasurePlan({ userId: "u1" }).steps.length >= 6);
 });
 
-test("Q40 metrics as code", () => {
+test("Q42 metrics as code", () => {
   const reg = M.coreMetrics();
   assert.ok(reg.list().length >= 6);
   assert.throws(() => reg.define({ id: "mrr_kobo", name: "x", definition: "y", owner: "z", unit: "kobo" }), /already defined/);
@@ -166,13 +166,13 @@ test("Q40 metrics as code", () => {
   assert.equal(M.mrrKobo([{ priceKobo: 189900, days: 7 }]), Math.round(189900 * 30 / 7));
 });
 
-test("Q41 bundle hardening and Q42 licence register", () => {
+test("Q43 bundle hardening and Q44 licence register", () => {
   const clean = M.bundleCheck({ files: [{ name: "app.js", bytes: 1000, content: "hello" }] });
   assert.equal(clean.ok, true);
   const dirty = M.bundleCheck({ files: [
     { name: "app.js.map", bytes: 10, content: "" },
     { name: ".env", bytes: 10, content: "" },
-    { name: "app.js", bytes: 10, content: "key sk_live_1234567890abcdef" },
+    { name: "app.js", bytes: 10, content: "key sk_live_fakefakefake" },
   ] });
   assert.equal(dirty.ok, false); assert.equal(dirty.problems.length, 3);
   const lic = new M.LicenceRegister();
@@ -182,7 +182,7 @@ test("Q41 bundle hardening and Q42 licence register", () => {
   assert.equal(lic.blockers()[0].name, "mystery-lib");
 });
 
-test("Q43 fixture lookup keeps one universe, senior beats junior", () => {
+test("Q38 fixture lookup keeps one universe, senior beats junior", () => {
   const fx = new M.FixtureLookup();
   assert.equal(fx.add({ eventId: "e1", home: "Arsenal", away: "Chelsea", kickoff: "2026-12-20T17:30:00Z", source: "other_feed" }).added, false);
   assert.equal(fx.add({ eventId: "e2", home: "Arsenal", away: "Chelsea", kickoff: "2026-12-20T15:00:00Z", source: "sportybet_ng", level: "junior" }).added, true);
@@ -192,7 +192,7 @@ test("Q43 fixture lookup keeps one universe, senior beats junior", () => {
   assert.equal(fx.byDay("2026-12-20").length, 1);
 });
 
-test("Q44 migration discipline", () => {
+test("Q39 migration discipline", () => {
   assert.equal(M.migrationLint({ filename: "0002_add_billing_audit.sql", sql: "CREATE TABLE t (id text);" }).ok, true);
   assert.equal(M.migrationLint({ filename: "bad.sql", sql: "" }).ok, false);
   const drop = M.migrationLint({ filename: "0003_drop_old.sql", sql: "DROP TABLE old;" });
@@ -208,4 +208,34 @@ test("slice status lists built and gated work", () => {
   const s = M.sliceStatus();
   assert.equal(s.builtLocal.length, 23);
   assert.ok(s.gated.length >= 5);
+});
+
+// Guard: sliceStatus labels pin to checklist titles (Q22 to Q44), so a
+// numbering slip fails here instead of in an audit. Q30 real inboxes and
+// Q33 revenue operations have no builder in this slice, so no entry may
+// claim them.
+test("sliceStatus labels match checklist titles", () => {
+  const titles = {
+    Q22: /billing/, Q23: /reconciliation/, Q24: /refund|chargeback/,
+    Q25: /rail/, Q26: /crypto/, Q27: /no KYC/, Q28: /VAT/,
+    Q29: /email/, Q31: /support/, Q32: /lifecycle/, Q34: /conversion/,
+    Q35: /RLS/, Q36: /quota/, Q37: /pass/, Q38: /fixture/,
+    Q39: /migration/, Q40: /backup/, Q41: /retention|erasure/,
+    Q42: /metrics/, Q43: /bundle/, Q44: /licence/,
+  };
+  const s = M.sliceStatus();
+  for (const entry of s.builtLocal) {
+    const label = entry.slice(0, 3);
+    assert.ok(titles[label], `unexpected sliceStatus label: ${entry}`);
+    assert.match(entry, titles[label], entry);
+  }
+  assert.deepEqual(s.gated, [
+    "live payment rails and accounts (Q23, Q26)",
+    "crypto enablement, written provider terms (Q26)",
+    "VAT rate and treatment, accountant (Q28)",
+    "sending domain DNS for SPF, DKIM, DMARC (Q29)",
+    "live money on a real rail (Q24 credit only policy is decided)",
+    "backup store and PITR on a real database (Q40)",
+    "retention purge job on the live database (Q41: 2 years decided)",
+  ]);
 });

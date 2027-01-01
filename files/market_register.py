@@ -450,6 +450,8 @@ _FAMILY_STAGE = {
     "combos": ("shadow", "joint grid or half-tensor pricing in "
                "shadow_market_pricing where semantics parse, "
                "family proof bar combos not met"),
+    "gg_ng_2plus": ("shadow", "grid-priced DF-1 record-only, Yes side "
+                    "only; GG-No banned"),
     "correct_score": ("record_only", "signal only, never a leg"),
     "ht_ft": ("record_only", "no half-joint proof basis"),
     "player_props": ("record_only", "no player-level model"),
@@ -606,6 +608,10 @@ def _family_for(name, desc=""):
         return "totals"
     if "asian total" in lname:
         return "asian_totals"
+    if n == "GG/NG 2+":
+        # DF-1: both teams 2+ is its own shadow family, never the
+        # selectable btts family the substring below would claim.
+        return "gg_ng_2plus"
     if n in ("GG/NG", "BTTS", "Both Teams To Score") \
             or "gg/ng" in lname or "both teams to score" in lname:
         return "btts"
