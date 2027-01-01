@@ -883,17 +883,23 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
 
 
 def _numbered_basket_token(obj):
-    """Normalized singles_basket_NN from identity label fields."""
+    """Unique normalized singles basket number across identity fields.
+
+    Returns None when no field carries a number, -1 on disagreement.
+    """
     if not isinstance(obj, dict):
         return None
-    for field in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
+    found = set()
+    for field in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
         value = obj.get(field)
         if isinstance(value, str):
             norm = re.sub(r"[^a-z0-9]+", "_", value.strip().lower())
-            match = re.fullmatch(r"singles_basket_(\d+)", norm)
+            match = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", norm)
             if match:
-                return int(match.group(1))
-    return None
+                found.add(int(match.group(1)))
+    if not found:
+        return None
+    return found.pop() if len(found) == 1 else -1
 
 
 def expand_singles_basket(slips):
@@ -997,7 +1003,24 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket mixed legs and subentries refused")
             slip = {**slip, "legs": []}
         _parent_num = _numbered_basket_token(slip)
+        if _parent_num is not None and not (1 <= _parent_num <= 10):
+            raise ValueError("adopted basket parent category index refused")
         if _parent_num is not None and (singles or slip.get("legs")):
+            _child = None
+            if singles and isinstance(singles[0], dict):
+                _child = singles[0].get("subentry_index")
+                if _child is None:
+                    _child = singles[0].get("subentryIndex")
+                if _child is None and isinstance(singles[0].get("legs"), list) and singles[0]["legs"] and isinstance(singles[0]["legs"][0], dict):
+                    _child = singles[0]["legs"][0].get("subentry_index")
+                    if _child is None:
+                        _child = singles[0]["legs"][0].get("subentryIndex")
+            elif slip.get("legs") and isinstance(slip["legs"][0], dict):
+                _child = slip["legs"][0].get("subentry_index")
+                if _child is None:
+                    _child = slip["legs"][0].get("subentryIndex")
+            if _child is not None and _child != _parent_num:
+                raise ValueError("adopted basket parent category index refused")
             _eff = slip.get("subentry_index")
             if _eff is None:
                 _eff = slip.get("subentryIndex")

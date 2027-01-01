@@ -385,12 +385,13 @@ def slip_lines(run_dir, date_str):
                 nested = []
                 break
             for sub in subs:
-                _cm = None
-                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
+                _nums = set()
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
                     _v = sub.get(_f)
                     if isinstance(_v, str):
-                        _cm = re.fullmatch(r"singles_basket_(\d+)", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
-                        if _cm: break
+                        _m2 = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                        if _m2: _nums.add(int(_m2.group(1)))
+                _cm = type("M", (), {"group": lambda self, i, n=_nums: str(n.pop() if len(n) == 1 else -1)})() if _nums else None
                 nested.append({**sub, "category": name,
                                "_category_index": int(_cm.group(1)) if _cm else sub.get("_category_index"),
                                "subentry_id": sub.get("subentry_id")
@@ -436,14 +437,20 @@ def slip_lines(run_dir, date_str):
                 if e.get("subentry_index") is not None and e.get("subentryIndex") is not None and e.get("subentry_index") != e.get("subentryIndex"):
                     leg_invalid = True
                 _catidx = e.get("_category_index")
-                if _catidx is None:
-                    for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId"):
-                        _v = e.get(_f)
-                        if isinstance(_v, str):
-                            _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
-                            _mm = re.fullmatch(r"singles_basket_(\d+)", _norm)
-                            if _mm:
-                                _catidx = int(_mm.group(1)); break
+                _nums = set()
+                if _catidx is not None:
+                    _nums.add(_catidx)
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
+                    _v = e.get(_f)
+                    if isinstance(_v, str):
+                        _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
+                        _mm = re.fullmatch(r"_?(?:featured12_)?singles_?basket_(\d+)_?", _norm)
+                        if _mm:
+                            _nums.add(int(_mm.group(1)))
+                if len(_nums) > 1:
+                    _catidx = -1
+                elif _nums:
+                    _catidx = _nums.pop()
                 _effidx = e.get("subentry_index") if e.get("subentry_index") is not None else e.get("subentryIndex")
                 if _catidx is not None and (_effidx is None or _catidx != _effidx
                         or not isinstance(_sstatus, str)

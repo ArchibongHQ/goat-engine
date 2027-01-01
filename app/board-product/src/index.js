@@ -763,11 +763,11 @@ const subGateInvalid = (obj) => {
   if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
   const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
   if (ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB) return true;
-  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId']) {
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId']) {
     const v = readField(obj, f);
     if (typeof v !== 'string') continue;
     const norm = v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    const m = /^singles_basket_(\d+)$/.exec(norm);
+    const m = /^_?(?:featured12_)?singles_?basket_(\d+)_?$/.exec(norm);
     if (!m) continue;
     const eff = ixA ?? ixB;
     if (eff === null || eff === undefined || Number(m[1]) !== eff) return true;
