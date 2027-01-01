@@ -507,21 +507,33 @@ def _identity(legs):
 def _scoreless_concept(compact):
     """Scoreless direction by concept, not spelling list.
 
-    A zero word joined to all, draw, score or goal, an empty
-    word joined to score or draw either way, a negated scorer,
-    or failing to score all name the same banned direction
+    A zero word joined to all, draw, score, goal or another
+    zero, an empty word joined to score or draw either way, a
+    negated scorer, without or free of a goal, or being unable
+    to score all name the same banned direction
     whatever synonym spells it. Lawful NoDraw and DrawNoBet
     carry no zero, empty or scorer concept and pass.
     """
     zero = r"(?:nil|zero|nought|0+)"
+    empty = r"(?:blank|empty|void)"
     return bool(re.search(
         zero + r"(?:all|draw|scores?|goals?)"
+        r"|(?:nil|zero|nought)(?:nil|zero|nought)"
         r"|all" + zero
-        + r"|(?:blank|empty|void)(?:scores?|draw|goals?)"
-        r"|(?:scores?|draw)(?:blank|empty|void)"
+        + r"|(?:goals?|draw)" + zero
+        + r"|scores?(?:nil|zero|nought|0+(?![0-9]))"
+        + r"(?!(?:a|an|to|vs)(?:one|two|three|four|five|six|seven"
+        r"|eight|nine|ten|[1-9])|[1-9])"
+        + r"|" + empty + r"(?:scores?|draw|goals?|" + zero + r")"
+        r"|(?:scores?|goals?|draw)" + empty
+        + r"|(?:btts|gg|bothteams)" + empty
+        + r"|without(?:scores?|goals?)"
+        r"|(?:scores?|goals?)free"
         r"|(?:no|none|neither|nobody|noone)"
         r"(?:team|side|one)?(?:scores?|scored|goals?)"
-        r"|fails?(?:ed)?toscore", compact))
+        r"|(?:fail(?:s|ed|ing)?|unable)toscore"
+        r"|(?:cannot|cant)(?:to)?score",
+        compact))
 
 
 def _banned_text(text):
