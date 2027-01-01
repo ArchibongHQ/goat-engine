@@ -520,3 +520,74 @@ test('identity conflict and smuggled text serve no code', () => {
   assert.equal(JSON.stringify(featured).includes('ABC123'), false);
   assert.equal(JSON.stringify(featured).includes('sportybet.example'), false);
 });
+
+// Client renderer is the last fence: registry allowlist, code
+// only on booked or short-shipped rows, no smuggled free text,
+// and malformed rows fail closed instead of throwing.
+function clientCards(slips) {
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  const start = js.indexOf('function featured12Cards');
+  const end = js.indexOf('\nfunction bindCopy', start);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;',
+      '"': '&quot;', "'": '&#39;' }[c]));
+  const sportyLink = (s) => '<a href="https://sportybet.example/'
+    + s.code + '">link</a>';
+  const fn = new Function('esc', 'sportyLink',
+    js.slice(start, end) + '\nreturn featured12Cards;')(esc, sportyLink);
+  return fn({ slips });
+}
+const honestLeg = { fixture: 'Bolton v Oxford', market: 'Over 1.5',
+  outcome: 'Yes', odds: 1.9 };
+const bookedRow = (patch = {}) => ({ key: 'steady_5',
+  name: 'Steady 5', status: 'BOOKED', code: 'ABC123',
+  legs: [honestLeg], ...patch });
+
+test('client refuses confusable identity, codeless code, smuggle, nulls',
+  () => {
+    for (const name of ['Feel\u0456ng Lucky',
+      'Featured Sl\u043et 12', 'WhatsA\u0440p Only',
+      'ABC123 evil.example']) {
+      const html = clientCards([bookedRow({ name })]);
+      assert.equal(html.includes('ABC123'), false, name);
+      assert.equal(html.includes('data-copy'), false, name);
+      assert.equal(html.includes('sportybet.example'), false, name);
+    }
+    for (const status of ['EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']) {
+      const html = clientCards([bookedRow({ status })]);
+      assert.equal(html.includes('ABC123'), false, status);
+      assert.equal(html.includes('Bolton'), false, status);
+    }
+    const smuggled = clientCards([bookedRow({ status: 'EMPTY',
+      code: null,
+      shortfallReason: 'Use ABC123 at https://evil.example/ABC123' })]);
+    assert.equal(smuggled.includes('ABC123'), false);
+    assert.equal(smuggled.includes('evil.example'), false);
+    const legSmuggle = clientCards([bookedRow({ legs: [
+      { fixture: 'ABC123 evil.example', market: 'Over 1.5',
+        odds: 1.9 }] })]);
+    assert.equal(legSmuggle.includes('evil.example'), false);
+    assert.doesNotThrow(() => clientCards([null, bookedRow()]));
+    assert.doesNotThrow(() => clientCards([bookedRow({ legs: [null] })]));
+    const honest = clientCards([bookedRow()]);
+    assert.ok(honest.includes('ABC123'));
+    assert.ok(honest.includes('Bolton v Oxford'));
+    const mention = clientCards([bookedRow({ status: 'EMPTY',
+      code: null, legs: [],
+      shortfallReason: 'Feeling Lucky stays WhatsApp only' })]);
+    assert.ok(mention.includes('Feeling Lucky stays WhatsApp only'));
+  });
+
+test('server bound refuses Cyrillic lookalike code text', () => {
+  const featured = cleanFeatured12({ slips: [
+    { key: 'single_pick', status: 'EMPTY',
+      shortfall_reason: '\u0410\u0412\u0421123', legs: [] },
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [{ fixture: '\u0410\u0412\u0421123', market: 'Over 1.5',
+        bookie_odds: 1.9 }] },
+  ] });
+  const single = featured.slips.find((x) => x.key === 'single_pick');
+  assert.equal(single.shortfallReason, null);
+  const steady = featured.slips.find((x) => x.key === 'steady_5');
+  assert.deepEqual(steady.legs, []);
+});

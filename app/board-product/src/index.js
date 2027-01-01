@@ -207,6 +207,16 @@ function resolve51(entry) {
 // it: a bare code, a separator or single letter form, a code
 // inside a longer name, a share link, or a script shaped name
 // all refuse, so code stripped holds for the name fields too.
+// Confusable lookalikes fold to their Latin twins before any
+// code-shape or identity check, so a Cyrillic or Greek spelling
+// of a code or name cannot slip past a Latin-only pattern.
+// Case is preserved: an uppercase lookalike folds uppercase.
+const CONFUSABLES = { '\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041c':'M','\u041d':'H','\u041e':'O','\u0420':'P','\u0421':'C','\u0422':'T','\u0425':'X','\u0406':'I','\u0408':'J','\u0405':'S','\u04ba':'H','\u0430':'a','\u0432':'b','\u0435':'e','\u043a':'k','\u043c':'m','\u043d':'h','\u043e':'o','\u0440':'p','\u0441':'c','\u0442':'t','\u0445':'x','\u0443':'y','\u0456':'i','\u0457':'i','\u0458':'j','\u0455':'s','\u04bb':'h','\u0391':'A','\u0392':'B','\u0395':'E','\u0397':'H','\u0399':'I','\u039a':'K','\u039c':'M','\u039d':'N','\u039f':'O','\u03a1':'P','\u03a4':'T','\u03a7':'X','\u0396':'Z','\u03b1':'a','\u03b5':'e','\u03b9':'i','\u03ba':'k','\u03bd':'v','\u03bf':'o','\u03c1':'p','\u03c4':'t','\u03c5':'u','\u03c7':'x','\u03c9':'w' };
+const foldConfusables = (v) => typeof v === 'string'
+  ? v.normalize('NFKC').replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
+    (c) => CONFUSABLES[c] ?? c)
+    .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g, '')
+  : v;
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -220,6 +230,7 @@ function resolve51(entry) {
 // Mystery, and contract names resolve before this guard is
 // reached, so a contract name is never refused by it.
 function codeShaped(v) {
+  v = foldConfusables(v);
   if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
   if (/=/.test(v)) return true;
   // Total count: six or more uppercase letters or digits in
@@ -734,43 +745,44 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
   if (['Draw No Bet','Home or Draw'].includes(value)) return value;
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-') : null;
+  const tf = t ? foldConfusables(t) : t;
   // Free text must not smuggle a code or link past the allowlist,
   // lowercase codes and bare domains included.
   const lowerCode = (reason
-      ? /\b(code|link|sharecode|url|http|www)\b/i.test(t)
-        || ((t || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
+      ? /\b(code|link|sharecode|url|http|www)\b/i.test(tf)
+        || ((tf || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
           .some((w) => !['lawful', 'strict', 'padded', 'target',
             'rebind', 'source', 'within', 'before', 'market',
             'single', 'double', 'chance', 'steady', 'basket',
             'rushes', 'exceed', 'demand', 'supply'].includes(w))
-      : /^[a-z0-9]{6}$/.test(t)
-        || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
-    || ((t || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
+      : /^[a-z0-9]{6}$/.test(tf)
+        || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(tf))
+    || ((tf || '').match(/(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])/g) || [])
       .some((w) => !['lawful', 'strict', 'padded', 'target', 'rebind',
         'source', 'within', 'before', 'market', 'single', 'double',
         'chance', 'steady', 'basket', 'united', 'madrid', 'arsenal',
         'chelsea', 'liverpool', 'tottenham', 'newcastle'].includes(w))
-    || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
-    || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
-    || /(?:^|[^a-z0-9])[a-z0-9]{3} [a-z0-9]{3}(?:$|[^a-z0-9])/i.test(t)
-    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+[ _/][a-z0-9]+(?![a-z0-9])/gi) || [])
+    || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(tf)
+    || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(tf)
+    || /(?:^|[^a-z0-9])[a-z0-9]{3} [a-z0-9]{3}(?:$|[^a-z0-9])/i.test(tf)
+    || ((tf || '').match(/(?<![a-z0-9])[a-z0-9]+[ _/][a-z0-9]+(?![a-z0-9])/gi) || [])
       .some((w) => w.replace(/[ _/]/g, '').length === 6
         && !/^(pool|legs|never|padded|lawful|strict)/i.test(w))
-    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9])/gi) || [])
+    || ((tf || '').match(/(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9])/gi) || [])
       .some((w) => w.replace(/-/g, '').length === 6)
-    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
-    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t)
-    || (() => { const toks = (t || '').split(/[^a-z0-9]+/i).filter(Boolean);
+    || ((tf || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
+    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(tf)
+    || (() => { const toks = (tf || '').split(/[^a-z0-9]+/i).filter(Boolean);
         for (let i = 0; i < toks.length; i++) { let total = 0; let joined = '';
           for (let j = i; j < toks.length; j++) {
             total += toks[j].length; joined += toks[j];
             if (total === 6 && j > i && /[0-9]/.test(joined)) return true;
             if (total > 6) break; } }
         return false; })();
-  return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
+  return t && !codeShaped(tf) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
-  ? v.normalize('NFKC').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b\u0300-\u036f]/g,'').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+  ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
     .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
     .replace(/^featured12_/, '') : '';
@@ -808,7 +820,7 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
     const slotClaim = readField(slip, 'slot');
-    const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...slip, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
+    const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(foldConfusables(JSON.stringify({...slip, shortfall_reason: undefined, shortfallReason: undefined})))}catch{return true}})()
       || ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
       'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
