@@ -221,6 +221,54 @@ function resolve51(entry) {
 // it: a bare code, a separator or single letter form, a code
 // inside a longer name, a share link, or a script shaped name
 // all refuse, so code stripped holds for the name fields too.
+// Confusable lookalikes fold to their Latin twins before any
+// code-shape or identity check, so a Cyrillic or Greek spelling
+// of a code or name cannot slip past a Latin-only pattern.
+// Case is preserved: an uppercase lookalike folds uppercase.
+const CONFUSABLES = { '\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041c':'M','\u041d':'H','\u041e':'O','\u0420':'P','\u0421':'C','\u0422':'T','\u0425':'X','\u0406':'I','\u0408':'J','\u0405':'S','\u04ba':'H','\u0430':'a','\u0432':'b','\u0435':'e','\u043a':'k','\u043c':'m','\u043d':'h','\u043e':'o','\u0440':'p','\u0441':'c','\u0442':'t','\u0445':'x','\u0443':'y','\u0456':'i','\u0457':'i','\u0458':'j','\u0455':'s','\u04bb':'h','\u0391':'A','\u0392':'B','\u0395':'E','\u0397':'H','\u0399':'I','\u039a':'K','\u039c':'M','\u039d':'N','\u039f':'O','\u03a1':'P','\u03a4':'T','\u03a7':'X','\u0396':'Z','\u03b1':'a','\u03b5':'e','\u03b9':'i','\u03ba':'k','\u03bd':'v','\u03bf':'o','\u03c1':'p','\u03c4':'t','\u03c5':'u','\u03c7':'x','\u03c9':'w' };
+const DIGIT_BASES = [0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66,
+  0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0,
+  0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80,
+  0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900,
+  0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30,
+  0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+  0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50,
+  0x11da0, 0x11f50, 0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8,
+  0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e950,
+  0x1fbf0, 0x11e50];
+const foldDigit = (c) => {
+  const cp = c.codePointAt(0);
+  for (const base of DIGIT_BASES) {
+    if (cp >= base && cp <= base + 9) return String(cp - base);
+  }
+  return c;
+};
+const SMALL_CAPS = { '\u1d00': 'A', '\u0299': 'B', '\u1d04': 'C',
+  '\u1d05': 'D', '\u1d07': 'E', '\ua730': 'F', '\u0262': 'G',
+  '\u029c': 'H', '\u026a': 'I', '\u1d0a': 'J', '\u1d0b': 'K',
+  '\u029f': 'L', '\u1d0d': 'M', '\u0274': 'N', '\u1d0f': 'O',
+  '\u1d18': 'P', '\ua7af': 'Q', '\u0280': 'R', '\ua731': 'S',
+  '\u1d1b': 'T', '\u1d1c': 'U', '\u1d20': 'V', '\u1d21': 'W',
+  '\u028f': 'Y', '\u1d22': 'Z' };
+const foldSmallCaps = (v) => v
+  .replace(/[\u{1f1e6}-\u{1f1ff}]/gu,
+    (c) => String.fromCharCode(65 + c.codePointAt(0) - 0x1f1e6))
+  .replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g,
+    (c) => SMALL_CAPS[c] ?? c);
+const foldConfusables = (v) => typeof v === 'string'
+  ? foldSmallCaps(v).normalize('NFKC').normalize('NFD').replace(/\p{Nd}/gu, foldDigit)
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ø/g, 'o').replace(/Ø/g, 'O').replace(/æ/g, 'ae')
+    .replace(/Æ/g, 'Ae').replace(/å/g, 'a').replace(/Å/g, 'A')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/ł/g, 'l')
+    .replace(/Ł/g, 'L').replace(/þ/g, 'th').replace(/Þ/g, 'Th')
+    .replace(/ð/g, 'd').replace(/Ð/g, 'D').replace(/ß/g, 'ss')
+    .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
+    .replace(/ı/g, 'i').replace(/İ/g, 'I')
+    .replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
+    (c) => CONFUSABLES[c] ?? c)
+    .replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g, '').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '')
+  : v;
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -234,6 +282,7 @@ function resolve51(entry) {
 // Mystery, and contract names resolve before this guard is
 // reached, so a contract name is never refused by it.
 function codeShaped(v) {
+  v = foldConfusables(v);
   if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
   if (/=/.test(v)) return true;
   // Total count: six or more uppercase letters or digits in
@@ -248,8 +297,8 @@ function codeShaped(v) {
   const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
-    const letters = (t.match(/[A-Za-z]/g) ?? []).length;
-    const digits = (t.match(/\d/g) ?? []).length;
+    const letters = ((t || '').match(/[A-Za-z]/g) ?? []).length;
+    const digits = ((t || '').match(/\d/g) ?? []).length;
     // Short mixed tokens are codes too, A123 and AB12, not only
     // length five and up. Honest short forms carry one digit,
     // xG 10 resolves in the contract, U21 stays a name.
@@ -1303,8 +1352,16 @@ const boundIds = (value) => Array.isArray(value)
 // carry the strict featured view beside adopted 51, rebuilt from
 // an allowlist so a hand-made board cannot smuggle codes, links,
 // audit logs or presentation HTML to subscribers or into a signed
-// payload. Feeling Lucky stays WhatsApp only: its row is named
-// with no code and no legs. Codes ride only when shape valid on
+// payload. Feeling Lucky is WhatsApp only and never a board row:
+// slot 12 is Signed Final 4 and serves its actual code or link
+// when booked and proved, and a Feeling Lucky identity claim is
+// refused, never served. Every served row carries row_id, section,
+// slot and source_key together; a bare colliding slug claim with
+// no section or row identity is refused, never guessed into the
+// Featured section. Free text is bounded and markup free, and
+// refusal binds to row identity and actual code or link presence,
+// never to honest club, league or venue spelling. Codes ride
+// only when shape valid on
 // a booked or short-shipped slip, legs and combined odds ride
 // only with that code, and the SportyBet link is rebuilt from
 // the code, never trusted from the row.
@@ -1320,15 +1377,178 @@ export const FEATURED12_DEFS = Object.freeze([
   ['xg_edge_6', 'xG Edge 6'],
   ['halves_tempo_6', 'Halves & Tempo 6'],
   ['lottery_ticket', 'Lottery Ticket (Priority)'],
-  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+  ['signed_final_4', 'Signed Final 4'],
 ].map((row) => Object.freeze(row)));
-const FEATURED_STATUSES = new Set(['ALIAS', 'LOCKED',
-  'BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+
+// Structural helpers: identity folding for registry names only,
+// hostile-shape guard, and small shape readers. Free text is
+// never judged by spelling under structural convergence.
+const hasHostileValue = (v, depth = 0) => {
+  if (typeof v === 'number') return !Number.isFinite(v);
+  if (typeof v === 'bigint' || typeof v === 'function'
+      || typeof v === 'symbol') return true;
+  if (!v || typeof v !== 'object') return false;
+  if (v instanceof Date) return true;
+  if (depth > 20) return true;
+  if (Object.getOwnPropertySymbols(v).length) return true;
+  return Object.keys(v).some((k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    return d && 'value' in d && hasHostileValue(d.value, depth + 1);
+  });
+};
+const legTextValid = (v) => typeof v === 'string' && v.trim()
+  && v.length <= 240
+  && !(foldConfusables(v)
+      .match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+    .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
+  && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
+    .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
+;
+const bookingCodesRefuse = (slip, rowCode) => {
+  const snake = slip.booking_codes;
+  const camel = slip.bookingCodes;
+  if (snake !== undefined && snake !== null
+    && camel !== undefined && camel !== null
+    && JSON.stringify(snake) !== JSON.stringify(camel)) return true;
+  const codes = snake ?? camel;
+  if (codes === undefined || codes === null) return false;
+  if (!Array.isArray(codes) || codes.length > 50) return true;
+  if (codes.some((c) => typeof c !== 'string'
+    || !/^[A-Z0-9]{6}$/.test(c))) return true;
+  if (slip.key === 'singles_basket') {
+    const legCount = Array.isArray(slip.legs)
+      ? slip.legs.filter((l) => l && typeof l === 'object'
+        && legTextValid(l.fixture) && legTextValid(l.market)
+        && Number.isFinite(l.bookie_odds ?? l.odds)
+        && (l.bookie_odds ?? l.odds) > 1).length : 0;
+    if (codes.length > legCount) return true;
+    return Boolean(rowCode && codes.length
+      && !codes.includes(rowCode));
+  }
+  return codes.some((c) => c !== rowCode);
+};
+// Structural field validation: stake percentages are bounded,
+// event identity and capture stamps carry their honest shapes,
+// containers carry object shape, numeric fields carry numeric
+// bounds, and a code-shaped string in any known field refuses.
+// A known field is not a hiding place for an alias code.
+const FEATURED_STATUSES = new Set(
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE',
+    'NAMED_EXCEPTION', 'ALIAS', 'LOCKED']);
+const FEATURED_LEG_BOUNDS = {
+  single_pick: [1, 1], singles_basket: [3, 8], '3_odds': [3, 3],
+  double_pick: [2, 2], steady_5: [4, 5], consensus_8: [5, 8],
+  value_six: [4, 6], goal_rush: [4, 6], xg_edge_6: [4, 6],
+  halves_tempo_6: [4, 6], lottery_ticket: [12, 20],
+  signed_final_4: [3, 4],
+};
+const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
+  ([key, name], index) => [key,
+    { name, slot: index + 1, bounds: FEATURED_LEG_BOUNDS[key] }]));
+// Identity claims only: a Feeling Lucky claim in an identity
+// field refuses, in any spelling the confusable fold reads.
+// Honest club, league, venue and market text is free text and
+// never refuses a row by spelling.
+const FEATURED_IDENTITY_FIELDS = ['row_id', 'rowId', 'source_key',
+  'sourceKey', 'key', 'category', 'name', 'section', 'id', 'slug'];
+const isFeelingLuckyClaim = (value) => typeof value === 'string'
+  && foldConfusables(value).toLowerCase()
+    .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
+const slipHasFeelingLuckyClaim = (slip) =>
+  FEATURED_IDENTITY_FIELDS.some(
+    (f) => isFeelingLuckyClaim(readField(slip, f)));
+const canonClaim = (v) => typeof v === 'string'
+  ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    .toLowerCase().replace('slot12', 'slot_12')
+    .replace(/^featured12_/, '') : '';
+const placeholderClaim = (slip) =>
+  FEATURED_IDENTITY_FIELDS.some((f) =>
+    ['slot_12_pending_category', 'featured_slot_12']
+      .includes(canonClaim(readField(slip, f))));
+const CODE_LINK_FIELDS = ['booking_code', 'bookingCode', 'code',
+  'shareCode', 'share_code', 'booking_codes', 'bookingCodes',
+  'loadUrl', 'load_url', 'loadURL', 'url', 'link', 'href',
+  'booking_link', 'sportybet_link', 'sportyBetLink',
+  'sportybetLink', 'share_url', 'booking_url'];
+const hasCodeOrLinkClaim = (slip) =>
+  ['BOOKED', 'SHORT_SHIPPED'].includes(readField(slip, 'status'))
+  || CODE_LINK_FIELDS.some((f) => { const v = readField(slip, f);
+      return v !== undefined && v !== null && v !== ''
+        && !(Array.isArray(v) && v.length === 0); });
+const claimedFeaturedKey = (slip) => {
+  const rowId = readField(slip, 'row_id');
+  if (typeof rowId === 'string'
+      && rowId.startsWith('featured12_')) {
+    return rowId.slice('featured12_'.length);
+  }
+  return readField(slip, 'source_key') ?? readField(slip, 'key')
+    ?? readField(slip, 'category');
+};
+// The hard refusal: slot 12 carrying a Feeling Lucky, placeholder
+// or bare slot claim with a booked status, code or link refuses.
+// The exact Signed Final 4 registry identity is the one lawful
+// slot 12 claim and is not refused here; its code still needs
+// booked status, lawful legs and exact reload proof to serve.
+const slot12ClaimForged = (slip) => {
+  if (!slip || typeof slip !== 'object'
+      || !hasCodeOrLinkClaim(slip)) return false;
+  if (placeholderClaim(slip)) return true;
+  const slotClaim = [12, '12'].includes(readField(slip, 'slot'));
+  if (slipHasFeelingLuckyClaim(slip)) return slotClaim;
+  return slotClaim && claimedFeaturedKey(slip) !== 'signed_final_4';
+};
+const canonicalIdentical = (a, b) => {
+  try {
+    const canon = (v) => Array.isArray(v) ? v.map(canon)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v).sort()
+          .map((k) => [k, canon(v[k])])) : v;
+    return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+  } catch { return false; }
+};
+const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
+  'steady_5', 'goal_rush', 'lottery_ticket']);
+const featuredIdentity = (key, slot) => ({
+  row_id: 'featured12_' + key, section: 'featured12', slot,
+  source_key: key });
+// Structural convergence (coordinator decision 1 Jan 2027,
+// reversible by Peter exact words, never Peter approval):
+// free text is bounded and markup free only. League, fixture,
+// market, reason and generation spellings never refuse a row;
+// refusal binds to row identity and actual code or link
+// presence, and construction is allowlisted.
+const actualCodeOrLink = (value) => typeof value === 'string'
+  && ((v) => /https?:\/\/|www\.|shareCode=/.test(v)
+    || (v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+      .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok)))(
+    foldConfusables(value));
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   if (codeToken(value) || codePhrasing(value) || mixedCodeToken(value)) return null;
   const t = typeof value === 'string'
-    ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
-  return t ? boundText(t, max) : null;
+    ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-')
+    : null;
+  return t && !actualCodeOrLink(t) ? boundText(t, max) : null;
+};
+const canonicalGeneration = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value).slice(0, 256);
+  }
+  const text = boundFeaturedText(value, 300);
+  return text && text.length <= 256 ? text : null;
+};
+const exactClaim = (record) => {
+  const a = readField(record, 'booking_reload_exact');
+  const b = readField(record, 'reload_exact');
+  if (a != null && b != null && a !== b) return false;
+  return a === true || b === true;
+};
+const generationClaim = (record) => {
+  const a = readField(record, 'generation_id');
+  const b = readField(record, 'generationId');
+  if (a != null && b != null
+      && canonicalGeneration(a) !== canonicalGeneration(b)) return null;
+  return canonicalGeneration(a ?? b);
 };
 function cleanFeaturedLeg(leg) {
   const fixture = boundFeaturedText(readField(leg, 'fixture'));
@@ -1337,31 +1557,202 @@ function cleanFeaturedLeg(leg) {
     readField(leg, 'outcome') ?? readField(leg, 'selection'));
   const odds = boundNum(readField(leg, 'bookie_odds')
     ?? readField(leg, 'odds'));
-  if (!fixture || !market || !(odds > 1)) return null;
+  const eventId = boundFeaturedText(readField(leg, 'event_id'), 80);
   const specifier = readField(leg, 'specifier');
-  if (codePhrasing([fixture, market, outcome,
-    specifier == null ? '' : String(specifier)]
-    .filter(Boolean).join(' '))) return null;
+  const lineText = (market || '') + ' ' + (outcome || '');
+  const parsedLine = lineText.match(
+    /\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9.])/i);
+  const lineLawful = parsedLine
+    && (!/over|under|total/i.test(parsedLine[1])
+      || Number(parsedLine[2]) > 0);
+  const needsSpecifier = /\b(over|under|total|handicap|spread)\b/i
+    .test(lineText) && !lineLawful;
+  const specifierText = typeof specifier === 'number'
+    ? String(specifier)
+    : typeof specifier === 'string' ? specifier.trim() : '';
+  const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
+    && (!/\b(over|under|total)\b/i.test(lineText)
+      || Number(specifierText) > 0);
+  // Leg identity text is bound, not shape judged: a code serves
+  // only when the reload record proves the exact leg tuple
+  // (fixture, market, outcome, specifier, event_id), so a club
+  // spelled like a code token is lawful and a fixture the record
+  // does not prove serves no code. Identity shape only here: the
+  // fixture names two sides, the event identity matches its
+  // grammar. A single-token fixture is not a fixture identity.
+  const fixtureSides = String(fixture || '')
+    .split(/\s+(?:v|vs\.?)\s+/i);
+  const fixtureIdentity = fixtureSides.length >= 2
+    && /[A-Za-z0-9]/.test(fixtureSides[0])
+    && /[A-Za-z0-9]/.test(fixtureSides.slice(1).join(' '));
+  const fixtureCodeToken = !fixtureIdentity
+    || !/^(sr:match:[0-9]+|[0-9]+)$/.test(eventId || '');
+  if (!fixture || !market || !outcome || !(odds > 1) || !eventId
+      || fixtureCodeToken
+      || (needsSpecifier && !hasSpecifier)
+      || (specifier != null && specifier !== '' && !hasSpecifier)
+      || (lineLawful && specifierText && hasSpecifier
+        && /over|under|total/i.test(parsedLine[1])
+        && Number(specifierText) !== Number(parsedLine[2]))) {
+    return null;
+  }
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
-      specifier == null ? null : String(specifier), 32),
-    odds };
+      typeof specifier === 'string' ? specifier
+        : typeof specifier === 'number' ? String(specifier) : null, 32),
+    odds, event_id: eventId };
 }
-export function cleanFeatured12(raw) {
-  const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
+export function cleanFeatured12(raw, reloadRecords) {
+  const doc0 = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? raw : {};
+  const records = reloadRecords ?? readField(doc0, 'reload_records')
+    ?? readField(doc0, 'booking_reload_records');
+  const doc = { ...doc0, slips: applyFeaturedReloadProof(
+      snapshotRows(readField(doc0, 'slips'), 32),
+      Array.isArray(records) ? records : [],
+      generationClaim(doc0)) };
   const byKey = new Map();
-  for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
-    const key = readField(slip, 'key') ?? readField(slip, 'category');
-    if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
+  const refused = new Map();
+  let slot12Claimed = false;
+  // Hard refusal scan over the raw claims, wider than the proof
+  // surface: a placeholder, Feeling Lucky or bare slot 12 claim
+  // carrying a booked status, code or link refuses the whole
+  // board, a row flood refuses by name, hostile shapes refuse
+  // their row, and a non-identical duplicate claim refuses its
+  // row wherever in the claim list it appears. Slot 12 itself
+  // is Signed Final 4: its exact registry identity may carry
+  // the actual code and link when booked and proved below.
+  const rawSlips = readField(doc0, 'slips');
+  let boardRefusal = null;
+  if (Array.isArray(rawSlips) && rawSlips.length > 256) {
+    boardRefusal = 'ROW_CAP_REFUSED';
   }
-  const slips = FEATURED12_DEFS.map(([key, name]) => {
-    const slip = byKey.get(key) || {};
-    if (key === 'feeling_lucky_whatsapp') {
-      return { key, name, status: 'whatsapp_only', code: null,
-        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
-        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  const rawByKey = new Map();
+  for (const rawSlip of snapshotRows(rawSlips, 256)) {
+    if (slot12ClaimForged(rawSlip)) {
+      boardRefusal = 'FEELING_LUCKY_BOARD_REFUSED';
     }
+    if (slipHasFeelingLuckyClaim(rawSlip)
+        || placeholderClaim(rawSlip)) slot12Claimed = true;
+    const rawKey = claimedFeaturedKey(rawSlip);
+    if (typeof rawKey !== 'string'
+        || !FEATURED_BY_KEY.has(rawKey)) continue;
+    let hostile = false;
+    try {
+      hostile = hasHostileValue(rawSlip)
+        || Object.keys(rawSlip).length > 100
+        || (() => { const d = Object.getOwnPropertyDescriptor(
+            rawSlip, 'guidance');
+            return d && d.value && typeof d.value === 'object'
+              && Object.keys(d.value).length > 50; })();
+    } catch { hostile = true; }
+    if (hostile) {
+      refused.set(rawKey, 'ROW_IDENTITY_MISMATCH_REFUSED');
+    }
+    if (rawByKey.has(rawKey)) {
+      if (!canonicalIdentical(rawByKey.get(rawKey), rawSlip)) {
+        refused.set(rawKey, 'DUPLICATE_ROW_ID_REFUSED');
+      }
+    } else rawByKey.set(rawKey, rawSlip);
+  }
+  if (boardRefusal) {
+    for (const [k] of FEATURED12_DEFS) refused.set(k, boardRefusal);
+  }
+  for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
+    const fields = {
+      row_id: readField(slip, 'row_id'),
+      rowId: readField(slip, 'rowId'),
+      source_key: readField(slip, 'source_key'),
+      sourceKey: readField(slip, 'sourceKey'),
+      key: readField(slip, 'key'),
+      category: readField(slip, 'category'),
+      name: readField(slip, 'name'),
+      section: readField(slip, 'section'),
+      slot: readField(slip, 'slot'),
+      id: readField(slip, 'id'),
+      slug: readField(slip, 'slug'),
+      type: readField(slip, 'type'),
+    };
+    if (slipHasFeelingLuckyClaim(slip)
+        || placeholderClaim(slip)) {
+      slot12Claimed = true;
+      continue;
+    }
+    const key = claimedFeaturedKey(slip);
+    if (typeof key !== 'string' || !FEATURED_BY_KEY.has(key)) {
+      continue;
+    }
+    const def = FEATURED_BY_KEY.get(key);
+    // Every identity field present must agree with the registry,
+    // code alias fields must agree on one code, and link fields
+    // are never trusted: the served link is rebuilt from the
+    // code. A mismatch, a wrong slot or a bare colliding claim
+    // refuses the row by name; identity is never rewritten into
+    // place, and unknown fields drop by allowlisted construction.
+    const codeFields = ['booking_code', 'bookingCode', 'code',
+      'shareCode', 'share_code'].map((f) => readField(slip, f))
+      .filter((v) => v !== undefined && v !== null && v !== '');
+    const rowCode = codeFields.length
+      && codeFields.every((v) => validBookingCode(v) === v)
+      && new Set(codeFields).size === 1 ? codeFields[0] : null;
+    const expectedType = { single_pick: 'single',
+      singles_basket: 'individual_codes' }[key] || 'accumulator';
+    const mismatch = (fields.row_id != null
+        && fields.row_id !== 'featured12_' + key)
+      || (fields.rowId != null
+        && fields.rowId !== 'featured12_' + key)
+      || (fields.source_key != null && fields.source_key !== key)
+      || (fields.sourceKey != null && fields.sourceKey !== key)
+      || (fields.key != null && fields.key !== key)
+      || (fields.category != null && fields.category !== key)
+      || (fields.id != null && fields.id !== key)
+      || (fields.slug != null && fields.slug !== key)
+      || (fields.name != null && fields.name !== def.name)
+      || (fields.section != null && fields.section !== 'featured12')
+      || (fields.slot != null && fields.slot !== def.slot)
+      || (fields.type != null && fields.type !== ''
+        && fields.type !== expectedType)
+      || (codeFields.length > 1 && !rowCode)
+      || (() => { try {
+          return bookingCodesRefuse({ ...slip, key }, rowCode);
+        } catch { return true; } })()
+      || (fields.row_id == null && fields.section !== 'featured12'
+        && (FEATURED_COLLIDING.has(key) || key === 'double_pick'));
+    if (mismatch) {
+      if (!refused.has(key)) {
+        refused.set(key, 'ROW_IDENTITY_MISMATCH_REFUSED');
+      }
+      byKey.delete(key);
+      continue;
+    }
+    if (byKey.has(key)) {
+      // A second claim for one row identity refuses the row,
+      // unless it is canonically identical to the first claim.
+      if (!canonicalIdentical(byKey.get(key), slip)) {
+        refused.set(key, 'DUPLICATE_ROW_ID_REFUSED');
+        byKey.delete(key);
+      }
+      continue;
+    }
+    if (!refused.has(key)) byKey.set(key, slip);
+  }
+  const slips = FEATURED12_DEFS.map(([key, name], index) => {
+    const identity = featuredIdentity(key, index + 1);
+    if (refused.has(key)) {
+      return { key, ...identity, name, status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null, shortfallReason: refused.get(key) };
+    }
+    if (key === 'signed_final_4' && slot12Claimed
+        && !byKey.has(key)) {
+      return { key, ...identity, name, status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null,
+        shortfallReason: 'FEELING_LUCKY_BOARD_REFUSED' };
+    }
+    const slip = byKey.get(key) || {};
     const statusRaw = readField(slip, 'status');
     const stateNorm = normaliseRowState(readField(slip, 'state'));
     const featuredAlias = readField(slip, 'aliasOf')
@@ -1378,7 +1769,19 @@ export function cleanFeatured12(raw) {
             : FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
-    const code = ['BOOKED', 'SHORT_SHIPPED', 'ALIAS'].includes(claimed)
+    const rawLegRows = snapshotRows(readField(slip, 'legs'), 50);
+    const rawLegs = rawLegRows.map(cleanFeaturedLeg).filter(Boolean);
+    const [minLegs, maxLegs] = FEATURED_BY_KEY.get(key).bounds;
+    const legKeys = rawLegs.map((leg) => [leg.fixture, leg.market,
+      leg.specifier || '', leg.outcome || '', leg.event_id || ''].join('|'));
+    const lawfulLegs = rawLegs.length >= minLegs
+      && rawLegs.length <= maxLegs
+      && rawLegRows.length === rawLegs.length
+      && new Set(legKeys).size === legKeys.length;
+    const reloadExact = readField(slip, 'booking_reload_exact') === true;
+    const code = (claimed === 'BOOKED'
+      || claimed === 'SHORT_SHIPPED' || claimed === 'ALIAS')
+      && lawfulLegs && reloadExact
       ? validBookingCode(rawCode) : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
@@ -1386,56 +1789,321 @@ export function cleanFeatured12(raw) {
     // code to load, and a refused code downgrades the status with
     // the same invalid-code label the adopted surface uses.
     const status = code ? claimed
-      : ['UNAVAILABLE', 'LOCKED'].includes(claimed) ? claimed : 'EMPTY';
-    const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
-      .map(cleanFeaturedLeg).filter(Boolean) : [];
-    const legsCount = code ? Math.max(legs.length,
-      boundLegs(readField(slip, 'legsCount') ?? readField(slip, 'legs'))) : 0;
-    const shortfallReason = (readField(slip, 'shortfallReason')
-        ?? readField(slip, 'shortfall_reason')) === INVALID_CODE_LABEL
-        && !code
-      ? INVALID_CODE_LABEL
-      : !code && rawCode
+      : ['UNAVAILABLE', 'NAMED_EXCEPTION', 'LOCKED'].includes(claimed)
+        ? claimed : 'EMPTY';
+    const legs = code ? rawLegs : [];
+    const shortfallReason = !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       ? INVALID_CODE_LABEL
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
-        ?? readField(slip, 'shortfallReason')
-        ?? readField(slip, 'reason') ?? readField(slip, 'label'), 240);
-    const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target');
+        ?? readField(slip, 'shortfallReason'), 1000);
+    // One primary state per row, carried through the allowlist.
+    // An alias pointer rides only with a code and only naming a
+    // different Featured row.
+    const aliasRaw = readField(slip, 'alias_of');
+    const aliasOf = code && typeof aliasRaw === 'string'
+      && aliasRaw.startsWith('featured12_')
+      && FEATURED_BY_KEY.has(aliasRaw.slice('featured12_'.length))
+      && aliasRaw !== identity.row_id ? aliasRaw : null;
+    const derivedPrimary = code
+      ? (aliasOf ? 'alias' : 'bookable')
+      : status === 'EMPTY' ? 'lawful_empty' : 'named_exception';
+    const claimedPrimary = readField(slip, 'primary_state');
+    const primaryState = claimedPrimary != null
+      && claimedPrimary !== derivedPrimary
+      ? 'named_exception' : derivedPrimary;
+    const rawBookingCodes = snapshotRows(
+      readField(slip, 'booking_codes')
+        ?? readField(slip, 'bookingCodes'), 50);
+    const bookingCodes = code
+      ? rawBookingCodes.map(validBookingCode).filter(Boolean) : [];
+    const rawSubentries = snapshotRows(
+      readField(slip, 'subentries'), 50);
+    const subentries = code && key === 'singles_basket'
+      ? rawSubentries.map((entry, entryIndex) => {
+          const aliasRaw = readField(entry, 'alias_of');
+          return {
+            subentry_id: identity.row_id + '#' + entryIndex,
+            row_id: identity.row_id, index: entryIndex,
+            code: validBookingCode(readField(entry, 'code')),
+            alias_of: typeof aliasRaw === 'string'
+              && aliasRaw.startsWith('featured12_')
+              && FEATURED_BY_KEY.has(
+                aliasRaw.slice('featured12_'.length))
+              ? aliasRaw : null,
+            booking_reload_exact:
+              readField(entry, 'booking_reload_exact') === true,
+            reload_code: readField(entry, 'booking_reload_exact') === true
+              ? validBookingCode(readField(entry, 'reload_code')) : null,
+            aliasValid: aliasRaw == null
+              || (typeof aliasRaw === 'string'
+                && aliasRaw.startsWith('featured12_')
+                && FEATURED_BY_KEY.has(
+                  aliasRaw.slice('featured12_'.length))),
+          };
+        })
+      : [];
+    // Basket codes bind to the leg set: one code per leg in
+    // order, headline code first, subentries naming the same
+    // codes. Anything else refuses the row by name below.
+    const basketBound = primaryState !== 'named_exception' && (!code || (key === 'singles_basket'
+      ? bookingCodes.length === legs.length
+        && bookingCodes[0] === code
+        && rawBookingCodes.length === bookingCodes.length
+        && subentries.length === legs.length
+        && subentries.every((entry, entryIndex) =>
+          entry.code === bookingCodes[entryIndex]
+          && entry.aliasValid)
+      : bookingCodes.length <= 1
+        && (bookingCodes.length === 0 || bookingCodes[0] === code)
+        && rawSubentries.length === 0));
     const slipJoin = codePhrasing([shortfallReason === INVALID_CODE_LABEL
-      || shortfallReason === 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.'
       ? null : shortfallReason,
       ...legs.flatMap((l) => [l.fixture, l.market, l.outcome,
         l.specifier])].filter(Boolean).join(' '));
-    return { key, name, status, code,
-      ...(status === 'ALIAS'
-        ? { aliasOf: cleanAliasTarget(aliasRaw) } : {}),
-      loadUrl: sportyBetLoadUrl(code), legs: slipJoin ? [] : legs,
-      legsCount: slipJoin ? 0 : legsCount,
+    return { key, ...identity,
+      name, status, primary_state: primaryState, alias_of: aliasOf,
+      aliasOf: aliasOf,
       linkStatus: linkStatusFor(code, recordedLinks(slip),
         readField(slip, 'linkStatus')),
+      code, basketBound, booking_reload_exact: Boolean(code),
+      bookingCodes: bookingCodes.length ? bookingCodes
+        : code ? [code] : [],
+      subentries: subentries.map(({ aliasValid, ...entry }) => entry),
+      loadUrl: sportyBetLoadUrl(code), legs,
+      legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
         ?? readField(slip, 'combinedOdds')) : null,
       shortfallReason: slipJoin ? null : shortfallReason };
   });
-  const fenced = slips.map((slip, i) => {
-    if (slip.status !== 'ALIAS') return slip;
-    const t = slips.findIndex((x) => x.key === slip.aliasOf);
-    const lawful = t >= 0 && t < i && slips[t].code
-      && slips[t].status !== 'ALIAS' && slip.code === slips[t].code;
-    return lawful ? { ...slip,
-      legs: slip.legs.length ? slip.legs : slips[t].legs,
-      legsCount: slip.legsCount || slips[t].legsCount,
-      combinedOdds: slip.combinedOdds ?? slips[t].combinedOdds }
-      : { ...slip, aliasOf: undefined, status: 'EMPTY', code: null,
-      loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
-      linkStatus: 'no_code',
-      shortfallReason: 'Alias refused: target must be a booked row with the same code.' };
-  });
-  const booked = fenced.filter((x) => x.code).length; // rule-map: D36 effect=filter
-  return { status: booked ? 'published' : 'empty', slips: fenced,
+  // Code integrity cross-check over the whole surface: a code
+  // shared by different leg sets refuses every row carrying it,
+  // identical sets alias the earliest row, alias pointers must
+  // name that earliest bookable owner, basket codes must bind.
+  const legSet = (row) => JSON.stringify(row.legs.map((leg) =>
+    [leg.fixture, leg.market, leg.specifier || '',
+      leg.outcome || '', leg.event_id || '']).sort());
+  const boundSet = (row) => row.source_key === 'singles_basket'
+    && row.legs.length
+    ? JSON.stringify([[row.legs[0].fixture, row.legs[0].market,
+        row.legs[0].specifier || '', row.legs[0].outcome || '',
+        row.legs[0].event_id || '']])
+    : legSet(row);
+  const refuseRow = (row, reason) => Object.assign(row, {
+    status: 'NAMED_EXCEPTION', primary_state: 'named_exception',
+    alias_of: null, code: null, bookingCodes: [], subentries: [],
+    loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
+    shortfallReason: reason, booking_reload_exact: false });
+  for (const row of slips) {
+    if (row.code && row.basketBound === false) {
+      refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
+    }
+    delete row.basketBound;
+  }
+  const byCode = new Map();
+  for (const row of slips) {
+    if (!row.code) continue;
+    if (!byCode.has(row.code)) byCode.set(row.code, []);
+    byCode.get(row.code).push(row);
+  }
+  for (const group of byCode.values()) {
+    if (group.length < 2) continue;
+    const sets = new Set(group.map(boundSet));
+    if (sets.size > 1) {
+      for (const row of group) {
+        refuseRow(row, 'DUPLICATE_CODE_REFUSED');
+      }
+      continue;
+    }
+    const [earliest, ...later] = group;
+    if (earliest.alias_of) {
+      refuseRow(earliest, 'ALIAS_TARGET_REFUSED');
+      for (const row of later) refuseRow(row, 'ALIAS_TARGET_REFUSED');
+      continue;
+    }
+    earliest.primary_state = 'bookable';
+    for (const row of later) {
+      row.primary_state = 'alias';
+      row.alias_of = earliest.row_id;
+    }
+  }
+  for (const row of slips) {
+    if (!row.alias_of) continue;
+    const target = slips.find((x) => x.row_id === row.alias_of);
+    if (!target || target.slot >= row.slot
+        || target.code !== row.code
+        || target.primary_state !== 'bookable'
+        || boundSet(target) !== boundSet(row)) {
+      refuseRow(row, 'ALIAS_TARGET_REFUSED');
+    }
+  }
+  for (const row of slips) {
+    if (!row.code || row.source_key !== 'singles_basket') continue;
+    const seenSub = new Map();
+    let bad = false;
+    row.subentries.forEach((entry, index) => {
+      const leg = row.legs[index];
+      const legKey = [leg.fixture, leg.market, leg.specifier || '',
+        leg.outcome || '', leg.event_id || ''].join('|');
+      if (seenSub.has(entry.code) && seenSub.get(entry.code) !== legKey) {
+        bad = true;
+      }
+      seenSub.set(entry.code, legKey);
+      const other = slips.find((x) => x.row_id !== row.row_id
+        && x.code === entry.code);
+      if (other && boundSet(other) !== JSON.stringify(
+          [[leg.fixture, leg.market, leg.specifier || '',
+            leg.outcome || '', leg.event_id || '']])) bad = true;
+      if (entry.alias_of) {
+        const target = slips.find((x) => x.row_id === entry.alias_of);
+        const targetCodes = target
+          ? [target.code, ...(target.bookingCodes || [])] : [];
+        const targetLegs = target ? target.legs.map((l) =>
+          [l.fixture, l.market, l.specifier || '', l.outcome || '',
+            l.event_id || ''].join('|')) : [];
+        if (!target || target.slot >= row.slot
+            || !targetCodes.includes(entry.code)
+            || !targetLegs.includes(legKey)) bad = true;
+      }
+    });
+    if (bad) refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
+    else {
+      row.subentries = row.subentries.filter(
+        (entry) => entry.booking_reload_exact);
+      row.bookingCodes = [row.code,
+        ...row.subentries.slice(1).map((entry) => entry.code)]
+        .filter(Boolean);
+      if (row.subentries.length !== row.legs.length) {
+        row.subentries = [];
+        row.bookingCodes = [row.code];
+      }
+    }
+  }
+  const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
+  const servedGeneration = generationClaim(doc0);
+  const provedRecords = new Set();
+  for (const row of slips) {
+    if (!row.code) continue;
+    provedRecords.add(row.row_id + '|' + row.code);
+    if (row.alias_of) provedRecords.add(row.alias_of + '|' + row.code);
+    (row.subentries || []).forEach((entry, index) => {
+      if (entry.code) {
+        provedRecords.add(row.row_id + '#' + index + '|' + entry.code);
+      }
+    });
+  }
+  return { status: booked ? 'published' : 'empty', slips,
+    generation_id: servedGeneration,
+    reload_records: (Array.isArray(records) ? records : [])
+      .slice(0, 128).map((record) => ({
+        category: boundFeaturedText(readField(record, 'category'), 80),
+        code: validBookingCode(readField(record, 'code')),
+        generation_id: generationClaim(record),
+        booking_reload_exact: exactClaim(record),
+        legs: snapshotRows(readField(record, 'legs'), 50)
+          .map((leg) => ({ fixture: boundFeaturedText(
+              readField(leg, 'fixture')),
+            market: boundFeaturedText(readField(leg, 'market')),
+            outcome: boundFeaturedText(readField(leg, 'outcome')
+              ?? readField(leg, 'selection')),
+            specifier: boundFeaturedText(
+              typeof readField(leg, 'specifier') === 'number'
+                ? String(readField(leg, 'specifier'))
+                : readField(leg, 'specifier') ?? '', 32),
+            event_id: boundFeaturedText(
+              readField(leg, 'event_id'), 80) })),
+      })).filter((record) => record.category && record.code
+        && record.booking_reload_exact
+        && record.generation_id === servedGeneration
+        && provedRecords.has(record.category + '|' + record.code)),
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
+}
+// Exact reload proof producer: the flag is set true only from a
+// reload record naming the row, the code and exact reload. A bare
+// boolean claim on the row is never proof by itself at emit time;
+// the board owner runs this over the booked rows before serving.
+export function applyFeaturedReloadProof(rows, records, generationId) {
+  const proof = new Map();
+  for (const record of snapshotRows(records, 256)) {
+    const category = readField(record, 'category');
+    const code = validBookingCode(readField(record, 'code'));
+    const recordGeneration = generationClaim(record);
+    if (typeof category === 'string' && code
+        && generationId != null
+        && recordGeneration === canonicalGeneration(generationId)
+        && exactClaim(record)) {
+      if (proof.has(category)) proof.set(category, null);
+      else proof.set(category, { code, legs: readField(record, 'legs') });
+    }
+  }
+  return snapshotRows(rows, 32).map((row) => {
+    const r = row && typeof row === 'object' ? row : {};
+    const rowId = readField(r, 'row_id');
+    const code = validBookingCode(
+      readField(r, 'booking_code') ?? readField(r, 'code'));
+    let entry = proof.get(rowId);
+    if (!entry && readField(r, 'alias_of')) {
+      const target = proof.get(readField(r, 'alias_of'));
+      if (target && target.code === code) entry = target;
+    }
+    const legs = readField(r, 'legs');
+    const legKey = (leg) => JSON.stringify([readField(leg, 'fixture'),
+      readField(leg, 'market'),
+      readField(leg, 'outcome') ?? readField(leg, 'selection'),
+      readField(leg, 'specifier') ?? '',
+      readField(leg, 'event_id') ?? '']
+      .map((v) => typeof v === 'string' ? 'string:' + v
+        : v == null ? '' : typeof v === 'number' ? 'number:' + v
+        : (() => { try { return 'object:' + JSON.stringify(v); } catch { return 'object:cycle'; } })()));
+    const legsExact = Array.isArray(legs) && Array.isArray(entry?.legs)
+      && JSON.stringify(legs.map(legKey).sort())
+        === JSON.stringify(entry.legs.map(legKey).sort());
+    const subentries = snapshotRows(readField(r, 'subentries'), 50)
+      .map((sub, index) => {
+        const subEntry = proof.get(rowId + '#' + index);
+        const subCode = validBookingCode(readField(sub, 'code'));
+        const leg = Array.isArray(legs) ? legs[index] : null;
+        const proved = Boolean(subCode && subEntry
+            && subEntry.code === subCode && leg
+            && Array.isArray(subEntry.legs)
+            && subEntry.legs.length === 1
+            && legKey(subEntry.legs[0]) === legKey(leg));
+        return { ...(sub && typeof sub === 'object' ? sub : {}),
+          booking_reload_exact: proved,
+          reload_code: proved ? subCode : null };
+      });
+    return { ...r, subentries,
+      booking_reload_exact: Boolean(code && entry
+        && entry.code === code && legsExact) };
+  });
+}
+// Producer: attach exact reload records from a receipts artefact
+// onto a board so every emit path consumes proof, never a flag.
+export function attachReloadRecords(board, receipts) {
+  const records = snapshotRows(receipts, 128).flatMap((receipt) => {
+    const rawCategories = readField(receipt, 'categories');
+    const categories = typeof rawCategories === 'string'
+      && rawCategories.trim() ? [rawCategories]
+      : snapshotRows(rawCategories, 16)
+        .filter((name) => typeof name === 'string' && name.trim());
+    const names = (categories.length ? categories
+      : [readField(receipt, 'category')])
+      .map((name) => typeof name === 'string' ? name.trim() : name);
+    return names.map((category) => ({
+    category,
+    code: readField(receipt, 'code'),
+    generation_id: generationClaim(receipt),
+    booking_reload_exact: exactClaim(receipt),
+    legs: readField(receipt, 'legs'),
+    })); });
+  const featured = board?.featured12;
+  return { ...board, booking_reload_records: records,
+    featured12: featured && typeof featured === 'object'
+      ? { ...featured, reload_records: records,
+          generation_id: featured.generation_id
+            ?? board.generation_id ?? board.generationId }
+      : featured };
 }
 // One canonical featured copy for every surface. Inputs may
 // carry featured 12 at the payload top level, inside the codes
@@ -1455,8 +2123,7 @@ export const emptyFeatured12 = (reason) => ({
   slips: cleanFeatured12(null).slips.map((x) => ({
     ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
     combinedOdds: null,
-    status: x.key === 'feeling_lucky_whatsapp'
-      ? 'whatsapp_only' : 'EMPTY' })),
+    status: 'EMPTY' })),
   note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
 // Lane 4877: own keys read with an early stop, never a full
 // Object.keys enumeration sliced after the fact. Excess keys
@@ -1663,9 +2330,10 @@ function cleanCodesDoc(doc) {
   }
   const slips = [];
   const seen = new Set();
-  const rawSlips = snapshotRows(readField(doc, 'slips'), 128);
+  const rawSlips = snapshotRows(readField(doc, 'slips'), 256);
   const slipSource = rawSlips.length ? rawSlips : (listAdopted ?? []);
   for (const slip of slipSource) {
+    if (isOracleNonsenior(slip)) continue;
     const def = resolveDef(slip);
     if (!def || def[2] === 'retired') continue;
     if (seen.has(def[0])) continue;

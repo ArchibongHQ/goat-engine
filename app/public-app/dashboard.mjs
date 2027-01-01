@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { getTierPolicy, normalizeTier } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
-import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
+import { loadBoard, boardForTier, attachReloadRecords, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
@@ -219,7 +219,16 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           ? emptyFeatured12('unknown_tier')
           : !paidTier
             ? emptyFeatured12('free_trial_summary')
-            : cleanFeatured12(board.featured12);
+            : cleanFeatured12(
+              (Array.isArray(board.booking_receipts ?? board.receipts)
+                ? attachReloadRecords(board,
+                  board.booking_receipts ?? board.receipts)
+                : board).featured12,
+              (Array.isArray(board.booking_receipts ?? board.receipts)
+                ? attachReloadRecords(board,
+                  board.booking_receipts ?? board.receipts)
+                : board).booking_reload_records
+                ?? board.booking_reload_records ?? board.reload_records);
       // Service fence beyond featured: a raw provider board is
       // never copied to a non-paid, unknown or unpublished view.
       // Paid published copies still pass the final split scrub.
