@@ -1035,12 +1035,12 @@ def _summary_records(summary):
 
 
 def _verdict_rows(verdicts):
-    """Verdict rows, document generation injected where row lacks it.
+    """Verdict rows from a list or document dict.
 
     Inputs: verdict list or document dict. Outputs: row dicts.
-    A row generation always wins over the document generation, so
-    a stale row inside a fresh document still fails the reader
-    generation check by name.
+    Document generation is never copied into a row, so a stale
+    row inside a fresh document fails the reader generation
+    check by name.
     """
     if isinstance(verdicts, dict):
         verdicts = verdicts.get("verdicts") or []
@@ -1847,7 +1847,7 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get(stage)
             if value is not None:
                 rec[stage] += _count(value)
-        _proof_ok = not record.pop("_xg_claim_vetoed", False)
+        _proof_ok = not record.get("_xg_claim_vetoed")
         if _proof_ok:
             rec["consumed_verdict"] += _count(
                 record.get("consumed_verdict"))

@@ -7369,7 +7369,7 @@ def _xg_reader_proof(verdict, record, event):
 
 
 def stamp_consumption_records(records, applied_events,
-                              verdicts=None):
+                              verdicts=None, generation_id=None):
     """Stamp joined separately from reader-proven consumed.
 
     Landed on the event analysis reads is joined, never consumed
@@ -7417,6 +7417,8 @@ def stamp_consumption_records(records, applied_events,
         return False
 
     for record in records or []:
+        if generation_id and not record.get("generation_id"):
+            record["generation_id"] = generation_id
         if not record.get("accepted"):
             continue
         event_id = str(record.get("eventId") or "")
@@ -7432,7 +7434,19 @@ def stamp_consumption_records(records, applied_events,
             landed = bool(
                 isinstance(block, dict)
                 and isinstance(block.get("xgf"), (int, float))
+                and not isinstance(block.get("xgf"), bool)
                 and isinstance(block.get("xga"), (int, float))
+                and not isinstance(block.get("xga"), bool)
+                and (str(block.get("src") or block.get("source")
+                         or "").lower() != "google_ai"
+                     or (str(block.get("kind") or "").lower()
+                         == "proxy"
+                         and isinstance(block.get("weight"),
+                                        (int, float))
+                         and not isinstance(block.get("weight"),
+                                            bool)
+                         and 0 < block["weight"] <= 0.5
+                         and block.get("measured") is False))
                 and 0.05 <= block["xgf"] <= 4.5
                 and 0.05 <= block["xga"] <= 4.5
                 and str(block.get("src") or block.get("source")
@@ -8330,7 +8344,8 @@ def run_backfill_stage(events, date: str, run_dir,
         list(evidence.get("records") or [])
         + collector_consumption_records(
             shared, stats, xg, applied["events"]),
-        applied["events"])
+        applied["events"],
+        generation_id=owner_generation or date)
     if owner_state is not None:
         owner_state = _owner_reconcile(
             owner_state, date, run_dir, owner_agent, owner_evidence,

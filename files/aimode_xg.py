@@ -522,8 +522,8 @@ def _stamp_xg_presence(event):
     Inputs: one event dict. Outputs: True when both sides carry
     usable figures. Structured oracle_xg already present always
     wins and is never overwritten. Failure: a one-sided or
-    unusable pair stamps nothing, so trace readers never claim
-    presence the figures do not support.
+    unusable pair clears stale google_ai oracle presence, so
+    trace readers never claim presence figures do not support.
     """
     pair = event.get("xg") if isinstance(event.get("xg"), dict) \
         else {}

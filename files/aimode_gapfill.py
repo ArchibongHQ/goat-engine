@@ -1878,13 +1878,19 @@ def stamp_verdict(verdict, event):
     if home.get("xgf") is not None and away.get("xgf") is not None:
         mu_h = ((_num(home["xgf"]) or 0) + (_num(away.get("xga")) or 0)) / 2
         mu_a = ((_num(away["xgf"]) or 0) + (_num(home.get("xga")) or 0)) / 2
+        _srcs = []
+        for _block in (home, away):
+            _src = str(_block.get("src") or _block.get("source")
+                       or "").lower()
+            _srcs.append("google_ai" if _src == "google_ai"
+                         else BACKFILL_XG_LABEL)
+        _proxy = "google_ai" in _srcs
         verdict["expected_goals_split"] = {
             "home": round(mu_h, 2), "away": round(mu_a, 2),
-            "total": round(mu_h + mu_a, 2), "kind": "xg",
-            "source": BACKFILL_XG_LABEL
-            if home.get("src") in (BACKFILL_XG_LABEL, "gapfill",
-                                   "backfill", "xg_gapfill")
-            else home.get("src") or BACKFILL_XG_LABEL,
+            "total": round(mu_h + mu_a, 2),
+            "kind": "proxy" if _proxy else "xg",
+            "weight": 0.5 if _proxy else 1.0,
+            "source": "+".join(dict.fromkeys(_srcs)),
             "reason": None}
         verdict["xg_present"] = True
     for field in ("corners_for_against", "shots_for_against",
