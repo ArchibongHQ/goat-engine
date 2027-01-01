@@ -125,7 +125,7 @@ def scoring_denominator(entries):
                         "aliasOf")):
             continue
         code = entry.get("code") or entry.get("booking_code")
-        if isinstance(code, str) and len(code) == 6 \
-                and code.isalnum() and code.upper() == code:
+        if isinstance(code, str) and code and code.strip() == code \
+                and not any(ch.isspace() for ch in code):
             seen.add(code)
     return len(seen)
