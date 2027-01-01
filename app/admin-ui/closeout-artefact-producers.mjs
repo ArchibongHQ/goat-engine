@@ -58,6 +58,8 @@ const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const refuse = (reason) => ({ ok: false, reason, artefact: null });
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
+  && !(v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+    .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
   && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
 ;

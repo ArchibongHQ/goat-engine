@@ -117,6 +117,8 @@ function featured12Cards(featured){
 };
  const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240 && !/[<>]/.test(v)
+  && !(v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g)||[])
+    .some(tok=>/\d/.test(tok)&&/[A-Z]/.test(tok))
   && !/https?:\/\/|www\.|shareCode=/i.test(v);
 const bookingCodesRefuse = (slip, rowCode) => {
    const snake = slip.booking_codes;
@@ -154,7 +156,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
- const forgedBoard=slips.some(x=>x&&typeof x==='object'&&((x.key==='slot12_pending_category'&&(x.booking_code||x.code||['BOOKED','SHORT_SHIPPED'].includes(x.status)))));
+ const forgedBoard=slips.some(x=>x&&typeof x==='object'&&x.key==='slot12_pending_category'&&(['BOOKED','SHORT_SHIPPED'].includes(x.status)||['booking_code','bookingCode','code','shareCode','share_code','booking_codes','bookingCodes','loadUrl','load_url','loadURL','url','link','href','booking_link','sportybet_link','sportyBetLink','sportybetLink','share_url','booking_url'].some(f=>x[f]!==undefined&&x[f]!==null&&x[f]!==''&&!(Array.isArray(x[f])&&x[f].length===0))));
  const dupKeys=new Set();const firstByKey={};
  for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??x.name)){const dk=(()=>{const nk=defs.find(d=>d[1]===x.name)?.[0];const raw=x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??nk;return typeof raw==='string'?raw.toLowerCase().replace(/^featured12[:_]/,''):raw})();if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
@@ -194,7 +196,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
    const reasonText=s.shortfall_reason??s.shortfallReason;
    if(typeof reasonText==='string'&&reasonText.length>1000)return unavailable;
    const rowCode=s.booking_code??s.code;
-   for(const k of ['shareCode','share_code']){const v=s[k];if(v!==undefined&&v!==null&&v!==''&&v!==rowCode)return unavailable}
+   for(const k of ['bookingCode','shareCode','share_code']){const v=s[k];if(v!==undefined&&v!==null&&v!==''&&v!==rowCode)return unavailable}
    if(bookingCodesRefuse(s,rowCode))return unavailable;
    const validCode=(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
    const legRows=validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[];

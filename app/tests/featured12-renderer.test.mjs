@@ -645,3 +645,63 @@ test('structural convergence free text serves identity code link refuse', () => 
   assert.match(clientLink, /TEST09/);
   assert.doesNotMatch(clientLink, /TEST99/);
 });
+
+test('structural rereview identity code link parity', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', bookie_odds: 1.8,
+    ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    type: 'single', status: 'BOOKED', booking_code: 'TEST09',
+    legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows });
+  for (const over of [{ key: 'SINGLE_PICK' },
+    { key: 'featured12_single_pick' },
+    { bookingCode: 'TEST99' }]) {
+    const out = served([row(over)]).slips[0];
+    assert.equal(out.code, null, JSON.stringify(over));
+    assert.equal(JSON.stringify(out).includes('TEST99'), false);
+  }
+  const basket = served([row({ key: 'singles_basket',
+    name: 'Singles Basket', slot: 2,
+    source_key: 'singles_basket',
+    row_id: 'featured12_singles_basket',
+    type: 'individual_codes',
+    booking_codes: ['TEST09', 'TEST99'],
+    legs: [leg(), leg({ fixture: 'TEST99 v Chelsea' })] })])
+    .slips[1];
+  assert.equal(JSON.stringify(basket).includes('TEST99'), false);
+  assert.ok(basket.bookingCodes.length <= basket.legsCount);
+  const slot12 = (over) => row({
+    key: 'slot12_pending_category', name: 'Featured Slot 12',
+    slot: 12, source_key: 'slot12_pending_category',
+    row_id: 'featured12_slot12_pending_category',
+    type: 'named_exception', status: 'EMPTY',
+    booking_code: null, legs: [], ...over });
+  for (const over of [{ shareCode: 'TEST99' },
+    { sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST99' },
+    { bookingCode: 'TEST99' },
+    { booking_codes: ['TEST99'] }]) {
+    const out = served([row(), slot12(over)]);
+    assert.equal(out.slips[0].code, null, JSON.stringify(over));
+    assert.equal(JSON.stringify(out).includes('TEST99'), false);
+  }
+  const clientRow = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    type: 'single', status: 'BOOKED', code: 'TEST09',
+    legs: [{ fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+      outcome: 'Over 1.5', odds: 1.8 }], ...over });
+  assert.doesNotMatch(clientCards([clientRow({
+    bookingCode: 'TEST99' })]), /TEST09|TEST99/);
+  const clientSlot12 = clientRow({
+    key: 'slot12_pending_category', name: 'Featured Slot 12',
+    slot: 12, source_key: 'slot12_pending_category',
+    row_id: 'featured12_slot12_pending_category',
+    type: 'named_exception', status: 'EMPTY', code: null,
+    legs: [], shareCode: 'TEST99' });
+  assert.doesNotMatch(
+    clientCards([clientRow(), clientSlot12]), /TEST09|TEST99/);
+});

@@ -213,5 +213,48 @@ class StructuralConvergence(unittest.TestCase):
         self.assertNotIn("TEST09", html)
         self.assertIn("Featured Slot 12", html)
 
+    def test_structural_rereview_identity_code_link_parity(self):
+        # Review round after structural convergence: identity is
+        # exact on every surface, a code-shaped fixture leg does
+        # not count, basket codes never exceed cleaned legs, a
+        # disagreeing bookingCode refuses, and slot 12 carrying
+        # only a share code or link refuses the whole board.
+        for over in ({"key": "SINGLE_PICK"},
+                     {"key": "featured12_single_pick"},
+                     {"bookingCode": "TEST99"}):
+            with self.subTest(over=list(over)):
+                self.assertFalse(self._shown([self._row(**over)]))
+        leg = dict(self._row()["legs"][0], fixture="TEST99 v Chelsea")
+        html = f.render_featured12_html({"slips": [
+            self._row(legs=[leg])]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST99", html)
+        basket = self._row(
+            key="singles_basket", name="Singles Basket", slot=2,
+            source_key="singles_basket",
+            row_id="featured12_singles_basket",
+            type="individual_codes",
+            booking_codes=["TEST09", "TEST99"],
+            legs=[self._row()["legs"][0], leg])
+        html = f.render_featured12_html({"slips": [basket]})
+        self.assertNotIn("TEST99", html)
+        for over in ({"shareCode": "TEST99"},
+                     {"sportybet_link":
+                      "https://www.sportybet.com/ng/?shareCode=TEST99"},
+                     {"bookingCode": "TEST99"},
+                     {"booking_codes": ["TEST99"]}):
+            slot12 = self._row(
+                key="slot12_pending_category",
+                name="Featured Slot 12", slot=12,
+                source_key="slot12_pending_category",
+                row_id="featured12_slot12_pending_category",
+                type="named_exception", status="EMPTY",
+                booking_code=None, legs=[], **over)
+            with self.subTest(slot12=list(over)):
+                html = f.render_featured12_html(
+                    {"slips": [self._row(), slot12]})
+                self.assertNotIn("TEST09", html)
+                self.assertNotIn("TEST99", html)
+
 if __name__ == "__main__":
     unittest.main()

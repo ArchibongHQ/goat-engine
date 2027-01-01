@@ -98,6 +98,11 @@ def _leg_text_valid(v):
     folded=re.sub(r"\b([A-Za-z])\.([A-Za-z])\.",r"\1\2",
                   _fold_confusables(v))
     folded=re.sub(r"\b(st|f|dc)\.",r"\1",folded,flags=re.I)
+    if any(any(c.isdigit() for c in tok)
+           and any(c.isalpha() for c in tok)
+           for tok in re.findall(
+               r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",v)):
+        return False
     if re.search(r"https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)",
                  folded,re.I):
         return False
@@ -198,7 +203,7 @@ def _identity_conflict(slip):
             "BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE",
             "NAMED_EXCEPTION"): return True
     codes=set()
-    for f in ("booking_code","code","shareCode","share_code"):
+    for f in ("booking_code","bookingCode","code","shareCode","share_code"):
         v=slip.get(f)
         if v is None or v=="": continue
         if not isinstance(v,str) or not re.fullmatch(r"[A-Z0-9]{6}",v):
@@ -243,6 +248,19 @@ def _is_named_exception_row(slip):
             return True
     return False
 
+
+def _slot12_forged(slip):
+    """Slot 12 booked claim or any actual code/link field.
+
+    A share code, basket code or link alone is still a forged
+    slot 12 board claim and refuses the whole board, matching
+    the admin receipts surface.
+    """
+    if not isinstance(slip,dict): return False
+    if slip.get("key")!="slot12_pending_category": return False
+    if slip.get("status") in ("BOOKED","SHORT_SHIPPED"): return True
+    return any(slip.get(f) not in (None,"",[],())
+               for f in CODE_LINK_FIELDS)
 
 def _strip_code_link(slip):
     """Strip actual code/link fields; free text stays untouched."""
@@ -814,11 +832,7 @@ def render_featured12_html(board):
                 '<p>Unavailable. No code.</p></section>')
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen_keys=set(); dup_keys=_duplicate_disagree_keys(slips)
-    forged_board=any(isinstance(x,dict) and (
-            x.get("key")=="slot12_pending_category" and (
-                x.get("booking_code") or x.get("code")
-                or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
-        for x in slips)
+    forged_board=any(_slot12_forged(x) for x in slips)
     for index,slip in enumerate(slips):
         if isinstance(slip,dict) and slip.get("key") in SLOT:
             if slip["key"] in seen_keys: continue
@@ -880,10 +894,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     seen_keys=set()
-    forged_board=any(isinstance(x,dict) and (
-            x.get("key")=="slot12_pending_category" and (
-                x.get("booking_code") or x.get("code")
-                or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
+    forged_board=any(_slot12_forged(x)
         for x in result.get("slips") or [])
     dup_keys=_duplicate_disagree_keys(result.get("slips") or [])
     for index,slip in enumerate(result.get("slips") or []):

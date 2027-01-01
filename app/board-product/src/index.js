@@ -795,6 +795,8 @@ const hasHostileValue = (v, depth = 0) => {
 };
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
+  && !(v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+    .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
   && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
 ;
@@ -914,11 +916,19 @@ export function cleanFeatured12(raw) {
     } else if (typeof key === 'string') byKey.set(key, slip);
   }
   const slot12Raw = byKey.get('slot12_pending_category');
+  const slot12Alias = slot12Raw && [
+    'booking_code', 'bookingCode', 'code', 'shareCode',
+    'share_code', 'booking_codes', 'bookingCodes', 'loadUrl',
+    'load_url', 'loadURL', 'url', 'link', 'href',
+    'booking_link', 'sportybet_link', 'sportyBetLink',
+    'sportybetLink', 'share_url', 'booking_url',
+  ].some((f) => { const v = readField(slot12Raw, f);
+    return v !== undefined && v !== null && v !== ''
+      && !(Array.isArray(v) && v.length === 0); });
   if (duplicateKeys.has('slot12_pending_category')
-      || (slot12Raw && (readField(slot12Raw, 'booking_code')
-        || readField(slot12Raw, 'code')
-        || ['BOOKED', 'SHORT_SHIPPED'].includes(
-          readField(slot12Raw, 'status'))))
+      || slot12Alias
+      || (slot12Raw && ['BOOKED', 'SHORT_SHIPPED'].includes(
+          readField(slot12Raw, 'status')))
 ) {
     for (const [k] of FEATURED12_DEFS) duplicateKeys.add(k);
   }
@@ -938,13 +948,16 @@ export function cleanFeatured12(raw) {
     // code fields must agree on one code; link fields are
     // never trusted and are rebuilt from that code.
     // Unknown and free-text fields are dropped by construction.
-    const codeFields = ['booking_code', 'code', 'shareCode',
-      'share_code'].map((f) => readField(slip, f))
+    const codeFields = ['booking_code', 'bookingCode', 'code',
+      'shareCode', 'share_code'].map((f) => readField(slip, f))
       .filter((v) => v !== undefined && v !== null && v !== '');
     const rowCode = codeFields.length
       && codeFields.every((v) => validBookingCode(v) === v)
       && new Set(codeFields).size === 1 ? codeFields[0] : null;
     const identityConflict = duplicateKeys.has(key)
+      || (() => { const v = readField(slip, 'key');
+          return v !== undefined && v !== null && v !== ''
+            && v !== key; })()
       || (codeFields.length > 1 && !rowCode)
       || ['category', 'source_key', 'sourceKey', 'id', 'slug']
         .some((f) => { const v = readField(slip, f);
@@ -1002,7 +1015,8 @@ export function cleanFeatured12(raw) {
     const bookingCodes = key === 'singles_basket' && code
       && Array.isArray(rawBasketCodes)
       ? [...new Set(rawBasketCodes
-          .filter((c) => validBookingCode(c)))].slice(0, 50)
+          .filter((c) => validBookingCode(c)))]
+          .slice(0, Math.min(50, cleanedLegs.length))
       : code ? [code] : [];
     return { key, name, ...identity, status, code, bookingCodes,
       loadUrl: sportyBetLoadUrl(code), legs,
