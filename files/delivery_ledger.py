@@ -493,7 +493,9 @@ def _canonical_artifact(artifact):
 
 def _is_withheld_artifact(artifact):
     name = _canonical_artifact(artifact).replace("_", "")
-    return name.startswith("withheld")
+    if name.startswith("withheld"):
+        return True
+    return "withheld" in name and artifact_family(artifact) is None
 
 
 def _validate_key_fields(run_date, artifact, channel,
