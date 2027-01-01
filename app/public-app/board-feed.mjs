@@ -914,7 +914,7 @@ function cleanCoverage(coverage, fixtures) {
   const counts = field(coverage, 'counts');
   const ids = (value) => snapshotRows(value, 100)
     .map(boundFeedId).filter(Boolean);
-  return {
+  const out = {
     status: ['complete', 'incomplete', 'universe-not-supplied']
       .includes(field(coverage, 'status'))
       ? field(coverage, 'status') : 'universe-not-supplied',
@@ -939,6 +939,14 @@ function cleanCoverage(coverage, fixtures) {
     note: boundFeedText(field(coverage, 'note'))
       ?? 'Coverage is stated from the board audit, never estimated.',
   };
+  if (codePhrasing([out.note,
+    ...out.problems.map((problem) => problem.issue)]
+    .filter(Boolean).join(' '))) {
+    out.note = 'Coverage is stated from the board audit, never estimated.';
+    out.problems = out.problems.map((problem) => (
+      { ...problem, issue: null }));
+  }
+  return out;
 }
 function cleanFreeTrialClaim(claim) {
   if (!claim || typeof claim !== 'object') return null;
@@ -1101,6 +1109,12 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleKeyId: scrubFeedText(boundText(field(safe, 'bundleKeyId'), null)),
     featured12: cleanFeatured12(field(safe, 'featured12')),
   };
+  if (codePhrasing([view.source, view.note, view.bundleKeyId]
+    .filter(Boolean).join(' '))) {
+    view.source = null;
+    view.bundleKeyId = null;
+    view.note = 'Clean slips ship short or empty, never padded.';
+  }
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
   const userSlips = fenceAliases(boardSlips.filter(
     (slip) => resolveDef(slip) && resolveDef(slip)[2] !== 'retired'

@@ -871,6 +871,9 @@ function cleanFeaturedLeg(leg) {
     ?? readField(leg, 'odds'));
   if (!fixture || !market || !(odds > 1)) return null;
   const specifier = readField(leg, 'specifier');
+  if (codePhrasing([fixture, market, outcome,
+    typeof specifier === 'string' ? specifier : '']
+    .filter(Boolean).join(' '))) return null;
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
       specifier == null ? null : String(specifier), 32),
@@ -1046,7 +1049,7 @@ function cleanLegTuples(legs) {
   if (!Array.isArray(legs)) return null;
   return snapshotRows(legs, 50).map((leg) => {
     const specifier = readField(leg, 'specifier');
-    return {
+    const tuple = {
       eventId: boundId(readField(leg, 'eventId')
         ?? readField(leg, 'event_id') ?? readField(leg, 'fixtureId')),
       market: scrubbedText(readField(leg, 'market')
@@ -1061,6 +1064,11 @@ function cleanLegTuples(legs) {
           ? value : null;
       })(),
     };
+    if (codePhrasing([tuple.market, tuple.specifier, tuple.outcome]
+      .filter((x) => typeof x === 'string').join(' '))) {
+      tuple.market = null; tuple.specifier = null; tuple.outcome = null;
+    }
+    return tuple;
   });
 }
 // Canonical codes shape: exactly 63 ordered list entries,
@@ -1223,7 +1231,18 @@ function cleanVerdictsDoc(doc) {
     rationale: scrubbedText(readField(v, 'rationale')),
     no_bet_reason: scrubbedText(readField(v, 'no_bet_reason')),
     story_runner_up: scrubbedText(readField(v, 'story_runner_up')),
-  }));
+  })).map((row) => {
+    if (codePhrasing([row.home, row.away, row.league, row.kickoff_wat,
+      row.verdict, row.market, row.outcome, row.rationale,
+      row.no_bet_reason, row.story_runner_up,
+      ...(row.gate_labels ?? [])].filter(Boolean).join(' '))) {
+      for (const f of ['home', 'away', 'league', 'kickoff_wat', 'verdict',
+        'market', 'outcome', 'rationale', 'no_bet_reason',
+        'story_runner_up']) row[f] = null;
+      row.gate_labels = [];
+    }
+    return row;
+  });
   const out = { date: boundDate(readField(doc, 'date')), verdicts };
   for (const f of ['generation_id', 'generationId', 'board_generation']) {
     const v = boundId(readField(doc, f));

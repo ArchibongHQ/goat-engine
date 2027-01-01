@@ -1061,3 +1061,22 @@ test('70 fused stems and cue synonyms scrubbed', () => {
     assert.ok(!/teston/i.test(JSON.stringify(clean.selections)), text);
   }
 });
+
+test('71 cross field coverage verdicts legs board text', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    source: 'code', note: 'teston', slips: [], fixtures: [], counts: {},
+    coverage: { problems: [{ eventId: 'sr:match:1', issue: 'otp' }],
+      note: 'teston' } }, 'free-trial');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'sr:match:1',
+      home: 'code', kickoff_wat: 'teston', rationale: 'plain' }] },
+    featured12: { slips: [{ key: 'single_pick', status: 'BOOKED',
+      code: 'ABC123', legs: [{ fixture: 'code', market: 'teston',
+        outcome: 'Over', odds: 2 }] }] },
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'ABC123', legs: [
+        { eventId: 'sr:match:1', market: 'code', specifier: 'teston',
+          outcome: 'Over' }] }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
