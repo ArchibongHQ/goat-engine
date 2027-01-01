@@ -1334,3 +1334,35 @@ test('87 board join unknown featured legs names labels lottery', () => {
       league: 'Premier', rationale: 'plain form' }], counts: {} }, 'jjc');
   assert.equal(honest.fixtures[0].home, 'Arsenal');
 });
+
+test('88 honest title cue synonyms', () => {
+  for (const stem of ['voucher', 'ticket', 'booking', 'codes', 'reference']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      unknownRows: [{ category: `${stem}_teston`,
+        name: `${stem[0].toUpperCase()}${stem.slice(1)} Teston` }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), stem);
+  }
+});
+
+test('89 split across home away and gate labels', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      shortfall: 'code' }],
+    selections: [{ home: 'tes' }, { away: 'ton' }] });
+  assert.ok(!JSON.stringify(clean).includes('"tes"'));
+  const reverse = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      shortfall: 'teston' }],
+    selections: [{ home: 'co' }, { away: 'de' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(reverse)));
+});
+
+test('90 board codeless label and split cue fixture', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'co', away: 'de' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'teston' },
+      { category: 'steady_2', status: 'empty', shortfall: 'code' }],
+    earlyOvernight: { category: 'overnight', status: 'empty',
+      label: 'teston' } }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});

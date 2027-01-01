@@ -1084,7 +1084,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // unparseable stays null and never flags expired.
     if (wholeJoinClear) {
       cleaned.shortfall = null;
-      cleaned.label = cleaned.code ? 'Booked.' : cleaned.label;
+      cleaned.label = cleaned.code ? 'Booked.'
+        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
       if (def) { cleaned.name = def[1]; cleaned.display_name = def[1]; }
     }
     return {
@@ -1133,7 +1134,20 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   };
   const suppliedNote = view.note
     === 'Clean slips ship short or empty, never padded.' ? null : view.note;
-  if (codePhrasing([view.source, suppliedNote, view.bundleKeyId,
+  const splitPieces = [...boardFixtures.flatMap((f) => [f.home, f.away]),
+    ...boardSlips.flatMap((s) => [s.label, s.shortfall])]
+    .filter((t) => typeof t === 'string' && /^[a-z]{1,3}$/i.test(t));
+  let boardSplitCue = false;
+  for (let i = 0; i < splitPieces.length; i += 1) {
+    let acc = '';
+    for (let j = i; j < Math.min(i + 4, splitPieces.length); j += 1) {
+      acc += splitPieces[j].toLowerCase();
+      if (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)/.test(acc)) boardSplitCue = true;
+    }
+  }
+  if ((boardSplitCue && boardSlips.some((s) => /[a-z]{6,}/i
+      .test(`${s.label ?? ''} ${s.shortfall ?? ''}`)))
+    || codePhrasing([view.source, suppliedNote, view.bundleKeyId,
     view.coverage?.note, view.freeTrialClaim?.generationId,
     field(field(safe, 'freeTrialClaim'), 'generationId'),
     ...snapshotRows(field(field(safe, 'coverage'), 'missingEventIds'), 100),
@@ -1189,7 +1203,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       fixture.explanation = null; fixture.kickoffWat = null;
     }
     for (const slip of boardSlips) {
-      slip.label = slip.code ? 'Booked.' : slip.label;
+      slip.label = slip.code ? 'Booked.'
+        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
       slip.shortfall = null; slip.trimmer = null;
       const def = resolveDef(slip);
       if (def) { slip.name = def[1]; slip.display_name = def[1]; }

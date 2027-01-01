@@ -1554,7 +1554,7 @@ export function sanitizeBoardPayload(payload) {
         && !fixedPrefix.test(value)
         && !(['name', 'display_name'].includes(key) && parent?.category
           && value.trim().includes(' ')
-          && !/\b(code|book)\b/i.test(value)
+          && !/\b(code|book|reference|voucher|coupon|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)\w*/i.test(value)
           && honestTitleForm(parent.category, value))) {
         entries.push({ path, value });
       }
@@ -1587,8 +1587,10 @@ export function sanitizeBoardPayload(payload) {
   const payloadEntries = entries.filter((e) => isPayload(e.value));
   let splitCue = false; let splitPayload = false;
   const byParent = new Map();
+  const carrierKeys = new Set(['labels', 'gate_labels', 'home', 'away',
+    'league', 'market', 'selection', 'game', 'fixture', 'outcome']);
   const labelWords = entries
-    .filter((e) => e.path.includes('labels'))
+    .filter((e) => e.path.some((k) => carrierKeys.has(k)))
     .flatMap((e) => wordsOf(e.value).filter((w) => w.length < 6));
   byParent.set('labels', labelWords);
   for (const shortWords of byParent.values()) {
@@ -1611,7 +1613,9 @@ export function sanitizeBoardPayload(payload) {
   if (wholeJoin) {
     const scrubPaths = new Set([...cueEntries, ...payloadEntries,
       ...((splitCue || splitPayload)
-        ? entries.filter((e) => e.path.includes('labels')) : [])]
+        ? entries.filter((e) => e.path.some((k) => ['labels',
+          'gate_labels', 'home', 'away', 'league', 'market', 'selection',
+          'game', 'fixture', 'outcome'].includes(k))) : [])]
       .map((e) => e.path.join('.')));
     const scrub = (value, key = '', parent = null, path = []) => {
       if (typeof value === 'string') {
