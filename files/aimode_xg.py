@@ -520,8 +520,9 @@ def _stamp_xg_presence(event):
     """Set oracle_xg and statscoverage from a complete pair.
 
     Inputs: one event dict. Outputs: True when both sides carry
-    usable figures. Structured oracle_xg already present always
-    wins and is never overwritten. Failure: a one-sided or
+    usable figures. Structured oracle_xg wins; a google_ai
+    oracle pair refreshes from the fresh pair. Failure: a
+    one-sided or
     unusable pair clears stale google_ai oracle presence, so
     trace readers never claim presence figures do not support.
     """
@@ -653,7 +654,8 @@ def join_applied_xg(events, applied):
                 "source_urls": [
                     str(url)[:300] for url in
                     (block.get("source_urls") or [])
-                    if isinstance(url, str)][:5],
+                    if isinstance(url, str)
+                    and url.startswith("https://")][:5],
                 "src": "google_ai", "kind": "proxy",
                 "weight": 0.5, "measured": False,
                 "low_confidence": True}

@@ -1042,9 +1042,19 @@ def _verdict_rows(verdicts):
     row inside a fresh document fails the reader generation
     check by name.
     """
+    doc_gen = None
     if isinstance(verdicts, dict):
+        doc_gen = verdicts.get("generation_id") \
+            or verdicts.get("generation")
         verdicts = verdicts.get("verdicts") or []
-    return [v for v in verdicts or [] if isinstance(v, dict)]
+    rows = []
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict):
+            if doc_gen and not (verdict.get("generation_id")
+                                or verdict.get("generation")):
+                verdict = dict(verdict, _doc_generation=doc_gen)
+            rows.append(verdict)
+    return rows
 
 
 def _event_rows(events):
@@ -1141,6 +1151,10 @@ def _xg_reader_consumed(verdict, record, field):
         verdict_generation = str(
             verdict.get("generation_id")
             or verdict.get("generation") or "").strip()
+        if not verdict_generation and str(
+                verdict.get("_doc_generation") or "").strip() \
+                == record_generation and record_generation:
+            verdict_generation = record_generation
         return bool(record_generation
                     and record_generation == verdict_generation
                     and kind == "proxy" and weight <= 0.5)
@@ -1777,11 +1791,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get("affected_selection")
                 if value is None:
                     value = record.get("affected_selections")
-                if field == "expected_goals" and value and (
-                        record.get("_xg_claim_vetoed")
-                        or not (record.get("consumed")
-                                or record.get("consumed_verdict")
-                                or record.get("consumed_arbiter"))):
+                if field == "expected_goals" and value and not \
+                        record.get("_xg_reader_proof"):
                     value = 0
             elif stage == "consumed":
                 value = record.get("consumed")
@@ -1835,6 +1846,7 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                             and _block.get("measured") is False))
                     _reader = _verdict is not None and \
                         _xg_reader_consumed(_verdict, record, field)
+                    record["_xg_reader_proof"] = bool(_reader)
                     if record.get("_summary_count"):
                         _readback = _reader = False
                     if not (_readback or _reader):
@@ -1991,6 +2003,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     not _present(record.get("value"))
                     or _same_value(bucket_value, record.get("value"))):
                 rec["joined_bucket"] += 1
+        if verdict is not None and field == "expected_goals":
+            record["_xg_reader_proof"] = bool(
+                record.get("_xg_reader_proof")
+                or _xg_reader_consumed(verdict, record, field))
         consumed_here = bool(
             (record.get("consumed")
              or record.get("consumed_verdict")
@@ -2017,7 +2033,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     rec["_values"].append(verdict_value)
                 elif _present(record.get("value")):
                     rec["_values"].append(record.get("value"))
-        if consumed_here and record.get("affected_selection") is None \
+        if consumed_here and (
+                field != "expected_goals"
+                or record.get("_xg_reader_proof")) and \
+                record.get("affected_selection") is None \
                 and record.get("affected_selections") is None \
                 and event_id in slip_ids:
             rec["affected_selections"] += 1

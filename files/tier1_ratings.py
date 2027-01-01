@@ -331,9 +331,11 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
         # shrinkage by matches covered. A google_ai side keeps its
         # google_ai label here, never relabelled backfill or real.
         _ai = (event.get("xg") or {}).get(side) or {}
-        _ai_src = ("google_ai" if str(
-            _ai.get("src") or _ai.get("source") or "").lower()
-            == "google_ai" else BACKFILL_XG_LABEL)
+        _raw_src = str(_ai.get("src") or _ai.get("source")
+                       or "").lower()
+        _ai_src = _raw_src if _raw_src in (
+            "google_ai", "football-data", "fd_xg_season") \
+            else BACKFILL_XG_LABEL
         _ai_n = _f(_ai.get("n")) or ENRICHMENT_ASSUMED_N
         if a_src != "xg" and _f(_ai.get("xgf")) is not None \
                 and league_mean_total:
@@ -342,7 +344,7 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             if _ai_src == "google_ai":
                 attack = 1.0 + (attack - 1.0) * 0.5
             a_src = _ai_src
-            fb.append("attack: backfill xgf %.2f over %s matches"
+            fb.append("attack: " + _ai_src + " xgf %.2f over %s matches"
                       % (_f(_ai.get("xgf")), _ai.get("n")))
         if d_src != "xg" and _f(_ai.get("xga")) is not None \
                 and league_mean_total:
@@ -351,7 +353,7 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             if _ai_src == "google_ai":
                 defence = 1.0 + (defence - 1.0) * 0.5
             d_src = _ai_src
-            fb.append("defence: backfill xga %.2f over %s matches"
+            fb.append("defence: " + _ai_src + " xga %.2f over %s matches"
                       % (_f(_ai.get("xga")), _ai.get("n")))
         if n is None and _ai_src in (a_src, d_src):
             n = int(_ai_n)
@@ -460,7 +462,8 @@ def expected_goals_split(event, enrichment):
             _src = str(_block.get("src") or _block.get("source")
                        or "").lower()
             _sources.append(
-                "google_ai" if _src == "google_ai"
+                _src if _src in ("google_ai", "football-data",
+                                 "fd_xg_season")
                 else BACKFILL_XG_LABEL)
         _proxy = "google_ai" in _sources
         return {"home": round(mu_h, 2), "away": round(mu_a, 2),

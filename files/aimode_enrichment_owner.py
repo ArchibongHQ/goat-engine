@@ -2155,9 +2155,10 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         return {"exit_code": 5, "claimed": False, "owner": None,
                 "dispatch_ready": False, "census": census,
                 "gate": None}
-    if reader_ids is None and verdicts is None:
+    if reader_ids is None:
         _verdicts_path = os.path.join(run_dir, "verdicts.json")
-        if os.path.exists(_verdicts_path):
+        if verdicts is None and os.path.isfile(_verdicts_path) \
+                and os.path.getsize(_verdicts_path) <= 20000000:
             try:
                 with open(_verdicts_path, encoding="utf-8") as _h:
                     verdicts = json.load(_h)

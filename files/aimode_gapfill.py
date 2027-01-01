@@ -1858,8 +1858,8 @@ def stamp_verdict(verdict, event):
     """Copy accepted bucket data onto the verdict analysis reads.
 
     Referee, injuries and the expected-goals split land on the
-    verdict. Confidence fields are never touched: accepted data is
-    used, not penalised.
+    verdict. A google_ai side stamps proxy kind at weight 0.5,
+    never measured real.
     """
     ref = _d(event.get("referee"))
     if ref.get("name") or ref.get("cards_per_match") is not None:
@@ -1882,8 +1882,9 @@ def stamp_verdict(verdict, event):
         for _block in (home, away):
             _src = str(_block.get("src") or _block.get("source")
                        or "").lower()
-            _srcs.append("google_ai" if _src == "google_ai"
-                         else BACKFILL_XG_LABEL)
+            _srcs.append(_src if _src in (
+                "google_ai", "football-data", "fd_xg_season")
+                else BACKFILL_XG_LABEL)
         _proxy = "google_ai" in _srcs
         verdict["expected_goals_split"] = {
             "home": round(mu_h, 2), "away": round(mu_a, 2),

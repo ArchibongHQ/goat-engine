@@ -125,7 +125,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         field = census["fields"][0]
         self.assertEqual(field["consumed"], 2)
         self.assertEqual(field["joined_bucket"], 2)
-        self.assertEqual(field["affected_selections"], 2)
+        self.assertEqual(field["affected_selections"], 0)
         verdict = census["breach_evaluation"]
         self.assertTrue(verdict["passed"], verdict["findings"])
         self.assertEqual(verdict["breach_count"], 1)
