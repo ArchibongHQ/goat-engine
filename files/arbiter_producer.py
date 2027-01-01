@@ -4145,7 +4145,8 @@ def stamp_board_provenance(rows, now=None, early=False):
             moment = datetime.fromisoformat(
                 str(raw).replace("Z", "+00:00"))
         except (TypeError, ValueError):
-            row.pop("odds_age_hours", None)
+            if raw:
+                row.pop("odds_age_hours", None)
             continue
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
