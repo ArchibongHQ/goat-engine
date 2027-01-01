@@ -353,7 +353,8 @@ def slip_lines(run_dir, date_str):
                     idx = e.get("subentryIndex")
                 if idx is None and m:
                     idx = int(m.group(1))
-                flat.append({**e, "subentry_index": idx})
+                flat.append({**e, "subentry_index": idx,
+                             "subentry_id": e.get("subentry_id") or e.get("subentryId") or ("singles_basket:%02d" % idx if m and isinstance(idx, int) else None)})
             if flat:
                 entries = [e for e in entries if e.get("subentries")] + [
                     {"category": name, "status": "BOOKED",
@@ -365,8 +366,11 @@ def slip_lines(run_dir, date_str):
         # combined basket code on a named exception subentry.
         nested = []
         for parent in entries if name == "singles_basket" else []:
-            if parent.get("state") in ("named_exception", "lawful_empty") \
-                    or parent.get("status") in ("EMPTY", "UNAVAILABLE", "empty"):
+            _pstatus = parent.get("status")
+            _pstate = parent.get("state")
+            _eligible = isinstance(_pstatus, str) and _pstatus.strip().lower() in ("booked", "short", "short_shipped")
+            _excepted = (_pstate is not None and (not isinstance(_pstate, str) or _pstate.strip().lower() in ("named_exception", "lawful_empty", "alias", "reload_failed")))
+            if _excepted or (parent.get("subentries") and not _eligible):
                 if any(e.get("subentries") for e in entries):
                     nested = []
                     break
@@ -380,8 +384,8 @@ def slip_lines(run_dir, date_str):
             for sub in subs:
                 nested.append({**sub, "category": name,
                                "subentry_id": sub.get("subentry_id")
-                               or sub.get("subentryId")
-                               or "singles_basket:%02d" % (len(nested) + 1),
+                               if sub.get("subentry_id") is not None
+                               else sub.get("subentryId"),
                                "display_name": parent.get("display_name") or name,
                                "combined_odds": sub.get("combined_odds")})
         if name == "singles_basket":
@@ -407,9 +411,17 @@ def slip_lines(run_dir, date_str):
                     leg_invalid = True
                 if isinstance(e.get("legs"), bool) or (isinstance(e.get("legs"), int) and e.get("legs") != 1):
                     leg_invalid = True
-                if e.get("state") == "alias" and not (e.get("alias_target") or e.get("aliasTarget")):
+                _state = e.get("state")
+                _target = e.get("alias_target") or e.get("aliasTarget") or e.get("alias_of") or e.get("aliasOf")
+                if _state not in ("bookable", "alias") and e.get("code"):
                     leg_invalid = True
-                if e.get("state") == "bookable" and (e.get("alias_target") or e.get("aliasTarget")):
+                if (_state == "alias") != bool(_target) and e.get("code"):
+                    leg_invalid = True
+                _idx = e.get("subentry_index")
+                if _idx is None:
+                    _idx = e.get("subentryIndex")
+                if e.get("code") and (not isinstance(_idx, int) or isinstance(_idx, bool)
+                        or e.get("subentry_id") != "singles_basket:%02d" % _idx):
                     leg_invalid = True
                 legs = e.get("legs")
                 if isinstance(legs, list) and legs:
@@ -437,7 +449,7 @@ def slip_lines(run_dir, date_str):
                             if any(x is None for x in key):
                                 leg_invalid = True
                             leg_keys.append(tuple(x or "" for x in key))
-                        elif isinstance(leg, (list, tuple)):
+                        elif isinstance(leg, (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in leg):
                             leg_keys.append(tuple(str(x or "").strip().lower() for x in leg))
                         else:
                             leg_invalid = True
