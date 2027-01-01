@@ -4395,6 +4395,8 @@ def repository_slips(result, applied, now, run_dir=None,
             finals, cfg=cfg, regen_time=now, events=events,
             enrichment=enrichment, run_dir=run_dir,
             board_type=declared_board_type)
+        emit63_doc = slip_builder.emit63_board(
+            slip_builder._featured12_safe(finals, now), built)
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -4407,8 +4409,7 @@ def repository_slips(result, applied, now, run_dir=None,
             # document, so the board that goes out carries every
             # slip as built, with lawful empty and named
             # exception rows printed, never missing.
-            doc["emit63"] = slip_builder.emit63_board(
-                slip_builder._featured12_safe(finals, now), built)
+            doc["emit63"] = emit63_doc
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",
@@ -4460,7 +4461,10 @@ def repository_slips(result, applied, now, run_dir=None,
                     "pool": "arbiter_final_picks_only",
                     "status": "built",
                     "final_picks_in_pool": len(finals),
-                    "categories": categories}
+                    "categories": categories,
+                    # Same 63 rows as the canonical document, so
+                    # slips_arbiter.json never shows 26 alone.
+                    "emit63": emit63_doc}
     if held:
         # Builder entry needs no held flag: build_slips
         # writes nothing and mints nothing, so held stamps
