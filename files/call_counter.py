@@ -138,6 +138,7 @@ Exit codes: 0 ok; 1 quota refused / baseline unknown / over cap at
 summary time; 2 usage / unreadable input.
 """
 
+import glob
 import json
 import os
 import posixpath
@@ -372,6 +373,161 @@ class RefusedEndpointError(Exception):
     def __init__(self, error):
         super().__init__(error.message)
         self.error = error
+
+
+class QuotaFrozenError(Exception):
+    """Raised BEFORE an OddsPapi call the quota freeze record refuses.
+    The refusal name is the typed error subtype, one fault one name
+    from the closed set below. No spend is recorded: the call was
+    never made."""
+
+    def __init__(self, error):
+        super().__init__(error.message)
+        self.error = error
+
+
+class UnknownSpendReplacementError(Exception):
+    """Raised BEFORE a same-purpose replacement call whose predecessor
+    outcome is unknown (timeout or ambiguous) and no written
+    double-spend acceptance was recorded first. The unknown charge
+    stays charged either way."""
+
+    def __init__(self, error):
+        super().__init__(error.message)
+        self.error = error
+
+
+# Closed refusal names for the OddsPapi quota freeze. Consumers match
+# the subtype exactly, never the prose. Renaming one keeps the old
+# name mapped in the change that renames it.
+FREEZE_REFUSAL_NAMES = (
+    "oddspapi_quota_frozen",
+    "oddspapi_quota_freeze_record_missing",
+    "oddspapi_quota_freeze_malformed",
+    "oddspapi_quota_freeze_month_mismatch",
+    "oddspapi_quota_freeze_month_unrecorded",
+    "oddspapi_quota_release_evidence_missing",
+    "oddspapi_quota_release_allowance_missing",
+    "oddspapi_quota_release_actor_missing",
+    "oddspapi_quota_unknown_spend_replacement",
+    "oddspapi_quota_daily_allowance_exceeded",
+    "oddspapi_quota_prior_log_unreadable",
+)
+
+DEFAULT_QUOTA_BUDGET_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "oddspapi_quota_budget.json")
+
+
+def validate_quota_freeze(budget, run_month, current_month=None):
+    """Judge the freeze record in a quota budget document.
+
+    Inputs: parsed budget dict, run month as YYYY-MM, and the real
+    current month in Nigerian time (defaults to today). Output:
+    (allowed, refusal_name, message). Failure behaviour is fail
+    closed: a missing, malformed or month-mismatched record refuses,
+    and missing never means released. The month judged is the later
+    of the run month and the real current month, so a backdated run
+    executed inside the frozen month still refuses, and a run dated
+    in a released month executed later spends nothing under the old
+    release. A judged month other than the budget month, before or
+    after it, refuses as unrecorded, because one month position is
+    never inferred from another and a future budget file must not
+    lift the current month position early, and a run dated after
+    the real current month refuses as unrecorded.
+    """
+    if not isinstance(budget, dict) \
+            or budget.get("provider") != "oddspapi" \
+            or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",
+                                str(budget.get("month") or "")):
+        return (False, "oddspapi_quota_freeze_malformed",
+                "OddsPapi quota budget is malformed; refusing the call.")
+    budget_month = budget["month"]
+    if current_month is None:
+        current_month = datetime.now(timezone.utc).astimezone(
+            WAT).strftime("%Y-%m")
+    if run_month > current_month:
+        return (False, "oddspapi_quota_freeze_month_unrecorded",
+                "OddsPapi quota position for %s is unrecorded; a "
+                "future-dated run cannot spend under a future month "
+                "position while %s is current. Refusing the call."
+                % (run_month, current_month))
+    judged_month = max(run_month, current_month)
+    if judged_month != budget_month:
+        return (False, "oddspapi_quota_freeze_month_unrecorded",
+                "OddsPapi quota position for %s is unrecorded; the %s "
+                "budget position is never inferred to another month. "
+                "Refusing the call until a named owner records the "
+                "%s position."
+                % (judged_month, budget_month, judged_month))
+    freeze = budget.get("quota_freeze")
+    if not isinstance(freeze, dict):
+        return (False, "oddspapi_quota_freeze_record_missing",
+                "OddsPapi quota freeze record is missing for %s; "
+                "missing never means released. Refusing the call."
+                % run_month)
+    if freeze.get("month") != budget_month:
+        return (False, "oddspapi_quota_freeze_month_mismatch",
+                "OddsPapi quota freeze month does not equal the budget "
+                "month %s. Refusing the call." % budget_month)
+    reason = freeze.get("reason")
+    conditions = freeze.get("release_conditions")
+    if freeze.get("provider") != "oddspapi" \
+            or type(freeze.get("frozen")) is not bool \
+            or not isinstance(reason, str) or not reason.strip() \
+            or not isinstance(conditions, dict) \
+            or "governing_daily_allowance" not in freeze \
+            or "released_by" not in freeze \
+            or "released_at" not in freeze:
+        return (False, "oddspapi_quota_freeze_malformed",
+                "OddsPapi quota freeze record for %s is malformed; "
+                "frozen must be exactly true or false. Refusing the "
+                "call." % run_month)
+    for key in ("board_proof", "lawful_sharp_producer"):
+        entry = conditions.get(key)
+        if not isinstance(entry, dict) \
+                or "evidence_pointer" not in entry:
+            return (False, "oddspapi_quota_freeze_malformed",
+                    "OddsPapi quota freeze release condition %s is "
+                    "malformed. Refusing the call." % key)
+    if freeze["frozen"]:
+        if freeze["governing_daily_allowance"] is not None \
+                or freeze["released_by"] or freeze["released_at"]:
+            return (False, "oddspapi_quota_freeze_malformed",
+                    "OddsPapi quota freeze record for %s carries "
+                    "release fields while frozen. Refusing the call."
+                    % run_month)
+        return (False, "oddspapi_quota_frozen",
+                "OddsPapi quota is frozen for %s. %s No quota call "
+                "was made and no spend was recorded."
+                % (run_month, reason.strip()))
+    for key in ("board_proof", "lawful_sharp_producer"):
+        pointer = conditions[key]["evidence_pointer"]
+        if not isinstance(pointer, str) or not pointer.strip():
+            return (False, "oddspapi_quota_release_evidence_missing",
+                    "OddsPapi quota release condition %s has no "
+                    "evidence pointer; an entry with no pointer counts "
+                    "as unmet. Refusing the call." % key)
+    allowance = freeze["governing_daily_allowance"]
+    if type(allowance) is not int or allowance < 1 or allowance > 250:
+        return (False, "oddspapi_quota_release_allowance_missing",
+                "OddsPapi quota release names no governing daily "
+                "allowance; silence is not approval. Refusing the "
+                "call.")
+    released_by = freeze["released_by"]
+    released_at = freeze["released_at"]
+    try:
+        parsed_at = datetime.fromisoformat(
+            str(released_at).replace("Z", "+00:00"))
+    except ValueError:
+        parsed_at = None
+    if not isinstance(released_by, str) or not released_by.strip() \
+            or parsed_at is None or parsed_at.tzinfo is None \
+            or parsed_at > datetime.now(timezone.utc):
+        return (False, "oddspapi_quota_release_actor_missing",
+                "OddsPapi quota release names no releaser or no "
+                "release time. Refusing the call.")
+    return (True, None, "")
 
 
 # ---------------------------------------------------------------------------
@@ -837,6 +993,11 @@ class CallCounter:
         self._explicit_mtd = month_to_date
         self._root_ledger_path = root_ledger_path
         self._jsonl_ledger_path = jsonl_ledger_path
+        # The freeze record lives in the quota budget file beside
+        # this module. There is deliberately no constructor
+        # parameter for its path: a caller that could point the
+        # guard at a fake released budget could spend through the
+        # freeze. Tests substitute the module constant.
         # Per-provider explicit baselines, e.g. {"odds_api": 1234}.
         # The OddsPapi baseline is NOT shared with other providers: the
         # 13 calls in the root ledger are OddsPapi calls, not The Odds
@@ -851,6 +1012,7 @@ class CallCounter:
             self._provider_mtd[k] = v
         self._baseline = None          # (mtd, source) once resolved
         self._baseline_resolved = False
+        self.double_spend_acceptances = []
         self._baseline_updated_at = None  # root ledger updated_at_utc
         self.records = []
 
@@ -1049,7 +1211,11 @@ class CallCounter:
         check is a no-op and this behaves like record()."""
         try:
             self.check_before_quota_call(
-                provider, endpoint, quota_cost=kwargs.get("quota_cost"))
+                provider, endpoint, quota_cost=kwargs.get("quota_cost"),
+                event_id=kwargs.get("event_id"),
+                fixture_id=kwargs.get("fixture_id"),
+                double_spend_acceptance=kwargs.pop(
+                    "double_spend_acceptance", None))
         except RefusedEndpointError:
             # record() appends the refusal and raises again.
             self.record(provider, endpoint, **kwargs)
@@ -1097,9 +1263,20 @@ class CallCounter:
         return info["cap"] - (mtd + self.quota_consumed_this_run(provider))
 
     def quota_consumed_this_run(self, provider="oddspapi"):
-        """Quota units consumed by this run's recorded calls."""
+        """Quota units consumed by this run's recorded calls. Unknown
+        outcomes (timeout, ambiguous) stay charged in full: the
+        provider may already have counted the call, and freeing the
+        charge would invent allowance."""
         return sum(r.get("quota_cost") or 0 for r in self.records
                    if r.get("provider") == provider)
+
+    def unknown_spend_this_run(self, provider="oddspapi"):
+        """Quota units whose outcome is unknown this run. Printed
+        separately from answered spend, never folded into it, and
+        already included in quota_consumed_this_run."""
+        return sum(r.get("quota_cost") or 0 for r in self.records
+                   if r.get("provider") == provider
+                   and r.get("status") in ("timeout", "ambiguous"))
 
     def allow(self, provider="oddspapi"):
         """True when at least one quota unit remains — the pre-call
@@ -1107,10 +1284,230 @@ class CallCounter:
         rem = self.remaining(provider)
         return rem is not None and rem > 0
 
-    def check_before_quota_call(self, provider, endpoint, quota_cost=None):
+    def _check_quota_freeze(self, endpoint):
+        """Refuse an OddsPapi call the freeze record does not allow.
+
+        This sits in the counted guard both transports call before a
+        request leaves the machine, so a caller that forgets a
+        counter still cannot spend. An unreadable budget file refuses
+        as malformed, never as released. Returns the governing daily
+        allowance on a complete release record, else None."""
+        try:
+            budget = _read_json_file(DEFAULT_QUOTA_BUDGET_PATH)
+        except (OSError, ValueError, TypeError):
+            budget = None
+        allowed, name, message = validate_quota_freeze(
+            budget, self.month)
+        if not allowed:
+            raise QuotaFrozenError(_typed_error(
+                name, message,
+                context={"provider": "oddspapi", "month": self.month,
+                         "endpoint": _endpoint_path(endpoint)},
+                retryable="no"))
+        freeze = budget.get("quota_freeze") if isinstance(budget, dict) \
+            else None
+        if isinstance(freeze, dict) and freeze.get("frozen") is False:
+            return freeze.get("governing_daily_allowance")
+        return None
+
+    @staticmethod
+    def _prior_record_valid(rec):
+        """One prior record carries provable spend fields.
+
+        A parseable log with a garbage timestamp, a missing or
+        non-integer quota cost or an unknown status proves nothing
+        about earlier spend, so it is unreadable for guard
+        purposes. Records written by write_call_log always pass."""
+        if rec.get("provider") not in PROVIDERS \
+                or rec.get("status") not in RECORD_STATUSES \
+                or type(rec.get("quota_cost")) is not int \
+                or rec.get("quota_cost") < 0 \
+                or not isinstance(rec.get("endpoint"), str) \
+                or not rec.get("endpoint").strip() \
+                or not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}",
+                    str(rec.get("run_date") or "")):
+            return False
+        try:
+            _validate_event_id(rec.get("event_id"))
+            _validate_fixture_id(rec.get("fixture_id"))
+            if rec.get("provider") == "oddspapi" \
+                    and rec.get("status") != "refused":
+                _kind, floor = _classify_oddspapi(rec["endpoint"])
+                if rec["quota_cost"] < floor:
+                    return False
+        except (ValueError, RefusedEndpointError):
+            return False
+        for field in ("timestamp_wat", "timestamp_utc"):
+            try:
+                stamp = datetime.fromisoformat(
+                    str(rec.get(field) or "").replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if stamp.tzinfo is not None:
+                return True
+        return False
+
+    def _prior_call_records(self):
+        """Records already in nearby call logs, read only.
+
+        An unknown spend from an earlier process must still block a
+        replacement in this one, and rotating the claimed run date
+        or run folder must not hide it, so the guard reads every
+        call log in this run folder, in sibling run folders and
+        in the canonical daily-runs root, so rotating the run tree
+        or dropping the run folder cannot hide canonical spend.
+        An existing log that cannot be read, parsed or validated
+        refuses the call by name before any spend; only a
+        genuinely absent log means no prior records."""
+        candidates = set(glob.glob(os.path.join(
+            os.path.dirname(DEFAULT_ROOT_LEDGER), "*",
+            "call_log_*.json")))
+        if self.run_dir:
+            run_dir = os.path.abspath(self.run_dir)
+            candidates.update(glob.glob(os.path.join(
+                run_dir, "call_log_*.json")))
+            candidates.update(glob.glob(os.path.join(
+                os.path.dirname(run_dir), "*", "call_log_*.json")))
+        records = []
+        for path in sorted(candidates):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_prior_log_unreadable",
+                    "Refusing the OddsPapi call: the prior call log "
+                    "%s exists but cannot be read, so earlier spend "
+                    "cannot be proven. No call was made."
+                    % os.path.basename(path),
+                    context={"provider": "oddspapi",
+                             "month": self.month,
+                             "prior_log": os.path.basename(path)},
+                    retryable="no"))
+            prior = doc.get("records") if isinstance(doc, dict) \
+                else None
+            if not isinstance(prior, list) or not all(
+                    isinstance(r, dict) for r in prior) \
+                    or not all(self._prior_record_valid(r)
+                               for r in prior):
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_prior_log_unreadable",
+                    "Refusing the OddsPapi call: the prior call log "
+                    "%s carries no readable records, so earlier "
+                    "spend cannot be proven. No call was made."
+                    % os.path.basename(path),
+                    context={"provider": "oddspapi",
+                             "month": self.month,
+                             "prior_log": os.path.basename(path)},
+                    retryable="no"))
+            records.extend(prior)
+        return records
+
+    @staticmethod
+    def _spent_on_real_day(records, real_day):
+        """Quota cost in records spent on one real Nigerian day.
+
+        Judged by record timestamp in Nigerian time, never by the
+        claimed run date, so rotating the run date cannot reset a
+        daily allowance. Identical records seen twice, once in this
+        counter and once in its prior log, count once."""
+        seen = set()
+        total = 0
+        for rec in records:
+            if rec.get("provider") != "oddspapi":
+                continue
+            key = json.dumps(rec, sort_keys=True, default=str)
+            if key in seen:
+                continue
+            seen.add(key)
+            spent_day = None
+            for field in ("timestamp_wat", "timestamp_utc"):
+                try:
+                    stamp = datetime.fromisoformat(
+                        str(rec.get(field) or "").replace(
+                            "Z", "+00:00"))
+                except ValueError:
+                    continue
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=WAT)
+                spent_day = stamp.astimezone(WAT).strftime(
+                    "%Y-%m-%d")
+                break
+            if spent_day is None:
+                spent_day = rec.get("run_date")
+            if spent_day == real_day:
+                cost = rec.get("quota_cost")
+                total += cost if type(cost) is int and cost > 0 else 0
+        return total
+
+    def _check_unknown_spend_replacement(
+            self, endpoint, event_id, fixture_id,
+            double_spend_acceptance):
+        """Refuse a same-purpose replacement after unknown spend.
+
+        Purpose identity is field by field: same endpoint path and
+        the same event or fixture identity. Where the two calls
+        carry no comparable identity field, sameness cannot be
+        disproven, so any unknown spend on that endpoint blocks
+        the call. A written
+        acceptance, scrubbed like a note and bound to the
+        predecessor it authorises, recorded before the call lets it
+        proceed; the unknown charge stands either way."""
+        event_id = _validate_event_id(event_id)
+        fixture_id = _validate_fixture_id(fixture_id)
+        path = _endpoint_path(endpoint)
+        predecessor = None
+        for rec in list(self.records) + self._prior_call_records():
+            if rec.get("provider") != "oddspapi" \
+                    or rec.get("status") not in ("timeout", "ambiguous") \
+                    or _endpoint_path(rec.get("endpoint")) != path:
+                continue
+            same_event = event_id is not None \
+                and rec.get("event_id") == event_id
+            same_fixture = fixture_id is not None \
+                and rec.get("fixture_id") == fixture_id
+            comparable = (event_id is not None
+                          and rec.get("event_id") is not None) \
+                or (fixture_id is not None
+                    and rec.get("fixture_id") is not None)
+            if same_event or same_fixture or not comparable:
+                predecessor = rec
+                break
+        if predecessor is None:
+            return
+        if isinstance(double_spend_acceptance, str) \
+                and double_spend_acceptance.strip():
+            # Recorded before the call counts, never reconstructed
+            # afterwards from the counter. Persisted in the call log.
+            self.double_spend_acceptances.append({
+                "endpoint": path, "event_id": event_id,
+                "fixture_id": fixture_id,
+                "predecessor_seq": predecessor.get("seq"),
+                "acceptance": _scrub_note(
+                    double_spend_acceptance.strip()),
+                "recorded_at_wat": datetime.now(timezone.utc)
+                .astimezone(WAT).isoformat()})
+            return
+        raise UnknownSpendReplacementError(_typed_error(
+            "oddspapi_quota_unknown_spend_replacement",
+            "Refusing a replacement OddsPapi call for %s: the "
+            "predecessor outcome is unknown and may already have "
+            "been charged. A written double-spend acceptance "
+            "recorded before the call is required." % path,
+            context={"provider": "oddspapi", "month": self.month,
+                     "endpoint": path, "event_id": event_id,
+                     "fixture_id": fixture_id,
+                     "predecessor_seq": predecessor.get("seq")},
+            retryable="no"))
+
+    def check_before_quota_call(self, provider, endpoint, quota_cost=None,
+                                event_id=None, fixture_id=None,
+                                double_spend_acceptance=None):
         """The loud pre-call guard. Call BEFORE a quota-consuming call
         (and before a quota-free history call too — a used-up quota
-        refuses history). Raises QuotaExceededError or
+        refuses history). Raises QuotaFrozenError,
+        UnknownSpendReplacementError, QuotaExceededError or
         QuotaBaselineUnknownError; returns the remaining quota on
         success so the caller can log it. /v4/account is refused for
         every provider. A quota refusal here leaves NO record — the
@@ -1126,6 +1523,16 @@ class CallCounter:
                 "output.",
                 context={"endpoint": _endpoint_path(endpoint)},
                 retryable="no"))
+        if provider == "oddspapi":
+            # Freeze first, then unknown-spend replacement, then
+            # baseline and cap: a frozen month refuses by its own
+            # name whatever the baseline says.
+            daily_allowance = self._check_quota_freeze(endpoint)
+            self._check_unknown_spend_replacement(
+                endpoint, event_id, fixture_id,
+                double_spend_acceptance)
+        else:
+            daily_allowance = None
         info = PROVIDERS[provider]
         if info["cap"] is None:
             return None
@@ -1150,6 +1557,25 @@ class CallCounter:
                     f"quota_cost must be >= 1 for a capped provider "
                     f"({provider}), got {cost}")
             is_history = False
+        if provider == "oddspapi" and daily_allowance is not None \
+                and cost > 0:
+            real_day = datetime.now(timezone.utc).astimezone(
+                WAT).strftime("%Y-%m-%d")
+            spent_today = self._spent_on_real_day(
+                list(self.records) + self._prior_call_records(),
+                real_day)
+            if spent_today + cost > daily_allowance:
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_daily_allowance_exceeded",
+                    "OddsPapi governing daily allowance of %d would "
+                    "be exceeded: %d spent today plus %d this call. "
+                    "Refusing the call."
+                    % (daily_allowance, spent_today, cost),
+                    context={"provider": provider, "month": self.month,
+                             "daily_allowance": daily_allowance,
+                             "spent_today": spent_today,
+                             "this_call": cost},
+                    retryable="no"))
         mtd = self.month_to_date_for(provider)
         if mtd is None:
             # The message stays generic; the attempted sources (which
@@ -1406,6 +1832,8 @@ class CallCounter:
             "generated_at_utc": now_utc.isoformat(),
             "generated_at_wat": now_utc.astimezone(WAT).isoformat(),
             "records": [dict(r) for r in self.records],
+            "double_spend_acceptances": [
+                dict(a) for a in self.double_spend_acceptances],
             "summary": self.summary(),
         }
 
@@ -1455,6 +1883,13 @@ class CallCounter:
                 [dict(r) for r in self.records])
             writer = copy.copy(self)
             writer.records = merged_records
+            merged_acceptances = []
+            for acceptance in list(
+                    existing_doc.get("double_spend_acceptances")
+                    or []) + list(self.double_spend_acceptances):
+                if acceptance not in merged_acceptances:
+                    merged_acceptances.append(dict(acceptance))
+            writer.double_spend_acceptances = merged_acceptances
         doc = writer.build_call_log()
         problems = validate_call_log(doc)
         if problems:
@@ -1488,6 +1923,9 @@ class CallCounter:
                              % (path, "; ".join(problems)))
         counter = cls(doc["run_date"], run_dir=run_dir, **kwargs)
         counter.records = list(doc.get("records") or [])
+        counter.double_spend_acceptances = [
+            dict(a) for a in
+            doc.get("double_spend_acceptances") or []]
         return counter
 
 
@@ -1643,6 +2081,28 @@ def validate_call_log(doc):
                     f"share code after orders/share")
     if seqs != list(range(1, len(records) + 1)):
         problems.append("record seq values are not 1..N in order")
+    acceptances = doc.get("double_spend_acceptances")
+    if acceptances is not None:
+        if not isinstance(acceptances, list):
+            problems.append("double_spend_acceptances is not a list")
+        else:
+            for i, acceptance in enumerate(acceptances):
+                if not isinstance(acceptance, dict):
+                    problems.append(
+                        f"double_spend_acceptances[{i}] is not "
+                        f"an object")
+                    continue
+                for key in ("endpoint", "predecessor_seq",
+                            "acceptance", "recorded_at_wat"):
+                    if key not in acceptance:
+                        problems.append(
+                            f"double_spend_acceptances[{i}] is "
+                            f"missing {key!r}")
+                text = acceptance.get("acceptance")
+                if not isinstance(text, str) or not text.strip():
+                    problems.append(
+                        f"double_spend_acceptances[{i}] acceptance "
+                        f"is empty")
     summary = doc.get("summary")
     if not isinstance(summary, dict):
         problems.append("summary is not an object")
@@ -1925,6 +2385,10 @@ def _dispatch(args, run_dir):
         except RefusedEndpointError as e:
             print(f"call_counter: REFUSED — {e.error.message}",
                   file=sys.stderr)
+            return 1
+        except (QuotaFrozenError, UnknownSpendReplacementError) as e:
+            print(f"call_counter: QUOTA REFUSED ({e.error.subtype}) — "
+                  f"{e.error.message}", file=sys.stderr)
             return 1
         # The endpoint is printed REDACTED — the raw endpoint may
         # carry a key in a query param.

@@ -132,36 +132,36 @@ class T(unittest.TestCase):
         ok, reason, _ = sr.validate_sharp_record(record(), bare_leg)
         self.assertFalse(ok); self.assertEqual(reason, "SHARP_KICKOFF_MISSING")
 
-    def test_unknown_market_needs_declared_partition_exact(self):
+    def test_unknown_market_declaration_never_admits(self):
+        # Flip list 1 Jan 2027: self-declared partition admission
+        # retired. Old verdict: exact declaration admitted a two-way
+        # Match Winner record. New verdict: SHARP_PARTITION_UNPROVEN
+        # whatever declaration rides along.
         mw_leg = leg(market="Match Winner")
         mw = record(market="Match Winner",
                     outcomes={"Home": 1.45, "Away": 2.80})
-        # No declaration: an incomplete partition (Draw omitted) refuses.
-        ok, reason, _ = sr.validate_sharp_record(mw, mw_leg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "SHARP_PARTITION_UNDECLARED")
-        # Declared partition wider than the outcomes: incomplete.
+        for declared in (None, ["Home", "Away"], ["Away", "Home"],
+                         ["Home", "Draw", "Away"], "Home,Away",
+                         ["Home"], ["Home", "home"], ["Home", ""]):
+            rec = dict(mw)
+            if declared is not None:
+                rec["declared_partition"] = declared
+            ok, reason, _ = sr.validate_sharp_record(rec, mw_leg)
+            self.assertFalse(ok, declared)
+            self.assertEqual(reason, "SHARP_PARTITION_UNPROVEN", declared)
+        # Known market: declaration is evidence only. Agreeing serves,
+        # malformed and disagreeing refuse by their own names.
         ok, reason, _ = sr.validate_sharp_record(
-            dict(mw, declared_partition=["Home", "Draw", "Away"]), mw_leg)
-        self.assertFalse(ok)
-        self.assertEqual(reason, "SHARP_PARTITION_INCOMPLETE")
-        # Malformed declarations refuse, never guess.
-        for bad in ("Home,Away", ["Home"], ["Home", "home"], ["Home", ""]):
-            ok, reason, _ = sr.validate_sharp_record(
-                dict(mw, declared_partition=bad), mw_leg)
-            self.assertFalse(ok, bad)
-            self.assertEqual(reason, "SHARP_PARTITION_UNDECLARED", bad)
-        # Declared partition exactly matching the labelled outcomes is
-        # a lawful two-way market.
-        ok, reason, norm = sr.validate_sharp_record(
-            dict(mw, declared_partition=["Away", "Home"]), mw_leg)
+            record(declared_partition=["Home", "Draw", "Away"]), leg())
         self.assertTrue(ok, reason)
-        self.assertEqual(norm["target_odds"], 1.45)
-        # A known market with a contradictory declaration refuses too.
         ok, reason, _ = sr.validate_sharp_record(
             record(declared_partition=["Home", "Away"]), leg())
         self.assertFalse(ok)
-        self.assertEqual(reason, "SHARP_PARTITION_INCOMPLETE")
+        self.assertEqual(reason, "SHARP_DECLARED_PARTITION_MISMATCH")
+        ok, reason, _ = sr.validate_sharp_record(
+            record(declared_partition="Home,Draw,Away"), leg())
+        self.assertFalse(ok)
+        self.assertEqual(reason, "SHARP_DECLARED_PARTITION_MALFORMED")
 
     def test_booking_revalidates_sharp(self):
         # Captured 45 min before kickoff: stale at booking revalidation.

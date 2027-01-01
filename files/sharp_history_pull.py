@@ -73,7 +73,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sharp_closing as sharp
 import oracle_clv as oclv
 from call_counter import (CallCounter, QuotaBaselineUnknownError,
-                          QuotaExceededError)
+                          QuotaExceededError, QuotaFrozenError,
+                          UnknownSpendReplacementError)
 from closing_odds import family_for_pick
 
 
@@ -360,7 +361,8 @@ def main(argv=None):
             closes, stats = pull_sharp_history(scope, date_iso,
                                                run_dir=args.run_dir,
                                                counter=counter)
-        except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+        except (QuotaExceededError, QuotaBaselineUnknownError,
+                QuotaFrozenError, UnknownSpendReplacementError) as exc:
             # Quota-refusal path (F5a Phase C, /review Finding 1): the
             # guard refuses the first history call when the monthly
             # quota is used up (or no baseline resolves), so without

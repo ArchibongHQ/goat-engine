@@ -16,14 +16,27 @@ from datetime import datetime, timedelta, timezone
 MAX_AGE = timedelta(minutes=30)
 APPROVED_BOOKMAKERS = {"pinnacle", "pinnacle sports"}
 APPROVED_PROVIDERS = {"oddspapi", "oddsapi", "the-odds-api", "the odds api"}
-# Complete partitions known today; an unknown market is admitted only
-# when the record declares its partition (declared_partition, a list of
-# outcome labels) and that declaration matches the labelled outcomes
-# exactly. No declaration, or a wider/narrower one, refuses by name.
+# Complete partitions known today. A declared partition
+# (declared_partition, a list of outcome labels) is evidence only and
+# never admits: a record must not supply the expected set and the
+# answer, or a partial answer would declare itself complete. An
+# unknown market refuses as unproven whatever declaration rides
+# along. On a known market a malformed declaration refuses as
+# malformed and a disagreeing one as mismatch, because the record
+# was built against another definition. Retired 1 January 2027;
+# SHARP_PARTITION_UNDECLARED is the retired name for the unknown
+# market shape and no consumer accepts it beside the new names.
 KNOWN_PARTITIONS = {
     "1x2": {"home", "draw", "away"},
     "home/draw/away": {"home", "draw", "away"},
 }
+
+# Closed refusal names for the partition judgement. Consumers match
+# exactly, whole string, never by prefix.
+SHARP_PARTITION_UNPROVEN = "SHARP_PARTITION_UNPROVEN"
+SHARP_DECLARED_PARTITION_MALFORMED = "SHARP_DECLARED_PARTITION_MALFORMED"
+SHARP_DECLARED_PARTITION_MISMATCH = "SHARP_DECLARED_PARTITION_MISMATCH"
+SHARP_PARTITION_INCOMPLETE = "SHARP_PARTITION_INCOMPLETE"
 
 
 def _parse_dt(v):
@@ -56,9 +69,9 @@ def _odds(v):
 def _declared_partition(declared):
     """Normalised declared partition label set, or None if malformed.
 
-    A lawful declaration is a list/tuple/set of at least two distinct
-    non-empty labels. Anything else is no declaration at all, so an
-    unknown market carrying it refuses instead of guessing a partition.
+    A well-formed declaration is a list/tuple/set of at least two
+    distinct non-empty labels. Malformed reads as malformed, never
+    as absent, so a broken producer is named instead of hidden.
     """
     if not isinstance(declared, (list, tuple, set)):
         return None
@@ -111,17 +124,18 @@ def validate_sharp_record(record, leg):
         return False, "SHARP_PARTITION_INCOMPLETE", None
     known = KNOWN_PARTITIONS.get(_norm(record.get("market")))
     declared = record.get("declared_partition")
-    if known is not None:
-        if set(labelled) != known:
-            return False, "SHARP_PARTITION_INCOMPLETE", None
-        if declared is not None and _declared_partition(declared) != known:
-            return False, "SHARP_PARTITION_INCOMPLETE", None
-    else:
+    if known is None:
+        # No proven entry for this market. The declaration cannot
+        # substitute for one, however exact it looks.
+        return False, SHARP_PARTITION_UNPROVEN, None
+    if declared is not None:
         partition = _declared_partition(declared)
         if partition is None:
-            return False, "SHARP_PARTITION_UNDECLARED", None
-        if partition != set(labelled):
-            return False, "SHARP_PARTITION_INCOMPLETE", None
+            return False, SHARP_DECLARED_PARTITION_MALFORMED, None
+        if partition != known:
+            return False, SHARP_DECLARED_PARTITION_MISMATCH, None
+    if set(labelled) != known:
+        return False, SHARP_PARTITION_INCOMPLETE, None
     target = labelled.get(_norm(record.get("target_outcome")))
     if target is None:
         return False, "SHARP_TARGET_MISMATCH", None
