@@ -61,6 +61,50 @@ import sharp_history_pull as pull
 import t30m_snapshot_driver as t30m
 from call_counter import CallCounter, QuotaExceededError
 
+# Test-change-reason: January 2027 quota freeze judges the real
+# current month, so December-dated counting fixtures would refuse as
+# frozen. These tests prove counting, not the freeze, so the module
+# substitutes a complete release record for the real current month
+# and restores the production budget path on teardown. Freeze
+# behaviour itself is proven in test_oddspapi_quota_freeze_20270101.
+import call_counter as _cc_freeze_fixture
+_FREEZE_FIXTURE_OLD = None
+_FREEZE_FIXTURE_PATH = None
+
+
+def setUpModule():
+    global _FREEZE_FIXTURE_OLD, _FREEZE_FIXTURE_PATH
+    month = datetime.now(timezone.utc).astimezone(
+        _cc_freeze_fixture.WAT).strftime("%Y-%m")
+    doc = {"provider": "oddspapi", "month": month,
+           "monthly_quota": 250, "discovery_budget": 50,
+           "closing_reserve": 200,
+           "quota_freeze": {
+               "provider": "oddspapi", "month": month,
+               "frozen": False,
+               "reason": "test fixture complete release",
+               "release_conditions": {
+                   "board_proof": {"evidence_pointer": "fixture"},
+                   "lawful_sharp_producer": {
+                       "evidence_pointer": "fixture"}},
+               "governing_daily_allowance": 250,
+               "released_by": "test fixture",
+               "released_at": "2026-01-01T00:00:00+01:00"},
+           "rules": []}
+    fd, _FREEZE_FIXTURE_PATH = tempfile.mkstemp(suffix=".json")
+    with os.fdopen(fd, "w") as fh:
+        json.dump(doc, fh)
+    _FREEZE_FIXTURE_OLD = _cc_freeze_fixture.DEFAULT_QUOTA_BUDGET_PATH
+    _cc_freeze_fixture.DEFAULT_QUOTA_BUDGET_PATH = _FREEZE_FIXTURE_PATH
+
+
+def tearDownModule():
+    _cc_freeze_fixture.DEFAULT_QUOTA_BUDGET_PATH = _FREEZE_FIXTURE_OLD
+    if _FREEZE_FIXTURE_PATH:
+        os.unlink(_FREEZE_FIXTURE_PATH)
+
+
+
 # Suite-health fix (F5a Phase C): the LIVE_DIR insert above puts the
 # LIVE goal-dir ahead of the worktree files/ dir on sys.path, so the
 # LIVE (pre-branch) copies of sharp_history_pull / sharp_closing /
