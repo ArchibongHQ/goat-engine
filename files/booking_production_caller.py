@@ -72,7 +72,9 @@ import delivery_receipts
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
 VERDICTS_NAME = "verdicts.json"
-PRINT_ONLY_NATIVE = frozenset({"NONSENIOR", "TOP39_PRICE_ONLY"})
+# Peter, 1 Jan 2027: no print-only native rows; both book
+# with exact reload. Empty named contract, count zero.
+PRINT_ONLY_NATIVE = frozenset()
 # One shared journal with the old loop era: the dated journal
 # path run_date resolves, never a second journal beside it.
 JOURNAL_NAME = None
@@ -497,7 +499,7 @@ def delivery_gate(rows):
     Delivery only after reload-verified codes and links: every
     booked or alias row must carry code, link and reload proof,
     and at least one such row must exist. Codeless named
-    exceptions (print-only, benchmark, retryable failures) do
+    exceptions (retryable failures) do
     not block, but reload failure and ambiguous journal holds do.
     """
     reasons = []

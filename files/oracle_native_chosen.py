@@ -204,7 +204,6 @@ def build_artefact(population, generation_id=None):
                   for c in population.get("chosen") or []}
     covered_ids = {str(leg.get("eventId"))
                    for entry in entries
-                   if entry.get("category") != "TOP39_PRICE_ONLY"
                    for leg in entry.get("legs") or []}
     return {
         "schema": "oracle-native-categories-v1",

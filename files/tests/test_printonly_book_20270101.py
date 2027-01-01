@@ -1,0 +1,104 @@
+"""Peter decision 1 Jan 2027 1:41am Nigerian time: wire NONSENIOR
+and TOP39_PRICE_ONLY to book with exact reload, no print-only rows.
+Supersedes decision A5 print-only and the price benchmark never
+books rule for these two rows. Every other gate stands: exact
+identity, journal hash, exact reload, alias one code, banned
+directions, empty never books.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import build_report  # noqa: E402
+import oracle_native_booking as native_booking  # noqa: E402
+import oracle_native_slips as native  # noqa: E402
+
+
+def leg(event="E1", odds=1.9):
+    return {
+        "eventId": event, "fixture": "Home v Away",
+        "key": "Over 1.5|total=1.5|Over", "odds": odds,
+        "book_as": {"market_name": "Over 1.5",
+                    "specifier": "total=1.5",
+                    "selection_desc": "Over"},
+    }
+
+
+def entry(kind, legs):
+    return {"category": kind, "name": native.DISPLAY.get(kind, kind),
+            "legs": legs, "empty_reason": None,
+            "booked_surface": False, "booking_eligible": False}
+
+
+class PrintOnlyBookTests(unittest.TestCase):
+    def test_all_25_native_kinds_booking_eligible(self):
+        self.assertEqual(len(native.DISPLAY), 25)
+        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 25)
+        self.assertIn("NONSENIOR", native_booking.BOOKING_ELIGIBLE)
+        self.assertIn("TOP39_PRICE_ONLY",
+                      native_booking.BOOKING_ELIGIBLE)
+        self.assertEqual(native_booking.PRINT_ONLY, {})
+
+    def test_both_rows_ready_then_booked_verified_exact_reload(self):
+        for kind, code in (("NONSENIOR", "NSN123"),
+                           ("TOP39_PRICE_ONLY", "TOP123")):
+            row_entry = entry(kind, [leg()])
+            rows = native_booking.resolve_native_booking(
+                [row_entry], {"slips": {}})
+            self.assertEqual(rows[0]["state"], "ready_to_book", kind)
+            record = native_booking.journal_record_for(
+                row_entry, code)
+            reload_legs = {code: [{
+                "eventId": "E1", "market": "Over 1.5",
+                "specifier": "total=1.5", "outcome": "Over",
+                "odds": 1.85}]}
+            rows = native_booking.resolve_native_booking(
+                [row_entry], {"slips": {kind: record}},
+                reload_legs=reload_legs)
+            self.assertEqual(rows[0]["state"], "booked_verified", kind)
+            self.assertEqual(rows[0]["code"], code)
+            self.assertTrue(rows[0]["reload_verified"])
+            self.assertIn(code, rows[0]["sportybet_link"])
+
+    def test_reload_mismatch_never_verified(self):
+        row_entry = entry("TOP39_PRICE_ONLY", [leg()])
+        record = native_booking.journal_record_for(row_entry, "TOP123")
+        rows = native_booking.resolve_native_booking(
+            [row_entry], {"slips": {"TOP39_PRICE_ONLY": record}},
+            reload_legs={"TOP123": [{
+                "eventId": "E9", "market": "Over 1.5",
+                "specifier": "total=1.5", "outcome": "Over",
+                "odds": 1.85}]})
+        self.assertNotEqual(rows[0]["state"], "booked_verified")
+        self.assertFalse(rows[0]["reload_verified"])
+
+    def test_identical_set_aliases_one_code(self):
+        first = entry("STATS_BEST", [leg()])
+        second = entry("TOP39_PRICE_ONLY", [leg()])
+        record = native_booking.journal_record_for(first, "BST123")
+        reload_legs = {"BST123": [{
+            "eventId": "E1", "market": "Over 1.5",
+            "specifier": "total=1.5", "outcome": "Over",
+            "odds": 1.9}]}
+        rows = native_booking.resolve_native_booking(
+            [first, second], {"slips": {"STATS_BEST": record}},
+            reload_legs=reload_legs)
+        self.assertEqual(rows[1]["state"], "alias")
+        self.assertEqual(rows[1]["code"], "BST123")
+        self.assertEqual(rows[1]["alias_of"], "STATS_BEST")
+
+    def test_report_contract_both_eligible(self):
+        contract = {row[0]: row[3]
+                    for row in build_report.REPORT51_CONTRACT}
+        self.assertEqual(contract["NONSENIOR"], "eligible")
+        self.assertEqual(contract["TOP39_PRICE_ONLY"], "eligible")
+        self.assertIsNone(build_report._report51_never_book_state(
+            "NONSENIOR", "Women's, youth & reserve"))
+        self.assertIsNone(build_report._report51_never_book_state(
+            "TOP39_PRICE_ONLY", "Top best 40 (price only)"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -499,7 +499,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     populates for print from all twelve story families, so the
     held artefact reflects Stats Best, rungs, Top 20, odds
     targets with achieved odds, Morning and Evening, story
-    families and the print-only Nonsenior legs even when no
+    families and the Nonsenior legs even when no
     ruling is recorded. That population is mapped Arbiter
     confidence for population proof, stamped on every entry,
     and is never a booking ruling.
@@ -509,8 +509,10 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     nothing: journal and reload evidence has not been
     resolved for any family. Mapped non-story
     entries never book from mapped confidence until the native
-    chosen population runs. Nonsenior never books under A5,
-    whatever a caller passes. The price benchmark never books.
+    chosen population runs. Peter ruled 1 Jan 2027 that
+    Nonsenior and the price-only row book with exact reload
+    through the booking caller; this artefact itself still
+    grants no booking.
     Ladders need the analysed-leg population supplied or stay
     named empty. Band and min-played come from imported
     configuration unless cfg names a mapping decision, and
@@ -616,15 +618,11 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         legs, reason = _stats.build_ko(
             senior, kind, median, populate, cfg=cfg, band=band)
         entries.append(_entry(kind, legs, reason, booked=False))
-    # Decision A5: nonsenior prints only, never books, whatever
-    # ruling input a caller passes.
+    # Peter, 1 Jan 2027: nonsenior books with exact reload
+    # through the booking caller, superseding decision A5.
     legs, reason = _stats.build_nonsenior(
         nonsenior, populate, cfg=cfg, band=band)
     ns_entry = _entry("NONSENIOR", legs, reason, booked=False)
-    ns_entry["print_only_reason"] = (
-        "nonsenior native slip prints only and never books "
-        "under decision A5; a future recorded Peter ruling "
-        "is required before any nonsenior booking")
     if not legs and nonsenior_all:
         names = ", ".join(
             str(c.get("fixture") or c.get("eventId"))
@@ -641,9 +639,9 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     entries.append(_entry("TOP39_PRICE_ONLY", legs, reason,
                           booked=False))
 
-    # Identical leg set under two booked names is one product.
-    # The unbooked benchmark is exempt because it never books.
-    exempt = {"TOP39_PRICE_ONLY"}
+    # Identical leg set under two booked names is one product,
+    # TOP39_PRICE_ONLY included (Peter, 1 Jan 2027).
+    exempt = set()
     seen = {}
     for entry in entries:
         if not entry["legs"] or entry["category"] in exempt:
@@ -713,11 +711,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                 "mapped non-story entry never books from mapped "
                 "confidence until the native chosen population "
                 "runs; prints unbooked under decision A7"))
-    by_kind = {e["category"]: e for e in entries}
-    by_kind["NONSENIOR"]["booking_proof_reason"] = (
-        "nonsenior prints only and never books under decision A5")
-    by_kind["TOP39_PRICE_ONLY"]["booking_proof_reason"] = (
-        "price-only benchmark never books")
+    # Both rows book through the caller with exact reload;
+    # the generic artefact reason above already says so.
     return entries
 
 
@@ -743,18 +738,15 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
     # Coverage is judged per final identity, event plus booking
     # key, never per event alone (lane 361). Duplicate finals
     # collapse to one identity and are counted as duplicates.
-    # The price benchmark never counts as coverage: a final it
-    # alone carries is uncovered and labelled benchmark only,
-    # so pool-excluded finals cannot hide behind it.
+    # Peter, 1 Jan 2027: the price-only row books, so a final
+    # it carries counts as covered like any other row.
     identities = {}
     for c in chosen:
         identities.setdefault((str(c["eventId"]), c.get("key")), c)
     covered_ids = set()
     benchmark_ids = set()
     for entry in entries:
-        target = (benchmark_ids
-                  if entry["category"] == "TOP39_PRICE_ONLY"
-                  else covered_ids)
+        target = covered_ids
         for leg in entry["legs"]:
             target.add((str(leg["eventId"]), leg.get("key")))
     covered_ids &= set(identities)
@@ -791,12 +783,11 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
             parts.append(pool_named[fixture])
         if identity in benchmark_only_ids:
             parts.append(
-                "covered only by the unbooked price benchmark, "
-                "which never counts as native coverage")
+                "covered only by the price-only row")
         if not parts and not c.get("senior"):
             parts.append(
-                "nonsenior final not carried by the print-only "
-                "nonsenior category under decision A5")
+                "nonsenior final not carried by the nonsenior "
+                "category")
         if not parts:
             parts.append(
                 "not carried by any native category under the "

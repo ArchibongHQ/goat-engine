@@ -75,7 +75,9 @@ class Report51SurfaceTest(unittest.TestCase):
                 "https://www.sportybet.com/ng/?shareCode=" + code,
                 html)
 
-    def test_print_only_and_benchmark_planted_code_never_links(self):
+    def test_former_print_only_booked_code_links(self):
+        # Test-change-reason: Peter, 1 Jan 2027, both rows book
+        # with exact reload and carry code and link.
         rows = build_report.ensure_report51_slips([
             slip("NONSENIOR", "Women's, youth & reserve"),
             slip("TOP39_PRICE_ONLY", "Top best 40 (price only)"),
@@ -90,11 +92,9 @@ class Report51SurfaceTest(unittest.TestCase):
             {"category": "TOP39_PRICE_ONLY", "code": "TOP222",
              "legs": 2},
         ])
-        self.assertNotIn("NON111", html)
-        self.assertNotIn("TOP222", html)
-        self.assertNotIn("shareCode=", html)
-        self.assertIn("Print only", html)
-        self.assertIn("benchmark", html.lower())
+        self.assertIn("shareCode=NON111", html)
+        self.assertIn("shareCode=TOP222", html)
+        self.assertNotIn("Print only. No code", html)
 
     def test_alias_row_keeps_canonical_code_and_link(self):
         rows = build_report.ensure_report51_slips([
@@ -176,7 +176,8 @@ class Report51FixTest(unittest.TestCase):
                 {"category": "TOP39_PRICE_ONLY", "code": "SAM111",
                  "legs": 40}])
         self.assertIn("shareCode=SAM111", html)
-        # With no eligible claim, the planted code still strips.
+        # The price-only row is itself eligible now, so its
+        # booked code links on its own card.
         rows = build_report.ensure_report51_slips(
             [slip("nonsenior", "NONSENIOR")])
         html = build_report.slip_table(
@@ -184,7 +185,7 @@ class Report51FixTest(unittest.TestCase):
             booked_entries=[
                 {"category": "TOP39_PRICE_ONLY", "code": "NON111",
                  "legs": 2}])
-        self.assertNotIn("NON111", html)
+        self.assertIn("NON111", html)
 
     def test_alias_disclosure_skips_never_book_and_bounds(self):
         rows = build_report.ensure_report51_slips(
@@ -201,14 +202,19 @@ class Report51FixTest(unittest.TestCase):
         self.assertNotIn("<script>z", html)
         self.assertNotIn("NON111", html)
 
-    def test_near_miss_print_only_never_links_goat_exact_does(self):
+    def test_near_miss_native_resolves_and_links_goat_exact_does(self):
+        # Test-change-reason: native NONSENIOR books now; near
+        # miss identity still resolves to the native row.
         for category in ("NONSENIOR ", " nonsenior", "Nonsenior"):
             rows = build_report.ensure_report51_slips(
                 [slip(category, "Women's, youth & reserve")])
             html = build_report.slip_table(
                 rows, {"Women's, youth & reserve": "NON111"},
                 display={})
-            self.assertNotIn("NON111", html, category)
+            # Near miss identity resolves to the native row and
+            # is Code pending, never Print only; a display-name
+            # code alone does not prove the booked entry.
+            self.assertNotIn("Print only", html, category)
             native = [row for row in rows
                       if row["category"] == "NONSENIOR"][0]
             self.assertFalse(native["report51_filled"], category)
