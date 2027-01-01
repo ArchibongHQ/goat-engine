@@ -285,7 +285,8 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
       }
-      const groups = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
+      const groups = textField && !['note', 'reason'].includes(key)
+        ? [] : [...decoded.matchAll(/[A-Za-z0-9]+/g)]
         .map((match) => match[0]);
       for (let i = 0; i < groups.length; i += 1) {
         let token = '';
