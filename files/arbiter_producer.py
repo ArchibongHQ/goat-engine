@@ -4143,8 +4143,9 @@ def stamp_board_provenance(rows, now=None, early=False):
         if row.get("odds_age_hours") is None and now_dt is not None:
             base = now_dt if now_dt.tzinfo else now_dt.replace(
                 tzinfo=timezone.utc)
-            row["odds_age_hours"] = round(
-                max(0.0, (base - moment).total_seconds() / 3600.0), 2)
+            if moment <= base:
+                row["odds_age_hours"] = round(
+                    (base - moment).total_seconds() / 3600.0, 2)
     selections = [r for r in rows if r.get("verdict") == "SELECTION"]
     _now_utc = None
     if now_dt is not None:
