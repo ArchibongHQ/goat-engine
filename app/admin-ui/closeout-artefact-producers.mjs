@@ -625,7 +625,7 @@ const leagueRefuse = (text) => {
   const toks = codeTokens(text);
   if (toks.some((t) => t.toLowerCase() === 'bot')
       && !(toks[0] === 'BOT' && toks.length > 1
-        && ['premier','first','premiership','league','division']
+        && ['premier','first','premiership','league','division','fnb']
           .includes(toks[1].toLowerCase()))) return true;
   if (toks.length > 1 && toks[0].length === 1 && /^[A-Za-z]$/.test(toks[0])
       && !(['A','K','J','I','S','V'].includes(toks[0])

@@ -819,7 +819,7 @@ def _league_refuse(text):
     if any(t.lower()=="bot" for t in toks) and not (
             toks and toks[0]=="BOT" and len(toks)>1
             and toks[1].lower() in ("premier","first","premiership",
-                                    "league","division")):
+                                    "league","division","fnb")):
         return True
     if len(toks)>1 and len(toks[0])==1 and toks[0].isalpha() and not (
             toks[0] in ("A","K","J","I","S","V")
