@@ -2468,3 +2468,36 @@ test('round39 generation pair filler', () => {
     fixture: 'St Louis City SC v DC United' })] })), 'TEST09');
   assert.equal(client({ legs: [leg({ outcome: 'GG Yes' })] }), true);
 });
+
+test('round40 league digits cross segment identity', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const league of ['L10', 'L100', 'League 10', 'Division 10',
+      'Group 10', 'Round 10', 'U10', 'A10']) {
+    assert.equal(served(row({ legs: [leg({ league })] })), 'TEST09',
+      league);
+    assert.equal(client({ legs: [leg({ league })] }), true, league);
+  }
+  for (const patch of [
+      { legs: [leg({ fixture: 'Whats v Chelsea' }),
+        leg({ fixture: 'App v Chelsea' })] },
+      { legs: [leg({ fixture: 'Slot v Chelsea' }),
+        leg({ fixture: 'Twelve v Chelsea' })] },
+      { legs: [leg({ league: 'Named' }), leg({ league: 'Exception' })] },
+      { legs: [leg({ league: 'External' }),
+        leg({ league: 'Dispatch' })] },
+      { shortfall_reason: 'exception today',
+        legs: [leg({ fixture: 'Named v Chelsea' })] },
+      { legs: [leg({ narrative_summary: 'exception today' }),
+        leg({ fixture: 'Named v Chelsea' })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+});

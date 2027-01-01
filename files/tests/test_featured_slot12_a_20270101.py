@@ -1907,3 +1907,48 @@ class ReviewRound12(unittest.TestCase):
             leg(fixture="St Louis City SC v DC United")])))
         self.assertIn("TEST09", render(row(legs=[
             leg(outcome="GG Yes")])))
+
+    def test_round40_league_digits_cross_segment_identity(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for league in ("L10", "L11", "L99", "L100", "League 10",
+                       "Division 10", "Group 10", "Round 10", "U10",
+                       "A10"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        for patch in (
+                {"legs": [leg(fixture="Whats v Chelsea"),
+                          leg(fixture="App v Chelsea")]},
+                {"legs": [leg(fixture="Slot v Chelsea"),
+                          leg(fixture="Twelve v Chelsea")]},
+                {"legs": [leg(fixture="Twelve v Chelsea"),
+                          leg(fixture="Slot v Chelsea")]},
+                {"legs": [leg(league="Named"), leg(league="Exception")]},
+                {"legs": [leg(league="External"),
+                          leg(league="Dispatch")]},
+                {"shortfall_reason": "exception today",
+                 "legs": [leg(fixture="Named v Chelsea")]},
+                {"shortfall_reason": "what today",
+                 "legs": [leg(fixture="Sapp v Chelsea")]},
+                {"legs": [leg(narrative_summary="exception today"),
+                          leg(fixture="Named v Chelsea")]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))

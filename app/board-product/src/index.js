@@ -816,7 +816,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
-  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'gg', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'gg', 'division', 'group', 'round', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'county', 'albion', 'wanderers', 'athletic', 'rovers', 'county',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint', 'gent', 'koln', 'ajax', 'ahli', 'mainz', 'genk', 'sofia', 'ahly', 'lech', 'nassr', 'zenit', 'legia']);
 const fragmentPair = (text) => {
@@ -1203,6 +1203,11 @@ const scrubDigitSequences = (text, field) => {
       .replace(/\b\d+\s+wins?,\s*\d+\s+draws?,\s*\d+\s+loss(?:es)?\b/gi, ' odds ')
       .replace(/\b\d+\s+from\s+\d+\b/gi, ' odds ')
       .replace(/\bin\s+\d+\s+of\s+last\s+\d+\b/gi, ' odds ');
+  }
+  if (field === 'league') {
+    folded = folded.trim().replace(
+      /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round)\s+\d{1,3})$/i,
+      'odds');
   }
   if (field === 'specifier') {
     folded = folded.trim().replace(/^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$/i, 'odds');
@@ -1618,7 +1623,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
       if (/[A-Za-z]/.test(tok) && /\d/.test(tok)
           && tok.toLowerCase() !== 'alert1'
           && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(tok)
-          && !(entry.field === 'league' && /^[A-Za-z]\d$/.test(tok))
+          && !(entry.field === 'league' && /^[A-Za-z]\d{1,3}$/.test(tok))
           && !(['fixture', 'home', 'away'].includes(entry.field)
             && /^[A-Z]\d{2}$/.test(tok))
           && !(['fixture', 'home', 'away', 'league'].includes(entry.field)
@@ -1635,8 +1640,8 @@ const classifyCodeRefuse = (slip, rowCode) => {
       if (/^\d+$/.test(tok) && entry.field === 'league'
           && tok.length >= 2
           && !/^(18|19|20)\d{2}$/.test(tok)
-          && !(Number(tok) >= 13 && Number(tok) <= 24 && ti > 0
-            && toks[ti - 1].toLowerCase() === 'under')) return true;
+          && !(ti > 0 && ['under', 'league', 'division', 'group',
+            'round'].includes(toks[ti - 1].toLowerCase()))) return true;
     }
     if (toks.length === 1 && !(entry.field === 'specifier'
         && (/^\d+$/.test(toks[0]) || toks[0] === 'odds'))
@@ -1856,6 +1861,35 @@ const structuralRefuse = (slip) => {
     return walk(slip, 0);
   } catch { return true; }
 };
+const crossSegmentIdentity = (slip) => {
+  if (slip && slip.key === 'slot12_pending_category') return false;
+  const fragments = [];
+  const collect = (v, depth = 0) => {
+    if (depth > 20 || fragments.length > 200) return;
+    if (typeof v === 'string') {
+      for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
+        if (['whats', 'app', 'what', 'sapp', 'slot', 'twelve',
+            'named', 'exception', 'external', 'dispatch', 'feeling',
+            'lucky', 'feel', 'ing'].includes(w.toLowerCase())) {
+          fragments.push(w.toLowerCase());
+        }
+      }
+    } else if (Array.isArray(v)) {
+      for (const x of v) collect(x, depth + 1);
+    } else if (v && typeof v === 'object') {
+      for (const x of Object.values(v)) collect(x, depth + 1);
+    }
+  };
+  collect(slip);
+  const pairs = new Set(['whats|app', 'app|whats', 'what|sapp',
+    'sapp|what', 'slot|twelve', 'twelve|slot', 'named|exception',
+    'exception|named', 'external|dispatch', 'dispatch|external',
+    'feeling|lucky', 'lucky|feeling']);
+  return fragments.some((a, i) => i + 1 < fragments.length
+      && pairs.has(`${a}|${fragments[i + 1]}`))
+    || fragments.some((a, i) => fragments.slice(i, i + 3).join('|')
+      === 'feel|ing|lucky');
+};
 const forbiddenIdentity = (slip) => {
   try {
     if (!slip || typeof slip !== 'object') return true;
@@ -1939,7 +1973,7 @@ const forbiddenIdentity = (slip) => {
       'booking_code', 'row_id', 'rowId', 'section', 'slot',
       'source_key', 'sourceKey']);
     const skipFree = new Set(['shortfall_reason', 'shortfallReason',
-      'fixture', 'market', 'outcome', 'selection', 'specifier']);
+      'fixture', 'market', 'outcome', 'selection', 'specifier', 'league']);
     const values = [];
     const keysOnly = [];
     const sequence = [];
@@ -1999,7 +2033,7 @@ const forbiddenIdentity = (slip) => {
       || classifyCodeRefuse(slip, rowCode)) {
       return true;
     }
-    return structuralRefuse(slip);
+    return crossSegmentIdentity(slip) || structuralRefuse(slip);
   } catch { return true; }
 };
 const FEATURED_STATUSES = new Set(

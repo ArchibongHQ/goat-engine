@@ -83,7 +83,7 @@ def _fold_confusables(v):
     return t.translate(_CONFUSABLES)
 
 _FREE_TEXT_KEYS={"shortfall_reason","shortfallReason","fixture","market",
- "outcome","selection","specifier"}
+ "outcome","selection","specifier","league"}
 _TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
  "booking_code","shortfall_reason","shortfallReason","row_id","rowId",
  "section","slot","source_key","sourceKey"}
@@ -173,7 +173,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","division","group","round","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -603,6 +603,9 @@ def _scrub_digit_sequences(text,field):
                       flags=re.I)
         folded=re.sub(r"\bin\s+\d+\s+of\s+last\s+\d+\b",
                       " odds ",folded,flags=re.I)
+    if field=="league":
+        folded=re.sub(r"^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round)\s+\d{1,3})$",
+                      "odds",folded.strip(),flags=re.I)
     if field=="specifier":
         folded=re.sub(r"^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$",
                       "odds",folded.strip(),flags=re.I)
@@ -1051,7 +1054,7 @@ def _classify_code_refuse(slip):
                         r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
                         r"|1[xX]2|1[xX]|[xX]2",tok,re.I) \
                     and not (field=="league" and re.fullmatch(
-                        r"[A-Za-z]\d",tok)) \
+                        r"[A-Za-z]\d{1,3}",tok)) \
                     and not (field in ("fixture","home","away")
                         and re.fullmatch(r"[A-Z]\d{2}",tok)) \
                     and not (field in ("fixture","home","away",
@@ -1073,8 +1076,8 @@ def _classify_code_refuse(slip):
             if tok.isdigit() and field=="league" \
                     and len(tok)>=2 \
                     and not re.fullmatch(r"(18|19|20)\d{2}",tok) \
-                    and not (13<=int(tok)<=24 and _i>0
-                             and toks[_i-1].lower()=="under"):
+                    and not (_i>0 and toks[_i-1].lower() in (
+                        "under","league","division","group","round")):
                 return True
         if len(toks)==1 and not (
                 field=="specifier" and (toks[0].isdigit()
@@ -1421,6 +1424,32 @@ def _forbidden_identity(slip,kind="feeling"):
             return True
     if _booking_codes_refuse(slip,row_code) \
             or _classify_code_refuse(slip):
+        return True
+    if slip.get("key")=="slot12_pending_category":
+        return False
+    fragments=[]
+    def collect(v,depth=0):
+        if depth>20 or len(fragments)>200: return
+        if isinstance(v,str):
+            for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
+                if w.lower() in ("whats","app","what","sapp","slot",
+                        "twelve","named","exception","external",
+                        "dispatch","feeling","lucky","feel","ing"):
+                    fragments.append(w.lower())
+        elif isinstance(v,dict):
+            for x in v.values(): collect(x,depth+1)
+        elif isinstance(v,(list,tuple)):
+            for x in v: collect(x,depth+1)
+    collect(slip)
+    pairs={("whats","app"),("app","whats"),("what","sapp"),
+           ("sapp","what"),("slot","twelve"),("twelve","slot"),
+           ("named","exception"),("exception","named"),
+           ("external","dispatch"),("dispatch","external"),
+           ("feeling","lucky"),("lucky","feeling")}
+    if any((a,b) in pairs for a,b in zip(fragments,fragments[1:])):
+        return True
+    if any(fragments[i:i+3]==["feel","ing","lucky"]
+           for i in range(len(fragments)-2)):
         return True
     return False
 
