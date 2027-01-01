@@ -11,6 +11,7 @@ booking calls. Empty rows never alias.
 """
 import hashlib
 import json
+import re
 from copy import deepcopy
 
 STATES = ("claim", "alias", "lawful_empty", "named_exception")
@@ -115,8 +116,10 @@ def leg_identity(leg):
     outcome = leg.get("outcome")
     if not event or not market or not outcome:
         return None
+    specifier = leg.get("specifier")
     return (str(event), str(market),
-            str(leg.get("specifier") or ""), str(outcome))
+            "" if specifier is None else str(specifier),
+            str(outcome))
 
 
 def _index(slips):
@@ -140,12 +143,12 @@ def _reason(slip, default):
                   "reason", "note"):
         value = (slip or {}).get(field)
         if isinstance(value, str) and value.strip():
-            return value.strip()
+            return value.strip()[:500]
     notes = (slip or {}).get("notes")
     if isinstance(notes, list):
         text = "; ".join(str(n) for n in notes if n)
         if text:
-            return text
+            return text[:500]
     return default
 
 
@@ -178,7 +181,7 @@ def _subentries(reg, slip, booking, claims):
     raw = (slip or {}).get("singles") or (slip or {}).get(
         "subentries") or []
     out = []
-    for index, sub in enumerate(raw):
+    for index, sub in enumerate(raw[:16]):
         if not isinstance(sub, dict):
             continue
         legs = sub.get("legs") or []
@@ -207,7 +210,7 @@ def _subentries(reg, slip, booking, claims):
                 entry["state"] = "claim"
                 entry["reason"] = None
                 claims[key] = sub_id
-                _apply_booking(entry, sub_id, booking)
+                _apply_booking(entry, sub_id, booking, identities)
         out.append(entry)
     # Alias sub-entries share the target code and link exactly.
     by_id = {e["subentry_id"]: e for e in out}
@@ -232,16 +235,39 @@ def _find_claim(claim_id, local, booking):
     return None
 
 
-def _apply_booking(entry, entry_id, booking):
-    record = (booking or {}).get(entry_id)
+_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _apply_booking(entry, entry_id, booking, identities=()):
+    """Expose code and link only on a bound exact reload.
+
+    The record must carry the exact leg identity set it booked,
+    a plain code and an https link. A caller assertion alone
+    never exposes a code.
+    """
+    record = (booking or {}).get(entry_id) \
+        if isinstance(booking, dict) else None
     if not isinstance(record, dict) or not record.get("code"):
         entry["booking_outcome"] = "not_booked"
         return
-    if record.get("reload_exact") is not True:
+    bound = record.get("leg_identity_set")
+    if bound is None and isinstance(record.get("legs"), list):
+        bound = [leg_identity(leg) for leg in record["legs"]]
+    try:
+        bound_set = {tuple(str(part) for part in item)
+                     for item in bound or []}
+    except TypeError:
+        bound_set = set()
+    link = record.get("link")
+    if (record.get("reload_exact") is not True
+            or bound_set != {tuple(item) for item in identities}
+            or not _CODE_RE.match(str(record["code"]))
+            or (link is not None
+                and not str(link).startswith("https://"))):
         entry["booking_outcome"] = "reload_failed"
         return
     entry["code"] = record["code"]
-    entry["link"] = record.get("link")
+    entry["link"] = link
     entry["booking_outcome"] = "booked_exact_reload"
 
 
@@ -297,7 +323,8 @@ def emit_board(featured_slips=None, native_slips=None,
         row["leg_count"] = len(legs)
         row["leg_identity_set"] = sorted(
             list(item) for item in identities)
-        row["subentries"] = _subentries(reg, slip, booking, claims)
+        row["subentries"] = _subentries(reg, slip, booking, claims) \
+            if legs else []
         if not legs:
             row["state"] = "lawful_empty"
             row["reason"] = _reason(
@@ -309,21 +336,27 @@ def emit_board(featured_slips=None, native_slips=None,
             if row["subentries"]:
                 row["state"] = "claim"
                 row["booking_outcome"] = "basket_subentries"
+                claims.setdefault(key, reg["row_id"])
             elif key in claims:
                 row["state"] = "alias"
                 row["alias_of"] = claims[key]
             else:
                 row["state"] = "claim"
                 claims[key] = reg["row_id"]
-                _apply_booking(row, reg["row_id"], booking)
+                _apply_booking(row, reg["row_id"], booking, identities)
         rows.append(row)
     by_id = {r["row_id"]: r for r in rows}
+    sub_by_id = {s["subentry_id"]: s for r in rows
+                 for s in r["subentries"]}
     for row in rows:
         if row["state"] == "alias":
-            target = by_id.get(row["alias_of"]) or {}
+            target = by_id.get(row["alias_of"]) \
+                or sub_by_id.get(row["alias_of"]) or {}
             row["code"] = target.get("code")
             row["link"] = target.get("link")
             row["booking_outcome"] = target.get("booking_outcome")
+            if target.get("subentries"):
+                row["booking_outcome"] = "alias_basket_aggregate"
         for sub in row["subentries"]:
             if sub["state"] == "alias" and sub["code"] is None:
                 target = by_id.get(sub["alias_of"]) or {}
@@ -357,7 +390,7 @@ def emit_board(featured_slips=None, native_slips=None,
         "schema": "board-emit63-census-v1",
         "board_date": board_date, "generation_id": generation_id,
         "settled_head": settled_head,
-        "hashes": dict(hashes) if isinstance(hashes, dict) else {},
+        "hashes": deepcopy(hashes) if isinstance(hashes, dict) else {},
         "row_count": len(rows), "counts": counts,
         "planned_booking_calls": len(claim_ids) + len(sub_claims),
         "unique_codes": len(unique_codes),
@@ -395,6 +428,7 @@ def validate_emit(out):
         raise ValueError("emit63_codes_order_mismatch")
     counts = {state: 0 for state in STATES}
     seen_claims = {}
+    entries = {}
     for row, code in zip(rows, codes):
         state = row.get("state")
         if state not in STATES:
@@ -405,32 +439,113 @@ def validate_emit(out):
                 "code") or code.get("link") != row.get("link"):
             raise ValueError("emit63_codes_row_disagree:%s"
                              % row["row_id"])
+        if [s.get("subentry_id") for s in code.get("subentries")
+                or []] != [s.get("subentry_id") for s in
+                           row.get("subentries") or []]:
+            raise ValueError("emit63_codes_subentries_disagree:%s"
+                             % row["row_id"])
+        for sub, sub_code in zip(row.get("subentries") or [],
+                                 code.get("subentries") or []):
+            if (sub.get("state") not in STATES
+                    or sub_code.get("state") != sub.get("state")
+                    or sub_code.get("code") != sub.get("code")
+                    or sub_code.get("link") != sub.get("link")):
+                raise ValueError(
+                    "emit63_subentry_disagree:%s"
+                    % sub.get("subentry_id"))
+            if sub.get("state") in ("lawful_empty",
+                                    "named_exception") and (
+                    sub.get("code") or sub.get("link")):
+                raise ValueError(
+                    "emit63_empty_subentry_carries_code:%s"
+                    % sub.get("subentry_id"))
+            if sub.get("code") and sub.get(
+                    "booking_outcome") != "booked_exact_reload":
+                raise ValueError(
+                    "emit63_subentry_code_without_reload:%s"
+                    % sub.get("subentry_id"))
+            if sub.get("state") == "claim":
+                sub_key = tuple(sorted(
+                    leg_identity(leg) for leg in
+                    sub.get("legs") or []))
+                if not sub_key or None in sub_key:
+                    raise ValueError(
+                        "emit63_subentry_claim_without_legs:%s"
+                        % sub.get("subentry_id"))
+                if sub_key in seen_claims:
+                    raise ValueError(
+                        "emit63_identical_set_two_claims:%s"
+                        % sub.get("subentry_id"))
+                seen_claims[sub_key] = sub["subentry_id"]
+            entries[sub["subentry_id"]] = sub
         if state in ("lawful_empty", "named_exception"):
             if row.get("code") or row.get("link"):
                 raise ValueError("emit63_empty_row_carries_code:%s"
                                  % row["row_id"])
+            if row.get("legs") or row.get("leg_count"):
+                raise ValueError("emit63_empty_row_carries_legs:%s"
+                                 % row["row_id"])
+            if row.get("subentries"):
+                raise ValueError(
+                    "emit63_empty_row_carries_subentries:%s"
+                    % row["row_id"])
             if not row.get("reason"):
                 raise ValueError("emit63_empty_row_no_reason:%s"
                                  % row["row_id"])
-        if state == "claim" and not row.get("subentries"):
-            key = tuple(tuple(x) for x in
-                        row.get("leg_identity_set") or [])
+        if row.get("code") and row.get(
+                "booking_outcome") != "booked_exact_reload":
+            raise ValueError("emit63_code_without_reload:%s"
+                             % row["row_id"])
+        key = tuple(tuple(x) for x in
+                    row.get("leg_identity_set") or [])
+        if state == "claim":
             if not key:
                 raise ValueError("emit63_claim_without_legs:%s"
                                  % row["row_id"])
-            if key in seen_claims:
+            if key in seen_claims and seen_claims[key] != row[
+                    "row_id"] and not seen_claims[key].startswith(
+                    row["row_id"] + "#"):
                 raise ValueError("emit63_identical_set_two_claims:%s"
                                  % row["row_id"])
-            seen_claims[key] = row["row_id"]
+            seen_claims.setdefault(key, row["row_id"])
         if state == "alias":
-            target = row.get("alias_of")
-            if target not in seen_claims.values():
-                raise ValueError("emit63_alias_target_not_earlier_claim:%s"
+            target = entries.get(row.get("alias_of"))
+            if target is None or row.get("alias_of") not in (
+                    seen_claims.values()):
+                raise ValueError(
+                    "emit63_alias_target_not_earlier_claim:%s"
+                    % row["row_id"])
+            if row.get("code") != target.get("code") or row.get(
+                    "link") != target.get("link"):
+                raise ValueError("emit63_alias_code_disagree:%s"
                                  % row["row_id"])
+        entries[row["row_id"]] = row
     if sum(counts.values()) != 63:
         raise ValueError("emit63_state_sum_not_63")
     if census.get("counts") != counts:
         raise ValueError("emit63_census_counts_disagree")
     if census.get("row_count") != 63:
         raise ValueError("emit63_census_row_count")
+    unique_codes = {r["code"] for r in rows if r.get("code")}
+    unique_codes |= {s["code"] for r in rows
+                     for s in r.get("subentries") or []
+                     if s.get("code")}
+    planned = sum(1 for r in rows if r.get("state") == "claim"
+                  and not r.get("subentries")) + sum(
+        1 for r in rows for s in r.get("subentries") or []
+        if s.get("state") == "claim")
+    links = sum(1 for r in rows if r.get("link")) + sum(
+        1 for r in rows for s in r.get("subentries") or []
+        if s.get("link"))
+    if census.get("unique_codes") != len(unique_codes):
+        raise ValueError("emit63_census_unique_codes_disagree")
+    if census.get("planned_booking_calls") != planned:
+        raise ValueError("emit63_census_planned_calls_disagree")
+    if census.get("link_instances") != links:
+        raise ValueError("emit63_census_link_instances_disagree")
+    digest = hashlib.sha256(json.dumps(
+        codes, sort_keys=True, separators=(",", ":"),
+        default=str).encode("utf-8")).hexdigest()
+    if census.get("codes_sha256") != digest:
+        raise ValueError("emit63_census_codes_hash_disagree")
     return True

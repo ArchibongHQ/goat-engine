@@ -59,7 +59,7 @@ class Emit63Test(unittest.TestCase):
         adopted = adopted_with("single_pick", list(legs))
         booking = {"featured12_single_pick": {
             "code": "ABC123", "link": "https://example.test/ABC123",
-            "reload_exact": True}}
+            "reload_exact": True, "legs": legs}}
         out = emit.emit_board(featured_slips=featured,
                               adopted_slips=adopted, booking=booking,
                               board_date="2027-01-01",
@@ -153,7 +153,7 @@ class Emit63Test(unittest.TestCase):
             "singles": [{"legs": [leg(1)]}]}}
         booking = {"featured12_singles_basket#0": {
             "code": "B1", "link": "https://example.test/B1",
-            "reload_exact": True}}
+            "reload_exact": True, "legs": [leg(1)]}}
         out = emit.emit_board(featured_slips=featured,
                               adopted_slips=adopted, booking=booking,
                               board_date="2027-01-01",
@@ -165,6 +165,75 @@ class Emit63Test(unittest.TestCase):
                          "featured12_singles_basket#0")
         self.assertEqual(c_sub[0]["state"], "alias")
         self.assertEqual(c_sub[0]["code"], "B1")
+        emit.validate_emit(out)
+
+
+class SecurityBlockerTest(unittest.TestCase):
+    def test_forged_booking_record_never_exposes_code(self):
+        adopted = adopted_with("three_odds", [leg(9)])
+        booking = {"three_odds": {
+            "code": "<script>alert(1)</script>",
+            "link": "javascript:alert(1)", "reload_exact": True,
+            "legs": [leg(99)]}}
+        out = emit.emit_board(adopted_slips=adopted, booking=booking)
+        row = out["rows"][37]
+        self.assertIsNone(row["code"])
+        self.assertIsNone(row["link"])
+        self.assertEqual(row["booking_outcome"], "reload_failed")
+
+    def test_empty_row_cannot_smuggle_subentry_code(self):
+        adopted = {"steady_2": {"legs": [],
+                                "empty_reason": "qualified nothing",
+                                "singles": [{"legs": [leg(1)]}]}}
+        booking = {"steady_2#0": {
+            "code": "SECRET1", "link": "https://example.test/S",
+            "reload_exact": True, "legs": [leg(1)]}}
+        out = emit.emit_board(adopted_slips=adopted, booking=booking)
+        row = out["rows"][39]
+        self.assertEqual(row["state"], "lawful_empty")
+        self.assertEqual(row["subentries"], [])
+        self.assertNotIn("SECRET1", str(out["codes"]))
+
+    def test_validate_refuses_forged_census_and_alias(self):
+        import copy
+        legs = [leg(1)]
+        out = emit.emit_board(
+            featured_slips=[{"key": "single_pick", "legs": legs}],
+            adopted_slips=adopted_with("single_pick", legs),
+            booking={"featured12_single_pick": {
+                "code": "ABC123",
+                "link": "https://example.test/ABC123",
+                "reload_exact": True, "legs": legs}})
+        for mutate in (
+                lambda o: o["census"].update(unique_codes=99),
+                lambda o: o["census"].update(codes_sha256="0" * 64),
+                lambda o: o["rows"][48].update(code="EVIL"),
+                lambda o: o["rows"][37].update(legs=[leg(5)]),
+                lambda o: o["rows"][0].update(
+                    booking_outcome="not_booked")):
+            broken = copy.deepcopy(out)
+            mutate(broken)
+            # Keep codes list in step where the tamper is row-only,
+            # so the refusal must come from the deeper equation.
+            for code, row in zip(broken["codes"], broken["rows"]):
+                code["code"], code["link"] = row["code"], row["link"]
+            with self.assertRaises(ValueError):
+                emit.validate_emit(broken)
+
+    def test_twin_of_basket_subentry_aliases_without_crash(self):
+        featured = [{"key": "singles_basket", "legs": [leg(1)],
+                     "singles": [{"legs": [leg(1)]}]}]
+        adopted = adopted_with("single_pick", [leg(1)])
+        booking = {"featured12_singles_basket#0": {
+            "code": "B1", "link": "https://example.test/B1",
+            "reload_exact": True, "legs": [leg(1)]}}
+        out = emit.emit_board(featured_slips=featured,
+                              adopted_slips=adopted, booking=booking)
+        core = out["rows"][48]
+        self.assertEqual(core["state"], "alias")
+        self.assertEqual(core["alias_of"],
+                         "featured12_singles_basket#0")
+        self.assertEqual(core["code"], "B1")
         emit.validate_emit(out)
 
 
