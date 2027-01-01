@@ -522,7 +522,10 @@ def rebind_featured(slip,live,now=None):
                 "dropped_count":len(dropped)}
     kept=[]; dropped=[]
     for leg_pos,leg in enumerate(slip.get("legs",[]),1):
-        leg={**leg,"subentry_index":leg.get("subentry_index") or leg_pos}
+        idx=leg.get("subentry_index")
+        if idx is None: idx=leg.get("subentryIndex")
+        if idx is None: idx=leg_pos
+        leg={**leg,"subentry_index":idx}
         ident=_basket.leg_identity(leg)
         info=(live or {}).get(ident) or (live or {}).get(str(ident)) or (live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}

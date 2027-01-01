@@ -367,6 +367,9 @@ def slip_lines(run_dir, date_str):
         for parent in entries if name == "singles_basket" else []:
             if parent.get("state") in ("named_exception", "lawful_empty") \
                     or parent.get("status") in ("EMPTY", "UNAVAILABLE", "empty"):
+                if any(e.get("subentries") for e in entries):
+                    nested = []
+                    break
                 continue
             subs = parent.get("subentries") or []
             if not isinstance(subs, list) \
@@ -382,8 +385,10 @@ def slip_lines(run_dir, date_str):
                                "display_name": parent.get("display_name") or name,
                                "combined_odds": sub.get("combined_odds")})
         if name == "singles_basket":
-            ids = [e.get("subentry_id") for e in nested]
-            codes_seen = [e.get("code") for e in nested if e.get("code")]
+            ids = [str(e.get("subentry_id")) for e in nested]
+            codes_seen = [str(e.get("code")) for e in nested if e.get("code")]
+            if any(not re.fullmatch(r"[A-Z0-9]{6}", c) for c in codes_seen):
+                nested = []
             indexes = []
             for e in nested:
                 idx = e.get("subentry_index")
