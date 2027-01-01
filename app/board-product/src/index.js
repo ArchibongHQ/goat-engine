@@ -934,7 +934,7 @@ export function cleanFeatured12(raw) {
       });
       const cleanSubs = dedupeSubentries(subentries, 8);
       const anyCode = cleanSubs.some((x) => x.code);
-      return { key, name, status: anyCode ? 'BOOKED' : 'EMPTY',
+      return { key, name, status: anyCode ? (parentStatus === 'SHORT_SHIPPED' ? 'SHORT_SHIPPED' : 'BOOKED') : 'EMPTY',
         code: null, loadUrl: null, subentries: cleanSubs,
         legs: cleanSubs.flatMap((x) => x.legs),
         legsCount: cleanSubs.filter((x) => x.code).length,

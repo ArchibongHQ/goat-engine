@@ -583,8 +583,8 @@ def render_featured12_html(board):
     out=['<section class="featured12"><h2>Featured 12</h2>']; seen=set()
     for slip in slips:
         if not isinstance(slip,dict): continue
-        legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
-        title=str(slip.get("name") or "")
+        legs=[l for l in slip.get("legs") if isinstance(l,dict)] if isinstance(slip.get("legs"),list) else []
+        title=str(slip.get("name") or slip.get("displayName") or slip.get("display_name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
             target=slip.get("target_legs")
             target=target if isinstance(target,int) and not isinstance(target,bool) and 0<=target<=50 else len(legs)
@@ -631,10 +631,19 @@ def render_featured12_html(board):
                 if len(xlegs)==1 and isinstance(xlegs[0],dict):
                     try: lid=tuple(str(y).strip().lower() for y in _basket.leg_identity(xlegs[0]))
                     except Exception: lid=None
-                if x.get("code") and (not lid or len(lid)!=4 or not lid[0] or not lid[1] or not lid[3] or (parent_legids and lid not in parent_legids)): bad=True
+                if x.get("code") and (not lid or len(lid)!=4 or not lid[0] or not lid[1] or not lid[3] or (lid not in parent_legids)): bad=True
                 supplied=x.get("leg_identity")
                 if supplied is not None:
                     if not isinstance(supplied,(list,tuple)) or tuple(str(y).strip().lower() for y in supplied)!=lid: bad=True
+                for f in ("name","display_name","displayName"):
+                    v=x.get(f)
+                    if isinstance(v,str):
+                        norm=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+                        m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",norm)
+                        if m and int(m.group(1))!=(x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex")): bad=True
+                if x.get("state")=="alias":
+                    t=x.get("alias_target") or x.get("aliasTarget") or x.get("alias_of") or x.get("aliasOf")
+                    if not isinstance(t,str) or not re.fullmatch(r"(singles_basket:(0[1-9]|10)|featured12_singles_basket:0[1-8])",t): bad=True
                 legids.append(lid)
             bad=bad or len(ids)!=len(subentries) or len(set(map(repr,ids)))!=len(ids) or len(set(map(repr,idxs)))!=len(idxs) or len(set(codes))!=len(codes) or len(set([l for l in legids if l]))!=len([l for l in legids if l]) or any(v in seen for v in ids+codes+[l for l in legids if l]) or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8 or sid!="featured12_singles_basket:%02d"%i for sid,i in zip(ids,idxs)) or (nums and (len(nums)!=1 or len(subentries)!=1 or idxs[0] not in nums))
             if bad: subentries=[]
@@ -648,7 +657,7 @@ def render_featured12_html(board):
                     out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
                 elif sub.get("reason"):
                     out.append('<p>%s %s</p>'%(_esc(sid),_esc(sub["reason"])))
-        elif not had_subs and slip.get("status") in ("BOOKED","SHORT_SHIPPED") and slip.get("key")!="singles_basket" and "singlesbasket" not in re.sub(r"[^a-z0-9]","",str(slip.get("name") or "").lower()):
+        elif not had_subs and slip.get("status") in ("BOOKED","SHORT_SHIPPED") and not any("singlesbasket" in re.sub(r"[^a-z0-9]","",str(slip.get(f) or "").lower()) for f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId")):
             code=slip.get("booking_code"); alt=slip.get("bookingCode")
             if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) and (alt is None or alt==code) and code not in seen:
                 seen.add(code)
