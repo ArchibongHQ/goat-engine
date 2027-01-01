@@ -2725,7 +2725,7 @@ const crossRowIdentityKeys = (rows) => {
           if (slot12Indexes.has(index)
               && ['narrative_summary', 'shortfall_reason',
                 'shortfallReason', 'reason'].includes(parent)
-              && /\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link only)\b/
+              && /\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link[ ]only)\b/
                 .test(v.toLowerCase())) {
             slot12Whole = true;
           }

@@ -3243,7 +3243,7 @@ def _cross_row_fragment_indexes(slips):
                             "narrative_summary","shortfall_reason",
                             "shortfallReason","reason") and re.search(
                             r"\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|"
-                            r"extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link only)\b",
+                            r"extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link[ ]only)\b",
                             v.lower()):
                         slot12_whole[0]=True
                     if index in slot12_indexes and w.lower()=="twelve":
