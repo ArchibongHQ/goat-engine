@@ -779,7 +779,7 @@ function cleanFeaturedLeg(leg) {
     specifier: boundFeaturedText(
       typeof specifier === 'string' ? specifier
         : typeof specifier === 'number' ? String(specifier) : null, 32),
-    odds };
+    odds, event_id: boundFeaturedText(readField(leg, 'event_id'), 80) };
 }
 export function cleanFeatured12(raw, reloadRecords) {
   const doc0 = raw && typeof raw === 'object' && !Array.isArray(raw)
@@ -1135,8 +1135,9 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
       readField(leg, 'outcome') ?? readField(leg, 'selection'),
       readField(leg, 'specifier') ?? '',
       readField(leg, 'event_id') ?? '']
-      .map((v) => typeof v === 'string' ? v
-        : v == null ? '' : typeof v + ':' + String(v)));
+      .map((v) => typeof v === 'string' ? 'string:' + v
+        : v == null ? '' : typeof v === 'number' ? 'number:' + v
+        : 'object:' + JSON.stringify(v)));
     const legsExact = Array.isArray(legs) && Array.isArray(entry?.legs)
       && JSON.stringify(legs.map(legKey).sort())
         === JSON.stringify(entry.legs.map(legKey).sort());

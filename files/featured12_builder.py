@@ -595,12 +595,12 @@ def _slip_identity(slip):
                 slip.get(field),str):
             return None,"ROW_IDENTITY_MISMATCH_REFUSED"
     def _scan(value,depth=0):
-        if depth>4: return False
+        if depth>12: return False
         if isinstance(value,str): return _is_feeling_lucky(value)
         if isinstance(value,dict):
-            return any(_scan(v,depth+1) for v in list(value.values())[:64])
+            return any(_scan(v,depth+1) for pair in list(value.items())[:512] for v in pair)
         if isinstance(value,list):
-            return any(_scan(v,depth+1) for v in value[:64])
+            return any(_scan(v,depth+1) for v in value[:512])
         return False
     if _scan(slip):
         return None,"FEELING_LUCKY_BOARD_REFUSED"
@@ -1050,11 +1050,12 @@ def apply_reload_proof(board,records):
 
 def attach_reload_records(board,receipts):
     """Attach receipts as reload records onto a board for emit."""
-    records=[{"category":r.get("category"),"code":r.get("code"),
+    records=[{"category":category,"code":r.get("code"),
               "generation_id":r.get("generation_id"),
               "booking_reload_exact":r.get("booking_reload_exact") is True,
               "legs":r.get("legs")}
-             for r in receipts or [] if isinstance(r,dict)]
+             for r in receipts or [] if isinstance(r,dict)
+             for category in (r.get("categories") or [r.get("category")])]
     board=dict(board or {})
     board["booking_reload_records"]=records
     board["reload_records"]=records
