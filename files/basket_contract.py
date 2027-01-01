@@ -42,7 +42,7 @@ def leg_identity(leg):
     event = part("event_id", "eventId") if ("event_id" in leg or "eventId" in leg) else part("fixture", "game")
     market = part("market", "market_name", "marketName")
     outcome = part("outcome", "selection")
-    specifier = part("specifier") if "specifier" in leg else None
+    specifier = part("specifier")
     if not event or not market or not outcome or specifier is None:
         return ("", "", "", "")
     return (event, market, specifier, outcome)

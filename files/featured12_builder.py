@@ -653,7 +653,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                 if code:
                     if reload_code is not None:
                         try:
-                            reloaded=[tuple(x) for x in reload_code(code)]
+                            reloaded=[tuple(str(y).strip().lower() for y in x) for x in reload_code(code)]
                         except Exception:
                             reloaded=[]
                         if sorted(reloaded)!=sorted(identity):

@@ -529,7 +529,7 @@ function servedLegIdentity(sub) {
   const event = hasField(leg, 'event_id') || hasField(leg, 'eventId') ? part('event_id', 'eventId') : part('fixture', 'game');
   const market = part('market', 'market_name', 'marketName');
   const outcome = part('outcome', 'selection');
-  const specifier = hasField(leg, 'specifier') ? part('specifier') : null;
+  const specifier = part('specifier');
   return event && market && outcome && specifier !== null
     ? [event, market, specifier, outcome].join('\u0000') : null;
 }
