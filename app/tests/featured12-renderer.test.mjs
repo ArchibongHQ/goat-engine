@@ -2970,3 +2970,33 @@ test('round52 invisible repeat caps sponsor', () => {
     assert.equal(client(rows).includes('TEST09'), false, league);
   }
 });
+
+test('round53 invisible key honest wider forged neighbours', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const client = (rows) => clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: 'Single Pick (Anchor)',
+    code: r.booking_code, legs: r.legs })));
+  for (const [fixture, league] of [["LOSC Lille v RC Lens", "ENG Premier League"], ["OGC Nice v Stade Rennais", "ENG Premier League"], ["Juventus v SSC Napoli", "ENG Premier League"], ["AS Roma v SS Lazio", "ENG Premier League"], ["Atalanta BC v Bologna FC", "ENG Premier League"], ["ACF Fiorentina v Torino FC", "ENG Premier League"], ["Udinese Calcio v Genoa CFC", "ENG Premier League"], ["Gor Mahia v AFC Leopards", "ENG Premier League"], ["TP Mazembe v AS Vita Club", "ENG Premier League"], ["CR Belouizdad v USM Alger", "ENG Premier League"], ["MC Alger v JS Kabylie", "ENG Premier League"], ["Tigres UANL v CF Monterrey", "ENG Premier League"], ["Borussia Dortmund II v FC Bayern München II", "ENG Premier League"], ["SD Eibar v Real Oviedo", "ENG Premier League"], ["Arsenal v Chelsea", "CRO Prva NL"], ["Arsenal v Chelsea", "BWA Premier League"], ["Arsenal v Chelsea", "GAM GFA League"], ["Arsenal v Chelsea", "ZAN Premier League"], ["Arsenal v Chelsea", "MEX Liga de Expansion MX"], ["Arsenal v Chelsea", "COL Liga BetPlay Dimayor"], ["Arsenal v Chelsea", "JPN J3 League"], ["Arsenal v Chelsea", "MYS Malaysia Super League"], ["Arsenal v Chelsea", "SGP Singapore Premier League"], ["Arsenal v Chelsea", "SAU Saudi Pro League"], ["Arsenal v Chelsea", "SAU Roshn Saudi League"], ["Arsenal v Chelsea", "SAU First Division League"], ["Arsenal v Chelsea", "IRN Persian Gulf Pro League"]]) {
+    const rows = [row({ legs: [leg({ fixture, league })] })];
+    assert.equal(served(rows).includes('TEST09'), true, fixture + ' ' + league);
+    assert.equal(client(rows).includes('TEST09'), true, fixture + ' ' + league);
+  }
+  for (const [fixture, league] of [["Arsenal v Chelsea", "QWERTY League"], ["Arsenal v Chelsea", "ASDFGH League"], ["Arsenal v Chelsea", "ENG Foo Premier League"], ["Arsenal v Chelsea", "Foo USA MLS"], ["Arsenal v Chelsea", "USA MLS Foo"], ["Arsenal v Chelsea", "USA Premier MLS"], ["Arsenal v Chelsea", "ENG؜Premier League"], ["Arsenal v Chelsea", "ENG‎Premier League"], ["Arsenal v Chelsea", "ENG‏Premier League"], ["Arsenal v Chelsea", "ENG‪Premier League"], ["Arsenal v Chelsea", "ENG‮Premier League"], ["Arsenal v Chelsea", "ENG⁦Premier League"], ["Arsenal v Chelsea", "ENG⁩Premier League"], ["Arsenal v Chelsea", "ENG឴Premier League"], ["Arsenal v Chelsea", "ENG︀Premier League"], ["Arsenal v Chelsea", "ENG️Premier League"], ["Arsenal v Chelsea", "ENG⠀Premier League"], ["Arsenal v Chelsea", "ENGㅤPremier League"], ["Arsenal v Chelsea", "ENGﾠPremier League"], ["Arsenal v Chelsea", "ENGᅟPremier League"], ["Arsenal v Chelsea", "ENGᅠPremier League"], ["Arsenal v Chelsea", "ENG󠁡Premier League"], ["Ars؜enal v Chelsea", "ENG Premier League"], ["Ars‎enal v Chelsea", "ENG Premier League"], ["Ars‏enal v Chelsea", "ENG Premier League"], ["Ars‪enal v Chelsea", "ENG Premier League"], ["Ars‮enal v Chelsea", "ENG Premier League"], ["Ars⁦enal v Chelsea", "ENG Premier League"], ["Ars⁩enal v Chelsea", "ENG Premier League"], ["Ars឴enal v Chelsea", "ENG Premier League"], ["Ars︀enal v Chelsea", "ENG Premier League"], ["Ars️enal v Chelsea", "ENG Premier League"], ["Ars⠀enal v Chelsea", "ENG Premier League"], ["Arsㅤenal v Chelsea", "ENG Premier League"], ["Arsﾠenal v Chelsea", "ENG Premier League"], ["Arsᅟenal v Chelsea", "ENG Premier League"], ["Arsᅠenal v Chelsea", "ENG Premier League"], ["Ars󠁡enal v Chelsea", "ENG Premier League"]]) {
+    const rows = [row({ legs: [leg({ fixture, league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, fixture + ' ' + league);
+    assert.equal(client(rows).includes('TEST09'), false, fixture + ' ' + league);
+  }
+  for (const key of ["ShareCode", "sharecode", "ShraeCode", "ShareCodee"]) {
+    for (const field of ['sharp_odds', 'sharp_market_odds']) {
+      const rows = [row({ legs: [leg({ [field]: { [key]: 1.8 } })] })];
+      assert.equal(served(rows).includes('TEST09'), false, key);
+      assert.equal(client(rows).includes('TEST09'), false, key);
+    }
+  }
+});

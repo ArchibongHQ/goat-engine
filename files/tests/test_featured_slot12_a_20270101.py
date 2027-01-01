@@ -2674,3 +2674,44 @@ class ReviewRound12(unittest.TestCase):
                 html = f.render_featured12_html({"slips": [row(
                     legs=[leg(league=league)])]})
                 self.assertNotIn("TEST09", html)
+
+    def test_round53_invisible_key_honest_wider_forged_neighbours(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def shown(r):
+            return "TEST09" in f.render_featured12_html({"slips": [r]})
+
+        for league in ['CRO Prva NL', 'BWA Premier League', 'GAM GFA League', 'ZAN Premier League', 'MEX Liga de Expansion MX', 'COL Liga BetPlay Dimayor', 'JPN J3 League', 'MYS Malaysia Super League', 'SGP Singapore Premier League', 'SAU Saudi Pro League', 'SAU Roshn Saudi League', 'SAU First Division League', 'IRN Persian Gulf Pro League']:
+            with self.subTest(honest_league=league):
+                self.assertTrue(shown(row(legs=[leg(league=league)])))
+        for fixture in ['LOSC Lille v RC Lens', 'OGC Nice v Stade Rennais', 'Juventus v SSC Napoli', 'AS Roma v SS Lazio', 'Atalanta BC v Bologna FC', 'ACF Fiorentina v Torino FC', 'Udinese Calcio v Genoa CFC', 'Gor Mahia v AFC Leopards', 'TP Mazembe v AS Vita Club', 'CR Belouizdad v USM Alger', 'MC Alger v JS Kabylie', 'Tigres UANL v CF Monterrey', 'Borussia Dortmund II v FC Bayern München II', 'SD Eibar v Real Oviedo']:
+            with self.subTest(honest_fixture=fixture):
+                self.assertTrue(shown(row(legs=[leg(fixture=fixture)])))
+        for league in ['QWERTY League', 'ASDFGH League', 'ENG Foo Premier League', 'Foo USA MLS', 'USA MLS Foo', 'USA Premier MLS', 'ENG\u061cPremier League', 'ENG\u200ePremier League', 'ENG\u200fPremier League', 'ENG\u202aPremier League', 'ENG\u202ePremier League', 'ENG\u2066Premier League', 'ENG\u2069Premier League', 'ENG឴Premier League', 'ENG︀Premier League', 'ENG️Premier League', 'ENG⠀Premier League', 'ENGㅤPremier League', 'ENGﾠPremier League', 'ENGᅟPremier League', 'ENGᅠPremier League', 'ENG\U000e0061Premier League']:
+            with self.subTest(forged_league=league):
+                self.assertFalse(shown(row(legs=[leg(league=league)])))
+        for fixture in ['Ars\u061cenal v Chelsea', 'Ars\u200eenal v Chelsea', 'Ars\u200fenal v Chelsea', 'Ars\u202aenal v Chelsea', 'Ars\u202eenal v Chelsea', 'Ars\u2066enal v Chelsea', 'Ars\u2069enal v Chelsea', 'Ars឴enal v Chelsea', 'Ars︀enal v Chelsea', 'Ars️enal v Chelsea', 'Ars⠀enal v Chelsea', 'Arsㅤenal v Chelsea', 'Arsﾠenal v Chelsea', 'Arsᅟenal v Chelsea', 'Arsᅠenal v Chelsea', 'Ars\U000e0061enal v Chelsea']:
+            with self.subTest(forged_fixture=fixture):
+                self.assertFalse(shown(row(legs=[leg(fixture=fixture)])))
+        for key in ['ShareCode', 'sharecode', 'ShraeCode', 'ShareCodee']:
+            with self.subTest(key=key):
+                self.assertFalse(shown(row(legs=[leg(
+                    sharp_odds={key: 1.8})])))
+                self.assertFalse(shown(row(legs=[leg(
+                    sharp_market_odds={key: 1.8})])))
