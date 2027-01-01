@@ -178,13 +178,13 @@ def _ledger_proves_delivery(ledger_path, date, generation, report_sha,
             continue
         if not (entry.get("message_id") or entry.get("message_ids")):
             continue
-        entry_gen = _generation_of(entry)
-        if entry_gen is not None and generation is not None \
-                and entry_gen != generation:
+        # Binding is mandatory, never optional: an entry without the
+        # generation or the report hash proves some report was sent,
+        # not that this board was delivered.
+        if generation is None or _generation_of(entry) != generation:
             continue
-        entry_sha = entry.get("source_sha256")
-        if artifact == "report.html" and isinstance(entry_sha, str) \
-                and report_sha is not None and entry_sha != report_sha:
+        if report_sha is None \
+                or entry.get("source_sha256") != report_sha:
             continue
         return True
     reasons.append("no_delivered_board_ledger_record")
@@ -233,7 +233,9 @@ def check_midday_allowed(run_dir, date, ledger_path=DEFAULT_LEDGER_PATH):
     if slips is not None:
         _check_rows(_rows_of(slips), "slips", reasons)
     if codes is not None:
-        _check_rows(_rows_of(codes), "codes", reasons)
+        # Codes is the exact 63-entry ordered list, never a dict or map.
+        _check_rows(codes if isinstance(codes, list) else None,
+                    "codes", reasons)
     if report_path is not None and os.path.isfile(report_path) \
             and os.path.getsize(report_path) == 0:
         reasons.append("empty_report")
@@ -265,6 +267,19 @@ def check_midday_allowed(run_dir, date, ledger_path=DEFAULT_LEDGER_PATH):
     if len(row_id_lists) == 3 and not (
             row_id_lists[0] == row_id_lists[1] == row_id_lists[2]):
         reasons.append("row_identity_mismatch")
+    state_lists = []
+    for data in (slips, codes, receipt):
+        rows = _rows_of(data) if data is not None else None
+        if rows and len(rows) == ROW_COUNT and all(
+                isinstance(r, dict) for r in rows):
+            # Bookable before booking and booked after it are one class.
+            state_lists.append([
+                "booked" if (r.get("state") or r.get("status"))
+                in ("booked", "bookable")
+                else (r.get("state") or r.get("status")) for r in rows])
+    if len(state_lists) == 3 and not (
+            state_lists[0] == state_lists[1] == state_lists[2]):
+        reasons.append("row_state_mismatch")
     report_sha = None
     if receipt is not None:
         _check_rows(_rows_of(receipt), "booking_receipt", reasons)

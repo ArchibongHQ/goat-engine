@@ -70,6 +70,13 @@ class MiddayGuardTest(unittest.TestCase):
                     "status": "SENT", "generation": GEN, "chat_id": "chat", "message_id": 215,
                     "source_sha256": _sha(report)}}}, fh)
 
+    def _refresh_receipt(self):
+        self._write("booking_receipt_%s.json" % DATE, {
+            "board_date": DATE, "generation": GEN, "rows": _rows(),
+            "hashes": {
+                name: _sha(os.path.join(self.run, name))
+                for name in ("slips.json", "codes.json", "report.html")}})
+
     def _check(self):
         return guard.check_midday_allowed(self.run, DATE,
                                           ledger_path=self.ledger)
@@ -169,6 +176,49 @@ class MiddayGuardTest(unittest.TestCase):
         result = self._check()
         self.assertFalse(result["allowed"])
         self.assertIn("row_identity_mismatch", result["reasons"])
+
+    def test_ledger_entry_without_report_hash_never_proves_delivery(self):
+        self._delivered()
+        with open(self.ledger) as fh:
+            ledger = json.load(fh)
+        entry = next(iter(ledger["entries"].values()))
+        del entry["source_sha256"]
+        with open(self.ledger, "w") as fh:
+            json.dump(ledger, fh)
+        result = self._check()
+        self.assertFalse(result["allowed"], result)
+        self.assertIn("no_delivered_board_ledger_record", result["reasons"])
+
+    def test_ledger_entry_without_generation_never_proves_delivery(self):
+        self._delivered()
+        with open(self.ledger) as fh:
+            ledger = json.load(fh)
+        entry = next(iter(ledger["entries"].values()))
+        del entry["generation"]
+        with open(self.ledger, "w") as fh:
+            json.dump(ledger, fh)
+        result = self._check()
+        self.assertFalse(result["allowed"], result)
+        self.assertIn("no_delivered_board_ledger_record", result["reasons"])
+
+    def test_codes_must_be_exact_list_not_dict(self):
+        self._delivered()
+        self._write("codes.json", {"date": DATE, "generation": GEN,
+                                   "rows": _rows()})
+        self._refresh_receipt()
+        result = self._check()
+        self.assertFalse(result["allowed"], result)
+        self.assertIn("codes_not_63_entries", result["reasons"])
+
+    def test_row_state_mismatch_across_artefacts_refuses(self):
+        self._delivered()
+        rows = _rows()
+        rows[0]["state"] = "booked"
+        self._write("codes.json", rows)
+        self._refresh_receipt()
+        result = self._check()
+        self.assertFalse(result["allowed"], result)
+        self.assertIn("row_state_mismatch", result["reasons"])
 
     def test_cli_withheld_exit_is_named_complete(self):
         code = guard.main(["--run-dir", self.run, "--date", DATE,
