@@ -282,14 +282,42 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       };
       if (identityKeys.includes(key) && knownByKey[key]) continue;
       if (['generation_id', 'generationId'].includes(key)) {
-        if (/^[A-Za-z0-9]{6}$/.test(value.trim())
-            && /[A-Za-z]/.test(value) && /[0-9]/.test(value)
-            && !allowed.has(value.trim())) return true;
+        const gen = value.trim();
+        const genGroups = gen.match(/[A-Za-z0-9]+/g) || [];
+        let genBad = !/^[A-Za-z0-9][A-Za-z0-9-]{0,255}$/.test(gen);
+        for (let i = 0; i < genGroups.length && !genBad; i += 1) {
+          let token = '';
+          for (let j = i; j < genGroups.length && token.length < 6; j += 1) {
+            token += genGroups[j];
+            if (token.length === 6 && !allowed.has(token)
+                && ((/[A-Za-z]/.test(token) && /[0-9]/.test(token))
+                  || /^[A-Z]{6}$/.test(token))) genBad = true;
+          }
+        }
+        if (!genBad && /[A-Za-z0-9]{7,}/.test(gen)) {
+          for (const word of gen.match(/[A-Za-z0-9]{7,}/g) || []) {
+            for (let i = 0; i + 6 <= word.length; i += 1) {
+              const token = word.slice(i, i + 6);
+              if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
+                genBad = true;
+              }
+            }
+          }
+        }
+        if (genBad) return true;
         continue;
       }
       if (key === 'date') {
-        if (!/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return true;
+        const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match || Number(match[2]) < 1 || Number(match[2]) > 12
+            || Number(match[3]) < 1 || Number(match[3]) > 31) return true;
         continue;
+      }
+      if (key === 'name' && !knownByKey.name
+          && !['Bold 10', 'Bold 20', 'Long 50', 'Long 100',
+            'Corners 10', 'Banker Treble', 'Three Odds', 'Halves 10',
+            'Value Picks', 'Clean Sheet', 'Overnight'].includes(value)) {
+        return true;
       }
       if (key === 'event_id') {
         if (!/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) return true;
@@ -310,7 +338,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
         const upperToken = /^[A-Z0-9]{6}$/.test(token);
         if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
-        const knownWord = true;
+        const knownWord = ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token);
         const sequenceToken = upperToken && ([...token].every((ch, i) =>
             i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
           || [...token].every((ch, i) =>
@@ -318,13 +346,11 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
           || 'POIUYTREWQLKJHGFDSAMNBVCXZ'.includes(token)
           || !/[AEIOU]/.test(token)
-          || /[BCDFGHJKLMNPQRSTVWXYZ]{3}/.test(token)
+          || token.includes('XYZ') || token.includes('ABC')
           );
-        const repeated = token[0] === token[2] && token[1] === token[3]
-          && token[2] === token[4] && token[3] === token[5];
-        return letterDigit || (upperToken && textField
-          && (sequenceToken || repeated))
-          || (upperToken && !textField);
+        const repeated = token[1] === token[3] && token[3] === token[5]
+          && token[2] === token[4];
+        return letterDigit || (upperToken && (!knownWord || repeated));
       };
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
@@ -359,6 +385,8 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           if ((j > i || groups[i].length === 6) && token.length === 6
               && !lineWindow
               && !lawfulWindow(slice, token)
+              && !(key === 'fixture' && slice.length > 1
+                && /^[A-Za-z]{6}$/.test(token))
               && tokenRefuses(token)) {
             return true;
           }

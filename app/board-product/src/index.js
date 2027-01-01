@@ -835,19 +835,7 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  const knownWord = (token) => {
-    const sequence = [...token].every((ch, i) =>
-        i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
-      || [...token].every((ch, i) =>
-        i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
-      || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
-      || 'POIUYTREWQLKJHGFDSAMNBVCXZ'.includes(token)
-      || !/[AEIOU]/.test(token)
-      || /[BCDFGHJKLMNPQRSTVWXYZ]{3}/.test(token)
-      || (token[0] === token[2] && token[1] === token[3]
-        && token[2] === token[4] && token[3] === token[5]);
-    return !sequence;
-  };
+  const knownWord = (token) => ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token);
   const tokenBad = (token, field) => {
     if (/^[0-9]{6}$/.test(token)) return false;
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
@@ -867,6 +855,8 @@ function cleanFeaturedLeg(leg) {
         token += groups[j];
         const slice = groups.slice(i, j + 1);
         if (token.length === 6
+            && !(field === 'fixture' && slice.length > 1
+              && /^[A-Za-z]{6}$/.test(token))
             && tokenBad(token, field)) return true;
       }
     }
