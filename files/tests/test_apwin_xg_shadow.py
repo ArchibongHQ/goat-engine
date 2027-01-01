@@ -234,6 +234,7 @@ class WrongTeamRefusal(unittest.TestCase):
             "identity": "verified"}
         return {"home_team": "Hapoel Ra`anana FC",
                 "away_team": "Hapoel Afula FC", "league": "National League",
+                "category_name": "Israel",
                 "home": side(home_slug, home_title),
                 "away": side(away_slug, away_title),
                 "shadow_lambda_home": 1.3, "shadow_lambda_away": 1.3}
@@ -298,6 +299,45 @@ class WrongTeamRefusal(unittest.TestCase):
                          "Hapoel Afula Standings")
         self.assertEqual(prov["away"]["identity"], "verified")
         self.assertFalse(verdicts[0]["apwin_xg"]["affects_selections"])
+
+    def test_shared_prefix_alone_is_never_proof(self):
+        # Fresh and security review 1 Jan 2027: subset rule alone
+        # accepted slug hapoel title Hapoel for two different clubs.
+        for team, slug, title in (
+                ("Hapoel Afula FC", "hapoel", "Hapoel Standings"),
+                ("Leeds United", "united-fc", "United Standings"),
+                ("Real Madrid", "real", "Real Standings"),
+                ("Maccabi Tel Aviv", "maccabi", "Maccabi Standings")):
+            self.assertFalse(
+                apwin_xg.identity_proof(team, slug, title)[0],
+                (team, slug, title))
+
+    def test_wrong_alias_never_verified_on_shared_prefix(self):
+        aliases = {"hapoel haifa": "hapoel-afula",
+                   "real madrid": "atletico-madrid"}
+        self.assertFalse(apwin_xg.identity_proof(
+            "Hapoel Haifa", "hapoel-afula", "Hapoel Afula Standings",
+            aliases=aliases)[0])
+        self.assertFalse(apwin_xg.identity_proof(
+            "Real Madrid", "atletico-madrid",
+            "Atletico Madrid Standings", aliases=aliases)[0])
+
+    def test_stamp_refuses_stale_shadow_season_by_name(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC"}]
+        row = self._shadow_row(
+            "hapoel-raanana-afc", "hapoel-afula-fc",
+            "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
+        for side in ("home", "away"):
+            row[side]["season"] = "2024/25"
+            row[side]["identity"] = "forged_verified"
+        rec = apwin_xg.stamp_shadow_on_verdicts(
+            verdicts, {"run_date": "2027-01-01",
+                       "fixtures": {"sr:match:9": row}})
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertTrue(any("stale" in r["reason"]
+                            for r in rec["refused"]), rec)
 
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling

@@ -40,10 +40,14 @@ def _shadow():
         # 1 Jan 2027: slug and page title must name the team.
         h = {"apwin_xg": 1.4, "apwin_xga": 1.1, "source": "APWin",
              "slug": "alpha-fc", "page_title": "Alpha Standings",
-             "identity": "verified"}
+             "identity": "verified", "season": "2026/27", "matches_played": 14,
+             "performance": "Test League 2026/27",
+             "as_of": "2026-12-19"}
         a = {"apwin_xg": 1.0, "apwin_xga": 1.3, "source": "APWin",
              "slug": "beta-fc", "page_title": "Beta Standings",
-             "identity": "verified"}
+             "identity": "verified", "season": "2026/27", "matches_played": 14,
+             "performance": "Test League 2026/27",
+             "as_of": "2026-12-19"}
         r = {"home_team": "Alpha", "away_team": "Beta",
              "home": h, "away": a if both else None}
         if both:

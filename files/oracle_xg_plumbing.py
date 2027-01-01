@@ -839,22 +839,36 @@ def seed_confirmed_fd_aliases(fd_dir):
     seed tree is never written.
     """
     fd_dir = Path(fd_dir)
+    if fd_dir.is_symlink():
+        raise ValueError("football_data_team_map_dir_symlink_refused")
     path = fd_dir / "team_map.json"
     if path.is_symlink():
         raise ValueError("football_data_team_map_symlink_refused")
+    if not path.is_file():
+        raise ValueError("football_data_team_map_missing")
+    if path.stat().st_size > MAX_JSON_BYTES:
+        raise ValueError("football_data_team_map_oversize")
     try:
         team_map = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        team_map = {}
-    if not isinstance(team_map, dict):
-        team_map = {}
-    teams = team_map.get("teams")
-    if not isinstance(teams, dict):
-        teams = {}
-        team_map["teams"] = teams
+        # Never wipe a corrupt map to three keys: the Oracle
+        # loader would refuse that file and learned mappings
+        # would vanish silently. Refuse by name, file untouched.
+        raise ValueError("football_data_team_map_corrupt")
+    if not isinstance(team_map, dict) \
+            or not isinstance(team_map.get("teams"), dict) \
+            or not isinstance(team_map.get("leagues"), dict):
+        raise ValueError("football_data_team_map_shape_refused")
+    teams = team_map["teams"]
     added = 0
     for alias in CONFIRMED_FD_ALIASES:
-        if alias["key"] in teams:
+        existing = teams.get(alias["key"])
+        if existing is not None:
+            if not isinstance(existing, dict) \
+                    or existing.get("fd_team") != alias["fd_team"] \
+                    or existing.get("div") != alias["div"]:
+                raise ValueError(
+                    "football_data_alias_conflict:" + alias["key"])
             continue
         teams[alias["key"]] = {
             "div": alias["div"], "fd_team": alias["fd_team"],
@@ -1115,12 +1129,25 @@ def apply_football_data(events, payload):
         if isinstance(ev, dict):
             by_id[str(ev.get("eventId"))] = ev
             by_id[str(ev.get("id"))] = ev
+    matched_ids = {str(ev.get("eventId")) for ev in events or []
+                   if isinstance(ev, dict)
+                   and ev.get("oracle_football_data")}
     if isinstance(refused, dict):
         for eid in sorted(refused, key=str):
             ev = by_id.get(str(eid)) or {}
             counts["refused_fixtures"].append({
                 "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
                 "eventId": eid, "reason": refused[eid]})
+    # A fixture the Oracle matched but whose values failed
+    # validation is named here, never a silent count gap.
+    refused_ids = {r["eventId"] for r in counts["refused_fixtures"]}
+    for eid in sorted(feats, key=str):
+        if eid not in matched_ids and eid not in refused_ids:
+            ev = by_id.get(str(eid)) or {}
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid,
+                "reason": "matched_values_invalid_or_malformed"})
     covered = payload.get("covered") if isinstance(payload, dict) else None
     if not isinstance(covered, int) or isinstance(covered, bool):
         covered = counts["matched"] + len(counts["refused_fixtures"])

@@ -108,11 +108,15 @@ class ApwinIdentity(unittest.TestCase):
             "home": {"apwin_xg": 1.8, "apwin_xga": 1.0,
                      "slug": "alpha-fc",
                      "page_title": "Alpha Standings",
-                     "identity": "verified"},
+                     "identity": "verified", "season": "2026/27", "matches_played": 14,
+             "performance": "Test League 2026/27",
+             "as_of": "2026-12-19"},
             "away": {"apwin_xg": 1.2, "apwin_xga": 1.5,
                      "slug": "beta-fc",
                      "page_title": "Beta Standings",
-                     "identity": "verified"},
+                     "identity": "verified", "season": "2026/27", "matches_played": 14,
+             "performance": "Test League 2026/27",
+             "as_of": "2026-12-19"},
             "shadow_lambda_home": 1.643, "shadow_lambda_away": 1.095}}}
         apwin_xg.stamp_shadow_on_verdicts(verdicts, shadow)
         self.assertAlmostEqual(verdicts[0]["shadow_lambda_diff_home"],

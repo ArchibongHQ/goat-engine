@@ -146,9 +146,17 @@ def _apwin_side(ev, side):
     block = row.get(side)
     if not isinstance(block, dict) or _apwin is None:
         return {}
+    other = row.get("away" if side == "home" else "home") or {}
+    if block.get("slug") and block.get("slug") == other.get("slug") \
+            and _apwin.norm(ev.get("home")) != _apwin.norm(ev.get("away")):
+        return {}
     ok, _reason = _apwin.identity_proof(
         ev.get(side), block.get("slug"), block.get("page_title"))
-    return block if ok else {}
+    if not ok:
+        return {}
+    fresh_ok, _why = _apwin.freshness_ok(
+        block, datetime.now(timezone.utc).date().isoformat())
+    return block if fresh_ok else {}
 
 GISMO_DIR = os.path.join(RAW, "gismo")
 LIVESCORE_DIR = os.path.join(RAW, "livescore")  # FIX2: livescore SSR HTML cache

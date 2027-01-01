@@ -41,7 +41,8 @@ def apwin_shadow():
         "as_of": "2026-12-19", "source": "APWin",
         "method": "APWin season xG/xGA (method unknown, shadow)",
         "page_title": slug.title() + " Standings",
-        "identity": "verified"}
+        "identity": "verified", "season": "2026/27", "matches_played": 14,
+        "performance": "Premier League 2026/27"}
     return {"shadow": True, "affects_selections": False,
             "source": "APWin",
             "coverage": {"fixtures": 1, "fixtures_both_teams": 1,

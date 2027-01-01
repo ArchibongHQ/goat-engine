@@ -204,6 +204,15 @@ def _subset_or_suffix(team_core, other_core):
     return team_core <= other_core and \
         (other_core - team_core) <= _DISTINCT_SUFFIX
 
+_WEAK_TOKENS = {"hapoel", "maccabi", "beitar", "bnei", "ironi",
+                "real", "united", "city", "athletic", "sporting",
+                "olympic", "national", "royal", "club", "al",
+                "town", "rovers", "wanderers", "albion", "county",
+                "rangers", "hotspur"}
+
+def _distinctive(shared):
+    return any(len(t) >= 3 and t not in _WEAK_TOKENS for t in shared)
+
 def identity_proof(team, slug, title, aliases=None):
     """Strict identity proof for one shadow side.
 
@@ -228,13 +237,32 @@ def identity_proof(team, slug, title, aliases=None):
         return False, "identity_wrong_team"
     aliases = load_aliases() if aliases is None else aliases
     if aliases.get(norm(team)) == slug:
-        shared = title_core & (team_core | slug_core)
-        if any(len(t) >= 4 for t in shared):
-            return True, "verified_alias"
-        return False, "identity_wrong_team"
+        # Alias is a reviewed identity assertion, never a bypass:
+        # title must name the slug club and share a distinctive
+        # token with the team. A shared prefix or city word alone
+        # (Hapoel, Madrid) verifies nothing.
+        if not (_subset_or_suffix(slug_core, title_core)
+                or _subset_or_suffix(title_core, slug_core)):
+            return False, "identity_wrong_team"
+        if not _distinctive(title_core & team_core):
+            return False, "identity_wrong_team"
+        # The first identity word may never be missing (Real in
+        # Real Madrid against Atletico Madrid). A trailing place
+        # word may be missing (Lisbon in Casa Pia Lisbon).
+        ordered = [t for t in norm(team).split()
+                   if t in team_core and len(t) > 2]
+        if ordered and ordered[0] not in title_core | slug_core:
+            return False, "identity_wrong_team"
+        return True, "verified_alias"
     if not _subset_or_suffix(team_core, slug_core):
         return False, "identity_wrong_team"
     if not _subset_or_suffix(team_core, title_core):
+        return False, "identity_wrong_team"
+    # A shared prefix alone is never proof: slug hapoel and title
+    # Hapoel must not verify Hapoel Afula and Hapoel Haifa alike.
+    if not _distinctive(slug_core & team_core):
+        return False, "identity_wrong_team"
+    if not _distinctive(title_core & team_core):
         return False, "identity_wrong_team"
     return True, "verified"
 
@@ -264,6 +292,7 @@ _LEAGUE_CATEGORY_ALIASES = {
     ("spain", "laliga 2"): {"la liga 2"},
     ("scotland", "premiership"): {"scottish premiership", "premiership"},
     ("israel", "national league"): {"liga leumit"},
+    ("israel", "premier league"): {"israeli premier league"},
 }
 _LEAGUE_GENERIC = {"league", "premier", "national", "division",
                    "cup", "pro", "football"}
@@ -299,7 +328,8 @@ def league_ok(performance, league, category=None):
         # Both sides generic only (Premier League against Premier
         # League) already passed the alias groups above. Anything
         # else with no distinctive token is not identity evidence.
-        return pk == lk
+        return pk == lk or pk.endswith(" " + lk) \
+            or lk.endswith(" " + pk)
     return len(at & bt) * 2 >= len(bt)
 
 def parse_team_page(md):
@@ -553,6 +583,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
             any_side += 1
         row = {"home_team": f.get("home"), "away_team": f.get("away"),
                "league": f.get("league"),
+               "category_name": f.get("category_name"),
                "home": _public(h), "away": _public(a)}
         if h and a:
             row["shadow_lambda_home"] = round(math.sqrt(h["apwin_xg"] * a["apwin_xga"]), 3)
@@ -660,6 +691,21 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             ok, reason = identity_proof(
                 team, block.get("slug"), block.get("page_title"),
                 aliases=aliases)
+            if ok:
+                # Freshness and league recheck at print time: a
+                # stale season or wrong league refuses by name.
+                run_date = (shadow.get("run_date")
+                            or block.get("as_of")
+                            or datetime.date.today().isoformat())
+                fresh_ok, fresh_reason = freshness_ok(block, run_date)
+                if not fresh_ok:
+                    ok, reason = False, "stale_shadow_" + fresh_reason
+                elif not block.get("performance"):
+                    ok, reason = False, "identity_provenance_incomplete"
+                elif row.get("league") and not league_ok(
+                        block.get("performance"), row.get("league"),
+                        category=row.get("category_name")):
+                    ok, reason = False, "identity_league_mismatch"
             if not ok:
                 refused.append({
                     "eventId": eid, "fixture": fixture, "side": side,
@@ -682,10 +728,13 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
                 "fallback_order": ["footystats", "fotmob",
                                    "apwin_shadow"],
                 "provenance": {
-                    side: {k: row[side].get(k) for k in
-                           ("slug", "url", "as_of", "source",
-                            "method", "season", "matches_played",
-                            "performance", "page_title", "identity")}
+                    side: dict(
+                        {k: row[side].get(k) for k in
+                         ("slug", "url", "as_of", "season",
+                          "matches_played", "performance",
+                          "page_title")},
+                        source=SOURCE, method=METHOD,
+                        identity="verified")
                     for side in ("home", "away")}}
             for key in ("shadow_lambda_home", "shadow_lambda_away"):
                 if _valid_shadow_value(row.get(key)):
