@@ -318,6 +318,14 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
             expected_fingerprints=_expected_fingerprints(
                 run_dir, date))
         wa_attempted = {}
+        for miss in report.get("missing") or []:
+            if miss.get("status") in mod.ATTEMPTED_STATUSES or \
+                    str(miss.get("status") or "").startswith(
+                        "FINGERPRINT_"):
+                gaps.append(
+                    f"{mod.channel_kind(miss.get('channel'))}/"
+                    f"{miss.get('family')}: {miss.get('status')} on "
+                    f"{miss.get('channel')}")
         for chan, det in (report.get("channels") or {}).items():
             if mod.channel_kind(chan) == "dashboard":
                 dashboard_sent[chan] = set(det.get("sent") or [])
@@ -593,7 +601,13 @@ def reconcile_deliver_stage(run_dir, ledger_path=None, date=None,
         mod = _ledger_module()
         report = mod.delivery_completeness(
             ledger_path, date,
-            expected_channel_kinds=["dashboard", "telegram", "whatsapp"])
+            expected_channel_kinds=["dashboard", "telegram", "whatsapp"],
+            expected_fingerprints=_expected_fingerprints(run_dir, date))
+        if any(miss.get("status") in mod.ATTEMPTED_STATUSES
+               or str(miss.get("status") or "").startswith(
+                   "FINGERPRINT_")
+               for miss in report.get("missing") or []):
+            return False
         sent = {}
         for chan, det in (report.get("channels") or {}).items():
             sent.setdefault(mod.channel_kind(chan), []).append(

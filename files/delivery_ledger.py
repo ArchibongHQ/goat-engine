@@ -380,7 +380,7 @@ def _canonical_generation(value):
         return None
     if not _GENERATION_RE.match(text):
         raise ValueError("malformed board generation %r" % (value,))
-    return re.sub(r"[._:-]+", "-", text.lower())
+    return re.sub(r"[._:-]+", "-", text.lower()).strip("-")
 
 
 def _generation_of(generation, content):
@@ -480,6 +480,11 @@ def _validate_key_fields(run_date, artifact, channel):
     """Pipe and control characters in key fields would let one
     label parse as another label plus an attempt suffix."""
     import unicodedata
+    for value in (artifact, channel):
+        if any(ord(c) > 127 for c in str(value or "")):
+            raise ValueError(
+                "delivery key field %r contains a non-ASCII "
+                "identity spelling; refused" % (value,))
     for value in (run_date, artifact, channel):
         text = str(value or "")
         if "|" in text or any(
@@ -1294,7 +1299,11 @@ def notice_business_id(run_date, channel, artifact, content_sha256):
 def _notice_content_hash(content_hash, dedupe_content, source_file,
                          event, note, artifact):
     if content_hash:
-        return _canonical_hash(content_hash) or content_hash
+        canonical = _canonical_hash(content_hash)
+        if canonical is None:
+            raise ValueError(
+                "malformed content_hash %r" % (content_hash,))
+        return canonical
     if dedupe_content is not None:
         if isinstance(dedupe_content, (dict, list)):
             raw = json.dumps(dedupe_content, sort_keys=True,
@@ -1308,14 +1317,21 @@ def _notice_content_hash(content_hash, dedupe_content, source_file,
         return proof_for_file(source_file)["content_sha256"]
     # Legacy callers supply no content: hash the identifying fields so
     # an identical re-record still dedupes instead of appending forever.
-    raw = json.dumps({"event": event, "note": note, "artifact": artifact},
+    artifact_id = ("withheld" if _is_withheld_artifact(artifact)
+                   else _canonical_artifact(artifact))
+    raw = json.dumps({"event": event, "note": note,
+                      "artifact": artifact_id},
                      sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 
 def _existing_notice_business_id(notice):
-    if notice.get("business_id"):
-        return notice["business_id"]
+    stored = notice.get("business_id")
+    if stored:
+        parts = str(stored).split("|")
+        if len(parts) == 4:
+            return notice_business_id(*parts)
+        return stored
     content_hash = notice.get("content_sha256") or _notice_content_hash(
         None, None, None, notice.get("event"), notice.get("note"),
         notice.get("artifact"))
@@ -2127,6 +2143,7 @@ def delivery_completeness(ledger_or_path, run_date,
         # union receipts recorded under distinct labels.
         chat_id = str(entry.get("channel") or entry.get("chat_id")
                       or key_chat or "unknown")
+        chat_id = _canonical_label(chat_id)
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
                                              "stale_sent": set(),
@@ -2135,7 +2152,7 @@ def delivery_completeness(ledger_or_path, run_date,
                                              "latest_sent": {},
                                              "withheld_sent": False})
         family = artifact_family(entry.get("artifact"))
-        if str(entry.get("artifact") or "").startswith("withheld") \
+        if _is_withheld_artifact(entry.get("artifact")) \
                 and entry.get("status") == SENT:
             when = _parse_time(_entry_time(entry))
             board_at = _parse_time(board_generated_at)
