@@ -2042,3 +2042,71 @@ test('round30 separator pair generation shape', () => {
   assert.equal(served(row({
     generation_id: '2027-01-01-early-222846-5e7e7bff' })), 'TEST09');
 });
+
+test('round31 digit sequence lowercase key youth', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const market of ['Over 1.234', 'Over 12.3', 'Over 123.4',
+      'Over 1.23', 'Over 0.1234', 'Over 1,234', 'Over 12,34',
+      'Over 1:234', 'Over 1-234', 'Over 1/234', 'Over 1_234',
+      'Over 1.2345', 'Over 1234.5', 'Over 10.55',
+      'anytime goalscorer ab12']) {
+    assert.equal(served(row({ legs: [leg({ market,
+      outcome: market })] })), null, market);
+    assert.equal(client({ legs: [leg({ market, outcome: market })] })
+      .includes('TEST09'), false, market);
+  }
+  assert.equal(served(row({ legs: [leg({
+    fixture: 'arsenal ab12 v chelsea' })] })), null);
+  assert.equal(client({ legs: [leg({
+    fixture: 'arsenal ab12 v chelsea' })] }).includes('TEST09'), false);
+  for (const value of ['fixture 1.234', 'fixture and 1.234',
+      'fixture and 12.34']) {
+    assert.equal(served(row({ legs: [leg({
+      narrative_summary: value })] })), null, value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), false, value);
+  }
+  for (const patch of [{ fixture: 'a' }, { fixture: '12' },
+      { fixture: '1234' }, { fixture: 1234 }, { 'fixturé': 'a' },
+      { 'fixturé': '12' }, { 'fixturé': 1234 },
+      { guidance: { fixture: 'a' } }, { guidance: { fixture: '12' } },
+      { guidance: { fixture: 1234 } }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch).includes('TEST09'), false,
+      JSON.stringify(patch));
+  }
+  for (const market of ['Over 10.5', 'Over 2.75', 'Over 0.5',
+      'Asian Handicap -0.25', 'Asian Handicap +1.25',
+      '1st Half Over 0.5', 'Corners Over 10.5']) {
+    assert.equal(served(row({ legs: [leg({ market,
+      outcome: market })] })), 'TEST09', market);
+    assert.equal(client({ legs: [leg({ market, outcome: market })] })
+      .includes('TEST09'), true, market);
+  }
+  for (const fixture of ['Arsenal U15 v Chelsea U15',
+      'Arsenal U16 v Chelsea U16', 'Arsenal U17 v Chelsea U17',
+      'Arsenal U22 v Chelsea U22', 'Arsenal U24 v Chelsea U24',
+      'Bayer 04 Leverkusen v Borussia Dortmund',
+      'Schalke 04 v Hannover 96']) {
+    assert.equal(served(row({ legs: [leg({ fixture })] })), 'TEST09',
+      fixture);
+    assert.equal(client({ legs: [leg({ fixture })] })
+      .includes('TEST09'), true, fixture);
+  }
+  for (const value of ['win probability 62.5 percent',
+      'win probability 62.50 percent', 'stepped to 1.19 today',
+      'odds 1.40 today']) {
+    assert.equal(served(row({ legs: [leg({
+      narrative_summary: value })] })), 'TEST09', value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), true, value);
+  }
+});

@@ -170,8 +170,8 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
- "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland"}
-_FRAGMENT_HONEST={"not","race","title","sharp","event","after",
+ "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -356,6 +356,10 @@ def _long_space_code(text,leg=False):
           for m in re.finditer(r"[A-Za-z0-9]+",folded)]
     for (a,_,ae),(b,bs,be) in zip(toks,toks[1:]):
         for long_tok,(short_tok,ss,se) in ((a,(b,bs,be)),(b,(a,_,ae))):
+            if re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                    r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
+                    short_tok,re.I):
+                continue
             if short_tok.isdigit() and len(short_tok)==1 and (
                     long_tok.lower() not in ("fixture","ambiguous",
                     "missing","provider","bookmaker","source","family",
@@ -380,14 +384,16 @@ def _long_space_code(text,leg=False):
                     and short_tok.lower() not in _HONEST_LONG \
                     and short_tok.lower() not in _HONEST_SIX \
                     and short_tok.lower() not in _CLUB_ABBREV \
-                    and not re.fullmatch(r"[Uu](18|19|20|21|23)",
-                                         short_tok) \
+                    and not re.fullmatch(
+                        r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                        r"|1[xX]2|1[xX]|[xX]2",short_tok,re.I) \
                     and (long_tok.lower() in _FRAGMENT_WORDS
                          or long_tok.lower() in _HONEST_LONG
                          or long_tok.lower() in _HONEST_SIX
                          or long_tok.lower() in _CLUB_ABBREV
                          or (len(long_tok)>=4
-                             and _is_title_word(long_tok))):
+                             and _is_title_word(long_tok))
+                         or re.fullmatch(r"[A-Za-z]{3,}",long_tok)):
                 return True
     return False
 def _hyphen_pair_code(text):
@@ -431,6 +437,54 @@ def _builder_shortfall(text):
         r"pool exhausted at \d{1,3} lawful legs, never padded"
         r"|live rebind left \d{1,3} lawful legs below target \d{1,2}"
         r"|Featured slot 12 category not named yet.*",str(text)))
+_LEG_STRUCT_FIELDS={"fixture","home","away","market","league",
+ "outcome","selection","target_outcome","specifier"}
+def _digit_sequence_lawful(match,field):
+    """Lawful line, odds, probability, date, time or range shape.
+
+    A digit sequence joined by separators is an alias fragment
+    carrier once it holds four or more digits, unless it is a
+    lawful market line fraction, an odds-shaped decimal in prose
+    fields, a date, a time, or a short-group range or fraction.
+    """
+    groups=re.split(r"[.,:;/_-]",match)
+    seps=re.findall(r"[.,:;/_-]",match)
+    total=sum(len(g) for g in groups)
+    if field in _LEG_STRUCT_FIELDS and len(seps)==1 \
+            and seps[0] in (".",","):
+        whole,frac=groups
+        return frac in ("0","00","25","5","50","75") and (
+            len(whole)<=2 or (whole=="100" and frac in ("0","00")))
+    if total<4: return True
+    if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
+    if field in _LEG_STRUCT_FIELDS:
+        return False
+    if len(seps)==1 and seps[0]==".":
+        whole,frac=groups
+        if frac in ("0","00","25","5","50","75") and (
+                len(whole)<=2 or (whole=="100"
+                                  and frac in ("0","00"))):
+            return True
+        return field not in _LEG_STRUCT_FIELDS \
+            and len(whole)==1 and len(frac)==2
+    if len(set(seps))==1 and seps[0] in (":","/","-") \
+            and all(len(g)<=2 for g in groups):
+        return True
+    return False
+def _digit_sequence_code(text,field):
+    folded=_fold_confusables(str(text))
+    return any(not _digit_sequence_lawful(m.group(0),field)
+        for m in re.finditer(
+            r"(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])",
+            folded))
+def _scrub_digit_sequences(text,field):
+    """Replace lawful digit sequences with one honest word so
+    their parts cannot join split-code fragments."""
+    folded=_fold_confusables(str(text))
+    return re.sub(
+        r"(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])",
+        lambda m: " v " if _digit_sequence_lawful(
+            m.group(0),field) else m.group(0),folded)
 def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
     """Split alias code among fragments, filler word or not."""
     toks=[t for t in raw_toks if len(t)<=5
@@ -447,7 +501,23 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
             nxt=joined+frag
             nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
             nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]{1,2}|[0-9]{2,4}",frag) else 0)
-            padded_nxt_exempt=padded_exempt or (len(frag)==1 and frag.isdigit()) or (title_exempt
+            padded_nxt_exempt=padded_exempt or (len(frag)==1 and frag.isdigit()) or (
+                frag.lower() in _FRAGMENT_WORDS
+                or frag.lower() in _HONEST_LONG
+                or frag.lower() in _HONEST_SIX) and (
+                joined.lower() in _FRAGMENT_WORDS
+                or joined.lower() in _HONEST_LONG
+                or joined.lower() in _HONEST_SIX) or (
+                title_exempt and ((len(frag)==2 and frag.isdigit()
+                    and len(joined)>=4 and _is_title_word(joined))
+                    or (len(joined)==2 and joined.isdigit()
+                        and len(frag)>=4 and _is_title_word(frag))
+                    or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                        r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
+                        frag,re.I)
+                    or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                        r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
+                        joined,re.I))) or (title_exempt
                 and _is_title_word(frag) and (
                     frag.lower() in _FRAGMENT_WORDS
                     or frag.lower() in _HONEST_LONG
@@ -457,7 +527,11 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
                     "genk","lens","roma","nice","koln","ahli","nassr",
                     "mainz","ajax","legia","lech","poznan","zenit","sofia","hove")))
             nxt_exempt=exempt or (not unknown and (
-                (title_exempt and len(frag)>=4
+                re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                    r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",frag,re.I)
+                or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                    r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",joined,re.I)
+                or (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
                 or (frag.lower() in _FRAGMENT_WORDS
                     and not (padded and frag.lower() in (
@@ -605,10 +679,30 @@ def _classify_code_refuse(slip):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 if _fold_confusables(k).lower() in _HONEST_LONG \
-                        and isinstance(x,str) \
                         and (_known0 is None or k not in _known0) \
-                        and any(_short_fragment(tok)
-                                for tok in _code_tokens(x)):
+                        and ((isinstance(x,(int,float))
+                              and not isinstance(x,bool))
+                             or (isinstance(x,str) and any(
+                                 _short_fragment(tok) or (
+                                     1<=len(tok)<=5
+                                     and tok.lower() not in _FRAGMENT_WORDS
+                                     and tok.lower() not in _HONEST_LONG
+                                     and tok.lower() not in _HONEST_SIX
+                                     and tok.lower() not in _CLUB_ABBREV
+                                     and not (len(tok)>=4
+                                              and _is_title_word(tok)))
+                                 for tok in _code_tokens(x)))
+                             or (isinstance(x,(list,tuple)) and any(
+                                 isinstance(el,(int,float))
+                                 and not isinstance(el,bool)
+                                 or isinstance(el,str) and any(
+                                     1<=len(tok)<=5
+                                     and tok.lower() not in _FRAGMENT_WORDS
+                                     and tok.lower() not in _HONEST_LONG
+                                     and tok.lower() not in _HONEST_SIX
+                                     and tok.lower() not in _CLUB_ABBREV
+                                     for tok in _code_tokens(el))
+                                 for el in x))):
                     return True
                 if _long_suffix_code(k, _known0 is None
                         or k not in _known0) or (isinstance(x,str)
@@ -671,9 +765,10 @@ def _classify_code_refuse(slip):
                 r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",
                 text):
             continue
-        if _long_space_code(text,is_leg) or _hyphen_pair_code(text):
+        if _digit_sequence_code(text,field):
             return True
-        if is_leg and re.search(r"\b\d{2,}\.\d{2,}\b",text):
+        text=_scrub_digit_sequences(text,field)
+        if _long_space_code(text,is_leg) or _hyphen_pair_code(text):
             return True
         if field in ("fixture","home","away","market","league",
                 "outcome","selection","target_outcome") \
@@ -691,7 +786,7 @@ def _classify_code_refuse(slip):
             and t.lower() not in _HONEST_SIX)
     if _split_code_in(strict_toks,False,False,False,True):
         return True
-    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason,field in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",text) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
+    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason,field in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",text) for t in _code_tokens(_scrub_digit_sequences(text,field))] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
 def _leg_text_valid(v):
     """A served leg text: non-blank, bounded, no link or code shape."""
     if not isinstance(v,str) or not v.strip() or len(v)>240:

@@ -1375,3 +1375,71 @@ class ReviewRound12(unittest.TestCase):
                     row(generationId=value)))
         self.assertIn("TEST09", render(row(
             generation_id="2027-01-01-early-222846-5e7e7bff")))
+
+    def test_round31_digit_sequence_lowercase_key_youth(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for market in ("Over 1.234", "Over 12.3", "Over 123.4",
+                       "Over 1.23", "Over 0.1234", "Over 1,234",
+                       "Over 12,34", "Over 1:234", "Over 1-234",
+                       "Over 1/234", "Over 1_234", "Over 1.2345",
+                       "Over 1234.5", "Over 10.55",
+                       "anytime goalscorer ab12"):
+            with self.subTest(market=market):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(market=market, outcome=market)])))
+        self.assertNotIn("TEST09", render(row(legs=[
+            leg(fixture="arsenal ab12 v chelsea")])))
+        for value in ("fixture 1.234", "fixture and 1.234",
+                      "fixture and 12.34"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
+        for patch in ({"fixture": "a"}, {"fixture": "12"},
+                      {"fixture": "1234"}, {"fixture": 1234},
+                      {"fixturé": "a"}, {"fixturé": "12"},
+                      {"fixturé": 1234},
+                      {"guidance": {"fixture": "a"}},
+                      {"guidance": {"fixture": "12"}},
+                      {"guidance": {"fixture": 1234}}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for market in ("Over 10.5", "Over 2.75", "Over 0.5",
+                       "Asian Handicap -0.25", "Asian Handicap +1.25",
+                       "1st Half Over 0.5", "Corners Over 10.5"):
+            with self.subTest(market=market):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(market=market, outcome=market)])))
+        for fixture in ("Arsenal U15 v Chelsea U15",
+                        "Arsenal U16 v Chelsea U16",
+                        "Arsenal U17 v Chelsea U17",
+                        "Arsenal U22 v Chelsea U22",
+                        "Arsenal U24 v Chelsea U24",
+                        "Bayer 04 Leverkusen v Borussia Dortmund",
+                        "Schalke 04 v Hannover 96"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(fixture=fixture)])))
+        for value in ("win probability 62.5 percent",
+                      "win probability 62.50 percent",
+                      "stepped to 1.19 today", "odds 1.40 today"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
