@@ -244,7 +244,7 @@ function bookedPopulation(board) {
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
-      const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFKC').replace(/[\u200b-\u200d\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
+      const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
         || ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
         'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
@@ -269,7 +269,9 @@ function bookedPopulation(board) {
       for (const [f, v] of Object.entries(r || {})) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
         if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr|pin|ref|info|note)/.test(c)) continue;
+        const seen = new Set();
         const walk = (x) => {
+          if (x && typeof x === 'object') { if (seen.has(x)) return; seen.add(x); }
           if (typeof x === 'number' && /^[0-9]{6}$/.test(String(x))) {
             aliasCodes.add(String(x));
           } else if (typeof x === 'string') {
