@@ -84,9 +84,9 @@ def fresh_census_doc(event_ids=("sr:match:1",),
     } for event_id in event_ids]
     if hashes is None:
         hashes = {
-            "verdicts": "sha256:aaa",
-            "slips": "sha256:bbb",
-            "signed_finals": "sha256:ccc",
+            "verdicts": "sha256:" + "a" * 64,
+            "slips": "sha256:" + "b" * 64,
+            "signed_finals": "sha256:" + "c" * 64,
         }
     return arbiter_census_recount.fresh_census(
         rows, generation_id, hashes, booking_allowed=True,

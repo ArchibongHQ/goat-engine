@@ -19,8 +19,9 @@ if FILES not in sys.path:
 import arbiter_census_recount as acr
 import arbiter_producer as producer
 
-HASHES = {"verdicts": "sha256:aaa", "slips": "sha256:bbb",
-          "signed_finals": "sha256:ccc"}
+HASHES = {"verdicts": "sha256:" + "a" * 64,
+          "slips": "sha256:" + "b" * 64,
+          "signed_finals": "sha256:" + "c" * 64}
 EVENT = "sr:match:1"
 FINAL = {"event_id": EVENT, "market": "Over/Under",
          "specifier": "total=1.5", "outcome": "Over 1.5"}
@@ -223,6 +224,115 @@ class ProducerIdentityTests(unittest.TestCase):
         self.assertEqual(row["claiming_categories"], [])
         self.assertEqual(len(row["variant_identities"]), 1)
         self.assertTrue(census["withheld"])
+
+
+class ReviewBlockTests(unittest.TestCase):
+    """Fresh and security review blocks at head 3fd948f7."""
+
+    def test_nonfinite_specifier_never_claims_exact(self):
+        final = dict(FINAL, specifier="")
+        leg = dict(LEG, specifier="total=nan")
+        rows = acr.derive_rows([final],
+                               {"steady_5": {"legs": [leg]}})
+        self.assertFalse(rows[0]["exact_covered"])
+        self.assertNotEqual(acr.identity_hash(final),
+                            acr.identity_hash(leg))
+
+    def test_disagreeing_slip_leg_never_claims(self):
+        leg = dict(LEG, event_id="sr:match:other")
+        rows = acr.derive_rows([dict(FINAL)],
+                               {"steady_5": {"legs": [leg]}})
+        self.assertFalse(rows[0]["exact_covered"])
+        result = producer_result()
+        result["repository_slips"]["categories"]["steady_5"][
+            "legs"] = [leg]
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        self.assertTrue(any(
+            r.startswith("event_identity_disagreement:")
+            for r in census["withholding_reasons"]),
+            census["withholding_reasons"])
+
+    def test_blob_artefact_hashes_refuse_recount(self):
+        doc = acr.fresh_census([census_row()], "gen-1",
+                               {"blob": "sha256:" + "d" * 64},
+                               True, True)
+        self.assertFalse(acr.recount_census(doc)["ok"])
+        doc = acr.fresh_census([census_row()], "gen-1",
+                               {"verdicts": "not-a-hash",
+                                "slips": "sha256:" + "b" * 64,
+                                "signed_finals": "sha256:" + "c" * 64},
+                               True, True)
+        self.assertFalse(acr.recount_census(doc)["ok"])
+
+    def test_blank_specifier_falls_through_to_book_as(self):
+        row = dict(FINAL, specifier="",
+                   bookAs={"market": "Over/Under",
+                           "specifier": "total=1.5",
+                           "outcome": "Over 1.5"})
+        record = acr.identity_record(row)
+        self.assertEqual(record["specifier"], "total=1.5")
+        self.assertEqual(record["identity_hash"],
+                         acr.identity_hash(FINAL))
+
+    def test_variant_only_synthetic_flip_refuses(self):
+        doc = acr.fresh_census(
+            [census_row(exact_covered=False, claiming_categories=[],
+                        exact_claim_count=0, synthetic_only=False,
+                        variant_identities=[dict(VARIANT)])],
+            "gen-1", HASHES, True, True)
+        self.assertTrue(doc["withheld"])
+        self.assertTrue(acr.withholding_reasons(doc))
+
+    def test_exception_string_alone_refuses_recount(self):
+        doc = acr.fresh_census([census_row()], "gen-1", HASHES,
+                               True, True)
+        forged = copy.deepcopy(doc)
+        forged["rows"][0].update({
+            "covered": False, "exact_covered": False,
+            "claiming_categories": [], "exact_claim_count": 0,
+            "exception": "signed_final_lottery_fence_exception"})
+        forged["counts"].update({"covered": 0, "exact_covered": 0,
+                                 "exceptions": 1})
+        forged["exceptions"] = [
+            "signed_final_lottery_fence_exception"]
+        forged["census_hash"] = acr.census_hash(forged)
+        self.assertFalse(acr.recount_census(forged)["ok"])
+
+    def test_empty_census_refuses(self):
+        doc = acr.fresh_census([], "gen-1", HASHES, True, True)
+        self.assertTrue(doc["withheld"])
+        self.assertTrue(acr.withholding_reasons(doc))
+
+    def test_exclusion_lists_bound_by_hash(self):
+        census = producer.fresh_census_from_result(
+            producer_result(buffer_excluded_event_ids=[]),
+            applied=copy.deepcopy(APPLIED))
+        forged = copy.deepcopy(census)
+        forged["skipped_buffer_event_ids"] = ["sr:match:hidden"]
+        forged["skipped_buffer_finals"] = 1
+        self.assertFalse(acr.recount_census(forged)["ok"])
+
+    def test_gate_rederives_against_record_artefacts(self):
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        result["arbiter_fresh_census"] = census
+        result["generation_id"] = "2027-01-01-main-test"
+        self.assertEqual(
+            acr.fresh_census_result_reasons(result), [])
+        forged = copy.deepcopy(result)
+        forged["repository_slips"]["categories"]["steady_5"][
+            "legs"] = [dict(VARIANT)]
+        reasons = acr.fresh_census_result_reasons(forged)
+        self.assertTrue(reasons, reasons)
+
+    def test_variant_identity_tamper_refuses(self):
+        doc = acr.fresh_census(
+            [census_row(variant_identities=[
+                dict(VARIANT, identity_hash="sha256:" + "e" * 64)])],
+            "gen-1", HASHES, True, True)
+        self.assertFalse(acr.recount_census(doc)["ok"])
 
 
 if __name__ == "__main__":

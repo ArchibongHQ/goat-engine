@@ -38,9 +38,9 @@ def row(event, **over):
     return base
 
 
-HASHES = {"verdicts": "sha256:aaa",
-          "slips": "sha256:bbb",
-          "signed_finals": "sha256:ccc"}
+HASHES = {"verdicts": "sha256:" + "a" * 64,
+          "slips": "sha256:" + "b" * 64,
+          "signed_finals": "sha256:" + "c" * 64}
 
 
 class LawfulCensusTests(unittest.TestCase):
@@ -68,7 +68,8 @@ class LawfulCensusTests(unittest.TestCase):
                  claiming_categories=[], exact_claim_count=0),
              row("sr:2", unstamped=True),
              row("sr:3", mismatched=True),
-             row("sr:4", synthetic_only=True),
+             row("sr:4", synthetic_only=True, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0),
              row("sr:5", no_lawful_home=True)],
             "gen-1", HASHES, booking_allowed=True,
             canonical_promoted=True)

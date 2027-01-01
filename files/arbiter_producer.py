@@ -179,12 +179,8 @@ def _census_leg_identity(row):
     matches the exact signed identity, and an alias spelling
     of the signed market still does. Odds never identity.
     """
-    row = row if isinstance(row, dict) else {}
-    probe = dict(row)
-    if not probe.get("eventId"):
-        probe["eventId"] = str(row.get("event_id") or "")
-    return tuple("" if part is None else str(part)
-                 for part in leg_parity.signed_leg_identity(probe))
+    import arbiter_census_recount as acr
+    return acr.identity_tuple(row)
 
 
 def _census_identity_record(row):
@@ -4702,6 +4698,10 @@ def fresh_census_from_result(result, applied=None, now=None,
             "exclusion_reason": str(
                 applied_row.get("exclusion_reason") or ""),
         })
+    for _claim, leg in acr._slip_legs(slips_artefact):
+        disagreement = acr.alias_disagreement(leg)
+        if disagreement and disagreement not in identity_reasons:
+            identity_reasons.append(disagreement)
     # Exact coverage derives from the slips artefact row by
     # row. Population flags alone never claim exact coverage.
     derived = acr.derive_rows(finals, slips_artefact)
@@ -4734,16 +4734,16 @@ def fresh_census_from_result(result, applied=None, now=None,
             "exception": exception,
         }))
     hashes = artefact_hashes
-    if not isinstance(hashes, dict) or not hashes \
-            or "applied_rows" in hashes:
+    if not acr.valid_artefact_hashes(hashes):
         # Separate named hashes recomputed from the artefacts
         # themselves. The census is built before sidecars are
         # written, so hashing files on disk would bind a stale
         # earlier pass; the in-memory artefacts are this pass.
+        # A supplied blob or stale shape is never trusted.
         hashes = {
-            "verdicts": _artefact_hash(list(applied)),
-            "slips": _artefact_hash(slips_artefact),
-            "signed_finals": _artefact_hash(finals),
+            "verdicts": acr.artefact_hash(list(applied)),
+            "slips": acr.artefact_hash(slips_artefact),
+            "signed_finals": acr.artefact_hash(finals),
         }
     # Bind the census to the governing generation from every
     # artefact that carries one. Disagreement refuses by name;
@@ -4784,6 +4784,11 @@ def fresh_census_from_result(result, applied=None, now=None,
         rows, generation_id, hashes,
         booking_allowed=booking_allowed,
         canonical_promoted=canonical_promoted, now=now)
+    census["skipped_no_bet_event_ids"] = skipped_no_bet_ids
+    census["skipped_buffer_event_ids"] = skipped_buffer_ids
+    census["skipped_no_bet_finals"] = len(skipped_no_bet_ids)
+    census["skipped_buffer_finals"] = len(skipped_buffer_ids)
+    census["census_hash"] = acr.census_hash(census)
     census["recount"] = acr.recount_census(
         census, signed_finals=finals, slips=slips_artefact)
     reasons = acr.withholding_reasons(census)
@@ -4814,10 +4819,6 @@ def fresh_census_from_result(result, applied=None, now=None,
         census["canonical_promoted"] = False
         census["withheld"] = True
         census["census_hash"] = acr.census_hash(census)
-    census["skipped_no_bet_finals"] = len(skipped_no_bet_ids)
-    census["skipped_buffer_finals"] = len(skipped_buffer_ids)
-    census["skipped_no_bet_event_ids"] = skipped_no_bet_ids
-    census["skipped_buffer_event_ids"] = skipped_buffer_ids
     census["row_source"] = "arbiter_producer.build"
     return census
 
