@@ -282,7 +282,11 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         return letterDigit
           || (upperToken && (!textField || sequenceToken));
       };
-      for (const match of decoded.matchAll(/\b[A-Za-z0-9](?:[ ._-]*[A-Za-z0-9]){5}\b/g)) {
+      for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
+        if (tokenRefuses(match[0])) return true;
+      }
+      for (const match of decoded.matchAll(
+        /\b[A-Za-z0-9](?:[ ._-]+[A-Za-z0-9]){5}\b/g)) {
         const token = match[0].replace(/[^A-Za-z0-9]/g, '');
         if (token.length === 6 && tokenRefuses(token)) return true;
       }
