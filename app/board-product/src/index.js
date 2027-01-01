@@ -801,7 +801,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
   'handicap', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'county', 'albion', 'wanderers', 'athletic', 'rovers', 'county',
-  'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union']);
+  'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win']);
 const fragmentPair = (text) => {
   const toks = String(text).split(/[^A-Za-z0-9]+/).filter(Boolean);
   const frags = toks.filter((w) => w.length >= 2 && w.length <= 5
@@ -969,6 +969,38 @@ const HONEST_PADDED_JOINS = new Set(['goalsnot', 'bonusterms', 'bonusnot', 'term
 const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
 const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/)
   .filter(Boolean);
+const shortFragment = (tok) => tok.length >= 1 && tok.length <= 5
+  && !/^(v|vs)$/i.test(tok)
+  && !FRAGMENT_WORDS.has(tok.toLowerCase())
+  && !HONEST_LONG.has(tok.toLowerCase())
+  && !HONEST_SIX.has(tok.toLowerCase())
+  && !CLUB_ABBREV.has(tok.toLowerCase())
+  && !(tok.length >= 4 && isTitleWord(tok))
+  && ((/[A-Za-z]/.test(tok) && tok.length >= 2)
+    || (tok.length === 1 && /^\d$/.test(tok)));
+const longSpaceCode = (text) => {
+  const folded = foldConfusables(String(text));
+  const toks = [...folded.matchAll(/[A-Za-z0-9]+/g)]
+    .map((m) => [m[0], m.index, m.index + m[0].length]);
+  for (let i = 0; i + 1 < toks.length; i++) {
+    for (const [longTok, shortTok] of [[toks[i][0], toks[i + 1]],
+        [toks[i + 1][0], toks[i]]]) {
+      const [shortText, ss, se] = shortTok;
+      if (/^\d$/.test(shortText)
+          && (!['fixture', 'ambiguous', 'missing', 'provider',
+            'bookmaker', 'source', 'family', 'channel', 'level',
+            'verdict'].includes(longTok.toLowerCase())
+            || folded[ss - 1] === '.' || folded[se] === '.')) continue;
+      if (longTok.length >= 6
+          && (HONEST_LONG.has(longTok.toLowerCase())
+            || HONEST_SIX.has(longTok.toLowerCase()))
+          && shortFragment(shortText)) return true;
+    }
+  }
+  return false;
+};
+const builderShortfall = (text) => /^(pool exhausted at \d+ lawful legs, never padded|live rebind left \d+ lawful legs below target \d+|Featured slot 12 category not named yet.*)$/
+  .test(String(text));
 const longSuffixCode = (text, underscore = false) => {
   const re = underscore ? /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+/g
     : /[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g;
@@ -1164,6 +1196,9 @@ const classifyCodeRefuse = (slip, rowCode) => {
         if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
         const x = v[k];
         const known0 = KNOWN_BY_CTX[ctx];
+        if (HONEST_LONG.has(k.toLowerCase()) && typeof x === 'string'
+            && (!known0 || !known0.has(k))
+            && codeTokens(x).some(shortFragment)) return true;
         if (longSuffixCode(k) || (typeof x === 'string'
             && longSuffixCode(x, true)
             && (ctx === 'unknown' || !known0 || !known0.has(k)
@@ -1218,8 +1253,8 @@ const classifyCodeRefuse = (slip, rowCode) => {
   const legToks = [];
   const strictToks = [];
   for (const entry of freeTexts) {
-    if (entry.reason && entry.text.startsWith(
-      'Featured slot 12 category not named yet')) continue;
+    if (entry.reason && builderShortfall(entry.text)) continue;
+    if (longSpaceCode(entry.text)) return true;
     if (entry.reason && entry.text.length > 500) return true;
     if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
     const toks = codeTokens(entry.text);
@@ -1237,8 +1272,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     return true;
   }
   return splitCodeIn([...unknownToks, ...legToks,
-    ...freeTexts.filter((e) => !e.leg && !(e.reason && e.text.startsWith(
-        'Featured slot 12 category not named yet')))
+    ...freeTexts.filter((e) => !e.leg && !(e.reason && builderShortfall(e.text)))
       .flatMap((e) => codeTokens(e.text))]
     .filter((t) => !/^\d$/.test(t) && !/^(v|vs)$/i.test(t)), rowCode, false, true);
 };

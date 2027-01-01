@@ -1276,3 +1276,41 @@ test('round26 admin nested padded three frag long suffix mls', () => {
     assert.equal(ok(row({ legs: [leg({ fixture })] })), true, fixture);
   }
 });
+
+test('round27 admin long honest space fragment honest markets', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const [field, value] of [
+      ['narrative_summary', 'fixture ab12'],
+      ['sharp_reason', 'ambiguous xy99'],
+      ['arbiter_reason', 'fixture 1'],
+      ['fixture', 'Fixture AB12 v Chelsea'],
+      ['market', 'Ambiguous XY99'],
+      ['reason', 'fixture ab12'],
+      ['family', 'missing ab12'],
+      ['source', 'provider xy99']]) {
+    assert.equal(ok(row({ legs: [leg({ [field]: value })] })), false,
+      field + ' ' + value);
+  }
+  assert.equal(ok(row({ fixture: 'ab12' })), false);
+  assert.equal(ok(row({ ambiguous: 'xy99' })), false);
+  for (const [market, outcome] of [['Both Teams To Score', 'Yes'],
+      ['Half Time/Full Time', 'Home/Home'], ['Win To Nil', 'Yes']]) {
+    assert.equal(ok(row({ legs: [leg({ market, outcome })] })), true,
+      market);
+  }
+  for (const reason of [
+      'pool exhausted at 3 lawful legs, never padded',
+      'pool exhausted at 12 lawful legs, never padded',
+      'live rebind left 3 lawful legs below target 5']) {
+    assert.equal(ok(row({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason })), true, reason);
+  }
+});

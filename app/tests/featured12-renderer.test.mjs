@@ -1860,3 +1860,49 @@ test('round26 nested padded three frag long suffix mls', () => {
       .includes('TEST09'), true, fixture);
   }
 });
+
+test('round27 long honest space fragment honest markets', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const [field, value] of [
+      ['narrative_summary', 'fixture ab12'],
+      ['sharp_reason', 'ambiguous xy99'],
+      ['arbiter_reason', 'fixture 1'],
+      ['fixture', 'Fixture AB12 v Chelsea'],
+      ['market', 'Ambiguous XY99'],
+      ['reason', 'fixture ab12'],
+      ['family', 'missing ab12'],
+      ['source', 'provider xy99']]) {
+    assert.equal(served(row({ legs: [leg({ [field]: value })] })), null,
+      field + ' ' + value);
+    assert.equal(client({ legs: [leg({ [field]: value })] })
+      .includes('TEST09'), false, field + ' ' + value);
+  }
+  assert.equal(served(row({ fixture: 'ab12' })), null);
+  assert.equal(client({ fixture: 'ab12' }).includes('TEST09'), false);
+  assert.equal(served(row({ ambiguous: 'xy99' })), null);
+  assert.equal(client({ ambiguous: 'xy99' }).includes('TEST09'), false);
+  for (const [market, outcome] of [['Both Teams To Score', 'Yes'],
+      ['Half Time/Full Time', 'Home/Home'], ['Win To Nil', 'Yes']]) {
+    assert.equal(served(row({ legs: [leg({ market, outcome })] })),
+      'TEST09', market);
+    assert.equal(client({ legs: [leg({ market, outcome })] })
+      .includes('TEST09'), true, market);
+  }
+  for (const reason of [
+      'pool exhausted at 3 lawful legs, never padded',
+      'pool exhausted at 12 lawful legs, never padded',
+      'live rebind left 3 lawful legs below target 5']) {
+    assert.equal(served(row({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason })), 'TEST09', reason);
+    assert.equal(client({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason }).includes('TEST09'), true, reason);
+  }
+});
