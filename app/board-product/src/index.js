@@ -281,7 +281,7 @@ function safeCategory(v) {
 function safeName(v) {
   if (typeof v !== 'string' || v.length > 256) return null;
   const t = v.trim();
-  if (!t || t.length > 80 || codeShaped(t) || codePhrasing(t)) return null;
+  if (!t || t.length > 80 || codeShaped(t)) return null;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
 }
 const upperDigitCount = (v) => (v?.match(/[A-Z0-9]/g) ?? []).length;
@@ -304,7 +304,9 @@ function honestTitleForm(category, name) {
 // to the approved or contract name, so a hostile display_name
 // never reaches a dashboard surface.
 export function safeDisplayName(value, fallback) {
-  return safeName(value) ?? fallback;
+  const name = safeName(value);
+  if (!name || codePhrasing(name)) return fallback;
+  return name;
 }
 // SportyBet load link, rebuilt from the code only. The shape is
 // the booker recorded shareURL shape, the same rule the report
@@ -606,7 +608,13 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const trimmerText = out.trimmer ? [out.trimmer.note, out.trimmer.warning,
     ...(out.trimmer.weakestLegs ?? []).flatMap((l) =>
       [l.game, l.market, l.selection])] : [];
-  if (codePhrasing([out.name, out.label, out.shortfall, ...trimmerText]
+  const fixedLabels = ['Booked.',
+    'Lottery ticket: long slip, honest hit rate is low.',
+    'Empty today: no clean legs qualified. Ships empty, never padded.',
+    'Named exception: no code or link on this row.'];
+  if (codePhrasing([out.name === def51?.name ? null : out.name,
+    fixedLabels.includes(out.label) ? null : out.label,
+    out.shortfall, ...trimmerText]
     .filter(Boolean).join(' '))) {
     out.name = def51?.name ?? name ?? 'Slip';
     out.display_name = out.name;
@@ -714,7 +722,10 @@ export function unknownCategoryRow(entry) {
     && categoryCount
       + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
   const name = def51?.name
-    ?? (crossField ? 'Unnamed category' : derivedName)
+    ?? (crossField || (codePhrasing(`${category ?? ''} ${derivedName ?? ''}`)
+      && /(code|otp|password|secret|token|pin|auth|promo|credential|passkey)/i
+        .test(`${category ?? ''} ${derivedName ?? ''}`))
+      ? 'Unnamed category' : derivedName)
     ?? 'Unnamed category';
   return {
     category, name, layer: def51?.layer ?? null, code: null, legs: 0,
@@ -943,7 +954,7 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'shortfallReason')
         ?? readField(slip, 'reason') ?? readField(slip, 'label'), 240);
     const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target');
-    const slipJoin = codePhrasing([shortfallReason,
+    const slipJoin = codePhrasing([shortfallReason === INVALID_CODE_LABEL ? null : shortfallReason,
       ...legs.flatMap((l) => [l.fixture, l.market, l.outcome,
         l.specifier])].filter(Boolean).join(' '));
     return { key, name, status, code,
@@ -1681,7 +1692,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const surfaceLabel = boundLabel(readField(source, 'label'),
           def.category === 'lottery_ticket'
             ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.');
-        const surfaceJoin = codePhrasing([surfaceLabel,
+        const surfaceJoin = codePhrasing([
+          ['Booked.', 'Lottery ticket: long slip, honest hit rate is low.']
+            .includes(surfaceLabel) ? null : surfaceLabel,
           surfaceTrimmer?.note, surfaceTrimmer?.warning,
           ...(surfaceTrimmer?.weakestLegs ?? []).flatMap((l) =>
             [l.game, l.market, l.selection])].filter(Boolean).join(' '));
