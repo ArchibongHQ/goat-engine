@@ -447,11 +447,12 @@ const codePhrasing = (t) => {
   const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
-    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share'];
+    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
+    'otp', 'auth', 'credential', 'passkey', 'promo'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
-    && (w.includes('code') || w.includes('book')))) return true;
+    && stems.some((stem) => w.includes(stem)))) return true;
   if (!words.some(isTrigger)) return false;
   if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
   const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));

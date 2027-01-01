@@ -1038,3 +1038,26 @@ test('68 embedded trigger synonyms gen main id', () => {
       market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }] });
   assert.ok(JSON.stringify(clean).includes('gen-2026-12-29-main'));
 });
+
+test('69 fixture every field provenance scrubbed', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [
+      { eventId: 'sr:match:1', home: 'code', kickoffWat: 'teston',
+        away: 'B', league: 'L', pick: 'Over', rationale: 'plain' },
+      { eventId: 'sr:match:2', home: 'A', away: 'B',
+        explanation: { missing: ['code', 'teston'] },
+        xgProvenance: { xg_source: 'code teston' } }],
+    counts: {} }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view.fixtures)));
+});
+
+test('70 fused stems and cue synonyms scrubbed', () => {
+  for (const text of ['passwordteston', 'testonpassword', 'secretteston',
+    'keyteston', 'unlockteston', 'otp teston', 'auth teston',
+    'credential teston', 'passkey teston', 'promo teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: '1X', pick: '1', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean.selections)), text);
+  }
+});

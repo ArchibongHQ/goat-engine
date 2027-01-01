@@ -362,7 +362,8 @@ function xgProvenance(v) {
   const out = {};
   for (const key of XG_PROVENANCE_FIELDS) {
     out[key] = typeof v?.[key] === 'string'
-      && /^[A-Za-z0-9 _+\-]{1,80}$/.test(v[key]) ? v[key] : null;
+      && /^[A-Za-z0-9 _+\-]{1,80}$/.test(v[key])
+      && !codePhrasing(v[key]) ? v[key] : null;
   }
   for (const key of ['low_confidence', 'xg_low_confidence',
     'xg_home_low_confidence', 'xg_away_low_confidence']) {
@@ -889,16 +890,21 @@ function cleanFixture(f) {
     } : null,
   };
   if (codePhrasing([out.home, out.away, out.league, out.pick,
-    out.rationale, out.runnerUp, out.explanation?.story,
+    out.kickoffWat, out.rationale, out.runnerUp, out.explanation?.story,
     out.explanation?.alternative, out.explanation?.note,
+    ...(out.explanation?.missing ?? []),
+    ...Object.values(out.xgProvenance ?? {}),
     ...(out.labels ?? [])].filter(Boolean).join(' '))) {
-    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
-      'runnerUp']) out[f] = null;
+    for (const f of ['home', 'away', 'league', 'pick', 'kickoffWat',
+      'rationale', 'runnerUp']) out[f] = null;
     out.labels = [];
+    out.xgProvenance = null;
+    out.xgLabel = null;
     if (out.explanation) {
       out.explanation.story = null;
       out.explanation.alternative = null;
       out.explanation.note = null;
+      out.explanation.missing = [];
     }
   }
   return out;
@@ -964,11 +970,12 @@ const codePhrasing = (t) => {
   const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
-    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share'];
+    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
+    'otp', 'auth', 'credential', 'passkey', 'promo'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
-    && (w.includes('code') || w.includes('book')))) return true;
+    && stems.some((stem) => w.includes(stem)))) return true;
   if (!words.some(isTrigger)) return false;
   if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
   const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
