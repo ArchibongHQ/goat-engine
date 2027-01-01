@@ -349,7 +349,7 @@ def _short_fragment(tok):
         and not (len(tok)>=4 and _is_title_word(tok)) \
         and ((any(c.isalpha() for c in tok) and len(tok)>=2)
              or (len(tok)==1 and tok.isdigit()))
-def _long_space_code(text):
+def _long_space_code(text,leg=False):
     """Long honest word beside a short non-honest fragment."""
     folded=_fold_confusables(str(text))
     toks=[(m.group(0),m.start(),m.end())
@@ -366,6 +366,28 @@ def _long_space_code(text):
             if len(long_tok)>=6 and (long_tok.lower() in _HONEST_LONG
                     or long_tok.lower() in _HONEST_SIX) \
                     and _short_fragment(short_tok):
+                return True
+            if long_tok.lower() in ("fixture","ambiguous","missing",
+                    "provider","bookmaker","source","family","channel",
+                    "level","verdict") and (
+                    (len(short_tok)==1 and short_tok.isalpha())
+                    or (short_tok.isdigit() and len(short_tok)>=2)):
+                return True
+            if leg and 2<=len(short_tok)<=5 \
+                    and any(c.isalpha() for c in short_tok) \
+                    and any(c.isdigit() for c in short_tok) \
+                    and short_tok.lower() not in _FRAGMENT_WORDS \
+                    and short_tok.lower() not in _HONEST_LONG \
+                    and short_tok.lower() not in _HONEST_SIX \
+                    and short_tok.lower() not in _CLUB_ABBREV \
+                    and not re.fullmatch(r"[Uu](18|19|20|21|23)",
+                                         short_tok) \
+                    and (long_tok.lower() in _FRAGMENT_WORDS
+                         or long_tok.lower() in _HONEST_LONG
+                         or long_tok.lower() in _HONEST_SIX
+                         or long_tok.lower() in _CLUB_ABBREV
+                         or (len(long_tok)>=4
+                             and _is_title_word(long_tok))):
                 return True
     return False
 def _hyphen_pair_code(text):
@@ -386,8 +408,8 @@ def _hyphen_pair_code(text):
     return False
 def _builder_shortfall(text):
     return bool(re.fullmatch(
-        r"pool exhausted at \d+ lawful legs, never padded"
-        r"|live rebind left \d+ lawful legs below target \d+"
+        r"pool exhausted at \d{1,3} lawful legs, never padded"
+        r"|live rebind left \d{1,3} lawful legs below target \d{1,2}"
         r"|Featured slot 12 category not named yet.*",str(text)))
 def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
     """Split alias code among fragments, filler word or not."""
@@ -555,12 +577,14 @@ def _classify_code_refuse(slip):
                 if nodes[0]>3000: return True
                 k=str(k)
                 _known0=_KNOWN_BY_CTX.get(ctx)
-                if k.lower() in _HONEST_LONG and isinstance(x,str) \
+                if _fold_confusables(k).lower() in _HONEST_LONG \
+                        and isinstance(x,str) \
                         and (_known0 is None or k not in _known0) \
                         and any(_short_fragment(tok)
                                 for tok in _code_tokens(x)):
                     return True
-                if _long_suffix_code(k) or (isinstance(x,str)
+                if _long_suffix_code(k, _known0 is None
+                        or k not in _known0) or (isinstance(x,str)
                         and _long_suffix_code(x,True)
                         and (ctx=="unknown" or _known0 is None
                              or k not in _known0 or k in _LEG_FREE
@@ -622,7 +646,10 @@ def _classify_code_refuse(slip):
                 r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",
                 text):
             continue
-        if _long_space_code(text) or _hyphen_pair_code(text): return True
+        if _long_space_code(text,is_leg) or _hyphen_pair_code(text):
+            return True
+        if is_leg and re.search(r"\b\d{2,}\.\d{2,}\b",text):
+            return True
         toks=_code_tokens(text)
         if len(toks)>200: return True
         if _whole_code_in(toks,False,is_leg) \

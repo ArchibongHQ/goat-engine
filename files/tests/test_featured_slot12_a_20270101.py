@@ -1277,3 +1277,52 @@ class ReviewRound12(unittest.TestCase):
         self.assertIn("TEST09", render(row(generation_id="g1")))
         self.assertIn("TEST09", render(
             row(kickoff="2027-01-01T20:00:00+01:00")))
+
+    def test_round29_honest_token_fragment_folded_key_bounds(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for market, outcome in (
+                ("Both Teams To Score ab12", "Yes"),
+                ("Half Time/Full Time ab12", "Home/Home"),
+                ("Win To Nil ab12", "Yes"),
+                ("Over 12.34", "Over 12.34")):
+            with self.subTest(market=market):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(market=market, outcome=outcome)])))
+        self.assertNotIn("TEST09", render(row(legs=[
+            leg(fixture="Arsenal ab12 v Chelsea")])))
+        self.assertNotIn("TEST09", render(row(**{"fixturé": "ab12"})))
+        self.assertNotIn("TEST09", render(
+            row(guidance={"fixture_ab12": 1})))
+        for value in ("fixture a", "fixture 1234", "fixture 12.34"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
+        for reason in (
+                "pool exhausted at 123456 lawful legs, never padded",
+                "live rebind left 123456 lawful legs below target 654321"):
+            with self.subTest(reason=reason):
+                self.assertNotIn("TEST09", render(row(
+                    status="SHORT_SHIPPED", shortfall_reason=reason)))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(market="Over 10.5", outcome="Over 10.5")])))
+        self.assertIn("TEST09", render(row(
+            status="SHORT_SHIPPED",
+            shortfall_reason="pool exhausted at 123 lawful legs, never padded")))

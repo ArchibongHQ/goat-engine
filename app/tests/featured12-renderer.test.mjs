@@ -1952,3 +1952,50 @@ test('round28 title suffix long suffix honest clubs', () => {
   assert.equal(client({ kickoff: '2027-01-01T20:00:00+01:00' })
     .includes('TEST09'), true);
 });
+
+test('round29 honest token fragment folded key bounds', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const [market, outcome] of [
+      ['Both Teams To Score ab12', 'Yes'],
+      ['Half Time/Full Time ab12', 'Home/Home'],
+      ['Win To Nil ab12', 'Yes'],
+      ['Over 12.34', 'Over 12.34']]) {
+    assert.equal(served(row({ legs: [leg({ market, outcome })] })),
+      null, market);
+    assert.equal(client({ legs: [leg({ market, outcome })] })
+      .includes('TEST09'), false, market);
+  }
+  assert.equal(served(row({ legs: [leg({
+    fixture: 'Arsenal ab12 v Chelsea' })] })), null);
+  assert.equal(client({ legs: [leg({
+    fixture: 'Arsenal ab12 v Chelsea' })] }).includes('TEST09'), false);
+  assert.equal(served(row({ 'fixturé': 'ab12' })), null);
+  assert.equal(client({ 'fixturé': 'ab12' }).includes('TEST09'), false);
+  assert.equal(served(row({ guidance: { fixture_ab12: 1 } })), null);
+  assert.equal(client({ guidance: { fixture_ab12: 1 } })
+    .includes('TEST09'), false);
+  for (const value of ['fixture a', 'fixture 1234', 'fixture 12.34']) {
+    assert.equal(served(row({ legs: [leg({
+      narrative_summary: value })] })), null, value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), false, value);
+  }
+  for (const reason of [
+      'pool exhausted at 123456 lawful legs, never padded',
+      'live rebind left 123456 lawful legs below target 654321']) {
+    assert.equal(served(row({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason })), null, reason);
+    assert.equal(client({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason }).includes('TEST09'), false, reason);
+  }
+  assert.equal(served(row({ legs: [leg({ market: 'Over 10.5',
+    outcome: 'Over 10.5' })] })), 'TEST09');
+});

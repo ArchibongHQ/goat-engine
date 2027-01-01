@@ -450,7 +450,7 @@ const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
   && !(tok.length >= 4 && isTitleWord(tok))
   && ((/[A-Za-z]/.test(tok) && tok.length >= 2)
     || (tok.length === 1 && /^\d$/.test(tok)));
-const longSpaceCode = (text) => {
+const longSpaceCode = (text, leg = false) => {
   const folded = foldConfusables(String(text));
   const toks = [...folded.matchAll(/[A-Za-z0-9]+/g)]
     .map((m) => [m[0], m.index, m.index + m[0].length]);
@@ -467,6 +467,27 @@ const longSpaceCode = (text) => {
           && (HONEST_LONG.has(longTok.toLowerCase())
             || HONEST_SIX.has(longTok.toLowerCase()))
           && shortFragment(shortText)) return true;
+      if (['fixture', 'ambiguous', 'missing', 'provider', 'bookmaker',
+          'source', 'family', 'channel', 'level', 'verdict']
+          .includes(longTok.toLowerCase())
+          && ((shortText.length === 1 && /^[A-Za-z]$/.test(shortText))
+            || (/^\d+$/.test(shortText) && shortText.length >= 2))) {
+        return true;
+      }
+      if (leg && shortText.length >= 2 && shortText.length <= 5
+          && /[A-Za-z]/.test(shortText) && /\d/.test(shortText)
+          && !FRAGMENT_WORDS.has(shortText.toLowerCase())
+          && !HONEST_LONG.has(shortText.toLowerCase())
+          && !HONEST_SIX.has(shortText.toLowerCase())
+          && !CLUB_ABBREV.has(shortText.toLowerCase())
+          && !/^[Uu](18|19|20|21|23)$/.test(shortText)
+          && (FRAGMENT_WORDS.has(longTok.toLowerCase())
+            || HONEST_LONG.has(longTok.toLowerCase())
+            || HONEST_SIX.has(longTok.toLowerCase())
+            || CLUB_ABBREV.has(longTok.toLowerCase())
+            || (longTok.length >= 4 && isTitleWord(longTok)))) {
+        return true;
+      }
     }
   }
   return false;
@@ -488,7 +509,7 @@ const hyphenPairCode = (text) => {
   }
   return false;
 };
-const builderShortfall = (text) => /^(pool exhausted at \d+ lawful legs, never padded|live rebind left \d+ lawful legs below target \d+|Featured slot 12 category not named yet.*)$/
+const builderShortfall = (text) => /^(pool exhausted at \d{1,3} lawful legs, never padded|live rebind left \d{1,3} lawful legs below target \d{1,2}|Featured slot 12 category not named yet.*)$/
   .test(String(text));
 const longSuffixCode = (text, underscore = false) => {
   const re = underscore ? /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+/g
@@ -686,10 +707,10 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
          const x = v[k];
         const known0 = KNOWN_BY_CTX[ctx];
-        if (HONEST_LONG.has(k.toLowerCase()) && typeof x === 'string'
+        if (HONEST_LONG.has(foldConfusables(k).toLowerCase()) && typeof x === 'string'
             && (!known0 || !known0.has(k))
             && codeTokens(x).some(shortFragment)) return true;
-        if (longSuffixCode(k) || (typeof x === 'string'
+        if (longSuffixCode(k, !known0 || !known0.has(k)) || (typeof x === 'string'
             && longSuffixCode(x, true)
             && (ctx === 'unknown' || !known0 || !known0.has(k)
               || LEG_FREE.has(k) || STRICT_FREE.has(k)
@@ -746,7 +767,9 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
     if (entry.reason && builderShortfall(entry.text)) continue;
      if (entry.reason && entry.text.length > 500) return true;
      if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
-    if (longSpaceCode(entry.text) || hyphenPairCode(entry.text)) return true;
+    if (longSpaceCode(entry.text, entry.leg)
+        || hyphenPairCode(entry.text)) return true;
+    if (entry.leg && /\b\d{2,}\.\d{2,}\b/.test(entry.text)) return true;
     const toks = codeTokens(entry.text);
      if (toks.length > 200) return true;
      if (wholeCodeIn(toks, rowCode, false, entry.leg)

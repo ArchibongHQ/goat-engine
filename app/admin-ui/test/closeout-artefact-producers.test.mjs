@@ -1349,3 +1349,39 @@ test('round28 admin title suffix long suffix honest clubs', () => {
   assert.equal(ok(row({ generation_id: 'g1' })), true);
   assert.equal(ok(row({ kickoff: '2027-01-01T20:00:00+01:00' })), true);
 });
+
+test('round29 admin honest token fragment folded key bounds', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const [market, outcome] of [
+      ['Both Teams To Score ab12', 'Yes'],
+      ['Half Time/Full Time ab12', 'Home/Home'],
+      ['Win To Nil ab12', 'Yes'],
+      ['Over 12.34', 'Over 12.34']]) {
+    assert.equal(ok(row({ legs: [leg({ market, outcome })] })), false,
+      market);
+  }
+  assert.equal(ok(row({ legs: [leg({
+    fixture: 'Arsenal ab12 v Chelsea' })] })), false);
+  assert.equal(ok(row({ 'fixturé': 'ab12' })), false);
+  assert.equal(ok(row({ guidance: { fixture_ab12: 1 } })), false);
+  for (const value of ['fixture a', 'fixture 1234', 'fixture 12.34']) {
+    assert.equal(ok(row({ legs: [leg({
+      narrative_summary: value })] })), false, value);
+  }
+  for (const reason of [
+      'pool exhausted at 123456 lawful legs, never padded',
+      'live rebind left 123456 lawful legs below target 654321']) {
+    assert.equal(ok(row({ status: 'SHORT_SHIPPED',
+      shortfall_reason: reason })), false, reason);
+  }
+  assert.equal(ok(row({ legs: [leg({ market: 'Over 10.5',
+    outcome: 'Over 10.5' })] })), true);
+});
