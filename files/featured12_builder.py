@@ -3395,7 +3395,7 @@ def _cross_row_fragment_indexes(slips):
                                 "share_code","narrative_summary","reason",
                                 "note","fixture","market","outcome","odds",
                                 "bookie_odds","league","home","away",
-                                "specifier"):
+                                "specifier","target_legs","joint_hit_prob","slip_ev","bookingCode","bookingCodes","loadURL","booking_link","sportybet_link","sportyBetLink","share_url","booking_url","sportybetLink","targetLegs","jointHitProb","slipEv"):
                             collect(k,depth+1,"__key")
                 for k,x in v.items():
                     if parent in ("outcomes","declared_partition",
