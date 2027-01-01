@@ -217,7 +217,7 @@ def build_receipt(*, board_date, generation_id, settled_head,
     if not isinstance(owner_claim, str) or not owner_claim.strip():
         _refuse("board owner claim identity is absent")
     coverage = signed_final_coverage or {}
-    if coverage.get("uncovered") != 0 \
+    if coverage.get("uncovered") != 0 or isinstance(coverage.get("uncovered"), bool) \
             or coverage.get("recount_ok") is not True:
         _refuse("signed-final coverage is not exact and recounted")
     arbiter = dict(arbiter or {})
@@ -468,6 +468,21 @@ def validate_receipt_doc(doc):
     problems = []
     if not isinstance(doc, dict):
         return ["frozen receipt is not a record"]
+    allowed = {"schema", "schema_version", "board_date",
+               "generation_id", "settled_head", "live_head",
+               "manifest_digest", "owner_claim", "created_at",
+               "rows", "state_counts", "unique_codes",
+               "reload_calls", "alias_groups", "artefacts",
+               "signed_final_coverage", "arbiter", "enrichment",
+               "early_carried", "supersedes", "content_hash"}
+    if set(doc) - allowed:
+        problems.append("frozen receipt carries extra fields")
+    try:
+        import datetime as _dt
+        _dt.date.fromisoformat(doc.get("board_date") or "")
+    except (ValueError, TypeError):
+        problems.append("frozen receipt board date is not a "
+                        "real calendar date")
     if doc.get("schema") != SCHEMA \
             or doc.get("schema_version") != SCHEMA_VERSION:
         problems.append("frozen receipt schema mismatch")
@@ -506,6 +521,15 @@ def validate_receipt_doc(doc):
         if row.get("section") != section or row.get("slot") != slot \
                 or isinstance(row.get("slot"), bool):
             problems.append("frozen receipt row order broken")
+        if set(row) - {"section", "slot", "source_key",
+                       "display_name", "state", "row_id", "reason",
+                       "code", "link", "requested_leg_count",
+                       "booked_leg_count", "leg_set_hash",
+                       "leg_identity_hash", "combined_odds",
+                       "reload_verified", "reload_leg_count",
+                       "reload_drift", "journal_entry_id",
+                       "canonical_row_id"}:
+            problems.append("frozen receipt row extra fields")
         state = row.get("state")
         if state not in STATES:
             problems.append("frozen receipt row unknown state")
@@ -527,7 +551,7 @@ def validate_receipt_doc(doc):
             problems.append("duplicate frozen receipt row identity")
         seen.add(identity)
         if state in ("lawful_empty", "named_exception"):
-            if row.get("code") or row.get("link"):
+            if "code" in row or "link" in row:
                 problems.append("codeless row carries borrowed code")
             if not isinstance(row.get("reason"), str) \
                     or not row["reason"].strip() \
@@ -600,15 +624,29 @@ def validate_receipt_doc(doc):
     if doc.get("unique_codes") != sorted(booked):
         problems.append("frozen receipt unique codes disagree "
                         "with booked rows")
-    if doc.get("reload_calls") != len(booked):
+    if doc.get("reload_calls") != len(booked) or isinstance(doc.get("reload_calls"), bool):
         problems.append("unique codes do not equal reload calls")
     artefacts = doc.get("artefacts")
     if not isinstance(artefacts, dict) \
             or set(artefacts) != set(ARTEFACT_NAMES):
         problems.append("frozen receipt artefact set incomplete")
     else:
+        expected_files = {
+            "journal": "booking_%s_journal.json" % doc.get(
+                "board_date"),
+            "booking_file": "booking_%s.json" % doc.get(
+                "board_date"),
+            "codes": "codes.json", "slips": "slips.json",
+            "report": "report.html", "verdicts": "verdicts.json",
+            "enrichment_census": "aimode_enrichment_census.json",
+            "checklist": "checklist.json"}
         for name in ARTEFACT_NAMES:
             entry = artefacts[name]
+            if isinstance(entry, dict) and entry.get("file") != \
+                    expected_files[name]:
+                problems.append(
+                    "frozen artefact identity not bound to its "
+                    "expected file")
             if not isinstance(entry, dict) \
                     or not isinstance(entry.get("file"), str) \
                     or entry["file"] != os.path.basename(
@@ -621,10 +659,12 @@ def validate_receipt_doc(doc):
                 problems.append("frozen artefact entry malformed")
     coverage = doc.get("signed_final_coverage")
     coverage = coverage if isinstance(coverage, dict) else {}
-    if coverage.get("uncovered") != 0 \
+    if coverage.get("uncovered") != 0 or isinstance(coverage.get("uncovered"), bool) \
             or coverage.get("recount_ok") is not True:
         problems.append("signed-final coverage not exact")
     arbiter = doc.get("arbiter")
+    if not isinstance(arbiter, dict) or not arbiter:
+        problems.append("Arbiter authority record absent")
     arbiter = arbiter if isinstance(arbiter, dict) else {}
     if arbiter.get("degraded") is True and (
             arbiter.get("judge_claim_allowed") is not False
