@@ -1098,9 +1098,13 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
     # writer just made. A side absent there, or carrying any
     # other source, counts accepted at most and consumed zero.
     readback_by_event = {}
-    if os.path.exists(events_path):
-        with open(events_path, encoding="utf-8") as handle:
-            readback = json.load(handle)
+    if os.path.isfile(events_path) \
+            and os.path.getsize(events_path) <= 20000000:
+        with open(events_path, "rb") as handle:
+            _raw = handle.read(20000001)
+        if len(_raw) > 20000000:
+            raise ValueError("joined events oversized")
+        readback = json.loads(_raw.decode("utf-8"))
         readback_rows = readback.get("events") or readback.get(
             "fixtures") or [] if isinstance(readback, dict) \
             else readback
@@ -2160,8 +2164,11 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
         if verdicts is None and os.path.isfile(_verdicts_path) \
                 and os.path.getsize(_verdicts_path) <= 20000000:
             try:
-                with open(_verdicts_path, encoding="utf-8") as _h:
-                    verdicts = json.load(_h)
+                with open(_verdicts_path, "rb") as _h:
+                    _raw = _h.read(20000001)
+                if len(_raw) > 20000000:
+                    raise ValueError("verdicts oversized")
+                verdicts = json.loads(_raw.decode("utf-8"))
             except (OSError, ValueError):
                 verdicts = None
         if verdicts is not None:

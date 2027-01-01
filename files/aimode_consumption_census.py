@@ -15,10 +15,9 @@ that were merely attached:
 
 Attachment never counts as joined or consumed. Joined needs an
 explicit joined stamp or a matching non-empty bucket value.
-Consumed needs an explicit consumption stamp, a matching verdict
-value, or Arbiter evidence naming the field. Affected selections
-need the consumed fixture to appear on a slip leg, or an explicit
-affected stamp.
+Expected-goals consumed needs joined readback or same-generation
+reader proof; explicit stamps alone never prove it. Affected
+selections need reader proof for expected goals.
 
 Input records are plain dicts, one per field unit. A unit is a
 fixture for referee and injuries, a team for expected goals and
@@ -1038,9 +1037,9 @@ def _verdict_rows(verdicts):
     """Verdict rows from a list or document dict.
 
     Inputs: verdict list or document dict. Outputs: row dicts.
-    Document generation is never copied into a row, so a stale
-    row inside a fresh document fails the reader generation
-    check by name.
+    Document generation is kept apart as _doc_generation and
+    counts only when it equals the record generation. Supplied
+    private keys are stripped, never trusted.
     """
     doc_gen = None
     if isinstance(verdicts, dict):
@@ -1050,6 +1049,8 @@ def _verdict_rows(verdicts):
     rows = []
     for verdict in verdicts or []:
         if isinstance(verdict, dict):
+            verdict = {k: v for k, v in verdict.items()
+                       if not str(k).startswith("_")}
             if doc_gen and not (verdict.get("generation_id")
                                 or verdict.get("generation")):
                 verdict = dict(verdict, _doc_generation=doc_gen)
@@ -2312,7 +2313,31 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                                    finding["message"]),
         })
 
+    _xg_reconcile = None
+    try:
+        from aimode_xg import reconcile_xg_counts
+        def _name(row):
+            return str(row.get("fixture") or row.get("name")
+                       or row.get("eventId")
+                       or row.get("event_id") or "")
+        _vnames = [_name(v) for v in verdict_rows
+                   if v.get("xg_home") is not None
+                   or v.get("xg_src") or v.get("xg_source")]
+        _onames = [_name(e) for e in event_rows
+                   if e.get("oracle_xg")]
+        _vnames = [n for n in _vnames if n]
+        _onames = [n for n in _onames if n and n in _vnames]
+        if _vnames:
+            _xg_reconcile = reconcile_xg_counts(
+                _vnames, _onames,
+                [n for n in _vnames if n not in _onames])
+    except Exception as _err:
+        alarms.append({
+            "code": "xg_count_reconcile_failed",
+            "field": "expected_goals",
+            "message": str(_err)})
     return {
+        "xg_reconcile": _xg_reconcile,
         "fields": out_fields,
         "alarms": alarms,
         "warnings": warnings,

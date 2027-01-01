@@ -68,8 +68,11 @@ def _load_record(run_dir):
     path = os.path.join(run_dir, JOB_NAME)
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    with open(path, "rb") as handle:
+        raw = handle.read(20000001)
+    if len(raw) > 20000000:
+        raise ValueError("verdicts file oversized: %r" % path)
+    return json.loads(raw.decode("utf-8"))
 
 
 def _job_for(run_dir, board_date, generation_id, pack, batch_size,
@@ -449,6 +452,12 @@ def _record_stage(job, agent_id, task_ids, stage, now):
         if task is None:
             raise ValueError(
                 "%s record names unknown task_id: %r" % (stage, task_id))
+        if stage == "affected" and task.get("field") in (
+                "xg", "expected_goals") and "reader_consumed" \
+                not in (task.get("milestones") or []):
+            raise ValueError(
+                "affected record names expected-goals task %r "
+                "without reader_consumed proof" % (task_id,))
         if stage in ("affected", "reader_consumed") \
                 and task["state"] != "consumed":
             raise ValueError(
