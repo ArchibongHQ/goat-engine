@@ -1845,3 +1845,46 @@ test('122 fused middle pieces and final served payload split scrub', () => {
   assert.equal(withheld.reason, 'no_board_published');
   assert.ok(!JSON.stringify(withheld.unknownRows).includes('"123"'));
 });
+
+test('123 single field short fused repeated protected tier read model', () => {
+  const board = { status: 'published', date: '2027-01-01', counts: {},
+    note: 'abc Chelsea 123',
+    coverage: { note: 'manifestABwaybill',
+      problems: [{ eventId: 'ABC_x', issue: 'C123' }] },
+    fixtures: [{ eventId: 'sr:match:1', home: 'Chelsea',
+      away: 'Arsenal', league: 'Premier League' }],
+    slips: [{ category: 'steady_2', status: 'booked', code: 'ABC123',
+      legs: 3, label: 'Booked.' },
+    { category: 'three_odds', status: 'booked', code: 'TEST06',
+      legs: 3, display_name: 'form ABC today', name: 'form ABC today',
+      shortfall: '123' }] };
+  const free = boardForTier(board, 'free-trial');
+  const ft = JSON.stringify(free);
+  assert.ok(!ft.includes('abc Chelsea 123'));
+  assert.ok(!ft.includes('manifestABwaybill'));
+  assert.ok(!ft.includes('ABC_x'));
+  const paid = boardForTier(board, 'jjc');
+  assert.ok(JSON.stringify(paid.fixtures).includes('Chelsea'));
+  assert.ok(!JSON.stringify(paid).includes('form ABC today'));
+  const repeated = boardForTier({ status: 'published',
+    date: '2027-01-01', counts: {}, note: 'ABC',
+    coverage: { problems: [{ eventId: 'sr:1', issue: 'ABC' }] },
+    fixtures: [], slips: [{ category: 'steady_2', status: 'booked',
+      code: 'ABCABC', legs: 3, label: 'Booked.' }] }, 'free-trial');
+  assert.ok(!JSON.stringify(repeated.coverage).includes('"ABC"'));
+  assert.notEqual(repeated.note, 'ABC');
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categoryVersion: 'Feeling', codeLabel: 'Lucky',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ rationale: 'Feeling form Lucky' }] });
+  assert.ok(!JSON.stringify(clean).includes('Feeling form Lucky'));
+  assert.ok(!JSON.stringify(clean).includes('"Feeling"'));
+  const rm = tierReadModel({ status: 'published', date: '2027-01-01',
+    selections: [{ home: 'form ABC today', away: 'Arsenal',
+      league: 'Premier League', rationale: 'form 123 today' }],
+    slips: [{ category: 'overnight', status: 'booked',
+      code: 'ABC123', legs: 3 }] }, 'jjc');
+  assert.ok(!JSON.stringify(rm.selections).includes('form ABC'));
+  assert.ok(!JSON.stringify(rm.selections).includes('form 123'));
+});

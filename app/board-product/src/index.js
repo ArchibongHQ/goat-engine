@@ -464,60 +464,127 @@ export const carriesBoardCode = (text, codes) => {
   const squashed = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return [...codes].some((code) => squashed.includes(code));
 };
-// Split carriage across fields: pieces of a real code or the
-// exact Feeling Lucky identity, in any order, fused anywhere
-// inside a field, separated by honest fields, still carry the
-// target. Bounded scan: each target has at most 15 chunks of
-// length 3 or more, so work is texts times targets times 15
-// substring checks, never fields squared. Exact short pieces
-// under 3 characters count only as whole fields. Returns the
-// indexes of contributing texts so only those fields scrub.
+// Split carriage: pieces of a real code or the exact Feeling
+// Lucky identity, in any order, fused anywhere inside a field,
+// separated by filler inside one field or by honest fields,
+// still carry the target. Repeated halves need distinct owner
+// fields. Bounded scan: texts and targets are capped by the
+// caller surfaces, each target has a fixed chunk set, and each
+// text is scanned once per chunk. Returns contributing indexes
+// so only those fields scrub.
 export const splitTargetContributors = (texts, targets) => {
   const squash = (v) => typeof v === 'string'
     ? v.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
   const squashed = texts.map(squash);
   const found = new Set();
-  for (const target of targets) {
+  for (const target of targets.slice(0, 128)) {
+    const minChunk = target.length > 6 ? 4 : 2;
     const chunks = [];
-    const minChunk = target.length > 6 ? 4 : 3;
     for (let at = 0; at < target.length; at += 1) {
-      for (let len = minChunk; len < target.length && at + len <= target.length; len += 1) {
+      for (let len = minChunk;
+        len < target.length && at + len <= target.length; len += 1) {
         chunks.push([at, target.slice(at, at + len)]);
       }
     }
-    const covered = new Array(target.length).fill(false);
-    const owners = [];
+    // Occurrences: target position, chunk, owner text, range.
+    const occ = [];
     squashed.forEach((sq, i) => {
-      if (!sq || sq.length >= target.length && sq === target) return;
-      let fresh = false;
+      if (!sq) return;
       if (sq.length < minChunk) {
-        const at = target.indexOf(sq);
-        if (at >= 0 && sq.length < target.length) {
-          for (let n = at; n < at + sq.length; n += 1) {
-            if (!covered[n]) { covered[n] = true; fresh = true; }
-          }
+        let at = target.indexOf(sq);
+        while (at >= 0) {
+          occ.push({ at, len: sq.length, owner: i, from: 0, to: sq.length });
+          at = target.indexOf(sq, at + 1);
         }
-      } else {
-        for (const [at, chunk] of chunks) {
-          if (!sq.includes(chunk)) continue;
-          for (let n = at; n < at + chunk.length; n += 1) {
-            if (!covered[n]) { covered[n] = true; fresh = true; }
-          }
+        return;
+      }
+      for (const [at, chunk] of chunks) {
+        let from = sq.indexOf(chunk);
+        while (from >= 0) {
+          occ.push({ at, len: chunk.length, owner: i,
+            from, to: from + chunk.length });
+          from = sq.indexOf(chunk, from + 1);
         }
       }
-      if (fresh) owners.push(i);
     });
-    if (covered.every(Boolean) && owners.length > 1) {
-      squashed.forEach((sq, i) => {
-        if (sq && (sq.length < minChunk
-          ? target.includes(sq) && sq.length < target.length
-          : chunks.some(([, chunk]) => sq.includes(chunk)))) {
-          found.add(i);
+    // Greedy cover preferring longest chunks.
+    const covered = new Array(target.length).fill(false);
+    const used = [];
+    for (const o of [...occ].sort((a, b) => b.len - a.len)) {
+      let fresh = false;
+      for (let n = o.at; n < o.at + o.len; n += 1) {
+        if (!covered[n]) fresh = true;
+      }
+      if (!fresh) continue;
+      for (let n = o.at; n < o.at + o.len; n += 1) covered[n] = true;
+      used.push(o);
+      if (covered.every(Boolean)) break;
+    }
+    if (!covered.every(Boolean)) continue;
+    const owners = new Set(used.map((o) => o.owner));
+    const singleDisjoint = owners.size === 1 && used.length > 1
+      && used.some((a) => used.some((b) => a !== b
+        && (a.to <= b.from || b.to <= a.from)));
+    const multiOwner = owners.size > 1
+      || occ.some((o) => !owners.has(o.owner)
+        && used.some((u) => o.at < u.at + u.len
+          && u.at < o.at + o.len));
+    if (!singleDisjoint && !multiOwner) continue;
+    used.forEach((o) => found.add(o.owner));
+    // Duplicate exact pieces of a used chunk scrub too.
+    const usedChunks = new Set(used.map((o) =>
+      target.slice(o.at, o.at + o.len)));
+    squashed.forEach((sq, i) => {
+      if (usedChunks.has(sq)) found.add(i);
+    });
+    if (multiOwner) {
+      occ.forEach((o) => {
+        const chunk = target.slice(o.at, o.at + o.len);
+        if (usedChunks.has(chunk)
+          || (o.len >= 2 && squashed[o.owner].length >= 8
+            && used.some((u) => o.at < u.at + u.len
+              && u.at < o.at + o.len))) {
+          found.add(o.owner);
         }
       });
     }
   }
   return found;
+};
+// Protected identity fields are protected only in contract
+// shape. A short piece shaped value in eventId, generation or
+// version fields is free text carriage and is judged.
+export const protectedShapeOk = (key, value) => {
+  if (typeof value !== 'string') return false;
+  switch (key) {
+    case 'eventId': return /^sr:[a-z]+:\d+$/.test(value);
+    case 'generation_id': case 'generationId':
+      return /^\d{4}-\d{2}-\d{2}-[a-z]+-\d{6}-[0-9a-f]{8}$/.test(value)
+        || /^gen-[a-z0-9-]{3,64}$/.test(value);
+    case 'categoryVersion': case 'version':
+      return /^\d+(\.\d+){0,3}$/.test(value)
+        || /^\d{4}-\d{2}-\d{2}(-[a-z]+)?$/.test(value);
+    case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(value);
+    case 'code': return validBookingCode(value);
+    case 'loadUrl':
+      return /^https:\/\/www\.sportybet\.com\/ng\/\?shareCode=[A-Z0-9]{6}$/.test(value);
+    case 'status': return /^[A-Z_]{2,24}$/.test(value)
+      || ['booked', 'alias', 'lawful-empty', 'named-exception',
+        'empty', 'locked', 'published', 'withheld',
+        'whatsapp_only'].includes(value);
+    case 'tier': return ['free-trial', 'jjc', 'obong-owo',
+      'odogwu'].includes(value);
+    case 'bookmaker': return value === 'SportyBet';
+    case 'linkStatus': return ['canonical', 'no_code',
+      'recorded'].includes(value);
+    case 'layer': return /^[a-z0-9-]{2,32}$/.test(value);
+    case 'access': return ['full', 'summary', 'none'].includes(value);
+    case 'section': return ['featured12', 'adopted51'].includes(value);
+    case 'key': case 'aliasOf': case 'alias_of':
+    case 'aliasTarget': case 'alias_target':
+      return /^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(value);
+    default: return true;
+  }
 };
 // Final served payload fence: judge split and whole carriage
 // once over the allowlisted object actually served for a tier,
@@ -569,8 +636,8 @@ export const scrubServedPayload = (root, codes) => {
           || FEATURED12_DEFS.some(([k]) => k === value)
           || ['three_odds', 'overnight', 'mystery_slip',
             'feeling_lucky_whatsapp', 'unknown'].includes(value));
-      if (!protectedKeys.has(key) && !contractCategory
-        && !fixed.has(value)) {
+      if ((!protectedKeys.has(key) || !protectedShapeOk(key, value))
+        && !contractCategory && !fixed.has(value)) {
         entries.push({ text: value, key, parent });
       }
       return;
@@ -1732,7 +1799,7 @@ export function sanitizeBoardPayload(payload) {
   const entries = [];
   const collect = (value, key = '', path = []) => {
     if (typeof value === 'string') {
-      if ((!protectedKeys.has(key)
+      if ((!protectedKeys.has(key) || !protectedShapeOk(key, value)
           || (['unknownRows', 'shadowStripped', 'retiredStripped']
             .includes(path[0]) && ['category', 'name'].includes(key)))
         && !fixedText.has(value)
@@ -2319,7 +2386,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           'named-exception', 'empty'].includes(x))
       && trialSnap?.category === 'three_odds'
       && validBookingCode(trialSnap.code) ? trialSnap : null;
-    return { ...base, pick: null,
+    return scrubServedPayload({ ...base, pick: null,
       pickLabel: revealed
         ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.'
         : freeTrialRevealState === 'already-revealed'
@@ -2339,7 +2406,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           readField(revealed, 'linkStatus')),
         legs: boundLegs(revealed.legs),
         synthetic: synthetic,
-        label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] };
+        label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] },
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(board)));
   }
   const clean = sanitizeBoardPayload(board);
   const paidCategories = fenceAliases(clean.categories.filter(
@@ -2380,7 +2448,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         .map((sel) => ({ ...sel,
           rationale: scrubbedText(sel.rationale) ?? '' })),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
-  if (tier === 'jjc') return rm;
+  if (tier === 'jjc') return scrubServedPayload(rm,
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(board)));
   rm.feelingLucky = cleanFeelingLucky(readField(board, 'feelingLucky'))
     ?? cleanFeelingLucky({ code: null });
   const specialistIds = CATEGORY_DEFS.filter((c) => SPECIALIST_CATEGORIES.includes(c.name)).map((c) => c.category);
@@ -2390,7 +2459,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     rm.earlyReport = cleanEarlyReport(readField(board, 'earlyReport'));
     rm.earlyOvernight = structuredClone(overnight);
   }
-  return rm;
+  return scrubServedPayload(rm,
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(board)));
 }
 
 export function dashboardView(board, tier, { now, history = [], freeTrialSlip = null, freeTrialRevealState = null } = {}) {

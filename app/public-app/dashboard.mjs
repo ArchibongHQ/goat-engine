@@ -10,7 +10,7 @@ import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './boa
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
-import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, collectBoardCodes, dashboard51Surface, dashboard63Surface, scrubServedPayload } from '../board-product/src/index.js';
 const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
@@ -220,6 +220,36 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           : !paidTier
             ? emptyFeatured12('free_trial_summary')
             : cleanFeatured12(board.featured12);
+      // Service fence beyond featured: a raw provider board is
+      // never copied to a non-paid, unknown or unpublished view.
+      // Paid published copies still pass the final split scrub.
+      const fenced = paidTier && !unknownTier
+        && board?.status === 'published';
+      const safeSlips = fenced ? (board.slips || []) : [];
+      const safe51 = fenced ? (board.board51 || [])
+        : dashboard51Surface({}, { tier: 'free-trial' });
+      const safe63 = fenced ? (board.board63 || [])
+        : dashboard63Surface({}, { tier: 'free-trial' });
+      const safeTrial = fenced || board?.access === 'summary'
+        ? (board?.freeTrialSlip || null) : null;
+      const served = scrubServedPayload({
+        reports: board ? { status: board.status, date: board.date,
+          access: board.access, counts: board.counts,
+          fixtures: fenced ? (board.fixtures || []) : [],
+          freeTrialPick: fenced ? (board.freeTrialPick || null) : null,
+          freeTrialSlip: safeTrial,
+          freeTrialRevealState: board.freeTrialRevealState || null,
+          freeTrialNote: fenced || board?.access === 'summary'
+            ? (board.freeTrialNote || null) : null,
+          dailyReport: fenced ? (board.dailyReport || null) : null,
+          board51: safe51, board63: safe63, featured12,
+          note: board.note }
+          : { status: 'empty', date: null, access: 'none',
+            counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
+            fixtures: [], board51: safe51, board63: safe63,
+            featured12, note: 'No board published yet. Empty is honest, never padded.' },
+        slips: safeSlips, board51: safe51, board63: safe63,
+        featured12 }, collectBoardCodes(board));
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -238,21 +268,13 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           },
           researchBalance: strategyBuilder.balance(userId),
         },
-        reports: board ? { status: board.status, date: board.date, access: board.access, counts: board.counts,
-          fixtures: board.fixtures || [], freeTrialPick: board.freeTrialPick || null,
-          freeTrialSlip: board.freeTrialSlip || null,
-          freeTrialRevealState: board.freeTrialRevealState || null,
-          freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          board51: board.board51 || [], board63: board.board63 || [],
-          featured12,
-          note: board.note }
-          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], board63: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
-        slips: board?.slips || [],
-        board51: board?.board51 || [], board63: board?.board63 || [],
+        reports: served.reports,
+        slips: served.slips,
+        board51: served.board51, board63: served.board63,
         // Featured first on the dashboard too, from the same
         // tier-fenced board view the board section judges. Free
         // trial and no-board states carry the empty named surface.
-        featured12,
+        featured12: served.featured12,
         ads: unifiedPremium(userId)
           ? { serveAds: false, reason: 'premium_ads_removed' }
           : { serveAds: true, reason: 'ads_served' },

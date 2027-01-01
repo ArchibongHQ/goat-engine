@@ -1206,6 +1206,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   if (view.coverage) {
     ref(view.coverage, 'note',
       'Coverage is stated from the board audit, never estimated.');
+    for (const problem of view.coverage.problems ?? []) {
+      ref(problem, 'issue'); ref(problem, 'eventId');
+    }
   }
   for (const fixture of boardFixtures) {
     for (const f of ['home', 'away', 'league', 'pick', 'rationale',
@@ -1218,12 +1221,16 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       for (const f of ['story', 'alternative', 'note']) {
         ref(fixture.explanation, f);
       }
+      (fixture.explanation.missing ?? []).forEach((m, i) => {
+        refs.push({ text: m,
+          scrub: () => { fixture.explanation.missing[i] = null; } });
+      });
     }
   }
   for (const slip of boardSlips) {
     ref(slip, 'label', slip.code ? 'Booked.'
       : 'Empty today: no clean legs qualified. Ships empty, never padded.');
-    ref(slip, 'shortfall'); ref(slip, 'name');
+    ref(slip, 'shortfall'); ref(slip, 'name'); ref(slip, 'display_name');
     if (slip.trimmer) {
       ref(slip.trimmer, 'note'); ref(slip.trimmer, 'warning');
       for (const leg of slip.trimmer.weakestLegs ?? []) {
