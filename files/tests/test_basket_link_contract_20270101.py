@@ -15,6 +15,7 @@ import basket_contract
 import booking_links
 import json
 import featured12_builder as fb
+import scoring
 from slip_contract import expand_singles_basket
 
 
@@ -68,6 +69,47 @@ class BasketContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inherited"):
             expand_singles_basket([{"category": "singles_basket",
                                     "legs": [leg(1)], "code": "ABC123"}])
+
+    def test_leg_identity_selection_alias_and_scoring_malformed(self):
+        one = leg(1)
+        two = {**leg(1), "outcome": None, "selection": "Over"}
+        self.assertEqual(basket_contract.leg_identity(one),
+                         basket_contract.leg_identity(two))
+        with self.assertRaisesRegex(ValueError, "duplicate leg"):
+            basket_contract.subentries("singles_basket", [one, two], 10)
+        booked = [{"eventId": "e1", "bound_market": "Over/Under",
+                   "bound_specifier": "total=2.5", "bound_outcome": "Over",
+                   "bound_odds": 1.8}]
+        for entry in (
+                {"code": ["ABC123"], "booked_legs": booked},
+                {"code": {"x": 1}, "booked_legs": booked},
+                {"code": 123456, "booked_legs": booked},
+                {"code": "ABC123", "alias_of": [], "booked_legs": booked},
+                {"code": "ABC123", "alias_of": False,
+                 "booked_legs": booked},
+                {"code": "ABC123", "alias_target": 0,
+                 "booked_legs": booked}):
+            self.assertEqual(
+                scoring.score_booked_slips({"slips": {"x": entry}}, {}), {})
+
+    def test_expand_allowlist_and_malformed_shapes(self):
+        out = expand_singles_basket([{
+            "category": "singles_basket", "legs": [leg(1)],
+            "status": "BOOKED", "evil": {"code": "ABC123"}}])
+        self.assertEqual(len(out), 1)
+        for field in ("status", "evil"):
+            self.assertNotIn(field, out[0])
+        for slip in (
+                {"category": "singles_basket", "legs": "bad"},
+                {"category": "singles_basket", "legs": {"x": leg(1)}},
+                {"category": "singles_basket", "subentries": "bad"},
+                {"category": "singles_basket", "subentries": {"x": {}}},
+                {"category": "singles_basket",
+                 "subentries": [{"legs": "bad"}]},
+                {"category": "singles_basket",
+                 "subentries": [{"legs": [leg(1), leg(2)]}]}):
+            with self.assertRaises(ValueError):
+                expand_singles_basket([slip])
 
     def test_featured_below_minimum_discarded_named(self):
         spec = fb.SPEC["singles_basket"]

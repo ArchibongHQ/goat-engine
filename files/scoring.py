@@ -763,7 +763,10 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
     are not rewritten; the series starts with the first board scored
     after this change and the break is labelled in scores.json.
     """
-    slips = (booking_doc or {}).get("slips") or {}
+    slips = booking_doc.get("slips") \
+        if isinstance(booking_doc, dict) else None
+    if not isinstance(slips, dict):
+        slips = {}
     converted = {}
     meta = {}
     seen_codes = set()
@@ -773,16 +776,22 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
         # Alias entries share the earliest claim code and add zero
         # to scoring numerator, denominator and profit. A repeated
         # code is the same shipped single, never a second score.
-        if entry.get("state") in ("alias", "named_exception",
-                                  "lawful_empty", "reload_failed") \
-                or entry.get("alias_target") or entry.get("alias_of"):
+        state = entry.get("state")
+        if (isinstance(state, str) and state.strip().lower() in
+                ("alias", "named_exception", "lawful_empty",
+                 "reload_failed")) \
+                or any(entry.get(field) is not None for field in
+                       ("alias_target", "alias_of", "aliasTarget",
+                        "aliasOf")):
             continue
-        if str(entry.get("code")) in seen_codes:
+        code = entry.get("code")
+        if not isinstance(code, str) \
+                or not re.fullmatch(r"[A-Z0-9]{6}", code) \
+                or code in seen_codes:
             continue
-        booked = entry.get("booked_legs") or []
-        if not entry.get("code") or not booked:
+        booked = entry.get("booked_legs")
+        if not isinstance(booked, list) or not booked:
             continue
-        seen_codes.add(str(entry["code"]))
         legs = []
         for leg in booked:
             if not isinstance(leg, dict):
@@ -793,7 +802,13 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
                 # verdict family only when the bound triple is the
                 # verdict pick; else the known name map. Never guess
                 # a family for a different product.
-                v = (verdicts_by_id or {}).get(leg.get("eventId")) or {}
+                event_id = leg.get("eventId")
+                v = (verdicts_by_id or {}).get(event_id) \
+                    if isinstance(verdicts_by_id, dict) \
+                    and isinstance(event_id, (str, int)) \
+                    and not isinstance(event_id, bool) else {}
+                if not isinstance(v, dict):
+                    v = {}
                 if (str(v.get("market") or "") ==
                         str(leg.get("bound_market") or "")
                         and str(v.get("specifier") or "") ==
@@ -819,6 +834,7 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
                 "odds": leg.get("bound_odds") or leg.get("odds"),
             })
         if legs:
+            seen_codes.add(code)
             converted[name] = {"legs": legs}
             meta[name] = {"code": entry.get("code"),
                           "category": entry.get("category")}

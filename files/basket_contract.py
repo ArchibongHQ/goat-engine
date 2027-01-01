@@ -23,7 +23,7 @@ def leg_identity(leg):
             str(leg.get("market") or leg.get("market_name")
                 or leg.get("marketName") or ""),
             str(leg.get("specifier") or ""),
-            str(leg.get("outcome") or ""))
+            str(leg.get("outcome") or leg.get("selection") or ""))
 
 
 def _cap_name(row_id):
@@ -116,11 +116,16 @@ def scoring_denominator(entries):
     for entry in entries or []:
         if not isinstance(entry, dict):
             continue
-        if entry.get("state") in ("alias", "named_exception",
-                                  "lawful_empty", "reload_failed") \
-                or entry.get("alias_target"):
+        state = entry.get("state")
+        if (isinstance(state, str) and state.strip().lower() in
+                ("alias", "named_exception", "lawful_empty",
+                 "reload_failed")) \
+                or any(entry.get(field) is not None for field in
+                       ("alias_target", "alias_of", "aliasTarget",
+                        "aliasOf")):
             continue
         code = entry.get("code") or entry.get("booking_code")
-        if code:
-            seen.add(str(code))
+        if isinstance(code, str) and len(code) == 6 \
+                and code.isalnum() and code.upper() == code:
+            seen.add(code)
     return len(seen)

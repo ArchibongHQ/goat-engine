@@ -508,17 +508,44 @@ function cleanTrimmer(t) {
     warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
   };
 }
+function servedLegIdentity(sub) {
+  const legs = readField(sub, 'legs');
+  if (!Array.isArray(legs) || legs.length !== 1) return null;
+  const leg = legs[0];
+  if (!leg || typeof leg !== 'object' || Array.isArray(leg)) return null;
+  const part = (...fields) => {
+    for (const field of fields) {
+      const value = readField(leg, field);
+      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    }
+    return '';
+  };
+  const event = part('event_id', 'eventId', 'fixture', 'game');
+  const market = part('market', 'market_name', 'marketName');
+  const outcome = part('outcome', 'selection');
+  const specifier = part('specifier');
+  return event && market && outcome
+    ? [event, market, specifier, outcome].join('\u0000') : null;
+}
 function dedupeSubentries(subentries, cap = 10) {
   const ids = subentries.map((x) => x.subentryId);
   const indexes = subentries.map((x) => x.subentryIndex);
   const codes = subentries.map((x) => x.code).filter(Boolean);
-  const invalid = indexes.some((x) => !Number.isInteger(x) || x < 1 || x > cap);
+  const legIds = subentries.filter((x) => x.code).map((x) => x.legIdentity).filter(Boolean);
+  const invalid = indexes.some((x) => !Number.isInteger(x) || x < 1 || x > cap)
+    || subentries.some((x) => x.invalidIdentity)
+    || legIds.length !== subentries.filter((x) => x.code).length;
   const dup = invalid || new Set(ids).size !== ids.length
     || new Set(indexes).size !== indexes.length
-    || new Set(codes).size !== codes.length;
-  return dup ? subentries.map((x) => ({ ...x, state: 'named_exception',
+    || new Set(codes).size !== codes.length
+    || new Set(legIds).size !== legIds.length;
+  const strip = ({ legIdentity, invalidIdentity, ...x }) => x;
+  return dup ? subentries.map((x) => ({ ...strip(x), state: 'named_exception',
     code: null, loadUrl: null, aliasTarget: null,
-    reason: 'Duplicate basket subentry identity. No code.' })) : subentries;
+    ...(x.legs ? { legs: [] } : {}),
+    reason: 'Duplicate basket subentry identity. No code.' }))
+    : subentries.map(strip);
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
@@ -536,29 +563,39 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ?? safeName(readField(row, 'name')) ?? name ?? cat ?? 'Slip';
   const status = readField(row, 'status');
   const layer = BOARD_51_DEFS.find((d) => d.category === cat)?.layer;
+  const basketSubs = cat === 'singles_basket' ? dedupeSubentries((() => {
+    const raw = snapshotRows(readField(row, 'subentries'), 32);
+    if (raw.length > 10
+        || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
+    return raw.map((sub) => {
+      const subCode = validBookingCode(readField(sub, 'code'));
+      const state = readField(sub, 'state');
+      const served = subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
+      const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
+      const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
+      const rawId = boundText(readField(sub, 'subentry_id')
+        ?? readField(sub, 'subentryId'), 80);
+      const legIdentity = servedLegIdentity(sub);
+      return { subentryId: rawId
+          || `singles_basket:${String(idx).padStart(2, '0')}`,
+        subentryIndex: idx, state: served ? state : 'named_exception',
+        code: served, loadUrl: sportyBetLoadUrl(served), legIdentity,
+        invalidIdentity: Boolean(served && (!rawId || !legIdentity)),
+        aliasTarget: served ? boundText(readField(sub, 'alias_target')
+          ?? readField(sub, 'aliasTarget'), 120) : null,
+        reason: served ? null : boundLabel(readField(sub, 'reason'),
+          'No code. Empty today, never padded.') };
+    });
+  })()) : null;
   return {
     category: cat, name: boundedName, display_name: boundedName,
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
-    status: cat === 'singles_basket' && ['booked','short','BOOKED','SHORT_SHIPPED'].includes(status)
-        && snapshotRows(readField(row, 'subentries'), 32).length <= 10
-        && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))).size
-          === snapshotRows(readField(row, 'subentries'), 32).length
-        && snapshotRows(readField(row, 'subentries'), 32).every((x) => Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))
-          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) >= 1
-          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) <= 10)
-        && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'subentry_id') ?? readField(x, 'subentryId'))).size
-          === snapshotRows(readField(row, 'subentries'), 32).length
-        && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'code')).filter(Boolean)).size
-          === snapshotRows(readField(row, 'subentries'), 32).filter((x) => readField(x, 'code')).length
-        && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code'))
-          && ['bookable','alias'].includes(readField(x, 'state'))
-          && Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))
-          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) >= 1
-          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) <= 10)
-      ? 'booked'
+    status: cat === 'singles_basket'
+      ? (basketSubs.some((x) => x.code) ? 'booked'
+        : status === 'short' || status === 'SHORT_SHIPPED' ? 'short' : 'empty')
       : code && (readField(row, 'alias_target')
         ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'))
       ? 'alias'
@@ -577,26 +614,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
     trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
-    ...(cat === 'singles_basket' ? { subentries: dedupeSubentries((() => {
-      const raw = snapshotRows(readField(row, 'subentries'), 32);
-      if (raw.length > 10 || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
-      return raw.map((sub, i) => {
-        const subCode = validBookingCode(readField(sub, 'code'));
-        const state = readField(sub, 'state');
-        const served = subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
-        const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
-        const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
-        return { subentryId: boundText(readField(sub, 'subentry_id')
-            ?? readField(sub, 'subentryId'), 80)
-            || `singles_basket:${String(idx).padStart(2, '0')}`,
-          subentryIndex: idx, state: served ? state : 'named_exception',
-          code: served, loadUrl: sportyBetLoadUrl(served),
-          aliasTarget: served ? boundText(readField(sub, 'alias_target')
-            ?? readField(sub, 'aliasTarget'), 120) : null,
-          reason: served ? null : boundLabel(readField(sub, 'reason'),
-            'No code. Empty today, never padded.') };
-      });
-    })()) } : {}),
+    ...(cat === 'singles_basket' ? { subentries: basketSubs } : {}),
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code
@@ -844,10 +862,13 @@ export function cleanFeatured12(raw) {
           : 'named_exception';
         const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
         const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
-        return { subentryId: boundText(readField(sub, 'subentry_id')
-            ?? readField(sub, 'subentryId'), 80)
+        const rawId = boundText(readField(sub, 'subentry_id')
+          ?? readField(sub, 'subentryId'), 80);
+        const legIdentity = servedLegIdentity(sub);
+        return { subentryId: rawId
             || `featured12_singles_basket:${String(idx).padStart(2, '0')}`,
-          subentryIndex: idx, state, code: subCode,
+          subentryIndex: idx, state, code: subCode, legIdentity,
+          invalidIdentity: Boolean(subCode && (!rawId || !legIdentity)),
           loadUrl: sportyBetLoadUrl(subCode),
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
@@ -1363,10 +1384,16 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const rawIdx = readField(row, 'subentry_index') ?? readField(row, 'subentryIndex')
           ?? Number(String(readField(row, 'category') || '').split('_').pop());
         const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
-        return { subentryId: boundText(readField(row, 'subentry_id')
-            ?? readField(row, 'subentryId'), 80)
+        const rawId = boundText(readField(row, 'subentry_id')
+          ?? readField(row, 'subentryId'), 80);
+        const numberedId = /^singles_basket_\d+$/.test(
+          String(readField(row, 'category') || ''));
+        const legIdentity = servedLegIdentity(row);
+        return { subentryId: rawId
             || `singles_basket:${String(idx).padStart(2, '0')}`,
-          subentryIndex: idx,
+          subentryIndex: idx, legIdentity,
+          invalidIdentity: Boolean(code
+            && ((!rawId && !numberedId) || !legIdentity)),
           state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),

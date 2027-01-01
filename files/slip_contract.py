@@ -887,6 +887,8 @@ def expand_singles_basket(slips):
     entries, whichever the upstream writer shipped. Each single
     keeps category singles_basket for gate and target rules, with
     its own within-day slip id and P7 label."""
+    if slips is not None and not isinstance(slips, (list, tuple)):
+        raise ValueError("adopted basket slips must be a list")
     out = []
     aggregate = 0
     seen_indexes = set()
@@ -902,8 +904,11 @@ def expand_singles_basket(slips):
         inherited = [field for field in
                      ("code", "booking_code", "bookingCode", "sportybet_link",
                       "sportybetLink", "loadUrl", "load_url", "shareCode",
-                      "aliasTarget", "alias_target")
-                     if slip.get(field)]
+                      "share_code", "booking_codes", "booking_link",
+                      "bookingLink", "sportybet_url", "load_link", "url",
+                      "link", "href", "booked_code", "codes", "links",
+                      "aliasTarget", "alias_target", "aliasOf", "alias_of")
+                     if slip.get(field) is not None]
         if inherited:
             raise ValueError(
                 "adopted basket inherited code or link refused: %s"
@@ -911,6 +916,11 @@ def expand_singles_basket(slips):
         if slip.get("singles") and slip.get("subentries") \
                 and slip.get("singles") != slip.get("subentries"):
             raise ValueError("adopted basket mixed singles and subentries refused")
+        for field in ("singles", "subentries", "legs"):
+            if slip.get(field) is not None \
+                    and not isinstance(slip.get(field), list):
+                raise ValueError(
+                    "adopted basket %s must be a list" % field)
         singles = slip.get("singles") or slip.get("subentries") or []
         if singles and slip.get("legs"):
             single_legs = [x.get("legs", [None])[0] if isinstance(x, dict)
@@ -930,10 +940,19 @@ def expand_singles_basket(slips):
         if slip.get("status") in ("EMPTY", "UNAVAILABLE", "empty") and (singles or slip.get("legs")):
             raise ValueError("adopted basket empty status with legs refused")
         for single in singles:
-            if not isinstance(single, dict) or len(single.get("legs") or []) != 1:
+            if not isinstance(single, dict) \
+                    or not isinstance(single.get("legs"), list) \
+                    or len(single["legs"]) != 1 \
+                    or not isinstance(single["legs"][0], dict):
                 raise ValueError("adopted basket subentry must carry exactly one leg")
-            if single.get("state") in ("named_exception", "lawful_empty"):
+            if single.get("state") not in (None, "bookable"):
                 raise ValueError("adopted basket excepted subentry with leg refused")
+            if any(single.get(field) is not None for field in
+                   ("code", "booking_code", "bookingCode", "sportybet_link",
+                    "sportybetLink", "loadUrl", "load_url", "shareCode",
+                    "share_code", "aliasTarget", "alias_target",
+                    "aliasOf", "alias_of")):
+                raise ValueError("adopted basket subentry inherited code refused")
         legs = slip.get("legs") or [
             {**s["legs"][0],
              "subentry_index": s.get("subentry_index")
@@ -944,6 +963,13 @@ def expand_singles_basket(slips):
              if s["legs"][0].get("subentry_index") is not None
              else s["legs"][0].get("subentryIndex")}
             for s in singles if s.get("legs")]
+        if any(not isinstance(leg, dict) for leg in legs):
+            raise ValueError("adopted basket leg must be an object")
+        if any(leg.get(field) is not None for leg in legs for field in
+               ("code", "booking_code", "sportybet_link", "loadUrl",
+                "shareCode", "share_code", "alias_target", "alias_of",
+                "aliasTarget", "aliasOf")):
+            raise ValueError("adopted basket leg inherited code refused")
         aggregate += len(legs)
         if aggregate > 10:
             raise ValueError(
@@ -953,13 +979,33 @@ def expand_singles_basket(slips):
             raise ValueError(
                 "adopted basket cap 10 exceeded: %d subentries"
                 % len(legs))
+        def _allowlisted():
+            # Producer expansion rebuilds by allowlist. Malformed or
+            # inherited code, link, alias and status fields cannot ride.
+            kept = {}
+            for field in ("requested_legs", "qualified"):
+                if isinstance(slip.get(field), int) \
+                        and not isinstance(slip.get(field), bool):
+                    kept[field] = slip[field]
+            for field in ("empty_reason", "shortfall", "label_class"):
+                if isinstance(slip.get(field), str):
+                    kept[field] = slip[field][:500]
+            for field in ("step_up_only", "default"):
+                if isinstance(slip.get(field), bool):
+                    kept[field] = slip[field]
+            return kept
         if not legs:
-            empty = dict(slip)
+            empty = _allowlisted()
+            empty.update({"category": "singles_basket",
+                          "key": "singles_basket",
+                          "name": "Singles Basket",
+                          "display_name": "Singles Basket",
+                          "row_id": "singles_basket", "state": "lawful_empty",
+                          "code": None, "sportybet_link": None,
+                          "alias_target": None})
             empty["legs"] = []
             empty["slip_id"] = stable_slip_id("singles_basket")
             empty["p_category"] = "P7"
-            empty.pop("singles", None)
-            empty.pop("subentries", None)
             out.append(empty)
             continue
         for pos, leg in enumerate(legs, 1):
@@ -978,12 +1024,9 @@ def expand_singles_basket(slips):
             if leg_key in seen_legs:
                 raise ValueError("adopted basket duplicate leg identity")
             seen_legs.add(leg_key)
-            one = dict(slip)
+            one = _allowlisted()
             one["category"] = "singles_basket"
             one["key"] = "singles_basket"
-            for stale in ("slip_key", "slipKey", "rowId", "subentryId",
-                          "displayName", "subentryIndex"):
-                one.pop(stale, None)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)
             one["display_name"] = one["name"]
@@ -994,8 +1037,6 @@ def expand_singles_basket(slips):
             one["notes"] = _below_floor_notes(
                 "singles_basket", [leg],
                 display_name=one["name"])
-            one.pop("singles", None)
-            one.pop("subentries", None)
             one["row_id"] = "singles_basket"
             one["subentry_id"] = "singles_basket:%02d" % i
             one["subentry_index"] = i
