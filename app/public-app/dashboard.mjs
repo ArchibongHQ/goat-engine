@@ -251,12 +251,17 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         && !unknownTier
         && board?.status === 'published'
         && trialRaw?.category === 'three_odds'
-        && !['alias', 'locked', 'lawful-empty', 'named-exception',
-          'empty'].includes(String(trialRaw?.status ?? '')
-          .trim().toLowerCase().replace(/[ _]+/g, '-'))
+        && ![trialRaw?.status, trialRaw?.state]
+          .some((v) => v != null && (typeof v !== 'string'
+            || ['alias', 'locked', 'lawful-empty',
+              'named-exception', 'empty']
+              .includes(v.trim().toLowerCase()
+                .replace(/[ _]+/g, '-'))))
         && !(trialRaw?.aliasOf ?? trialRaw?.alias_of
           ?? trialRaw?.aliasTarget ?? trialRaw?.alias_target)
-        && !/feeling.?lucky/i.test(String(trialRaw?.name ?? ''))
+        && ![trialRaw?.name, trialRaw?.display_name,
+          trialRaw?.label].some((v) => typeof v === 'string'
+            && /feeling[^a-z0-9]*lucky/i.test(v))
         && validBookingCode(trialRaw?.code)
         ? cleanServedRow(trialRaw) : null;
       const safeFixtures = fenced ? (board.fixtures || []).map((f) => ({

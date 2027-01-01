@@ -913,16 +913,23 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
       'share_code', 'reload_code'].includes(k)) {
       const valid = validBookingCode(v);
       if (valid) out.add(valid);
-    } else if (['bookingCodes', 'booking_codes'].includes(k)
-        && Array.isArray(v)) {
-      for (const item of snapshotRows(v, 64)) {
-        const valid = validBookingCode(item);
-        if (valid) out.add(valid);
-      }
-    } else if (['loadUrl', 'load_url'].includes(k)
+    } else if (['bookingCodes', 'booking_codes'].includes(k)) {
+      const walkCodes = (value, depth) => {
+        if (depth > 4) return;
+        const valid = validBookingCode(value);
+        if (valid) { out.add(valid); return; }
+        if (Array.isArray(value)) {
+          for (const item of snapshotRows(value, 64)) {
+            walkCodes(item, depth + 1);
+          }
+        }
+      };
+      walkCodes(v, 0);
+    } else if (['loadUrl', 'load_url', 'loadURL', 'url', 'link',
+        'href', 'booking_link', 'share_url'].includes(k)
         && typeof v === 'string') {
-      const m = v.match(/shareCode=([A-Z0-9]{6})/);
-      if (m) out.add(m[1]);
+      const m = v.match(/sharecode=([A-Z0-9]{6})/i);
+      if (m) out.add(m[1].toUpperCase());
     } else if (v && typeof v === 'object') {
       collectBoardCodes(v, depth + 1, out);
     }
@@ -2467,10 +2474,15 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
-  const boardStatus = typeof readField(payload, 'status') === 'string'
-    ? readField(payload, 'status').trim().toLowerCase() : null;
-  if (['published', 'withheld', 'empty', 'unknown'].includes(boardStatus)) {
-    out.status = boardStatus;
+  const rawBoardStatus = readField(payload, 'status');
+  const boardStatus = typeof rawBoardStatus === 'string'
+    ? rawBoardStatus.trim().toLowerCase() : null;
+  if (boardStatus === 'published') out.status = 'published';
+  else if (rawBoardStatus != null) {
+    // Present status that is not published, including non-string
+    // shapes, fails closed as withheld. Absent status keeps
+    // serving for boardFromCodes boards, which carry no status.
+    out.status = 'withheld';
   }
   const codesDocRaw = readField(payload, 'codes');
   const verdictsDocRaw = readField(payload, 'verdicts');
@@ -2949,6 +2961,11 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   for (const row of [...rowsOf(readField(board, 'categories')),
     ...rowsOf(readField(board, 'slips'))]) {
     const category = readField(row, 'category');
+    const feelingClaim = [readField(row, 'name'),
+      readField(row, 'display_name')]
+      .some((v) => typeof v === 'string'
+        && /feeling[^a-z0-9]*lucky/i.test(v));
+    if (feelingClaim) continue;
     if (typeof category === 'string' && !live.has(category)) live.set(category, row);
   }
   const named = (value) => new Map(rowsOf(value)
