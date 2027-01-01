@@ -451,5 +451,27 @@ class ReviewRepairEightTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairNineTest(unittest.TestCase):
+    def test_joined_and_plain_banned_spellings_refused(self):
+        for text in ("GG No", "BTTSNo", "GGNG",
+                     "BothTeamsToScore No", "WinEitherHalf No",
+                     "EitherHalf No", "Correct Score 0 to 0",
+                     "Correct Score 000-000", "CorrectScore0-0"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_joined_neighbours_ship(self):
+        for text in ("BTTS Yes", "GG Yes", "Correct Score 00-10",
+                     "Correct Score 10-00"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()

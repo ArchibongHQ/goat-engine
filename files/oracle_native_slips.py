@@ -519,8 +519,19 @@ def _banned_text(text):
     # never read as 0-0 by substring.
     tokens = re.findall(r"[a-z0-9]+", low)
     token_set = set(tokens)
+    # Joined spellings judge the same as spaced ones, so
+    # removing every separator cannot change the verdict.
+    compact = "".join(tokens)
+    if any(name in compact for name in (
+            "bttsno", "ggno", "ggng", "bothteamstoscoreno",
+            "wineitherhalfno", "eitherhalfno")):
+        return True
+    if re.search(r"correctscore(?:0+|nil|zero)"
+                 r"(?:0+|nil|zero)(?![0-9])", compact):
+        return True
     if ({"both", "teams", "score"} <= token_set
             or "btts" in token_set
+            or "gg" in token_set
             or {"gg", "ng"} <= token_set) \
             and token_set & {"no", "ng"}:
         return True
@@ -535,10 +546,16 @@ def _banned_text(text):
     if name_at is None and "correctscore" in token_set:
         name_at = tokens.index("correctscore") + 1
     if name_at is not None:
-        zero = {"0", "00", "nil", "zero"}
+        def is_zero(token):
+            return token in ("nil", "zero") or (
+                token.isdigit() and int(token) == 0)
         rest = tokens[name_at:]
-        if any(a in zero and b in zero
+        if any(is_zero(a) and is_zero(b)
                for a, b in zip(rest, rest[1:])):
+            return True
+        if any(is_zero(a) and mid in ("to", "vs")
+               and is_zero(b)
+               for a, mid, b in zip(rest, rest[1:], rest[2:])):
             return True
     return False
 
