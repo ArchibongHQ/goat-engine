@@ -7,8 +7,9 @@ import { loadBoard, boardForTier } from '../board-feed.mjs';
 import { buildSlip } from '../strategy-builder.mjs';
 
 // B21: dashboard half of Promise 14 and checklist line 77, proven
-// against the shipped codes.json shape (18 Dec 2026 run): 12 strategy
-// categories plus labelled Lottery booked, shadow rows stripped.
+// against the shipped codes.json shape (18 Dec 2026 run): the adopted
+// 51 categories serve paid inside all 63 emitted rows, labelled
+// Lottery booked, NONSENIOR, nonsenior and xg_10 serve like the rest.
 const CATS = [
   ['steady_2', 'Steady 2'], ['steady_5', 'Steady 5 (achieved 4.18 odds)'],
   ['bold_10', 'Bold 10'], ['bold_20', 'Bold 20'], ['long_50', 'Long 50'],
@@ -42,12 +43,26 @@ writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
 }));
 const board = loadBoard({ dir });
 
-test('B21 paid dashboard: 13 shipped categories with codes, shadow stripped', () => {
+test('B21 paid dashboard: 51 categories in 63 rows, NONSENIOR and xg_10 serve', () => {
   const paid = boardForTier(board, 'obong-owo');
-  assert.equal(paid.slips.length, 13);
-  assert.ok(paid.slips.every((s) => s.code && s.bookmaker === 'SportyBet' && s.loadUrl.includes(s.code)));
-  assert.equal(paid.dailyReport.categories.length, 13);
-  assert.ok(!JSON.stringify(paid.slips).includes('B21NS'), 'shadow code never shown');
+  // Adopted 51 serve paid; slips carry the 50 non-Overnight rows
+  // (Overnight is Odogwu only) and board63 carries all 63 rows.
+  assert.equal(paid.board51.length, 51);
+  assert.equal(paid.board63.length, 63);
+  assert.equal(paid.slips.length, 50);
+  assert.equal(paid.dailyReport.categories.length, 50);
+  const coded = paid.slips.filter((s) => s.code);
+  assert.ok(coded.every((s) => s.bookmaker === 'SportyBet' && s.loadUrl.includes(s.code)));
+  // The 13 shipped coded categories plus nonsenior now serve.
+  assert.equal(coded.length, 13);
+  const nonsenior = paid.slips.find((s) => s.category === 'nonsenior');
+  assert.equal(nonsenior.name, 'NONSENIOR');
+  assert.equal(nonsenior.code, 'B21NS');
+  const xg = paid.slips.find((s) => s.category === 'xg_10');
+  assert.ok(xg, 'xg_10 row serves');
+  assert.equal(xg.code, null, 'empty xg_10 ships empty, never padded');
+  assert.equal(paid.slips.find((s) => s.category === 'steady_2').name, 'Double Pick');
+  assert.equal(paid.slips.find((s) => s.category === 'corners_10').name, 'Corners Rush 10');
   const lottery = paid.slips.find((s) => s.category === 'lottery_ticket');
   assert.equal(lottery.lottery, true);
   assert.match(lottery.label, /Lottery/);
@@ -81,5 +96,5 @@ test('B21 free trial: category names locked, no code leaks', () => {
   const trial = boardForTier(board, 'free-trial');
   assert.equal(trial.dailyReport.categories.length, 14);
   assert.ok(trial.dailyReport.categories.every((c) => c.code === null && c.locked));
-  assert.ok(!/B21C\d/.test(JSON.stringify(trial)));
+  assert.ok(!/B21C\d|B21NS/.test(JSON.stringify(trial)), 'free trial leaked a paid code');
 });
