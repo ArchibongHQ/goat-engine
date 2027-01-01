@@ -482,12 +482,18 @@ _NATIVE_ROW = {
     "NONSENIOR": 24, "TOP39_PRICE_ONLY": 25}
 
 
-def _safe_census(value, known=None):
+def _safe_census(value, known=None, legs=None):
     if type(value) is not dict:
         return None
     bookable = _bounded_int(value.get("bookable"), 0, 100000)
-    if known in NAMED_EXCEPTION:
+    if known in NAMED_EXCEPTION or not legs:
         bookable = 0
+    if not legs:
+        # Empty row census is derived, never caller asserted.
+        return {"selected": _bounded_int(
+                    value.get("selected"), 0, 100000)
+                if known in NAMED_EXCEPTION else 0,
+                "bookable": 0}
     return {
         "selected": _bounded_int(value.get("selected"), 0, 100000),
         "bookable": bookable,
@@ -548,7 +554,7 @@ def _row(entry, state, reason, legs=None, code=None,
         "native_row": _NATIVE_ROW.get(known),
         "board_position": (12 + _NATIVE_ROW[known]
                            if known in _NATIVE_ROW else None),
-        "census": _safe_census(entry.get("census"), known),
+        "census": _safe_census(entry.get("census"), known, legs),
         "target_odds": {"STATS_ODDS100": 100,
                         "STATS_ODDS1000": 1000}.get(known),
         "achieved_odds": _figure(entry, "achieved_odds", legs),

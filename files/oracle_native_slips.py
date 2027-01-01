@@ -817,7 +817,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     for leg in raw_chosen:
         if isinstance(leg, dict) and leg.get("senior") \
                 and not leg.get("thin"):
-            story = leg.get("story")
+            story = str(leg.get("story") or "").strip().upper()
             census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
     senior = [c for c in senior_all
