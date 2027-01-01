@@ -420,3 +420,116 @@ test('26 feed refuses list slip disagreement, fixture text scrubbed', async () =
   assert.ok(!JSON.stringify(view.fixtures).includes('TESTON'));
   assert.ok(!JSON.stringify(view.fixtures).includes('TEST99'));
 });
+
+test('27 unknown tier feed and free trial overnight alias leak nothing', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [], counts: {} }, 'nobody',
+  { freeTrialSlip: { category: 'three_odds', code: 'TEST03', legs: 3 } });
+  assert.ok(!JSON.stringify(view).includes('TEST03'));
+  const board = { date: '2027-01-01', status: 'published', categories: [
+    { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 },
+    { category: 'three_odds', status: 'alias', aliasOf: 'overnight',
+      code: 'TESTON', legs: 3 }] };
+  const rm = tierReadModel(board, 'free-trial',
+    { freeTrialSlip: board.categories[1] });
+  assert.ok(!JSON.stringify(rm).includes('TESTON'));
+});
+
+test('28 alias fence contract order every surface', () => {
+  const board = { date: '2027-01-01', status: 'published', categories: [
+    { category: 'STATS_BEST_TOP5', status: 'booked', code: 'TEST01', legs: 3 },
+    { category: 'STATS_BEST', status: 'alias', aliasOf: 'STATS_BEST_TOP5',
+      code: 'TEST01', legs: 3 }] };
+  const rm = tierReadModel(board, 'jjc');
+  assert.ok(!rm.slips.some((s) => s.category === 'STATS_BEST' && s.code));
+  const reverse = { date: '2027-01-01', status: 'published', categories: [
+    { category: 'STATS_BEST_TOP5', status: 'alias', aliasOf: 'STATS_BEST',
+      code: 'TEST01', legs: 3 },
+    { category: 'STATS_BEST', status: 'booked', code: 'TEST01', legs: 3 }] };
+  const rm2 = tierReadModel(reverse, 'jjc');
+  assert.ok(rm2.slips.some((s) => s.category === 'STATS_BEST_TOP5'
+    && s.code === 'TEST01' && s.status === 'alias'));
+  assert.equal(rm2.board63.find((r) => r.category === 'STATS_BEST_TOP5').code,
+    'TEST01');
+});
+
+test('29 text scrub honest kept mixed case code refused', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', status: 'withheld',
+    selections: [{ fixtureId: 'sr:1', home: 'TESTON', away: 'B',
+      market: 'Over 1.5', pick: 'Over',
+      rationale: 'Arsenal have won 4 of their last 5 Premier League games and Chelsea have conceded in 3 straight away games.',
+      story: 'slot TeSt98', labels: [] },
+    { fixtureId: 'sr:2', home: 'A', away: 'B', market: 'Over 1.5',
+      pick: 'Over', rationale: 'overnight code Test99 here', labels: [] }],
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'TESTON',
+      home: 'TESTON', league: 'UEFA Champions League', market: 'TESTON',
+      outcome: 'TESTON', gate_labels: ['TESTON'],
+      rationale: 'code Test96 here', no_bet_reason: 'code test95 here' }] } });
+  assert.match(clean.selections[0].rationale, /Arsenal have won/);
+  assert.ok(!JSON.stringify(clean).includes('TESTON'));
+  assert.ok(!/test9[5689]/i.test(JSON.stringify(clean)));
+  assert.equal(clean.verdicts.verdicts[0].league, 'UEFA Champions League');
+});
+
+test('30 generation every spelling featured verdict feed', async () => {
+  assert.throws(() => sanitizeBoardPayload({ date: '2027-01-01',
+    generation_id: 'gen-1',
+    featured12: { generation_id: 'gen-2', slips: [] },
+    verdicts: { date: '2027-01-01', generation_id: 'gen-1',
+      verdicts: [{ eventId: 'sr:1', generation_id: 'gen-2' }] } }),
+  /generation/);
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadBoard } = await import('../public-app/board-feed.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'dash63g-'));
+  const doc = codes63();
+  doc.slips = doc.slips.map((s) => ({ ...s, board_generation: 'gen-2' }));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(doc));
+  writeFileSync(join(dir, 'verdicts.json'),
+    JSON.stringify({ date: '2027-01-01', verdicts: [] }));
+  assert.throws(() => loadBoard({ dir }), /generation/);
+});
+
+test('31 feed disagreement alias legs duplicate normalised state', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadBoard } = await import('../public-app/board-feed.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'dash63d-'));
+  const write = (doc) => {
+    writeFileSync(join(dir, 'codes.json'), JSON.stringify(doc));
+    writeFileSync(join(dir, 'verdicts.json'),
+      JSON.stringify({ date: '2027-01-01', generation_id: 'gen-1', verdicts: [] }));
+  };
+  const aliasDoc = codes63();
+  aliasDoc.codes[13] = { ...aliasDoc.codes[13], status: 'alias',
+    aliasOf: 'STATS_BEST', code: aliasDoc.codes[12].code };
+  aliasDoc.slips[1] = { ...aliasDoc.slips[1], status: 'alias',
+    aliasOf: 'STATS_GOALS', code: aliasDoc.codes[12].code };
+  write(aliasDoc);
+  assert.throws(() => loadBoard({ dir }), /disagree/);
+  const legsDoc = codes63();
+  legsDoc.slips[0] = { ...legsDoc.slips[0], legs: 5 };
+  write(legsDoc);
+  assert.throws(() => loadBoard({ dir }), /disagree/);
+  const dupDoc = codes63();
+  dupDoc.slips = [...dupDoc.slips,
+    { ...dupDoc.slips[0], code: 'TEST99' }];
+  write(dupDoc);
+  assert.throws(() => loadBoard({ dir }), /disagree|duplicate/);
+  const normDoc = codes63();
+  normDoc.codes[12] = { ...normDoc.codes[12], status: 'short-shipped' };
+  normDoc.slips[0] = { ...normDoc.slips[0], status: 'short' };
+  write(normDoc);
+  assert.equal(loadBoard({ dir }).status, 'published');
+});
+
+test('32 hostile board getter and synthetic label fail closed', () => {
+  const board = { status: 'published', categories: [] };
+  Object.defineProperty(board, 'date', { get() { throw new Error('boom'); } });
+  assert.doesNotThrow(() => tierReadModel(board, 'free-trial'));
+  const rm = tierReadModel({ date: '2027-01-01', synthetic: true,
+    codeLabel: 'overnight TESTON', categories: [] }, 'free-trial');
+  assert.ok(!JSON.stringify(rm).includes('TESTON'));
+});

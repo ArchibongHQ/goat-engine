@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -395,7 +395,15 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     const def = resolveDef(slip);
     if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
-    if (!slipById.has(def[0])) slipById.set(def[0], slip);
+    if (slipById.has(def[0])) {
+      const first = slipById.get(def[0]);
+      if (validBookingCode(field(slip, 'code'))
+          !== validBookingCode(field(first, 'code'))
+          || normaliseRowState(field(slip, 'status'))
+            !== normaliseRowState(field(first, 'status'))) {
+        throw new Error(`duplicate slip disagree for ${def[0]}`);
+      }
+    } else slipById.set(def[0], slip);
   }
   const codeById = new Map();
   const entryById = new Map();
@@ -425,12 +433,21 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       if (field(entry, 'code')) codeById.set(def[0], field(entry, 'code'));
       const slip = slipById.get(def[0]);
       if (slip && slip !== entry) {
-        const listState = field(entry, 'status') ?? field(entry, 'state');
-        const slipState = field(slip, 'status') ?? field(slip, 'state');
+        const listState = normaliseRowState(field(entry, 'status')
+          ?? field(entry, 'state'));
+        const slipState = normaliseRowState(field(slip, 'status')
+          ?? field(slip, 'state'));
         const listCode = validBookingCode(field(entry, 'code'));
         const slipCode = validBookingCode(field(slip, 'code'));
+        const listAlias = field(entry, 'aliasOf') ?? field(entry, 'alias_of');
+        const slipAlias = field(slip, 'aliasOf') ?? field(slip, 'alias_of');
+        const listLegs = boundLegs(field(entry, 'legs'));
+        const slipLegs = boundLegs(field(slip, 'legs'));
         if ((slipState && listState && slipState !== listState)
             || (slipCode && listCode && slipCode !== listCode)
+            || (listState === 'alias' && slipAlias !== listAlias)
+            || (listCode && slipCode && listLegs && slipLegs
+              && listLegs !== slipLegs)
             || (slipCode && !listCode && ['lawful-empty',
               'named-exception', 'empty', 'locked'].includes(listState))) {
           throw new Error(`codes list and slip disagree for ${def[0]}`);
@@ -525,14 +542,13 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
   const generationId = codes.generation_id || codes.generationId
     || codes.board_generation || verdictsDoc.generation_id
     || verdictsDoc.generationId || null;
-  const gens = new Set([codes.generation_id, codes.generationId,
-    codes.board_generation, verdictsDoc.generation_id,
-    verdictsDoc.generationId,
-    ...(Array.isArray(codes.codes)
-      ? codes.codes.map((c) => field(c, 'generation_id')
-        ?? field(c, 'generationId')) : []),
-    ...(codes.slips || []).map((sl) => field(sl, 'generation_id')
-      ?? field(sl, 'generationId'))].filter(Boolean).map(String));
+  const genOf = (doc) => ['generation_id', 'generationId',
+    'board_generation'].map((f) => field(doc, f)).filter(Boolean);
+  const gens = new Set([codes, verdictsDoc,
+    field(codes, 'featured12'), field(verdictsDoc, 'featured12'),
+    ...(Array.isArray(codes.codes) ? codes.codes : []),
+    ...(codes.slips || []), ...(verdictsDoc.verdicts || []),
+  ].flatMap(genOf).map(String));
   if (gens.size > 1) {
     throw new Error('board generation mismatch: mixed generation board refuses');
   }
@@ -751,7 +767,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
       : slips.filter((x) => resolveDef(x)
           && resolveDef(x)[2] !== 'retired')
           .map((x) => ({ category: x.category,
-            name: safeDisplayName(x.name, x.category),
+            name: safeDisplayName(x.name, BOARD_51_DEFS.find((d) => d.category === x.category)?.name ?? x.category),
             code: validBookingCode(x.code),
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
@@ -788,7 +804,9 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
 // java script: obfuscation refuses.
 const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
 const codeShapedText = (value) =>
-  (value.match(/[A-Z0-9]/g) ?? []).length >= 6;
+  value.split(/[^A-Za-z0-9]+/).filter(Boolean).some((t) =>
+    /^[A-Za-z0-9]{6}$/.test(t) && /[A-Za-z]/.test(t)
+    && (/[0-9]/.test(t) || t === t.toUpperCase()));
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
   && !scriptScheme(value) && !codeShapedText(value) ? value : null;
@@ -900,6 +918,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // must fall to the free summary, not unlock the full board. The
   // old check granted full access to any non-empty unknown string.
   const knownTier = Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
+  if (knownTier !== tier) freeTrialSlip = null;
   const safe = board && typeof board === 'object' && !Array.isArray(board) ? board : null;
   const boundCounts = (value) => ({
     fixtures: boundLegs(field(value, 'fixtures')),
