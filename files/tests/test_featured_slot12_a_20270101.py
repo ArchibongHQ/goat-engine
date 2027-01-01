@@ -1042,3 +1042,35 @@ class ReviewRound12(unittest.TestCase):
                         "KAA Gent v RSC Anderlecht"):
             with self.subTest(fixture=fixture):
                 self.assertIn("TEST09", render(row(legs=[leg(fixture=fixture)])))
+
+    def test_round24_padded_date_presentation_positions(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("date", "board_date", "presentation_html",
+                      "audit_verdict", "evidence_verdict",
+                      "probability_label", "literal_tier", "provider",
+                      "bookmaker", "home", "away"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(row(**{field: "ABC-DEFG"})))
+                self.assertNotIn("TEST09", render(
+                    row(legs=[leg(**{field: "ABC-DEFG"})])))
+        for field in ("date", "board_date"):
+            with self.subTest(field=field):
+                self.assertIn("TEST09", render(row(**{field: "2027-01-01"})))

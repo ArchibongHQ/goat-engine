@@ -1735,3 +1735,33 @@ test('round23 padded outside home leg free honest suffix refused', () => {
       true, fixture);
   }
 });
+
+test('round24 padded date presentation positions honest date', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const field of ['date', 'board_date', 'presentation_html',
+      'audit_verdict', 'evidence_verdict', 'probability_label',
+      'literal_tier', 'provider', 'bookmaker', 'home', 'away']) {
+    assert.equal(cleanFeatured12({ slips: [row({ [field]: 'ABC-DEFG' })] })
+      .slips[0].code, null, 'top ' + field);
+    assert.equal(client({ [field]: 'ABC-DEFG' }).includes('TEST09'),
+      false, 'top ' + field);
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ [field]: 'ABC-DEFG' })] })] }).slips[0].code, null,
+      'leg ' + field);
+    assert.equal(client({ legs: [leg({ [field]: 'ABC-DEFG' })] })
+      .includes('TEST09'), false, 'leg ' + field);
+  }
+  for (const field of ['date', 'board_date']) {
+    assert.equal(cleanFeatured12({ slips: [row({ [field]: '2027-01-01' })] })
+      .slips[0].code, 'TEST09', field);
+    assert.equal(client({ [field]: '2027-01-01' }).includes('TEST09'),
+      true, field);
+  }
+});

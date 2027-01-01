@@ -402,10 +402,10 @@ _TOP_KNOWN={"key","category","name","status","type","section",
  "evidence_verdict","provider","bookmaker","xg_source","sharp_source",
  "level","arbiter_winner","arbiter_reason","narrative_summary",
  "probability_label","motivation_signal","devig_method",
- "literal_tier","sharp_reason"}
+ "literal_tier","sharp_reason","date","board_date","home","away"}
 _LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
  "kickoff_iso","kickoff_wat","kickoff","level","family","channel",
- "provider","bookmaker",
+ "provider","bookmaker","date","board_date","presentation_html",
  "market_family","market","outcome","selection","specifier",
  "bookie_odds","odds","model_prob","confidence",
  "confidence_calibrated","c_hat","raw_prob","p_model",
@@ -460,7 +460,7 @@ _STRICT_FREE={"family","source","channel","audit_status","audit_verdict",
  "bonus_adjusted_ev","presentation_html","narrative_summary",
  "probability_label","motivation_signal","devig_method",
  "literal_tier","sharp_reason","shortfall_reason",
- "shortfallReason",
+ "shortfallReason","date","board_date","home","away",
  "shortfall"}
 def _classify_code_refuse(slip):
     """Schema-aware alias scan: unknown and free text only."""
@@ -528,6 +528,10 @@ def _classify_code_refuse(slip):
                 "Featured slot 12 category not named yet"):
             continue
         if is_reason and len(text)>500: return True
+        if not is_leg and re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",
+                text):
+            continue
         toks=_code_tokens(text)
         if len(toks)>200: return True
         if _whole_code_in(toks,False,is_leg) \

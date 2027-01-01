@@ -526,10 +526,11 @@ const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
   'evidence_verdict', 'provider', 'bookmaker', 'xg_source',
   'sharp_source', 'level', 'arbiter_winner', 'arbiter_reason',
   'narrative_summary', 'probability_label', 'motivation_signal',
-  'devig_method', 'literal_tier', 'sharp_reason']);
+  'devig_method', 'literal_tier', 'sharp_reason', 'date', 'board_date', 'home', 'away']);
  const LEG_KNOWN = new Set(['event_id', 'eventId', 'fixture', 'home',
    'away', 'league', 'kickoff_iso', 'kickoff_wat', 'kickoff', 'level',
-   'family', 'channel', 'provider', 'bookmaker', 'market_family', 'market', 'outcome', 'selection',
+   'family', 'channel', 'provider', 'bookmaker', 'date', 'board_date',
+  'presentation_html', 'market_family', 'market', 'outcome', 'selection',
    'specifier', 'bookie_odds', 'odds', 'model_prob', 'confidence',
    'confidence_calibrated', 'c_hat', 'raw_prob', 'p_model',
    'p_model_pct', 'p_win', 'data_tier', 'thin_data', 'thin_flag',
@@ -585,7 +586,7 @@ const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
    'arbiter_reason', 'bonus_adjusted_ev', 'presentation_html',
   'narrative_summary', 'probability_label', 'motivation_signal',
   'devig_method', 'literal_tier', 'sharp_reason',
-  'shortfall_reason',
+  'shortfall_reason', 'date', 'board_date', 'home', 'away',
    'shortfallReason', 'shortfall']);
  const classifyCodeRefuse = (slip, rowCode) => {
    const unknownToks = [];
@@ -657,7 +658,8 @@ const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
     if (entry.reason && entry.text.startsWith(
       'Featured slot 12 category not named yet')) continue;
      if (entry.reason && entry.text.length > 500) return true;
-     const toks = codeTokens(entry.text);
+     if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
+    const toks = codeTokens(entry.text);
      if (toks.length > 200) return true;
      if (wholeCodeIn(toks, rowCode, false, entry.leg)
        || splitCodeIn(toks, rowCode, false, entry.leg, false, true)) return true;

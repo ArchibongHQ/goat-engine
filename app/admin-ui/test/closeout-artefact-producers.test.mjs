@@ -1174,3 +1174,25 @@ test('round23 admin padded outside home leg free suffix', () => {
   assert.equal(produceBookingReceipts(mk([row({
     link: 'https://x.example/ABC-code' })]), reloadRow).ok, false);
 });
+
+test('round24 admin padded date presentation positions', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const field of ['date', 'board_date', 'presentation_html',
+      'audit_verdict', 'evidence_verdict', 'probability_label',
+      'literal_tier', 'provider', 'bookmaker', 'home', 'away']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      [field]: 'ABC-DEFG' })]), reloadRow).ok, false, 'top ' + field);
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ [field]: 'ABC-DEFG' })] })]), reloadRow).ok, false,
+      'leg ' + field);
+  }
+  assert.equal(produceBookingReceipts(mk([row({ date: '2027-01-01' })]),
+    reloadRow).ok, true);
+});
