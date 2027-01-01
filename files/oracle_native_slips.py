@@ -534,7 +534,10 @@ def _banned_text(text):
             "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
             "nilangoal", "goalless", "scoreless", "noscore",
             "zeroscore", "nilscore", "blankscore", "nilnil",
-            "zerozero", "correctscoreblank")):
+            "zerozero", "correctscoreblank", "nilall",
+            "zeroall", "blankdraw", "neitherteamscores",
+            "neitherscores", "bothfailtoscore",
+            "noonescored", "nonescored", "noughtnought")):
         return True
     if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", compact):
@@ -576,7 +579,10 @@ def _banned_text(text):
             "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
             "nilangoal", "goalless", "scoreless", "noscore",
             "zeroscore", "nilscore", "blankscore", "nilnil",
-            "zerozero", "correctscoreblank")):
+            "zerozero", "correctscoreblank", "nilall",
+            "zeroall", "blankdraw", "neitherteamscores",
+            "neitherscores", "bothfailtoscore",
+            "noonescored", "nonescored", "noughtnought")):
         return True
     if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", probe):
