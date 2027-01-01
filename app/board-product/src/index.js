@@ -929,7 +929,10 @@ export function cleanSelection(selection) {
   for (const f of ['odds', 'confidence', 'probability', 'ev']) {
     put(f, boundNum(readField(selection, f)));
   }
-  put('rationale', scrubbedText(readField(selection, 'rationale')) ?? 'Rationale withheld: code shaped text refused.');
+  put('rationale', scrubbedText(readField(selection, 'rationale'))
+    ?? (typeof readField(selection, 'rationale') === 'string'
+      && readField(selection, 'rationale').trim()
+      ? 'Rationale withheld: code shaped text refused.' : ''));
   put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeShaped(l)));
   return out;
 }
