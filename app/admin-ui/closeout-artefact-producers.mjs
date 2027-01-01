@@ -285,10 +285,16 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
       }
-      for (const match of decoded.matchAll(
-        /\b[A-Za-z0-9](?:[ ._-]+[A-Za-z0-9]){5}\b/g)) {
-        const token = match[0].replace(/[^A-Za-z0-9]/g, '');
-        if (token.length === 6 && tokenRefuses(token)) return true;
+      const groups = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
+        .map((match) => match[0]);
+      for (let i = 0; i < groups.length; i += 1) {
+        let token = '';
+        for (let j = i; j < groups.length && token.length < 6; j += 1) {
+          token += groups[j];
+          if (j > i && token.length === 6 && tokenRefuses(token)) {
+            return true;
+          }
+        }
       }
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{7,}\b/g)) {
         const word = match[0];
