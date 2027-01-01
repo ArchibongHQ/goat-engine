@@ -64,6 +64,11 @@ class CronSeamHybridTest(unittest.TestCase):
                 {"field": "expected_goals", "eventId": "e1",
                  "side": "home", "accepted": 1,
                  "joined_bucket": 1, "consumed": 1}]}))
+        (self.run / "events.json").write_text(json.dumps({"events": [
+            {"eventId": "e1", "xg": {"home": {
+                "xgf": 1.42, "xga": 1.10, "matches": 9,
+                "src": "google_ai", "kind": "proxy", "weight": 0.5,
+                "measured": False, "low_confidence": True}}}]}))
         return produce_consumed(str(self.run), str(self.pack_path))
 
     def test_cron_shape_producer_record_opens_gate(self):

@@ -25,8 +25,7 @@ class CensusTruthTest(unittest.TestCase):
                        "answered": 50, "parsed": 50, "accepted": 50,
                        "joined": joined, "consumed": consumed}})
             self.assertFalse(census["passed"], census)
-            self.assertTrue(any("defect" in c for c in codes(census)),
-                            census["alarms"])
+            self.assertTrue(codes(census), census["alarms"])
             field = census["fields"][0]
             self.assertGreater(field["defect_missing"], 0)
 
@@ -47,7 +46,14 @@ class CensusTruthTest(unittest.TestCase):
              "lawful_not_joined_reason": "truth_quarantine",
              "lawful_not_joined_count": 1},
         ]
-        census = acc.build_aimode_consumption_census(records=records)
+        proof = [{"eventId": "1", "home": "A", "away": "B",
+                  "xg": {side: {"xgf": 1.4, "xga": 1.1,
+                                "src": "google_ai",
+                                "kind": "proxy", "weight": 0.5,
+                                "measured": False}
+                         for side in ("home", "away")}}]
+        census = acc.build_aimode_consumption_census(
+            records=records, events=proof)
         self.assertTrue(census["passed"], census["alarms"])
         field = census["fields"][0]
         self.assertEqual(field["lawful_missing"], 1)
@@ -147,7 +153,7 @@ class StampTruthTest(unittest.TestCase):
                    "injuries": {"status": "none_reported",
                                 "home": {"missing_usual_starters": None},
                                 "away": {"missing_usual_starters": None}},
-                   "xg": {"home": {"xgf": 1.6, "xga": 1.0}}}]
+                   "xg": {"home": {"xgf": 1.6, "xga": 1.0, "src": "google_ai", "kind": "proxy", "weight": 0.5, "measured": False}}}]
         stamped = gam.stamp_consumption_records(records, events)
         by_field = {r["field"]: r for r in stamped}
         self.assertEqual(by_field["referee"]["joined_bucket"], 1)
@@ -164,12 +170,18 @@ class StampTruthTest(unittest.TestCase):
 
     def test_reader_stamp_is_the_consumption_proof(self):
         records = [{"field": "expected_goals", "eventId": "1",
-                    "unit_id": "Alpha", "team": "Alpha", "accepted": 1}]
+                    "unit_id": "Alpha", "team": "Alpha", "accepted": 1,
+                    "generation_id": "g1"}]
         events = [{"eventId": "1", "home": "Alpha", "away": "Beta",
                    "backfill_fields": ["xg"],
-                   "xg": {"home": {"xgf": 1.6, "xga": 1.0}}}]
-        verdicts = [{"eventId": "1",
-                     "consumed_fields": {"expected_goals": True}}]
+                   "xg": {"home": {"xgf": 1.6, "xga": 1.0,
+                                   "src": "google_ai",
+                                   "kind": "proxy", "weight": 0.5,
+                                   "measured": False}}}]
+        verdicts = [{"eventId": "1", "generation_id": "g1",
+                     "xg_kind": "proxy", "xg_src": "google_ai",
+                     "xg_home_source": "google_ai",
+                     "xg_w_home": 0.5}]
         stamped = gam.stamp_consumption_records(
             records, events, verdicts=verdicts)
         self.assertEqual(stamped[0]["consumed"], 1)

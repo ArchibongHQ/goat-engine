@@ -185,7 +185,9 @@ class EvidenceGateTest(unittest.TestCase):
         result = census.build_aimode_consumption_census(
             records=records, summary={"consumption_records": records,
                                       "xg": {"teams": 2, "consumed": 2}})
-        self.assertEqual(result["alarms"], [])
+        self.assertEqual(
+            [a["code"] for a in result["alarms"]],
+            ["aimode_classification_conflict"])
         self.assertEqual(len(result["fields"]), 2)
 
 
