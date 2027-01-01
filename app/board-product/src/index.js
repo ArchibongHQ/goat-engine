@@ -451,7 +451,8 @@ const codePhrasing = (t) => {
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence'];
+    'number', 'digits', 'sequence', 'link', 'confirmation',
+    'verification', 'receipt'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -870,7 +871,8 @@ const cleanAliasTarget = (value) => {
     'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence'];
+    'number', 'digits', 'sequence', 'link', 'confirmation',
+    'verification', 'receipt'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1548,7 +1550,7 @@ export function sanitizeBoardPayload(payload) {
     if (typeof value === 'string') {
       if ((!protectedKeys.has(key)
           || (key === 'category'
-            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|id)$/i.test(value)
+            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|link|confirmation|verification|receipt|id)$/i.test(value)
               || /(^|[^a-z])(code|book)([^a-z]|$)/i.test(value)))
           || (['name', 'display_name'].includes(key)
             && /^[a-z]{6,}$/i.test(value)))
@@ -1578,7 +1580,8 @@ export function sanitizeBoardPayload(payload) {
     'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence'];
+    'number', 'digits', 'sequence', 'link', 'confirmation',
+    'verification', 'receipt'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1609,7 +1612,42 @@ export function sanitizeBoardPayload(payload) {
       }
     }
   }
-  const wholeJoin = entries.some((e) => codePhrasing(e.value))
+  const allWords = entries.flatMap((e) => wordsOf(e.value)
+    .filter((w) => w.length <= 9).map((w) => ({ w, e })));
+  let partials = new Map([['', []]]);
+  for (const { w, e } of allWords) {
+    const next = new Map(partials);
+    for (const [acc, contributors] of partials) {
+      const joined = acc + w;
+      if (joined.length > 12) continue;
+      if (contributors.length && (stems.includes(joined) || joined === 'id')) {
+        splitCue = true;
+        for (const c of [...contributors, e]) {
+          if (!c.path.some((x) => ['rationale', 'name', 'display_name'].includes(x))) {
+            splitContributors.add(c);
+          }
+        }
+      }
+      if (stems.some((stem) => stem.startsWith(joined)) || 'id'.startsWith(joined)) {
+        if (!next.has(joined)) next.set(joined, [...contributors, e]);
+      }
+    }
+    partials = next;
+  }
+  const rawTexts = [];
+  const walkRaw = (value, depth = 0) => {
+    if (depth > 6 || rawTexts.length > 500) return;
+    if (typeof value === 'string') { rawTexts.push(value); return; }
+    if (Array.isArray(value)) { value.forEach((v) => walkRaw(v, depth + 1)); return; }
+    if (value && typeof value === 'object') {
+      Object.values(value).forEach((v) => walkRaw(v, depth + 1));
+    }
+  };
+  try { walkRaw(payload); } catch { /* hostile getter fails closed elsewhere */ }
+  const rawCue = rawTexts.some((t) => /^(link|confirmation|verification|receipt|identity|identifier|serial|number|digits|sequence)$/i
+    .test(t.trim()));
+  const wholeJoin = (rawCue && payloadEntries.length > 0)
+    || entries.some((e) => codePhrasing(e.value))
     || ((cueEntries.length || splitCue)
       && (payloadEntries.length || splitPayload)
       && (splitCue || splitPayload))

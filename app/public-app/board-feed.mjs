@@ -994,7 +994,8 @@ const codePhrasing = (t) => {
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence'];
+    'number', 'digits', 'sequence', 'link', 'confirmation',
+    'verification', 'receipt'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -1141,9 +1142,12 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     ...view.unknownRows.flatMap((r) => [r.category, r.name]),
     ...view.shadowStripped.flatMap((r) => [r.category, r.name]),
     ...view.retiredStripped.flatMap((r) => [r.category, r.name]),
-    view.source, view.note,
-    ...boardFixtures.flatMap((f) => [f.explanation?.story,
-      f.explanation?.alternative, f.explanation?.note]),
+    view.source, view.note, view.bundleKeyId, view.coverage?.note,
+    ...boardFixtures.flatMap((f) => [f.kickoffWat, f.explanation?.story,
+      f.explanation?.alternative, f.explanation?.note,
+      ...(f.explanation?.missing ?? [])]),
+    ...boardSlips.map((s) => s.name),
+    field(field(safe, 'freeTrialSlip'), 'name'),
     ...(view.featured12?.slips ?? []).flatMap((s) => [s.shortfallReason,
       ...(s.legs ?? []).flatMap((l) => [l.fixture, l.market, l.outcome])]),
     field(field(safe, 'earlyOvernight'), 'name'),
@@ -1154,13 +1158,32 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const splitPieces = splitTexts
     .filter((t) => typeof t === 'string')
     .flatMap((t) => t.toLowerCase().split(/[^a-z]+/).filter(Boolean))
-    .filter((w) => w.length <= 5);
+    .filter((w) => w.length <= 9);
   let boardSplitCue = false;
   for (let i = 0; i < splitPieces.length; i += 1) {
     let acc = '';
     for (let j = i; j < Math.min(i + 12, splitPieces.length); j += 1) {
       acc += splitPieces[j].toLowerCase();
-      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|id)$/.test(acc)) boardSplitCue = true;
+      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|link|confirmation|verification|receipt|id)$/.test(acc)) boardSplitCue = true;
+    }
+  }
+  {
+    const stemList = ['code', 'book', 'reference', 'voucher', 'coupon',
+      'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token',
+      'key', 'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
+      'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
+      'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
+      'number', 'digits', 'sequence', 'link', 'confirmation',
+      'verification', 'receipt', 'id'];
+    let partials = new Set(['']);
+    for (const w of splitPieces) {
+      const next = new Set(partials);
+      for (const acc of partials) {
+        const joined = acc + w;
+        if (acc && stemList.includes(joined)) boardSplitCue = true;
+        if (stemList.some((stem) => stem.startsWith(joined))) next.add(joined);
+      }
+      partials = next;
     }
   }
   if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'

@@ -1478,3 +1478,40 @@ test('99 board split fields and honest combined', () => {
   assert.equal(honest.fixtures[0].home, 'Arsenal');
   assert.equal(honest.unknownRows[0].name, 'Mystery Slip');
 });
+
+test('100 multiword split cue and synonyms', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      label: 'vouc aaa', shortfall: 'her bbb' }],
+    selections: [{ pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  for (const cue of ['link', 'confirmation', 'verification', 'receipt']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('101 split cue long pieces filler distance', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'identi',
+      shortfall: 'fier' }],
+    selections: [{ pick: 'vouc' },
+      { rationale: 'aa bb cc dd ee ff gg hh ii jj kk ll mm' },
+      { story: 'her' }, { pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('102 board split cue remaining fields', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, bundleKeyId: 'vouc', coverage: { note: 'her' },
+    fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal', away: 'Chelsea',
+      league: 'teston', kickoffWat: 'vouc',
+      explanation: { missing: ['her'] } }],
+    slips: [{ category: 'steady_5', status: 'empty', name: 'vouc',
+      label: 'her' }],
+    freeTrialSlip: { category: 'three_odds', status: 'empty',
+      name: 'vouc', label: 'her' } }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
