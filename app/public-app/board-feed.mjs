@@ -400,7 +400,10 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       if (validBookingCode(field(slip, 'code'))
           !== validBookingCode(field(first, 'code'))
           || normaliseRowState(field(slip, 'status'))
-            !== normaliseRowState(field(first, 'status'))) {
+            !== normaliseRowState(field(first, 'status'))
+          || boundLegs(field(slip, 'legs')) !== boundLegs(field(first, 'legs'))
+          || (field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? null)
+            !== (field(first, 'aliasOf') ?? field(first, 'alias_of') ?? null)) {
         throw new Error(`duplicate slip disagree for ${def[0]}`);
       }
     } else slipById.set(def[0], slip);
@@ -546,6 +549,12 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     'board_generation'].map((f) => field(doc, f)).filter(Boolean);
   const gens = new Set([codes, verdictsDoc,
     field(codes, 'featured12'), field(verdictsDoc, 'featured12'),
+    ...(Array.isArray(field(field(codes, 'featured12'), 'slips'))
+      ? field(field(codes, 'featured12'), 'slips') : []),
+    ...(Array.isArray(field(field(verdictsDoc, 'featured12'), 'slips'))
+      ? field(field(verdictsDoc, 'featured12'), 'slips') : []),
+    ...(Array.isArray(field(featuredRaw, 'slips'))
+      ? field(featuredRaw, 'slips') : []),
     ...(Array.isArray(codes.codes) ? codes.codes : []),
     ...(codes.slips || []), ...(verdictsDoc.verdicts || []),
   ].flatMap(genOf).map(String));
@@ -917,7 +926,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // Allowlist, never denylist: a corrupt or renamed entitlement tier
   // must fall to the free summary, not unlock the full board. The
   // old check granted full access to any non-empty unknown string.
-  const knownTier = Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
+  const knownTier = typeof tier === 'string' && Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
   if (knownTier !== tier) freeTrialSlip = null;
   const safe = board && typeof board === 'object' && !Array.isArray(board) ? board : null;
   const boundCounts = (value) => ({
@@ -998,8 +1007,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     source: boundText(field(safe, 'source'), null),
     slips: boardSlips, fixtures: boardFixtures, counts,
     coverage: cleanCoverage(field(safe, 'coverage'), boardFixtures),
-    note: boundText(field(safe, 'note'),
-      'Clean slips ship short or empty, never padded.'),
+    synthetic: field(safe, 'synthetic') === true,
+    codeLabel: field(safe, 'synthetic') === true
+      ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
+      : null,
+    note: (() => { const n = boundText(field(safe, 'note'),
+      'Clean slips ship short or empty, never padded.');
+      return n && !/\b[A-Z0-9]{6}\b/.test(n)
+        && !/\bcode\s+[A-Za-z0-9]{6}\b/i.test(n)
+        ? n : 'Clean slips ship short or empty, never padded.'; })(),
     unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
     shadowStripped: mergeUnknownRows([], field(safe, 'shadowStripped'))
       .map((r) => ({ ...r, status: 'shadow-stripped' })),
@@ -1046,14 +1062,20 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       legs: field(freeTrialSlip, 'legs'),
       name: field(freeTrialSlip, 'name'),
       label: field(freeTrialSlip, 'label'),
+      status: field(freeTrialSlip, 'status') ?? field(freeTrialSlip, 'state'),
+      aliasOf: field(freeTrialSlip, 'aliasOf')
+        ?? field(freeTrialSlip, 'alias_of'),
       trimmer: field(freeTrialSlip, 'trimmer') } : null;
   const revealed = revealedSnap?.category === 'three_odds'
+    && normaliseRowState(revealedSnap.status) !== 'alias'
+    && !revealedSnap.aliasOf
     && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'
     : freeTrialRevealState || ((validBookingCode(field(field(safe, 'freeTrialSlip'), 'code')) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
   return {
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
+    synthetic: view.synthetic, codeLabel: view.codeLabel,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
     featured12: emptyFeatured12('free_trial_summary'),
     slips: revealed ? [revealed] : [], earlyOvernight: null,

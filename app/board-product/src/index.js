@@ -578,10 +578,18 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
 // code refuse by stripping the alias code, never by inventing one.
 export function fenceAliases(rows) {
   const orderOf = (row, i) => {
+    if (row.section === 'featured12') {
+      const f = FEATURED12_DEFS.findIndex(([k]) => k === row.category);
+      return f >= 0 ? f : 50 + i;
+    }
+    if (row.section === 'adopted51') {
+      const a = BOARD_51_DEFS.findIndex((d) => d.category === row.category);
+      return a >= 0 ? 100 + a : 200 + i;
+    }
     const adopted = BOARD_51_DEFS.findIndex((d) => d.category === row.category);
-    if (adopted >= 0) return adopted;
+    if (adopted >= 0) return 100 + adopted;
     const featured = FEATURED12_DEFS.findIndex(([k]) => k === row.category);
-    return featured >= 0 ? featured : 100 + i;
+    return featured >= 0 ? featured : 300 + i;
   };
   const byCat = new Map(rows.map((r, i) => [r.category,
     { row: r, i: orderOf(r, i) }]));
@@ -715,7 +723,12 @@ const codeToken = (value) => typeof value === 'string'
     && (/[0-9]/.test(t) || t === t.toUpperCase()));
 const scrubbedText = (value, max = 1000) => {
   const t = boundText(value, max);
-  return t && !codeToken(t) ? t : null;
+  if (!t || codeToken(t)) return null;
+  if (/\bcode\s+[A-Za-z0-9]{6}\b/i.test(t)) return null;
+  const mixed = t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase());
+  return mixed ? null : t;
 };
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -1118,8 +1131,8 @@ function cleanVerdictsDoc(doc) {
     home: scrubbedText(readField(v, 'home'), 120),
     away: scrubbedText(readField(v, 'away'), 120),
     league: scrubbedText(readField(v, 'league'), 120),
-    kickoff_wat: boundText(readField(v, 'kickoff_wat'), 64),
-    verdict: boundText(readField(v, 'verdict'), 32),
+    kickoff_wat: scrubbedText(readField(v, 'kickoff_wat'), 64),
+    verdict: scrubbedText(readField(v, 'verdict'), 32),
     market: scrubbedText(readField(v, 'market'), 120),
     outcome: scrubbedText(readField(v, 'outcome'), 120),
     odds: boundNum(readField(v, 'odds')),
@@ -1160,7 +1173,8 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
-  const boardStatus = readField(payload, 'status');
+  const boardStatus = typeof readField(payload, 'status') === 'string'
+    ? readField(payload, 'status').trim().toLowerCase() : null;
   if (['published', 'withheld', 'empty', 'unknown'].includes(boardStatus)) {
     out.status = boardStatus;
   }
@@ -1168,8 +1182,10 @@ export function sanitizeBoardPayload(payload) {
   const verdictsDocRaw = readField(payload, 'verdicts');
   const genDocs = [payload, codesDocRaw, verdictsDocRaw,
     readField(payload, 'featured12'), readField(codesDocRaw, 'featured12'),
+    readField(verdictsDocRaw, 'featured12'),
     ...snapshotRows(readField(readField(payload, 'featured12'), 'slips'), 32),
     ...snapshotRows(readField(readField(codesDocRaw, 'featured12'), 'slips'), 32),
+    ...snapshotRows(readField(readField(verdictsDocRaw, 'featured12'), 'slips'), 32),
     ...snapshotRows(readField(verdictsDocRaw, 'verdicts'), 2000),
     ...snapshotRows(readField(codesDocRaw, 'codes'), 128),
     ...snapshotRows(readField(codesDocRaw, 'slips'), 128),
@@ -1309,6 +1325,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
     throw new Error('codesJson with date and codes required');
   }
   const generation = refuseMixedGeneration([codesJson,
+    readField(codesJson, 'featured12'),
+    ...snapshotRows(readField(readField(codesJson, 'featured12'), 'slips'), 32),
     ...(Array.isArray(codes) ? codes : []),
     ...snapshotRows(readField(codesJson, 'slips'), 512)]);
   const slipById = new Map();
@@ -1453,7 +1471,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 // revealed 3 odds slip; Overnight Odogwu only.
 const SHADOW_IDS = new Set(SHADOW_DEFS.map(([id]) => id));
 export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null } = {}) {
-  const withheld = readField(board, 'status') === 'withheld';
+  const withheld = String(readField(board, 'status') ?? '').trim().toLowerCase() === 'withheld';
   const knownTier = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
     && !withheld ? tier : 'free-trial';
   if (withheld || knownTier !== tier) freeTrialSlip = null;
@@ -1555,7 +1573,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export function dashboard63Surface(board,
   { tier = 'jjc', freeTrialSlip = null } = {}) {
   const known = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
-    && readField(board, 'status') !== 'withheld';
+    && String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld';
   const featured = !known || tier === 'free-trial'
     ? emptyFeatured12('free_trial_summary')
     : cleanFeatured12(readField(board, 'featured12'));
@@ -1739,8 +1757,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     tier, date: boardDate,
     synthetic,
     codeLabel: synthetic
-      ? (scrubbedText(readField(board, 'codeLabel'), 240)
-        ?? 'Synthetic fixture codes. Not real booking codes, not bookable.')
+      ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     freshness: fresh
       ? { state: 'fresh', label: `Board for ${boardDate} (WAT).` }
@@ -1753,7 +1770,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     // read model serves no code and no pick.
     const trialSnap = freeTrialSlip && typeof freeTrialSlip === 'object'
       ? { category: readField(freeTrialSlip, 'category'),
-        status: readField(freeTrialSlip, 'status'),
+        status: readField(freeTrialSlip, 'status') ?? readField(freeTrialSlip, 'state'),
         code: readField(freeTrialSlip, 'code'),
         legs: readField(freeTrialSlip, 'legs'),
         name: readField(freeTrialSlip, 'name'),
@@ -1761,8 +1778,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         trimmer: readField(freeTrialSlip, 'trimmer'),
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
-    const revealed = readField(board, 'status') !== 'withheld'
-      && trialSnap?.status !== 'alias'
+    const revealed = String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld'
+      && normaliseRowState(trialSnap?.status ?? trialSnap?.state) !== 'alias'
       && trialSnap?.category === 'three_odds'
       && validBookingCode(trialSnap.code) ? trialSnap : null;
     return { ...base, pick: null,
@@ -1788,8 +1805,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] };
   }
   const clean = sanitizeBoardPayload(board);
-  const paidCategories = clean.categories.filter(
-    (c) => tier === 'odogwu' || c.category !== 'overnight');
+  const paidCategories = fenceAliases(clean.categories.filter(
+    (c) => tier === 'odogwu' || c.category !== 'overnight'));
   const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
   const threeOdds = clean.freeTrialSlip?.category === 'three_odds'
     && validBookingCode(clean.freeTrialSlip?.code) ? clean.freeTrialSlip : null;
@@ -1820,20 +1837,20 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         ? `${boundLabel(c.label, 'Booked.')} Synthetic fixture code, not bookable.`
         : boundLabel(c.label, 'Booked.'),
     })),
-    selections: readField(board, 'status') === 'withheld' ? []
+    selections: String(readField(board, 'status') ?? '').trim().toLowerCase() === 'withheld' ? []
       : snapshotRows(readField(board, 'selections'), 2000)
         .map(publicSelection).filter(Boolean)
         .map((sel) => ({ ...sel,
           rationale: scrubbedText(sel.rationale) ?? '' })),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
-  rm.feelingLucky = cleanFeelingLucky(board.feelingLucky)
+  rm.feelingLucky = cleanFeelingLucky(readField(board, 'feelingLucky'))
     ?? cleanFeelingLucky({ code: null });
   const specialistIds = CATEGORY_DEFS.filter((c) => SPECIALIST_CATEGORIES.includes(c.name)).map((c) => c.category);
   rm.specialist = { categories: structuredClone(
     specialistIds.map((id) => paidCategories.find((c) => c.category === id)).filter(Boolean)) };
   if (tier === 'odogwu') {
-    rm.earlyReport = cleanEarlyReport(board.earlyReport);
+    rm.earlyReport = cleanEarlyReport(readField(board, 'earlyReport'));
     rm.earlyOvernight = structuredClone(overnight);
   }
   return rm;

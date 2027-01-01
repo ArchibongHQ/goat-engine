@@ -533,3 +533,108 @@ test('32 hostile board getter and synthetic label fail closed', () => {
     codeLabel: 'overnight TESTON', categories: [] }, 'free-trial');
   assert.ok(!JSON.stringify(rm).includes('TESTON'));
 });
+
+test('33 free trial alias variants and overnight alias paid leak nothing', () => {
+  const slip = { category: 'three_odds', status: 'alias',
+    aliasOf: 'overnight', code: 'TESTON', legs: 3 };
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [], counts: {} }, 'free-trial',
+  { freeTrialSlip: slip });
+  assert.ok(!JSON.stringify(view).includes('TESTON'));
+  for (const variant of [{ ...slip, status: 'Alias' },
+    { category: 'three_odds', state: 'alias', aliasOf: 'overnight',
+      code: 'TESTON', legs: 3 }]) {
+    const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+      categories: [] }, 'free-trial', { freeTrialSlip: variant });
+    assert.ok(!JSON.stringify(rm).includes('TESTON'));
+  }
+  const board = { date: '2027-01-01', status: 'published', categories: [
+    { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 },
+    { category: 'oracle_best_40', status: 'alias', aliasOf: 'overnight',
+      code: 'TESTON', legs: 3 }] };
+  const jjc = tierReadModel(board, 'jjc');
+  assert.ok(!JSON.stringify(jjc).includes('TESTON'));
+});
+
+test('34 tier strict string and withheld normalised', () => {
+  const board = { status: 'published', date: '2027-01-01',
+    slips: [{ category: 'steady_5', status: 'booked', code: 'TEST05', legs: 3 }],
+    fixtures: [], counts: {} };
+  for (const tier of [['jjc'], { toString: () => 'jjc' }]) {
+    assert.ok(!JSON.stringify(boardForTier(board, tier)).includes('TEST05'));
+  }
+  const rm = tierReadModel({ date: '2027-01-01', status: 'WITHHELD',
+    categories: board.slips }, 'jjc');
+  assert.ok(!JSON.stringify(rm).includes('TEST05'));
+});
+
+test('35 featured alias section order agrees codes and board63', () => {
+  const doc = codes63();
+  doc.codes[4] = { ...doc.codes[4], status: 'alias',
+    aliasOf: 'consensus_8', code: doc.codes[5].code, legs: 3 };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
+  assert.equal(clean.codes.codes[4].status, rows[4].status);
+  assert.equal(clean.codes.codes[4].code, rows[4].code);
+});
+
+test('36 generation featured slips every path duplicate legs', async () => {
+  const featured = { slips: [{ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST01', legs: [], generation_id: 'gen-2' }] };
+  assert.throws(() => sanitizeBoardPayload({ date: '2027-01-01',
+    generation_id: 'gen-1',
+    verdicts: { date: '2027-01-01', featured12: featured, verdicts: [] } }),
+  /generation/);
+  const doc = codes63();
+  doc.featured12 = featured;
+  assert.throws(() => boardFromCodes(doc), /generation/);
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadBoard } = await import('../public-app/board-feed.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'dash63f-'));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(doc));
+  writeFileSync(join(dir, 'verdicts.json'),
+    JSON.stringify({ date: '2027-01-01', generation_id: 'gen-1', verdicts: [] }));
+  assert.throws(() => loadBoard({ dir }), /generation/);
+  const dup = codes63();
+  dup.slips = [dup.slips[0], { ...dup.slips[0], legs: 5 },
+    ...dup.slips.slice(1)];
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(dup));
+  assert.throws(() => loadBoard({ dir }), /disagree|duplicate/);
+});
+
+test('37 hostile getters paid tiers fail closed', () => {
+  for (const [tier, field] of [['obong-owo', 'feelingLucky'],
+    ['odogwu', 'earlyReport']]) {
+    const board = { date: '2027-01-01', status: 'published', categories: [] };
+    Object.defineProperty(board, field,
+      { get() { throw new Error('boom'); } });
+    assert.doesNotThrow(() => tierReadModel(board, tier));
+  }
+});
+
+test('38 text scrub case variants synthetic label forced feed carries it', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+      market: 'Over 1.5', pick: 'Over',
+      rationale: 'overnight code TeStOn here', labels: [] }],
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'sr:1',
+      kickoff_wat: 'TESTON', verdict: 'TESTON',
+      rationale: 'code teston here' }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const rm = tierReadModel({ date: '2027-01-01', synthetic: true,
+    codeLabel: 'Real booking codes. Bookable.', categories: [] }, 'jjc');
+  assert.match(rm.codeLabel, /Synthetic fixture codes/);
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    synthetic: true, note: 'overnight code TESTON',
+    slips: [{ category: 'steady_5', status: 'booked', code: 'TEST05', legs: 3 }],
+    fixtures: [], counts: {} }, 'free-trial');
+  assert.ok(!JSON.stringify(view).includes('TESTON'));
+  const paid = boardForTier({ status: 'published', date: '2027-01-01',
+    synthetic: true,
+    slips: [{ category: 'steady_5', status: 'booked', code: 'TEST05', legs: 3 }],
+    fixtures: [], counts: {} }, 'jjc');
+  assert.equal(paid.synthetic, true);
+  assert.match(paid.codeLabel, /Synthetic/);
+});
