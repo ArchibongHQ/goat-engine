@@ -450,7 +450,7 @@ const codePhrasing = (t) => {
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
-    'otp', 'auth', 'credential', 'passkey', 'promo'];
+    'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -1554,7 +1554,8 @@ export function sanitizeBoardPayload(payload) {
         && !fixedPrefix.test(value)
         && !(['name', 'display_name'].includes(key) && parent?.category
           && value.trim().includes(' ')
-          && !/\b(code|book|reference|voucher|coupon|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)\w*/i.test(value)
+          && (value === 'Mystery Slip'
+            || !/(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier)/i.test(value))
           && honestTitleForm(parent.category, value))) {
         entries.push({ path, value });
       }
@@ -1587,19 +1588,16 @@ export function sanitizeBoardPayload(payload) {
   const payloadEntries = entries.filter((e) => isPayload(e.value));
   let splitCue = false; let splitPayload = false;
   const byParent = new Map();
-  const carrierKeys = new Set(['labels', 'gate_labels', 'home', 'away',
-    'league', 'market', 'selection', 'game', 'fixture', 'outcome']);
   const labelWords = entries
-    .filter((e) => e.path.some((k) => carrierKeys.has(k)))
-    .flatMap((e) => wordsOf(e.value).filter((w) => w.length < 6));
+    .flatMap((e) => wordsOf(e.value).filter((w) => w.length <= 5));
   byParent.set('labels', labelWords);
   for (const shortWords of byParent.values()) {
     for (let i = 0; i < shortWords.length; i += 1) {
       let acc = '';
       for (let j = i; j < Math.min(i + 8, shortWords.length); j += 1) {
         acc += shortWords[j];
-        if (acc.length >= 6) splitPayload = true;
-        if (stems.some((stem) => acc.startsWith(stem))) splitCue = true;
+        if (acc.length >= 6 && acc.length <= 7 && j > i) splitPayload = true;
+        if (j > i && stems.some((stem) => acc === stem)) splitCue = true;
       }
     }
   }
@@ -1613,9 +1611,8 @@ export function sanitizeBoardPayload(payload) {
   if (wholeJoin) {
     const scrubPaths = new Set([...cueEntries, ...payloadEntries,
       ...((splitCue || splitPayload)
-        ? entries.filter((e) => e.path.some((k) => ['labels',
-          'gate_labels', 'home', 'away', 'league', 'market', 'selection',
-          'game', 'fixture', 'outcome'].includes(k))) : [])]
+        ? entries.filter((e) => /^[a-z]{1,5}$/i.test(e.value.trim())
+          || e.path.includes('labels')) : [])]
       .map((e) => e.path.join('.')));
     const scrub = (value, key = '', parent = null, path = []) => {
       if (typeof value === 'string') {

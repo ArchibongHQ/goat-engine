@@ -1366,3 +1366,37 @@ test('90 board codeless label and split cue fixture', () => {
       label: 'teston' } }, 'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('91 honest title slip compound cue mystery preserved', () => {
+  for (const stem of ['slip', 'passcode', 'barcode', 'serial']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      unknownRows: [{ category: `${stem}_teston`,
+        name: `${stem[0].toUpperCase()}${stem.slice(1)} Teston` }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), stem);
+  }
+  const honest = sanitizeBoardPayload({ date: '2027-01-01',
+    unknownRows: [{ category: 'mystery_slip', name: 'Mystery Slip' }] });
+  assert.equal(honest.unknownRows[0].name, 'Mystery Slip');
+});
+
+test('92 split across pick story label shortfall verdict', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'tes',
+      shortfall: 'code' }, { category: 'steady_5', status: 'empty',
+      shortfall: 'ton' }],
+    selections: [{ pick: 'tes', story: 'ton' }] });
+  const text = JSON.stringify(clean);
+  assert.ok(!text.includes('"tes"') && !text.includes('"ton"'));
+});
+
+test('93 board split cue fields early trial payload', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'vouc',
+      away: 'her', league: 'teston' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }],
+    earlyOvernight: { category: 'overnight', status: 'empty',
+      label: 'teston' },
+    freeTrialSlip: { category: 'three_odds', status: 'empty',
+      label: 'teston' } }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});

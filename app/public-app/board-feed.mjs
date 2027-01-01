@@ -1134,19 +1134,23 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   };
   const suppliedNote = view.note
     === 'Clean slips ship short or empty, never padded.' ? null : view.note;
-  const splitPieces = [...boardFixtures.flatMap((f) => [f.home, f.away]),
-    ...boardSlips.flatMap((s) => [s.label, s.shortfall])]
-    .filter((t) => typeof t === 'string' && /^[a-z]{1,3}$/i.test(t));
+  const splitTexts = [...boardFixtures.flatMap((f) => [f.home, f.away,
+      f.league, f.pick, ...(f.labels ?? [])]),
+    ...boardSlips.flatMap((s) => [s.label, s.shortfall]),
+    field(field(safe, 'earlyOvernight'), 'label'),
+    field(field(safe, 'freeTrialSlip'), 'label')];
+  const splitPieces = splitTexts
+    .filter((t) => typeof t === 'string' && /^[a-z]{1,5}$/i.test(t));
   let boardSplitCue = false;
   for (let i = 0; i < splitPieces.length; i += 1) {
     let acc = '';
     for (let j = i; j < Math.min(i + 4, splitPieces.length); j += 1) {
       acc += splitPieces[j].toLowerCase();
-      if (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)/.test(acc)) boardSplitCue = true;
+      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)$/.test(acc)) boardSplitCue = true;
     }
   }
-  if ((boardSplitCue && boardSlips.some((s) => /[a-z]{6,}/i
-      .test(`${s.label ?? ''} ${s.shortfall ?? ''}`)))
+  if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'
+      && /[a-z]{6,}/i.test(t)))
     || codePhrasing([view.source, suppliedNote, view.bundleKeyId,
     view.coverage?.note, view.freeTrialClaim?.generationId,
     field(field(safe, 'freeTrialClaim'), 'generationId'),
