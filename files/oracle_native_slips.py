@@ -543,8 +543,10 @@ def _banned_text(text):
     # trailing Yes or No cannot hide behind the complement.
     line = (r"(?:[0-9]+(?:point[0-9]+)?"
             r"|(?:zero|one|two|three|four|five|six|seven|eight"
-            r"|nine|ten|eleven|twelve|twenty|thirty|point|half"
-            r"|nil)+)")
+            r"|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+            r"|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
+            r"|forty|fifty|sixty|seventy|eighty|ninety|hundred"
+            r"|point|half|and|nil)+)")
     probe = re.sub(
         r"(?:bothhalvesunder|overunder)" + line
         + r"no(?!(?:yes|no|under))", "", probe)

@@ -531,5 +531,37 @@ class ReviewRepairElevenTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairTwelveTest(unittest.TestCase):
+    def test_lawful_word_number_complements_ship(self):
+        for text in ("BothHalvesUnderThirteenNo",
+                     "BothHalvesUnderFourteenNo",
+                     "BothHalvesUnderFifteenNo",
+                     "BothHalvesUnderSixteenNo",
+                     "BothHalvesUnderSeventeenNo",
+                     "BothHalvesUnderEighteenNo",
+                     "BothHalvesUnderNineteenNo",
+                     "OverUnderFifteenNo",
+                     "BothHalvesUnderOneAndHalfNo",
+                     "BothHalvesUnder15NoOver25",
+                     "SunderlandUnderdogYes"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+    def test_trailing_directions_after_complement_refused(self):
+        for text in ("BothHalvesUnderFifteenYes",
+                     "BothHalvesUnder15NoUnderFifteen",
+                     "BothHalvesUnder15NoYesGoals",
+                     "OverUnderFifteenNoUnder25Yes",
+                     "SunderlandUnderFifteenYes"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
