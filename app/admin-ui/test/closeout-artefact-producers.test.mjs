@@ -2247,3 +2247,109 @@ test('round56 caps six country stage fragments timing receipts', () => {
     assert.ok(Date.now() - start < 2000, 'admin timing');
   }
 });
+
+const perms57a = (arr) => arr.length < 2 ? [arr]
+  : arr.flatMap((v, i) => perms57a([...arr.slice(0, i),
+    ...arr.slice(i + 1)]).map((q) => [v, ...q]));
+const honestLeagues57a = ['IRQ Iraq Stars League',
+  'IRQ Iraq Premier League', 'ARE UAE Pro League',
+  'ARE Premier League', 'ISR Ligat HaAl', 'GEO Erovnuli Liga',
+  'GEO Premier League', 'HKG Hong Kong Premier League',
+  'Hong Kong Premier League', 'ROM Liga I', 'ROM Premier League',
+  'ZAR Premiership', 'ZAR Premier Soccer League', 'Play-offs',
+  'Play-off', 'Play Off', 'Relegation Play-off', 'Matchday 10',
+  'Match Day 10', 'First Leg', 'First leg', 'Second Leg',
+  'Week 10'];
+const forged57a = [
+  { fixture: 'Foobar v Bazqux' }, { fixture: 'Lorem v Ipsum' },
+  { fixture: 'Sample v Example' },
+  { fixture: 'Dummy v Placeholder' }, { home: 'Foobar' },
+  { league: 'Foobar League' }, { league: 'Lorem League' },
+  { league: 'Placeholder League' },
+  { league: 'ESP La Liga KF' },
+  { league: 'ENG Premier League KF' },
+  { league: 'ENG KF Premier League' }];
+
+test('round57 digit12 filler country stage slot12 receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  for (const perm of perms57a(['sl', 'ot', '12'])) {
+    assert.equal(ok([row({ narrative_summary: perm[0] }),
+      row({ key: 'double_pick', name: 'Double Pick',
+        code: 'TEST66', narrative_summary: perm[1] }),
+      row({ key: 'steady_5', name: 'Steady 5', code: 'TEST77',
+        narrative_summary: perm[2] })]), false, perm.join());
+  }
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const reason of ['whatsapp only', 'WhatsApp',
+      'feeling lucky']) {
+    assert.equal(ok([row(),
+      { ...slot12, shortfall_reason: reason }]), false, reason);
+  }
+  assert.equal(ok([row(), { ...slot12,
+    shortfall_reason: 'Category not named yet' }]), true);
+  for (const over of forged57a) {
+    assert.equal(ok(row({ legs: [leg(over)] })), false,
+      JSON.stringify(over));
+  }
+  for (const league of honestLeagues57a) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+});
+
+test('round57 builder suffix and long varied receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  const prefix = 'Featured slot 12 category not named yet; '
+    + 'named exception row, never padded';
+  for (const suffix of [' ing cky lu', ' feeling lucky',
+      ' whatsapp', ' FORGE1']) {
+    assert.equal(ok([row({ narrative_summary: 'fe el' }),
+      { ...slot12, shortfall_reason: prefix + suffix }]), false,
+      suffix);
+  }
+  assert.equal(ok([row(),
+    { ...slot12, shortfall_reason: prefix }]), true);
+  const varied = Array.from({ length: 5000 },
+    (_, i) => String.fromCharCode(97 + (i * 7) % 26)).join('');
+  for (const over of [{ league: varied }, { fixture: varied }]) {
+    const start = Date.now();
+    assert.equal(ok(row({ legs: [leg(over)] })), false);
+    assert.ok(Date.now() - start < 2000, 'long varied timing');
+  }
+});

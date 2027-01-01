@@ -2927,3 +2927,136 @@ class ReviewRound12(unittest.TestCase):
         self.assertFalse(shown(row(legs=[leg(
             fixture="A" * 400000 + " v B")]))[0])
         self.assertLess(time.time() - start, 2)
+
+    def test_round57_digit12_filler_country_stage_slot12(self):
+        # Round 57 fresh review: three-row sl/ot/12 split,
+        # filler names, single abbreviation league tail, slot
+        # 12 WhatsApp hiding, honest country and stage labels.
+        import itertools
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(key="single_pick", name="Single Pick (Anchor)",
+                slot=1, code="TEST09", **over):
+            base = {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key, "type": "single",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            html = f.render_featured12_html({"slips": rows})
+            return ("TEST09" in html, "TEST66" in html,
+                    "TEST77" in html)
+        for perm in itertools.permutations(["sl", "ot", "12"]):
+            with self.subTest(three_row_digit=perm):
+                self.assertEqual(shown([
+                    row(narrative_summary=perm[0]),
+                    row("double_pick", "Double Pick", 4, "TEST66",
+                        narrative_summary=perm[1]),
+                    row("steady_5", "Steady 5", 5, "TEST77",
+                        narrative_summary=perm[2])]),
+                    (False, False, False))
+        self.assertFalse(shown([row(
+            narrative_summary="sl ot 12")])[0])
+        for fixture in ("Foobar v Bazqux", "Lorem v Ipsum",
+                        "Sample v Example",
+                        "Dummy v Placeholder"):
+            with self.subTest(filler_fixture=fixture):
+                self.assertFalse(shown([row(legs=[leg(
+                    fixture=fixture)])])[0])
+        for league in ("Foobar League", "Lorem League",
+                       "Placeholder League", "ESP La Liga KF",
+                       "ENG Premier League KF",
+                       "ENG KF Premier League"):
+            with self.subTest(forged_league=league):
+                self.assertFalse(shown([row(legs=[leg(
+                    league=league)])])[0])
+        self.assertFalse(shown([row(legs=[leg(
+            home="Foobar")])])[0])
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0}
+        for reason in ("whatsapp only", "WhatsApp",
+                       "feeling lucky"):
+            with self.subTest(slot12_hiding=reason):
+                self.assertFalse(shown([row(), dict(
+                    slot12, shortfall_reason=reason)])[0])
+        self.assertTrue(shown([row(), dict(
+            slot12, shortfall_reason="Category not named yet")])[0])
+        for league in ("IRQ Iraq Stars League",
+                       "IRQ Iraq Premier League",
+                       "ARE UAE Pro League", "ARE Premier League",
+                       "ISR Ligat HaAl", "GEO Erovnuli Liga",
+                       "GEO Premier League",
+                       "HKG Hong Kong Premier League",
+                       "Hong Kong Premier League", "ROM Liga I",
+                       "ROM Premier League", "ZAR Premiership",
+                       "ZAR Premier Soccer League", "Play-offs",
+                       "Play-off", "Play Off",
+                       "Relegation Play-off", "Matchday 10",
+                       "Match Day 10", "First Leg", "First leg",
+                       "Second Leg", "Week 10"):
+            with self.subTest(honest_league=league):
+                self.assertTrue(shown([row(legs=[leg(
+                    league=league)])])[0])
+
+    def test_round57_builder_suffix_and_long_varied(self):
+        # Security review: builder shortfall prefix must not
+        # exempt a suffix, and length caps fire before scans.
+        import time
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0}
+        prefix = ("Featured slot 12 category not named yet; "
+                  "named exception row, never padded")
+        for suffix in (" ing cky lu", " feeling lucky",
+                       " whatsapp", " FORGE1"):
+            with self.subTest(suffix=suffix):
+                html = f.render_featured12_html({"slips": [
+                    row(narrative_summary="fe el"),
+                    dict(slot12, shortfall_reason=prefix + suffix)]})
+                self.assertNotIn("TEST09", html)
+        html = f.render_featured12_html({"slips": [
+            row(), dict(slot12, shortfall_reason=prefix)]})
+        self.assertIn("TEST09", html)
+        varied = "".join(chr(97 + (i * 7) % 26) for i in range(5000))
+        for over in ({"league": varied}, {"fixture": varied}):
+            start = time.time()
+            html = f.render_featured12_html({"slips": [
+                row(legs=[leg(**over)])]})
+            self.assertNotIn("TEST09", html)
+            self.assertLess(time.time() - start, 2)
