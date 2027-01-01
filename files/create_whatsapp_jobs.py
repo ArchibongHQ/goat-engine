@@ -405,7 +405,7 @@ def slip_lines(run_dir, date_str):
                     leg_invalid = True
                 if isinstance(e.get("legs"), list) and not e.get("legs") and e.get("code"):
                     leg_invalid = True
-                if isinstance(e.get("legs"), int) and e.get("legs") != 1:
+                if isinstance(e.get("legs"), bool) or (isinstance(e.get("legs"), int) and e.get("legs") != 1):
                     leg_invalid = True
                 if e.get("state") == "alias" and not (e.get("alias_target") or e.get("aliasTarget")):
                     leg_invalid = True
