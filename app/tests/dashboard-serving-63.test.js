@@ -1004,3 +1004,37 @@ test('66 id padding split refuse canonical ids pass', () => {
     assert.ok(JSON.stringify(clean).includes(id), id);
   }
 });
+
+test('67 cross field every text field scrubbed', () => {
+  for (const sel of [{ market: 'code', pick: 'teston' },
+    { market: 'code', home: 'teston' },
+    { pick: 'code', fixture: 'teston' },
+    { story: 'code', rationale: 'teston' }]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: 'plain',
+        labels: [], ...sel }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean.selections)),
+      JSON.stringify(sel));
+  }
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'sr:match:1', home: 'code',
+      away: 'B', league: 'L', decision: 'selection', pick: 'Over',
+      rationale: 'teston', labels: [] }], counts: {} }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view.fixtures)));
+});
+
+test('68 embedded trigger synonyms gen main id', () => {
+  for (const text of ['testoncode', 'codeteston', 'bookteston',
+    'password teston', 'secret teston', 'access teston', 'entry teston',
+    'login teston', 'passphrase teston', 'share teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean.selections)), text);
+  }
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'gen-2026-12-29-main', home: 'A', away: 'B',
+      market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }] });
+  assert.ok(JSON.stringify(clean).includes('gen-2026-12-29-main'));
+});

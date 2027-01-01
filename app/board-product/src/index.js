@@ -446,9 +446,12 @@ const codePhrasing = (t) => {
   const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
-    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim'];
+    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
+    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
+  if (words.some((w) => w.length >= 9
+    && (w.includes('code') || w.includes('book')))) return true;
   if (!words.some(isTrigger)) return false;
   if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
   const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
@@ -797,7 +800,7 @@ export const boundTimestamp = (value) => {
 // shares this one id shape instead of a local free text bound.
 export const boundId = (value) => typeof value === 'string'
   && (/^sr:match:\d+$/.test(value)
-    || /^gen-\d{4}-\d{2}-\d{2}$/.test(value)
+    || /^gen-\d{4}-\d{2}-\d{2}(-(main|early))?$/.test(value)
     || /^\d{4}-\d{2}-\d{2}-(main|early)_\d+$/.test(value)
     || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
     || value === 'hundred_odds'
@@ -1022,12 +1025,12 @@ export function cleanSelection(selection) {
       ? 'Rationale withheld: code shaped text refused.' : ''));
   put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)));
   if (codePhrasing([out.home, out.away, out.fixture, out.market,
-    out.pick, out.rationale, ...(out.labels ?? [])]
+    out.pick, out.story, out.rationale, ...(out.labels ?? [])]
     .filter(Boolean).join(' '))) {
     out.rationale = 'Rationale withheld: code shaped text refused.';
     out.labels = [];
-    for (const f of ['home', 'away', 'fixture']) {
-      if (codePhrasing(`${out[f] ?? ''} teston`)) out[f] = null;
+    for (const f of ['home', 'away', 'fixture', 'market', 'pick', 'story']) {
+      if (f in out) out[f] = null;
     }
   }
   return out;

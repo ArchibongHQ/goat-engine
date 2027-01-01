@@ -830,7 +830,7 @@ const coverageLabelShape = (value) => typeof value === 'string'
   && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && (/^sr:match:\d+$/.test(value)
-    || /^gen-\d{4}-\d{2}-\d{2}$/.test(value)
+    || /^gen-\d{4}-\d{2}-\d{2}(-(main|early))?$/.test(value)
     || /^\d{4}-\d{2}-\d{2}-(main|early)_\d+$/.test(value)
     || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
     || value === 'hundred_odds'
@@ -853,7 +853,7 @@ const boundFeedId = (value) => typeof value === 'string'
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
   const explanation = field(f, 'explanation');
-  return {
+  const out = {
     eventId: boundFeedId(field(f, 'eventId')),
     home: boundFeedText(field(f, 'home'), 120),
     away: boundFeedText(field(f, 'away'), 120),
@@ -888,6 +888,20 @@ function cleanFixture(f) {
       coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
+  if (codePhrasing([out.home, out.away, out.league, out.pick,
+    out.rationale, out.runnerUp, out.explanation?.story,
+    out.explanation?.alternative, out.explanation?.note,
+    ...(out.labels ?? [])].filter(Boolean).join(' '))) {
+    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
+      'runnerUp']) out[f] = null;
+    out.labels = [];
+    if (out.explanation) {
+      out.explanation.story = null;
+      out.explanation.alternative = null;
+      out.explanation.note = null;
+    }
+  }
+  return out;
 }
 function cleanCoverage(coverage, fixtures) {
   if (!coverage || typeof coverage !== 'object') return boardCoverage(fixtures);
@@ -949,9 +963,12 @@ const codePhrasing = (t) => {
   const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
-    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim'];
+    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
+    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
+  if (words.some((w) => w.length >= 9
+    && (w.includes('code') || w.includes('book')))) return true;
   if (!words.some(isTrigger)) return false;
   if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
   const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
