@@ -4082,18 +4082,8 @@ def _repository_leg_projection(leg, finals_by_id=None):
         "below_clean_floor": source.get(
             "below_clean_floor", leg.get("below_clean_floor")),
         "odds_check": copy.deepcopy(
-            source.get("odds_check") if (
-                isinstance(source.get("odds_check"), dict)
-                and source["odds_check"].get("snapshot_id")
-                and source["odds_check"].get("snapshot_id")
-                == source.get("odds_snapshot_id")
-                and source["odds_check"].get("market")
-                == leg.get("market")
-                and source["odds_check"].get("outcome")
-                == leg.get("outcome")
-                and source["odds_check"].get("book_odds")
-                == source.get("odds"))
-                else None),
+            source.get("odds_check") if _odds_check_coherent(
+                source, leg) else None),
         "thin_data": bool(leg.get("thin_data")),
         "confidence": (source.get("confidence")
                        if restamped
@@ -4108,6 +4098,40 @@ def _repository_leg_projection(leg, finals_by_id=None):
             "lottery_booking_safety_only"),
     }
 
+
+
+def _odds_check_coherent(source, leg):
+    """True only when odds_check proof agrees with the signed row.
+
+    Snapshot identity, market, outcome and book odds must match,
+    and checked_at must parse and sit within the ten minute
+    snapshot window of the retrieval time it names. A stale or
+    unreadable checked_at drops the whole odds_check so the
+    validator withholds by name instead of trusting old proof.
+    """
+    check = source.get("odds_check")
+    if not isinstance(check, dict):
+        return False
+    if not check.get("snapshot_id") or check.get(
+            "snapshot_id") != source.get("odds_snapshot_id"):
+        return False
+    if check.get("market") != leg.get("market") or check.get(
+            "outcome") != leg.get("outcome") or check.get(
+            "book_odds") != source.get("odds"):
+        return False
+    def _moment(raw):
+        try:
+            moment = datetime.fromisoformat(
+                str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+        return moment if moment.tzinfo else moment.replace(
+            tzinfo=timezone.utc)
+    checked = _moment(check.get("checked_at"))
+    retrieved = _moment(source.get("odds_retrieved_at"))
+    if checked is None or retrieved is None:
+        return False
+    return abs((checked - retrieved).total_seconds()) <= 600
 
 def stamp_board_provenance(rows, now=None, early=False):
     """Stamp early, odds age, snapshot and phantom proof in place.
@@ -4165,34 +4189,61 @@ def stamp_board_provenance(rows, now=None, early=False):
             tzinfo=timezone.utc)
     def _d(v):
         return v if isinstance(v, dict) else {}
+    def _surfaces(r):
+        """Every holder carrying snapshot identity on one row.
+
+        One list drives collection, stamping and clearing, so a
+        surface can never be read but not stamped, or stamped
+        but not cleared on refusal. The third element says
+        whether an absent key is created on stamp; nested
+        acquisition records are only rewritten when they
+        already carry an identity.
+        """
+        def _h(v):
+            return v if isinstance(v, dict) else None
+        _arb = _h(r.get("arbiter"))
+        _fin = _h((_arb or {}).get("final_pick"))
+        _rfin = _h(r.get("final_pick"))
+        _rafin = _h(r.get("arbiter_final_pick"))
+        _event = _h(r.get("event"))
+        _out = [
+            (r, "odds_snapshot_id", True),
+            (r, "snapshot_id", False),
+            (_arb, "odds_snapshot_id", True),
+            (_fin, "odds_snapshot_id", True),
+            (_rfin, "odds_snapshot_id", False),
+            (_rafin, "odds_snapshot_id", False),
+            (_event, "odds_snapshot_id", False),
+            (_event, "snapshot_id", False),
+            (_h(r.get("double_chance_cover")), "snapshot_id",
+             True),
+            (_h(r.get("dc_cover_stamp")), "snapshot_id", False),
+            (_h(r.get("odds_check")), "snapshot_id", False),
+            (_h((_arb or {}).get("odds_check")), "snapshot_id",
+             False),
+            (_h((_fin or {}).get("odds_check")), "snapshot_id",
+             False),
+            (_h((_rfin or {}).get("odds_check")), "snapshot_id",
+             False),
+            (_h((_rafin or {}).get("odds_check")), "snapshot_id",
+             False),
+            (_h(r.get("arbiter_odds_refresh")), "snapshot_id",
+             False),
+            (_h((_arb or {}).get("arbiter_odds_refresh")),
+             "snapshot_id", True),
+            (_h(r.get("odds_binding")), "odds_snapshot_id",
+             False),
+        ]
+        for _holder in (r, _arb, _fin, _rfin, _rafin):
+            _out.append((_h((_holder or {}).get(
+                            "claimed_probability")),
+                         "odds_snapshot_id", False))
+        return [(h, k, create) for h, k, create in _out
+                if h is not None]
     _existing = set()
     for r in selections:
-        _arb = _d(r.get("arbiter"))
-        _fin = _d(_arb.get("final_pick"))
-        for _v in (r.get("odds_snapshot_id"),
-                   _fin.get("odds_snapshot_id"),
-                   _arb.get("odds_snapshot_id"),
-                   _d(r.get("double_chance_cover")).get(
-                       "snapshot_id"),
-                   _d(r.get("dc_cover_stamp")).get("snapshot_id"),
-                   _d(r.get("odds_check")).get("snapshot_id"),
-                   _d(r.get("arbiter_odds_refresh")).get(
-                       "snapshot_id"),
-                   _d(_arb.get("arbiter_odds_refresh")).get(
-                       "snapshot_id"),
-                   _d(r.get("claimed_probability")).get(
-                       "odds_snapshot_id"),
-                   _d(_arb.get("claimed_probability")).get(
-                       "odds_snapshot_id"),
-                   _d(_fin.get("claimed_probability")).get(
-                       "odds_snapshot_id"),
-                   _d(r.get("final_pick")).get(
-                       "odds_snapshot_id"),
-                   _d(r.get("arbiter_final_pick")).get(
-                       "odds_snapshot_id"),
-                   r.get("snapshot_id"),
-                   _d(r.get("odds_binding")).get(
-                       "odds_snapshot_id")):
+        for _holder, _key, _create in _surfaces(r):
+            _v = _holder.get(_key)
             if _v:
                 _existing.add(_v if isinstance(_v, str)
                               else "__malformed__")
@@ -4205,15 +4256,18 @@ def stamp_board_provenance(rows, now=None, early=False):
             and max(retrieved) <= _now_utc \
             and (_now_utc - min(retrieved)).total_seconds() \
                 <= 4 * 3600:
-        snapshot_id = _existing.pop() if _existing else (
+        # Never trust a pre-existing identity: it is not bound
+        # to the retrieval sweep it claims to name, so a forged
+        # or stale label would gain fresh proof. The identity
+        # is always derived from the earliest retrieval in the
+        # one sweep; a single differing label is discarded,
+        # mixed labels refuse above.
+        snapshot_id = (
             "acquisition:" + min(retrieved).astimezone(
                 timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         for row in selections:
-            row["odds_snapshot_id"] = snapshot_id
-            _sa = row.get("arbiter") if isinstance(
-                row.get("arbiter"), dict) else {}
-            _sf = _sa.get("final_pick") if isinstance(
-                _sa.get("final_pick"), dict) else {}
+            _sa = _d(row.get("arbiter"))
+            _sf = _d(_sa.get("final_pick"))
             row["odds_check"] = {
                 "checked_at": (
                     _sf.get("odds_retrieved_at")
@@ -4222,69 +4276,13 @@ def stamp_board_provenance(rows, now=None, early=False):
                 "market": row.get("market"),
                 "outcome": row.get("outcome"),
                 "book_odds": row.get("odds")}
-            _arb = row.get("arbiter")
-            if isinstance(_arb, dict):
-                _arb["odds_snapshot_id"] = snapshot_id
-                if isinstance(_arb.get("final_pick"), dict):
-                    _arb["final_pick"][
-                        "odds_snapshot_id"] = snapshot_id
-            if isinstance(row.get("double_chance_cover"), dict):
-                row["double_chance_cover"][
-                    "snapshot_id"] = snapshot_id
-            for _holder, _key in (
-                    (row.get("dc_cover_stamp"), "snapshot_id"),
-                    (row.get("arbiter_odds_refresh"),
-                     "snapshot_id")):
-                if isinstance(_holder, dict):
+            for _holder, _key, _create in _surfaces(row):
+                if _create or _key in _holder:
                     _holder[_key] = snapshot_id
-            if isinstance(_arb, dict):
-                for _holder, _key in (
-                        (_arb.get("arbiter_odds_refresh"),
-                         "snapshot_id"),):
-                    if isinstance(_holder, dict):
-                        _holder[_key] = snapshot_id
     elif selections:
         for row in selections:
-            row.pop("odds_snapshot_id", None)
-            row.pop("snapshot_id", None)
-            for _h in (row.get("odds_check"),
-                       row.get("double_chance_cover"),
-                       row.get("dc_cover_stamp"),
-                       row.get("arbiter_odds_refresh")):
-                if isinstance(_h, dict):
-                    _h.pop("snapshot_id", None)
-            if isinstance(row.get("odds_binding"), dict):
-                row["odds_binding"].pop("odds_snapshot_id", None)
-            _arb = row.get("arbiter")
-            if isinstance(_arb, dict):
-                _arb.pop("odds_snapshot_id", None)
-                if isinstance(_arb.get("arbiter_odds_refresh"),
-                              dict):
-                    _arb["arbiter_odds_refresh"].pop(
-                        "snapshot_id", None)
-                if isinstance(_arb.get("final_pick"), dict):
-                    _arb["final_pick"].pop(
-                        "odds_snapshot_id", None)
-            for _k in ("final_pick", "arbiter_final_pick"):
-                if isinstance(row.get(_k), dict):
-                    row[_k].pop("odds_snapshot_id", None)
-                    if isinstance(row[_k].get(
-                            "claimed_probability"), dict):
-                        row[_k]["claimed_probability"].pop(
-                            "odds_snapshot_id", None)
-            if isinstance(row.get("claimed_probability"), dict):
-                row["claimed_probability"].pop(
-                    "odds_snapshot_id", None)
-            if isinstance(_arb, dict):
-                if isinstance(_arb.get("claimed_probability"),
-                              dict):
-                    _arb["claimed_probability"].pop(
-                        "odds_snapshot_id", None)
-                if isinstance(_arb.get("final_pick"), dict) and \
-                        isinstance(_arb["final_pick"].get(
-                            "claimed_probability"), dict):
-                    _arb["final_pick"]["claimed_probability"].pop(
-                        "odds_snapshot_id", None)
+            for _holder, _key, _create in _surfaces(row):
+                _holder.pop(_key, None)
     try:
         import board_presentation as _bp
     except ImportError:
@@ -4305,13 +4303,16 @@ def stamp_board_provenance(rows, now=None, early=False):
                         ] if isinstance(row.get("event"),
                                         dict) else []
                 if any(v and str(v) != str(row.get("eventId"))
-                       for v in _ids):
+                       for v in _ids) or (
+                        isinstance(row.get("event"), dict)
+                        and str(row["event"].get("eventId") or "")
+                        != str(row.get("eventId"))):
+                    # A nested event that does not name this
+                    # fixture, missing eventId included, mints
+                    # no bind proof for the row.
                     row["placeholder_markets_bind"] = False
                     row["placeholder_bindable_markets"] = 0
-                elif isinstance(row.get("event"), dict) and (
-                        not row["event"].get("eventId")
-                        or str(row["event"].get("eventId"))
-                        == str(row.get("eventId"))):
+                elif isinstance(row.get("event"), dict):
                     probe = dict(row["event"])
                     probe["eventId"] = row.get("eventId")
                     for _k in ("placeholder_id",

@@ -28,6 +28,7 @@ class BoardGatesTest(unittest.TestCase):
                  "confidence_calibrated": 84.9, "ev_value": -3.2,
                  "lb_ev": -0.1325, "lb_chance": 0.761,
                  "odds_snapshot_id": "acquisition:x",
+                 "odds_retrieved_at": "2026-12-31T21:17:45Z",
                  "odds_check": {"checked_at": "2026-12-31T21:17:45Z",
                                 "snapshot_id": "acquisition:x",
                                 "market": "Handicap",
@@ -60,11 +61,19 @@ class BoardGatesTest(unittest.TestCase):
         self.assertIsNotNone(rows[1]["odds_age_hours"])
 
     def test_phantom_bindable_nested_event_stamps_true(self):
+        # Test-change-reason: a nested event that does not name
+        # the row fixture, missing eventId included, mints no
+        # bind proof (security review 1 Jan 2027). The same
+        # event naming the fixture still stamps true.
         import arbiter_producer as ap
         market = {"name": "1X2", "outcomes": {"Home": 2.0}}
         rows = [{"eventId": "sr:match:111111114846458",
                  "verdict": "NO_BET",
                  "event": {"odds": {"markets": [market, market]}}}]
+        ap.stamp_board_provenance(rows)
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
+        self.assertEqual(rows[0]["placeholder_bindable_markets"], 0)
+        rows[0]["event"]["eventId"] = rows[0]["eventId"]
         ap.stamp_board_provenance(rows)
         self.assertTrue(rows[0]["placeholder_markets_bind"])
         self.assertEqual(rows[0]["placeholder_bindable_markets"], 2)
@@ -177,6 +186,61 @@ class BoardGatesTest(unittest.TestCase):
         rows[0]["odds_snapshot_id"] = ["forged"]
         ap.stamp_board_provenance(rows, now=now)
         self.assertNotIn("odds_snapshot_id", rows[0])
+
+
+    def test_forged_single_snapshot_discarded_not_restamped(self):
+        import arbiter_producer as ap
+        from datetime import datetime, timezone
+        rows = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                 "market": "Handicap", "outcome": "Home",
+                 "odds": 1.14, "odds_snapshot_id": "FORGED-OLD",
+                 "odds_retrieved_at": "2026-12-31T21:17:45Z"}]
+        ap.stamp_board_provenance(
+            rows, now=datetime(2026, 12, 31, 21, 45,
+                               tzinfo=timezone.utc))
+        self.assertEqual(
+            rows[0]["odds_snapshot_id"],
+            "acquisition:2026-12-31T21:17:45Z")
+        self.assertEqual(rows[0]["odds_check"]["snapshot_id"],
+                         rows[0]["odds_snapshot_id"])
+
+    def test_nested_snapshot_surfaces_mixed_refuse_and_clear(self):
+        import arbiter_producer as ap
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 31, 21, 45, tzinfo=timezone.utc)
+        rows = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                 "market": "Handicap", "outcome": "Home",
+                 "odds": 1.14,
+                 "odds_retrieved_at": "2026-12-31T21:17:45Z",
+                 "event": {"eventId": "sr:match:1",
+                           "odds_snapshot_id": "snap-B"},
+                 "final_pick": {"odds_check": {
+                     "snapshot_id": "snap-D"}},
+                 "arbiter": {"final_pick": {"odds_check": {
+                     "snapshot_id": "snap-C"}}}}]
+        ap.stamp_board_provenance(rows, now=now)
+        self.assertNotIn("odds_snapshot_id", rows[0])
+        self.assertNotIn("odds_snapshot_id", rows[0]["event"])
+        self.assertNotIn(
+            "snapshot_id", rows[0]["final_pick"]["odds_check"])
+        self.assertNotIn(
+            "snapshot_id",
+            rows[0]["arbiter"]["final_pick"]["odds_check"])
+
+    def test_projection_stale_checked_at_drops_odds_check(self):
+        import arbiter_producer as ap
+        final = {"eventId": "sr:match:1", "market": "Handicap",
+                 "specifier": "", "outcome": "Home", "odds": 1.14,
+                 "odds_snapshot_id": "acquisition:x",
+                 "odds_retrieved_at": "2026-12-31T21:17:45Z",
+                 "odds_check": {"checked_at": "2020-01-01T00:00:00Z",
+                                "snapshot_id": "acquisition:x",
+                                "market": "Handicap",
+                                "outcome": "Home",
+                                "book_odds": 1.14}}
+        out = ap._repository_leg_projection(
+            dict(final), {"sr:match:1": final})
+        self.assertIsNone(out["odds_check"])
 
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
