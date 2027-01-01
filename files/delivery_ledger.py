@@ -2122,12 +2122,14 @@ def delivery_completeness(ledger_or_path, run_date,
                     "channel": chat_id, "family": family,
                     "status": status,
                     "statuses_seen": seen})
-    # One whole surface satisfies its kind. A partial extra label
-    # of that kind is detail, not a missing board family.
+    # One whole dashboard or main surface satisfies its kind. A
+    # partial extra label of that kind is detail, not a missing
+    # board family. Telegram and WhatsApp gaps stay per label.
     whole_kinds = {
         channel_kind(label) for label, satisfied
         in satisfied_by_label.items()
-        if set(expected_families(label)).issubset(satisfied)}
+        if channel_kind(label) in ("dashboard", "main")
+        and set(expected_families(label)).issubset(satisfied)}
     missing = [m for m in missing
                if channel_kind(m["channel"]) not in whole_kinds]
     for kind in expected_channel_kinds or ():
