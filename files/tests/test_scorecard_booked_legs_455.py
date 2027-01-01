@@ -49,7 +49,7 @@ class TestBookedLegs455(unittest.TestCase):
         self.assertEqual([l["odds"] for l in slip["legs"]], [2.0, 2.0])
 
     def test_pending_and_loser_on_booked_set(self):
-        booking = {"slips": {"S": {"code": "ABC", "booked_legs": [
+        booking = {"slips": {"S": {"code": "TEST01", "booked_legs": [
             _booked("sr:match:1"), _booked("sr:match:9")]}}}
         out = scoring.score_booked_slips(booking, RESULTS)
         self.assertEqual(out["S"]["stats"]["slip_verdict"], "pending")
@@ -80,7 +80,7 @@ class TestReviewerBookedLegs455(unittest.TestCase):
                       labels["pre_booking_slip_legs"].lower())
 
     def test_booked_leg_market_family_kept_for_grading(self):
-        booking = {"slips": {"S": {"code": "ABC", "booked_legs": [
+        booking = {"slips": {"S": {"code": "TEST01", "booked_legs": [
             dict(_booked("sr:match:1", outcome="Over 1.5", odds=1.5,
                          market="Over/Under"),
                  bound_specifier="total=1.5")]}}}

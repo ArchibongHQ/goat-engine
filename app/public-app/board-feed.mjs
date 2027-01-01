@@ -8,9 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, FEATURED12_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, attachReloadRecords, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, scrubServedPayload, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
-export { cleanFeatured12, emptyFeatured12 };
+export { attachReloadRecords, cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -27,55 +27,45 @@ function issuedStamp(slip, code, mapCode = null,
   const issuedMs = bound && typeof stamp === 'string'
     ? parseStrictTimestampMs(stamp) : NaN;
   if (Number.isNaN(issuedMs) || issuedMs > Date.now() + 5 * 60e3) {
-    return { booked_at_utc: null, codeIssuedAt: null, codeExpired: false };
+    return { booked_at_utc: null, codeIssuedAt: null,
+      codeExpired: field(slip, 'codeExpired') === true };
   }
   return {
     booked_at_utc: stamp,
     codeIssuedAt: new Date(issuedMs).toISOString(),
-    codeExpired: codeFreshness(issuedMs, Date.now()).expired,
+    codeExpired: field(slip, 'codeExpired') === true
+      || codeFreshness(issuedMs, Date.now()).expired,
   };
 }
 import { slipTrimmer } from './slip-tools.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
-// the thirteen category rows, the codes and verdicts documents,
+// the adopted 51 category rows (legacy 13 still reads), codes and verdicts documents,
 // and featured 12, at the top level or inside either document,
 // rebuilt through the shared featured allowlist before signing.
 // Anything else reads unknown and serves no codes.
-export const BOARD_CATEGORY_VERSION = 'approved-13-v1';
+export const BOARD_CATEGORY_VERSION = 'dashboard-63-v1';
 export const SIGNED_BUNDLE_FILE = 'signed-bundle.json';
 
-// Approved 13 user categories only. Shadow and retired rows are stripped
-// and reported without a code. Overnight is an early Odogwu row only.
-const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
-const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
+// All 63 emitted rows serve: Featured 12 plus adopted 51, shared
+// resolver from board-product so feed and dashboard never drift.
+// Retired rows strip reported. Overnight is Odogwu only.
 const RETIRED_DEFS = [['hundred_odds', '100 odds'],
   ['thousand_odds', '1000 odds'], ['twenty_thousand_odds', '20,000 odds'],
   ['defensible_10', 'Defensible 10'], ['match_result_10', 'Match result 10'],
   ['top_5', 'Top 5']];
 const ALL_DEFS = [
-  ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
-  ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
-  [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
-  ['overnight', 'Overnight', 'early'],
+  ...BOARD_51_DEFS.map((d) => [d.category, d.name,
+    d.category === 'three_odds' ? 'free-trial'
+      : d.category === 'overnight' ? 'early' : 'user']),
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
-const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
 const field = (row, key) => {
   try { return row && typeof row === 'object' ? row[key] : null; }
   catch { return null; }
 };
-function resolveDef(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const category = field(entry, 'category');
-  const label = field(entry, 'display_name') ?? field(entry, 'name');
-  const bounded = (v) => typeof v === 'string' && v.length <= 128 ? v : null;
-  return ALL_DEFS.find(([id]) => bounded(category)
-      && norm(category) === norm(id))
-    ?? ALL_DEFS.find(([, name]) => bounded(label)
-      && norm(label) === norm(name)) ?? null;
-}
 const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
   status: `${kind}-stripped`,
   label: 'Stripped and reported here. Never counted, never shown with a code.' });
@@ -374,7 +364,8 @@ function xgProvenance(v) {
   const out = {};
   for (const key of XG_PROVENANCE_FIELDS) {
     out[key] = typeof v?.[key] === 'string'
-      && /^[A-Za-z0-9 _+\-]{1,80}$/.test(v[key]) ? v[key] : null;
+      && /^[A-Za-z0-9 _+\-]{1,80}$/.test(v[key])
+      && !codePhrasing(v[key]) ? v[key] : null;
   }
   for (const key of ['low_confidence', 'xg_low_confidence',
     'xg_home_low_confidence', 'xg_away_low_confidence']) {
@@ -397,7 +388,7 @@ function xgLabelShape(value, decision, provenance) {
   return value === expectedXgLabel(clean) ? value : null;
 }
 
-function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
+function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, bookingReceipts = null) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
@@ -407,14 +398,97 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     const def = resolveDef(slip);
     if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
-    if (!slipById.has(def[0])) slipById.set(def[0], slip);
+    if (slipById.has(def[0])) {
+      const first = slipById.get(def[0]);
+      if (validBookingCode(field(slip, 'code'))
+          !== validBookingCode(field(first, 'code'))
+          || normaliseRowState(field(slip, 'status'))
+            !== normaliseRowState(field(first, 'status'))
+          || boundLegs(field(slip, 'legs')) !== boundLegs(field(first, 'legs'))
+          || (field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target') ?? null)
+            !== (field(first, 'aliasOf') ?? field(first, 'alias_of') ?? field(first, 'aliasTarget') ?? field(first, 'alias_target') ?? null)) {
+        throw new Error(`duplicate slip disagree for ${def[0]}`);
+      }
+    } else slipById.set(def[0], slip);
   }
   const codeById = new Map();
-  for (const [key, code] of Object.entries(codes.codes || {})) {
-    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) { unknown.push({ category: key, name: key }); continue; }
-    present.set(def[0], def);
-    if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+  const entryById = new Map();
+  if (Array.isArray(codes.codes)) {
+    const parsed = parseCodesList(codes.codes);
+    if (parsed.featured.length && !featuredRaw) {
+      featuredRaw = {
+        generation_id: field(codes, 'generation_id')
+          ?? field(codes, 'generationId'),
+        reload_records: field(codes, 'reload_records'),
+        slips: parsed.featured.map((entry, i) => {
+          const key = FEATURED12_DEFS[i][0];
+          const aliasRaw = field(entry, 'aliasOf')
+            ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget')
+            ?? field(entry, 'alias_target');
+          return {
+            key, row_id: 'featured12_' + key, section: 'featured12',
+            slot: i + 1, source_key: key,
+            status: { booked: 'BOOKED', short: 'SHORT_SHIPPED',
+              alias: 'ALIAS', locked: 'LOCKED',
+              'named-exception': 'NAMED_EXCEPTION' }[
+              normaliseRowState(field(entry, 'status')
+                ?? field(entry, 'state'))] ?? 'EMPTY',
+            code: field(entry, 'code'),
+            booking_reload_exact:
+              field(entry, 'booking_reload_exact') === true,
+            booking_codes: field(entry, 'booking_codes')
+              ?? field(entry, 'bookingCodes'),
+            subentries: field(entry, 'subentries'),
+            legs: field(entry, 'legs'),
+            legsCount: boundLegs(field(entry, 'legs')),
+            alias_of: typeof aliasRaw === 'string'
+              && !aliasRaw.startsWith('featured12_')
+              ? 'featured12_' + aliasRaw : aliasRaw,
+            aliasOf: aliasRaw,
+            combinedOdds: field(entry, 'combinedOdds')
+              ?? field(entry, 'combined_odds'),
+            shortfall_reason: field(entry, 'reason')
+              ?? field(entry, 'label'),
+            reason: field(entry, 'reason') ?? field(entry, 'label'),
+          };
+        }) };
+    }
+    for (const entry of parsed.adopted) {
+      const def = resolveDef(entry);
+      present.set(def[0], def);
+      entryById.set(def[0], entry);
+      if (field(entry, 'code')) codeById.set(def[0], field(entry, 'code'));
+      const slip = slipById.get(def[0]);
+      if (slip && slip !== entry) {
+        const listState = normaliseRowState(field(entry, 'status')
+          ?? field(entry, 'state'));
+        const slipState = normaliseRowState(field(slip, 'status')
+          ?? field(slip, 'state'));
+        const listCode = validBookingCode(field(entry, 'code'));
+        const slipCode = validBookingCode(field(slip, 'code'));
+        const listAlias = field(entry, 'aliasOf') ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget') ?? field(entry, 'alias_target');
+        const slipAlias = field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target');
+        const listLegs = boundLegs(field(entry, 'legs'));
+        const slipLegs = boundLegs(field(slip, 'legs'));
+        if ((slipState && listState && slipState !== listState)
+            || (slipCode && listCode && slipCode !== listCode)
+            || (listState === 'alias' && slipAlias !== listAlias)
+            || (listCode && slipCode && listLegs && slipLegs
+              && listLegs !== slipLegs)
+            || (slipCode && !listCode && ['lawful-empty',
+              'named-exception', 'empty', 'locked'].includes(listState))) {
+          throw new Error(`codes list and slip disagree for ${def[0]}`);
+        }
+      }
+      if (!slipById.has(def[0])) slipById.set(def[0], entry);
+    }
+  } else {
+    for (const [key, code] of Object.entries(codes.codes || {})) {
+      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+      if (!def) { unknown.push({ category: key, name: key }); continue; }
+      present.set(def[0], def);
+      if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+    }
   }
   // Category id first, bounded display name shown, old name-only
   // input as fallback. The SportyBet link is rebuilt from a
@@ -448,6 +522,11 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       legs: rawLegs,
       combinedOdds: field(slip, 'combined_odds')
         ?? field(slip, 'combinedOdds'),
+      status: field(slip, 'status') ?? field(slip, 'state')
+        ?? field(entryById.get(category), 'status')
+        ?? (code ? 'booked' : 'empty'),
+      aliasOf: field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target')
+        ?? field(entryById.get(category), 'aliasOf') ?? field(entryById.get(category), 'alias_of') ?? field(entryById.get(category), 'aliasTarget') ?? field(entryById.get(category), 'alias_target'),
       shortfall: code ? clean(field(slip, 'shortfall') || null)
         : ((field(slip, 'code') || codeById.get(category))
           ? INVALID_CODE_LABEL
@@ -475,7 +554,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       : null;
     return { ...row, ...issued, trimmer };
   };
-  const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  const slips = fenceAliases(BOARD_51_DEFS.map((d) => rowFor([d.category, d.name])));
   // The 3 odds slip is the one Free Trial code, shown one time only
   // through the account reveal. It is kept apart from the thirteen
   // paid categories so no surface can serve it by accident. The
@@ -490,6 +569,22 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
   const generationId = codes.generation_id || codes.generationId
     || codes.board_generation || verdictsDoc.generation_id
     || verdictsDoc.generationId || null;
+  const genOf = (doc) => ['generation_id', 'generationId',
+    'board_generation'].map((f) => field(doc, f)).filter(Boolean);
+  const gens = new Set([codes, verdictsDoc,
+    field(codes, 'featured12'), field(verdictsDoc, 'featured12'),
+    ...(Array.isArray(field(field(codes, 'featured12'), 'slips'))
+      ? field(field(codes, 'featured12'), 'slips') : []),
+    ...(Array.isArray(field(field(verdictsDoc, 'featured12'), 'slips'))
+      ? field(field(verdictsDoc, 'featured12'), 'slips') : []),
+    ...(Array.isArray(field(featuredRaw, 'slips'))
+      ? field(featuredRaw, 'slips') : []),
+    ...(Array.isArray(codes.codes) ? codes.codes : []),
+    ...(codes.slips || []), ...(verdictsDoc.verdicts || []),
+  ].flatMap(genOf).map(String));
+  if (gens.size > 1) {
+    throw new Error('board generation mismatch: mixed generation board refuses');
+  }
   const boardDate = verdictsDoc.date || codes.date || null;
   let freeTrialClaim = null;
   if (validBookingCode(rawTrial?.code) && generationId && boardDate
@@ -536,14 +631,21 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     lbEv: num(v.lb_ev), thinData: Boolean(v.thin_data),
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
     xgLabel: xgLabelForVerdict(v), xgProvenance: xgProvenance(v),
-    rationale: clean(v.rationale || v.no_bet_reason || null),
-    runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
+    rationale: boundFeedText(clean(v.rationale || v.no_bet_reason || null), 1000),
+    runnerUp: v.story_runner_up ? boundFeedText(clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)), 1000) : null,
     // Promise 25: presence only, raw research text stays in the bundle.
     research: Object.fromEntries(RESEARCH_FIELDS.map(([key]) => [key,
       researchCoverage(v).present.includes(key)])),
   })).map((f) => ({ ...f, explanation: explainPick(f) }));
   const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, linkStatus: 'no_code', totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
+  const canonicalFeatured = canonicalFeatured12(
+    Array.isArray(bookingReceipts) && featuredRaw
+      ? attachReloadRecords({ featured12: featuredRaw,
+          generation_id: generationId }, bookingReceipts).featured12
+      : featuredRaw,
+    field(codes, 'featured12'),
+    field(verdictsDoc, 'featured12'));
   return {
     status: 'published',
     date: verdictsDoc.date || codes.date || null,
@@ -561,14 +663,17 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     // Same canonical precedence as the signed allowlist: top
     // level, then codes, then verdicts, empty never shadowing
     // a booked copy.
-    featured12: canonicalFeatured12(featuredRaw,
-      field(codes, 'featured12'),
-      field(verdictsDoc, 'featured12')),
+    booking_receipts: Array.isArray(bookingReceipts)
+      ? bookingReceipts : null,
+    featured12: canonicalFeatured,
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.
     board51: dashboard51Surface({ categories: slips, freeTrialSlip,
       earlyOvernight, shadowStripped, retiredStripped,
+      unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
+    board63: dashboard63Surface({ categories: slips, freeTrialSlip,
+      earlyOvernight, featured12: canonicalFeatured,
       unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
@@ -629,9 +734,12 @@ function loadSignedBoard(dir, env, now) {
     && Number.isFinite(issuedMs) && issuedMs <= nowMs + 5 * 60 * 1000
     && Number.isFinite(expiresMs) && expiresMs > nowMs
     && payload.date === lagosDate(nowMs)
-    && payload.categoryVersion === BOARD_CATEGORY_VERSION
-    && categoryIds.length === CATEGORY_DEFS.length
-    && CATEGORY_DEFS.every((c) => categoryIds.includes(c.category))
+    && [BOARD_CATEGORY_VERSION, 'approved-13-v1']
+      .includes(payload.categoryVersion)
+    && ((categoryIds.length === BOARD_51_DEFS.length
+        && BOARD_51_DEFS.every((c, i) => categoryIds[i] === c.category))
+      || (categoryIds.length === CATEGORY_DEFS.length
+        && CATEGORY_DEFS.every((c) => categoryIds.includes(c.category))))
     && payload.codes && typeof payload.codes === 'object'
     && payload.codes.date === payload.date
     && payload.verdicts && typeof payload.verdicts === 'object'
@@ -646,7 +754,8 @@ function loadSignedBoard(dir, env, now) {
   } catch { verified = false; }
   if (!verified) return unknownBoard('signed_bundle_unverified');
   return { ...buildBoard(payload.codes, payload.verdicts, null,
-      'signed-bundle', field(payload, 'featured12')),
+      'signed-bundle', field(payload, 'featured12'),
+      field(payload, 'booking_receipts') ?? field(payload, 'receipts')),
     bundleSequence: envelope.sequence, bundleKeyId: envelope.keyId ?? null };
 }
 
@@ -658,7 +767,13 @@ export function loadBoard({ dir = findBoardDir(), env = process.env, now = new D
   const codes = readJson(join(dir, 'codes.json'));
   if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
-  return buildBoard(codes, verdictsDoc, dir, 'local-run-folder');
+  const receiptsDoc = readJson(join(dir, 'booking-receipts.json'));
+  const bookingReceipts = Array.isArray(receiptsDoc) ? receiptsDoc
+    : Array.isArray(receiptsDoc?.receipts) ? receiptsDoc.receipts
+    : codes.booking_receipts ?? codes.receipts ?? null;
+  return buildBoard(codes, verdictsDoc, dir, 'local-run-folder',
+    field(codes, 'featured12') ?? field(verdictsDoc, 'featured12'),
+    bookingReceipts);
 }
 
 // Promise 13: tiered daily report shape. Sections name what the tier
@@ -695,9 +810,10 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           locked: !validBookingCode(freeTrialSlip?.code) },
         ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
           bookmaker: null, loadUrl: null, linkStatus: 'no_code', locked: true }))]
-      : slips.filter((x) => resolveDef(x)?.[2] === 'user')
+      : slips.filter((x) => resolveDef(x)
+          && resolveDef(x)[2] !== 'retired')
           .map((x) => ({ category: x.category,
-            name: safeDisplayName(x.name, x.category),
+            name: safeDisplayName(x.name, BOARD_51_DEFS.find((d) => d.category === x.category)?.name ?? x.category),
             code: validBookingCode(x.code),
             bookmaker: sportyBetLoadUrl(x.code) ? 'SportyBet' : null,
             loadUrl: sportyBetLoadUrl(x.code),
@@ -706,8 +822,12 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
               field(x, 'linkStatus')),
             legs: validBookingCode(x.code) ? boundLegs(x.legs) : 0,
             combinedOdds: validBookingCode(x.code) ? boundOdds(x.combinedOdds) : null,
-            status: validBookingCode(x.code) ? 'booked'
-              : (['empty', 'short', 'alias'].includes(x.status) ? x.status : 'empty'),
+            status: validBookingCode(x.code)
+              ? (['alias', 'short'].includes(x.status) ? x.status : 'booked')
+              : (['empty', 'lawful-empty', 'named-exception', 'locked']
+                .includes(x.status) ? x.status : 'empty'),
+            ...(x.status === 'alias' && validBookingCode(x.code)
+              ? { aliasOf: field(x, 'aliasOf') ?? field(x, 'alias_of') ?? field(x, 'aliasTarget') ?? field(x, 'alias_target') } : {}),
             codeIssuedAt: field(x, 'codeIssuedAt') ?? null,
             codeExpired: field(x, 'codeExpired') === true,
             locked: false, trimmer: x.trimmer ?? null })),
@@ -729,21 +849,54 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
 // Lane 4824: scheme boundary, honest Metadata: passes,
 // java script: obfuscation refuses.
 const scriptScheme = (value) => /(?:^|[^A-Za-z0-9])(?:j[\x00-\x20\x7f]*a[\x00-\x20\x7f]*v[\x00-\x20\x7f]*a[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t|d[\x00-\x20\x7f]*a[\x00-\x20\x7f]*t[\x00-\x20\x7f]*a|v[\x00-\x20\x7f]*b[\x00-\x20\x7f]*s[\x00-\x20\x7f]*c[\x00-\x20\x7f]*r[\x00-\x20\x7f]*i[\x00-\x20\x7f]*p[\x00-\x20\x7f]*t)[\x00-\x20\x7f]*:/i.test(value);
+const codeShapedText = (value) =>
+  value.split(/[^A-Za-z0-9]+/).filter(Boolean).some((t) =>
+    /^[A-Za-z0-9]{6}$/.test(t) && /[A-Za-z]/.test(t)
+    && (/[0-9]/.test(t) || t === t.toUpperCase()));
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
-  && !scriptScheme(value) ? value : null;
+  && !scriptScheme(value) && !codeShapedText(value) && !codePhrasing(value)
+  && !value.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase())
+  ? value : null;
 // Exact shape researchCoverage generates: three named fields, each
 // present or not publicly available, fixed closing sentence.
 const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
 const coverageLabelShape = (value) => typeof value === 'string'
   && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
-  && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
-  && !scriptScheme(value) ? value : null;
+  && (/^sr:match:\d+$/.test(value)
+    || /^gen-\d{4}-\d{2}-\d{2}(-(main|early))?$/.test(value)
+    || /^\d{4}-\d{2}-\d{2}-(main|early)_\d+$/.test(value)
+    || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    || value === 'hundred_odds'
+    || (/^[A-Za-z0-9._:-]{1,128}$/.test(value)
+  && !/^[A-Za-z0-9]{6,}$/.test(value)
+  && !value.toLowerCase().split(/[._:-]+/).some((seg) =>
+    ['code', 'codes', 'book', 'booking', 'reference', 'voucher', 'coupon',
+      'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token',
+      'key', 'pin', 'use', 'apply', 'unlock', 'claim', 'password',
+      'secret', 'access', 'entry', 'login', 'passphrase', 'share', 'otp',
+      'auth', 'credential', 'passkey', 'promo'].includes(seg))
+  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,}$/.test(seg)
+    && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
+      'oracle', 'native', 'matchx'].includes(seg.toLowerCase()))
+  && !(() => { const shorts = value.split(/[._:-]+/).filter(Boolean)
+      .filter((seg) => seg.length < 6);
+    for (let i = 0; i < shorts.length; i += 1) {
+      let joined = '';
+      for (let j = i; j < shorts.length && joined.length < 12; j += 1) {
+        joined += shorts[j];
+        if (j > i && joined.length >= 6) return true;
+      }
+    }
+    return false; })()
+  && !scriptScheme(value))) ? value : null;
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
   const explanation = field(f, 'explanation');
-  return {
+  const out = {
     eventId: boundFeedId(field(f, 'eventId')),
     home: boundFeedText(field(f, 'home'), 120),
     away: boundFeedText(field(f, 'away'), 120),
@@ -778,13 +931,32 @@ function cleanFixture(f) {
       coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
+  if (codePhrasing([field(f, 'eventId'), out.home, out.away, out.league, out.pick,
+    out.kickoffWat, out.rationale, out.runnerUp, out.explanation?.story,
+    out.explanation?.alternative, out.explanation?.note,
+    ...(out.explanation?.missing ?? []),
+    ...Object.values(out.xgProvenance ?? {}),
+    ...(out.labels ?? [])].filter(Boolean).join(' '))) {
+    for (const f of ['eventId', 'home', 'away', 'league', 'pick',
+      'kickoffWat', 'rationale', 'runnerUp']) out[f] = null;
+    out.labels = [];
+    out.xgProvenance = null;
+    out.xgLabel = null;
+    if (out.explanation) {
+      out.explanation.story = null;
+      out.explanation.alternative = null;
+      out.explanation.note = null;
+      out.explanation.missing = [];
+    }
+  }
+  return out;
 }
 function cleanCoverage(coverage, fixtures) {
   if (!coverage || typeof coverage !== 'object') return boardCoverage(fixtures);
   const counts = field(coverage, 'counts');
   const ids = (value) => snapshotRows(value, 100)
     .map(boundFeedId).filter(Boolean);
-  return {
+  const out = {
     status: ['complete', 'incomplete', 'universe-not-supplied']
       .includes(field(coverage, 'status'))
       ? field(coverage, 'status') : 'universe-not-supplied',
@@ -809,6 +981,22 @@ function cleanCoverage(coverage, fixtures) {
     note: boundFeedText(field(coverage, 'note'))
       ?? 'Coverage is stated from the board audit, never estimated.',
   };
+  if (codePhrasing([out.note,
+    ...snapshotRows(field(coverage, 'missingEventIds'), 100),
+    ...snapshotRows(field(coverage, 'extraEventIds'), 100),
+    ...snapshotRows(field(coverage, 'duplicateEventIds'), 100),
+    ...snapshotRows(field(coverage, 'problems'), 100)
+      .flatMap((problem) => [field(problem, 'eventId'),
+        field(problem, 'issue')])]
+    .filter(Boolean).join(' '))) {
+    out.note = 'Coverage is stated from the board audit, never estimated.';
+    out.missingEventIds = [];
+    out.extraEventIds = [];
+    out.duplicateEventIds = [];
+    out.problems = out.problems.map((problem) => (
+      { eventId: null, issue: null }));
+  }
+  return out;
 }
 function cleanFreeTrialClaim(claim) {
   if (!claim || typeof claim !== 'object') return null;
@@ -834,12 +1022,32 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
+// Option B, coordinator decision 1 January 2027: explicit code
+// carriage only, never cue synonyms beside honest words. Real
+// board codes in free text are scrubbed against the codes that
+// board actually carries in boardForTier below.
+const codePhrasing = (t) => {
+  if (typeof t !== 'string') return false;
+  if (/sharecode\s*=|sportybet\.com/i.test(t)) return true;
+  const squashed = t.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (squashed.includes('FEELINGLUCKY')
+    && !t.includes('Feeling Lucky is sent on WhatsApp')) return true;
+  return t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Z0-9]{6}$/.test(tok) && /[0-9]/.test(tok));
+};
+const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
+  && !codePhrasing(t)
+  && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase())
+  ? t : null;
 export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null, freeTrialRevealState = null } = {}) {
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, linkStatus: 'no_code', legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   // Allowlist, never denylist: a corrupt or renamed entitlement tier
   // must fall to the free summary, not unlock the full board. The
   // old check granted full access to any non-empty unknown string.
-  const knownTier = Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
+  const knownTier = typeof tier === 'string' && Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
+  if (knownTier !== tier) freeTrialSlip = null;
   const safe = board && typeof board === 'object' && !Array.isArray(board) ? board : null;
   const boundCounts = (value) => ({
     fixtures: boundLegs(field(value, 'fixtures')),
@@ -862,23 +1070,39 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const status = ['withheld', 'empty', 'unknown']
       .includes(field(safe, 'status')) ? field(safe, 'status') : 'unknown';
     const counts = boundCounts(field(safe, 'counts'));
-    return { status,
-      reason: boundText(field(safe, 'reason'), 'no_board_published'),
+    const withheldCodes = collectBoardCodes(safe);
+    return scrubServedPayload({ status,
+      reason: (() => { const r = boundText(field(safe, 'reason'),
+        'no_board_published');
+        return carriesBoardCode(r, withheldCodes)
+          ? 'no_board_published'
+          : scrubFeedText(r) ?? 'no_board_published'; })(),
       date: boundDate(field(safe, 'date')), counts,
       coverage: boardCoverage([]),
       note: 'No board published yet. Empty is honest, never padded.',
       tier: knownTier, access: 'none', feelingLucky,
       categories: [], slips: [], fixtures: [],
       freeTrialSlip: null, earlyOvernight: null,
-      unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
+      unknownRows: (() => { const rows = mergeUnknownRows([], field(safe, 'unknownRows'));
+        const texts = rows.flatMap((r) => [r.category, r.name]);
+        const split = splitTargetContributors(texts,
+          [...withheldCodes, 'FEELINGLUCKY']);
+        return rows.map((r, i) => (codePhrasing(texts.join(' '))
+          || carriesBoardCode(r.category, withheldCodes)
+          || carriesBoardCode(r.name, withheldCodes)
+          || split.has(i * 2) || split.has(i * 2 + 1)
+          ? { ...r, category: 'unknown', name: 'Unnamed category' }
+          : r)); })(),
       shadowStripped: [], retiredStripped: [],
       featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
+      board63: dashboard63Surface({}, { tier: 'free-trial' }),
       dailyReport: { tier: knownTier,
         date: boundDate(field(safe, 'date')), access: 'none',
         sections: [], categories: [], counts,
         board51: dashboard51Surface({}, { tier: 'free-trial' }),
-        note: 'No board published yet. Empty is honest, never padded.' } };
+        note: 'No board published yet. Empty is honest, never padded.' } },
+    withheldCodes);
   }
   // Served slip rows are rebuilt from the shared allowlist:
   // bounded name, label, legs and odds, link rebuilt from the
@@ -915,11 +1139,17 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // Lane 4922: same shared timestamp bound as every other
     // served path, so bidi or newline text reads null here.
     generatedAt: boundTimestamp(field(safe, 'generatedAt')),
-    source: boundText(field(safe, 'source'), null),
+    source: scrubFeedText(boundText(field(safe, 'source'), null)),
     slips: boardSlips, fixtures: boardFixtures, counts,
     coverage: cleanCoverage(field(safe, 'coverage'), boardFixtures),
-    note: boundText(field(safe, 'note'),
-      'Clean slips ship short or empty, never padded.'),
+    synthetic: field(safe, 'synthetic') === true,
+    codeLabel: field(safe, 'synthetic') === true
+      ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
+      : null,
+    note: (() => { const n = boundText(field(safe, 'note'),
+      'Clean slips ship short or empty, never padded.');
+      return scrubFeedText(n)
+        ?? 'Clean slips ship short or empty, never padded.'; })(),
     unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
     shadowStripped: mergeUnknownRows([], field(safe, 'shadowStripped'))
       .map((r) => ({ ...r, status: 'shadow-stripped' })),
@@ -928,11 +1158,159 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     freeTrialClaim: cleanFreeTrialClaim(field(safe, 'freeTrialClaim')),
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
-    bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
-    featured12: cleanFeatured12(field(safe, 'featured12')),
+    bundleKeyId: scrubFeedText(boundText(field(safe, 'bundleKeyId'), null)),
+    featured12: (() => {
+      const receipts = field(safe, 'booking_receipts')
+        ?? field(safe, 'receipts');
+      const attached = Array.isArray(receipts)
+        ? attachReloadRecords(safe, receipts) : safe;
+      return cleanFeatured12(field(attached, 'featured12'),
+        field(attached, 'booking_reload_records')
+          ?? field(attached, 'reload_records'));
+    })(),
   };
-  // Fence even a hand built board: approved rows only, Overnight Odogwu only.
-  const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
+  // Option B actual code fence, targeted: a free text field is
+  // scrubbed only when it carries a real code from this board,
+  // exact, split across separators, or fused, or the exact
+  // forbidden Feeling Lucky identity. Honest cue synonyms and
+  // honest fixture copy survive whole. Canonical code and link
+  // stay rebuilt from row identity in cleanServedRow.
+  const boardCodes = collectBoardCodes(safe);
+  collectBoardCodes(view, 0, boardCodes);
+  const carries = (t) => typeof t === 'string'
+    && (carriesBoardCode(t, boardCodes)
+      || (t.toUpperCase().replace(/[^A-Z0-9]/g, '').includes('FEELINGLUCKY')
+        && !t.includes('Feeling Lucky is sent on WhatsApp')));
+  if (carries(view.source)) view.source = null;
+  if (carries(view.bundleKeyId)) view.bundleKeyId = null;
+  if (carries(view.note)) {
+    view.note = 'Clean slips ship short or empty, never padded.';
+  }
+  if (view.coverage && carries(view.coverage.note)) {
+    view.coverage.note =
+      'Coverage is stated from the board audit, never estimated.';
+  }
+  for (const fixture of boardFixtures) {
+    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
+      'runnerUp', 'kickoffWat']) {
+      if (carries(fixture[f])) fixture[f] = null;
+    }
+    fixture.labels = (fixture.labels ?? []).filter((l) => !carries(l));
+    if (fixture.explanation) {
+      for (const f of ['story', 'alternative', 'note']) {
+        if (carries(fixture.explanation[f])) fixture.explanation[f] = null;
+      }
+      fixture.explanation.missing =
+        (fixture.explanation.missing ?? []).filter((m) => !carries(m));
+    }
+  }
+  for (const slip of boardSlips) {
+    if (carries(slip.label)) {
+      slip.label = slip.code ? 'Booked.'
+        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
+    }
+    if (carries(slip.shortfall)) slip.shortfall = null;
+    if (slip.trimmer && [slip.trimmer.note, slip.trimmer.warning,
+      ...(slip.trimmer.weakestLegs ?? []).flatMap((l) =>
+        [l.game, l.market, l.selection])].some(carries)) {
+      slip.trimmer = null;
+    }
+    const def = resolveDef(slip);
+    if (def && carries(slip.name) && slip.name !== def[1]) {
+      slip.name = def[1]; slip.display_name = def[1];
+    }
+  }
+  for (const key of ['unknownRows', 'shadowStripped', 'retiredStripped']) {
+    view[key] = view[key].map((row) => (carries(row.category)
+      || carries(row.name)
+      ? { ...row, category: 'unknown', name: 'Unnamed category' }
+      : row));
+  }
+  if (view.featured12?.slips) {
+    for (const slip of view.featured12.slips) {
+      if (carries(slip.shortfallReason)) slip.shortfallReason = null;
+      if (carries(slip.label)) slip.label = null;
+      slip.legs = (slip.legs ?? []).filter((leg) =>
+        ![leg.game, leg.fixture, leg.market, leg.selection,
+          leg.outcome, leg.specifier].some(carries));
+    }
+  }
+  // Split across fields: pieces of a real code or the exact
+  // Feeling Lucky identity in order across served fields scrub
+  // only the contributing fields, honest neighbours survive.
+  const refs = [];
+  const ref = (obj, key, fallback = null) => {
+    if (obj && typeof obj[key] === 'string'
+      && obj[key] !== 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.') {
+      refs.push({ text: obj[key], scrub: () => { obj[key] = fallback; } });
+    }
+  };
+  ref(view, 'source'); ref(view, 'bundleKeyId');
+  ref(view, 'note', 'Clean slips ship short or empty, never padded.');
+  if (view.coverage) {
+    ref(view.coverage, 'note',
+      'Coverage is stated from the board audit, never estimated.');
+    for (const problem of view.coverage.problems ?? []) {
+      ref(problem, 'issue'); ref(problem, 'eventId');
+    }
+  }
+  for (const fixture of boardFixtures) {
+    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
+      'runnerUp', 'kickoffWat']) ref(fixture, f);
+    (fixture.labels ?? []).forEach((label, i) => {
+      refs.push({ text: label,
+        scrub: () => { fixture.labels[i] = null; } });
+    });
+    if (fixture.explanation) {
+      for (const f of ['story', 'alternative', 'note']) {
+        ref(fixture.explanation, f);
+      }
+      (fixture.explanation.missing ?? []).forEach((m, i) => {
+        refs.push({ text: m,
+          scrub: () => { fixture.explanation.missing[i] = null; } });
+      });
+    }
+  }
+  for (const slip of boardSlips) {
+    ref(slip, 'label', slip.code ? 'Booked.'
+      : 'Empty today: no clean legs qualified. Ships empty, never padded.');
+    ref(slip, 'shortfall'); ref(slip, 'name'); ref(slip, 'display_name');
+    if (slip.trimmer) {
+      ref(slip.trimmer, 'note'); ref(slip.trimmer, 'warning');
+      for (const leg of slip.trimmer.weakestLegs ?? []) {
+        for (const f of ['game', 'market', 'selection']) ref(leg, f);
+      }
+    }
+  }
+  for (const key of ['unknownRows', 'shadowStripped', 'retiredStripped']) {
+    for (const row of view[key]) {
+      const rename = () => {
+        row.category = 'unknown'; row.name = 'Unnamed category';
+      };
+      refs.push({ text: row.category, scrub: rename });
+      refs.push({ text: row.name, scrub: rename });
+    }
+  }
+  for (const slip of view.featured12?.slips ?? []) {
+    ref(slip, 'shortfallReason'); ref(slip, 'label');
+    for (const leg of slip.legs ?? []) {
+      for (const f of ['game', 'fixture', 'market', 'selection',
+        'outcome', 'specifier']) ref(leg, f);
+    }
+  }
+  for (const i of splitTargetContributors(
+    refs.map((r) => r.text), [...boardCodes, 'FEELINGLUCKY'])) {
+    refs[i].scrub();
+  }
+  for (const fixture of boardFixtures) {
+    fixture.labels = (fixture.labels ?? []).filter(Boolean);
+  }
+  view.fixtures = boardFixtures;
+  view.slips = boardSlips;
+  // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
+  const userSlips = fenceAliases(boardSlips.filter(
+    (slip) => resolveDef(slip) && resolveDef(slip)[2] !== 'retired'
+      && slip.category !== 'overnight'));
   const overnightRaw = field(safe, 'earlyOvernight')
     ?? boardSlips.find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
   const overnight = overnightRaw ? cleanSlip(overnightRaw) : null;
@@ -946,21 +1324,42 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   if (knownTier !== 'free-trial') {
     const threeOdds = trialRaw ? cleanSlip(trialRaw)
       : userSlips.find((x) => x.category === 'three_odds') || null;
-    const paidSlips = threeOdds?.code && !userSlips.includes(threeOdds) ? [...userSlips, threeOdds] : userSlips;
+    const paidSlips = threeOdds?.code && !userSlips.some((x) => x.category === 'three_odds' && x.code) ? [...userSlips, threeOdds] : userSlips;
     const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     const board51 = surfaceFor(knownTier);
-    return { ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
+    return scrubServedPayload({ ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
+      board63: dashboard63Surface({ categories: slips,
+        freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
+        earlyOvernight: overnight, featured12: view.featured12,
+        unknownRows: view.unknownRows }, { tier: knownTier }),
       freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
-      earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
+      earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky },
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(safe)));
   }
-  const revealed = freeTrialSlip?.category === 'three_odds'
-    && validBookingCode(freeTrialSlip?.code) ? cleanSlip(freeTrialSlip) : null;
+  const revealedSnap = freeTrialSlip && typeof freeTrialSlip === 'object'
+    ? { category: field(freeTrialSlip, 'category'),
+      code: field(freeTrialSlip, 'code'),
+      legs: field(freeTrialSlip, 'legs'),
+      name: field(freeTrialSlip, 'name'),
+      label: field(freeTrialSlip, 'label'),
+      status: field(freeTrialSlip, 'status'),
+      state: field(freeTrialSlip, 'state'),
+      aliasOf: field(freeTrialSlip, 'aliasOf') ?? field(freeTrialSlip, 'alias_of')
+        ?? field(freeTrialSlip, 'aliasTarget') ?? field(freeTrialSlip, 'alias_target'),
+      trimmer: field(freeTrialSlip, 'trimmer') } : null;
+  const revealed = revealedSnap?.category === 'three_odds'
+    && ![revealedSnap.status, revealedSnap.state].map(normaliseRowState)
+      .some((x) => ['alias', 'locked', 'lawful-empty',
+        'named-exception', 'empty'].includes(x))
+    && !revealedSnap.aliasOf
+    && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'
     : freeTrialRevealState || ((validBookingCode(field(field(safe, 'freeTrialSlip'), 'code')) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
-  return {
+  return scrubServedPayload({
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
+    synthetic: view.synthetic, codeLabel: view.codeLabel,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
     featured12: emptyFeatured12('free_trial_summary'),
     slips: revealed ? [revealed] : [], earlyOvernight: null,
@@ -976,10 +1375,14 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
           ? 'Your one Free Trial code has had its 24 hours and is gone.'
           : 'No 3 odds code to send today, so this day does not use the reveal. The next coded day is the one reveal day. Nothing is padded.',
     board51: surfaceFor('free-trial', revealed),
+    board63: dashboard63Surface({ categories: userSlips,
+      freeTrialSlip: revealed, featured12: view.featured12,
+      unknownRows: view.unknownRows },
+    { tier: 'free-trial', freeTrialSlip: revealed }),
     dailyReport: dailyReport(view, 'free-trial', [], revealed,
       surfaceFor('free-trial', revealed)),
     feelingLucky,
-  };
+  }, collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(safe)));
 }
 
 // Grounded chat prompt: the model may only use this bundle. Every

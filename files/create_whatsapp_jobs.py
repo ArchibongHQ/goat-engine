@@ -66,6 +66,7 @@ the corrected board — check it did not fire before forcing).
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import stat
@@ -214,12 +215,28 @@ def codes_leg_count(entry):
     for key in ("leg_detail", "legs"):
         value = entry.get(key)
         if isinstance(value, list) and value:
-            return len(value)
+            actual=[l for l in value if isinstance(l,dict) and any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
+            return len(actual) if len(actual)==len(value) else 0
     if isinstance(entry.get("leg_detail"), list) \
             or isinstance(entry.get("legs"), list):
         return 0
     return None
 
+
+def _canon_leg_key(values):
+    """Canonical leg identity, specifier folded like basket_contract.
+
+    total=1.50, 1.5 and numeric 1.5 are one leg. Underscore and
+    exponent spellings stay distinct, matching the contract.
+    """
+    vals = list(values or []) + [""] * 4
+    text = [" ".join(str(v or "").split()).lower() for v in vals[:4]]
+    raw = text[2].rsplit("=", 1)[-1].strip()
+    if re.fullmatch(r"[+-]?\d+(\.\d+)?", raw):
+        from decimal import Decimal
+        number = Decimal(raw)
+        text[2] = "0" if number == 0 else format(number.normalize(), "f")
+    return tuple(text)
 
 def load_json(path):
     with open(path, encoding="utf-8") as f:
@@ -270,7 +287,10 @@ def slip_lines(run_dir, date_str):
     codes_data = load_json(os.path.join(run_dir, "codes.json"))
     codes = codes_data.get("codes", {}) if isinstance(codes_data, dict) else {}
     slips = codes_data.get("slips", []) if isinstance(codes_data, dict) else []
-    by_category = {s.get("category"): s for s in slips if isinstance(s, dict)}
+    by_category = {}
+    for item in slips:
+        if isinstance(item, dict):
+            by_category.setdefault(item.get("category"), []).append(item)
     config = {}
     config_path = os.path.join(run_dir, "slips_config.json")
     if os.path.exists(config_path):
@@ -290,41 +310,291 @@ def slip_lines(run_dir, date_str):
         except ValueError:
             booking = {}
     lines = []
-    for name in board_order(config, slips, codes):
-        code = codes.get(name) or (by_category.get(name) or {}).get("code") or ""
-        entry = by_category.get(name) or {}
-        if code:
-            _count = codes_leg_count(entry)
-            legs = _count if _count is not None else "?"
-            odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
-            # F-351: achieved-odds display name, never the internal
-            # category / target name over a sub-band slip.
-            heading = entry.get("display_name") or name
-            line = (f"- {heading}: "
-                    f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
-                    f" - {legs} legs @{odds}")
-            if entry.get("shortfall"):
-                line += f" - {entry['shortfall']}"
-            lines.append(line)
+    seen_basket = False
+    order = board_order(config, slips, codes)
+    if any("singlesbasket" in re.sub(r"[^a-z0-9]", "", " ".join(
+            str(e.get(f) or "") for f in
+            ("category", "key", "name", "display_name", "displayName",
+             "slip_key", "slipKey", "row_id", "rowId", "subentry_id",
+             "subentryId")).lower())
+           for rows in by_category.values() for e in rows):
+        basket_cats = {cat for cat, rows in by_category.items()
+                       if any("singlesbasket" in re.sub(
+                           r"[^a-z0-9]", "", " ".join(
+                               str(e.get(f) or "") for f in
+                               ("category", "key", "name", "display_name",
+                                "displayName", "slip_key", "slipKey",
+                                "row_id", "rowId", "subentry_id",
+                                "subentryId")).lower()) for e in rows)}
+        basket_aliases = {str(e.get(f)) for rows in by_category.values()
+                          for e in rows if e.get("category") in basket_cats
+                          for f in ("category", "key", "name", "display_name",
+                                    "displayName", "slip_key", "slipKey",
+                                    "row_id", "rowId", "subentry_id",
+                                    "subentryId") if e.get(f)}
+        order = ["singles_basket"] + [n for n in order
+                                      if n not in basket_cats
+                                      and re.sub(r"[^a-z0-9]", "", str(n).lower())
+                                      not in {re.sub(r"[^a-z0-9]", "", a.lower())
+                                              for a in basket_aliases}
+                                      and "singlesbasket" not in re.sub(
+                                          r"[^a-z0-9]", "", str(n).lower())]
+    for raw_name in order:
+        norm_name = re.sub(r"[^a-z0-9]", "", str(raw_name).lower())
+        name = "singles_basket" if "singlesbasket" in norm_name else raw_name
+        if name == "singles_basket":
+            if seen_basket:
+                continue
+            seen_basket = True
+            entries = [e for cat, rows in by_category.items()
+                       for e in rows
+                       if "singlesbasket" in re.sub(
+                           r"[^a-z0-9]", "", " ".join(
+                               str(e.get(f) or cat or "") for f in
+                               ("category", "key", "name", "display_name",
+                                "displayName", "slip_key", "slipKey",
+                                "row_id", "rowId", "subentry_id",
+                                "subentryId")).lower())]
+            for e in entries:
+                _normcat = re.sub(r"[^a-z0-9]+", "_", str(e.get("category") or "").strip().lower())
+                m = re.fullmatch(r"singles_basket_(\d+)", _normcat) or re.search(r"(\d+)$", str(e.get("category") or ""))
+                if m and e.get("subentry_index") is None:
+                    e = {**e, "subentry_index": int(m.group(1))}
+            flat = []
+            for e in entries:
+                if e.get("subentries"):
+                    continue
+                _normcat = re.sub(r"[^a-z0-9]+", "_", str(e.get("category") or "").strip().lower())
+                m = re.fullmatch(r"singles_basket_(\d+)", _normcat) or re.search(r"(\d+)$", str(e.get("category") or ""))
+                idx = e.get("subentry_index")
+                if idx is None:
+                    idx = e.get("subentryIndex")
+                if idx is None and m:
+                    idx = int(m.group(1))
+                flat.append({**e, "_category_index": int(m.group(1)) if m else None,
+                             "subentry_index": idx,
+                             "subentry_id": e.get("subentry_id") if e.get("subentry_id") is not None else e.get("subentryId") if e.get("subentryId") is not None else ("singles_basket:%02d" % idx if m and isinstance(idx, int) else None)})
+            if flat:
+                entries = [e for e in entries if e.get("subentries")] + [
+                    {"category": name, "status": "BOOKED",
+                     "subentries": flat}]
         else:
-            # F-344: empty_reason verbatim, never generic unbooked text.
-            reason = entry.get("empty_reason")
-            if not reason:
-                try:
-                    slips_doc = load_json(os.path.join(run_dir, "slips.json"))
-                    for s in slips_doc.get("slips", []):
-                        if s.get("category") == name or s.get("name") == name:
-                            reason = s.get("empty_reason"); break
-                except Exception:
-                    pass
-            if reason:
-                lines.append(f"- {name}: {reason}")
+            entries = by_category.get(name) or []
+        # Basket subentries each emit their own line and code.
+        # Parent codes map fallback never resurrects a stale
+        # combined basket code on a named exception subentry.
+        nested = []
+        for parent in entries if name == "singles_basket" else []:
+            _pstatus = parent.get("status")
+            _pstate = parent.get("state")
+            _eligible = isinstance(_pstatus, str) and _pstatus.strip().lower() in ("booked", "short", "short_shipped")
+            _excepted = (_pstate is not None and (not isinstance(_pstate, str) or _pstate.strip().lower() != "bookable"))
+            if _excepted or (parent.get("subentries") and not _eligible):
+                if any(e.get("subentries") for e in entries):
+                    nested = []
+                    break
+                continue
+            subs = parent.get("subentries") or []
+            _pnums = set()
+            for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId", "subentry_id", "subentryId"):
+                _v = parent.get(_f)
+                if isinstance(_v, str):
+                    _m3 = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                    if _m3:
+                        _pnums.add(int(_m3.group(1)))
+            if _pnums:
+                _cidx = None
+                if isinstance(subs, list) and len(subs) == 1 and isinstance(subs[0], dict):
+                    _cidx = subs[0].get("subentry_index")
+                    if _cidx is None:
+                        _cidx = subs[0].get("subentryIndex")
+                if len(_pnums) != 1 or _cidx not in _pnums:
+                    nested = []
+                    break
+            if not isinstance(subs, list) \
+                    or any(not isinstance(x, dict) for x in subs) \
+                    or len(subs) > 10 or len(nested) + len(subs) > 10:
+                nested = []
+                break
+            for sub in subs:
+                _nums = set()
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
+                    _v = sub.get(_f)
+                    if isinstance(_v, str):
+                        _m2 = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
+                        if _m2: _nums.add(int(_m2.group(1)))
+                _cm = type("M", (), {"group": lambda self, i, n=_nums: str(n.pop() if len(n) == 1 else -1)})() if _nums else None
+                nested.append({**sub, "category": name,
+                               "_category_index": int(_cm.group(1)) if _cm else sub.get("_category_index"),
+                               "subentry_id": sub.get("subentry_id")
+                               if sub.get("subentry_id") is not None
+                               else sub.get("subentryId"),
+                               "display_name": parent.get("display_name") or name,
+                               "combined_odds": sub.get("combined_odds")})
+        if name == "singles_basket":
+            ids = [str(e.get("subentry_id")) for e in nested]
+            codes_seen = [e.get("code") for e in nested if e.get("code") is not None]
+            if any(not isinstance(c, str) or not re.fullmatch(r"[A-Z0-9]{6}", c) for c in codes_seen):
+                nested = []
+                codes_seen = [c for c in codes_seen if isinstance(c, str)]
+            indexes = []
+            for e in nested:
+                idx = e.get("subentry_index")
+                if idx is None:
+                    idx = e.get("subentryIndex")
+                if idx is not None:
+                    indexes.append(idx)
+            leg_keys = []
+            leg_invalid = False
+            for e in nested:
+                _sstatus = e.get("status")
+                if e.get("code") and _sstatus is not None and (not isinstance(_sstatus, str) or _sstatus.strip().lower() not in ("booked", "short", "short_shipped")):
+                    leg_invalid = True
+                if e.get("leg_count") not in (None, 1) or isinstance(e.get("leg_count"), bool) or e.get("booked_legs") not in (None, 1) or isinstance(e.get("booked_legs"), bool):
+                    leg_invalid = True
+                if isinstance(e.get("legs"), list) and not e.get("legs") and e.get("code"):
+                    leg_invalid = True
+                if isinstance(e.get("legs"), bool) or (isinstance(e.get("legs"), int) and e.get("legs") != 1):
+                    leg_invalid = True
+                _state = e.get("state")
+                _targets = [e.get(f) for f in ("alias_target", "aliasTarget", "alias_of", "aliasOf") if e.get(f) is not None]
+                if _state not in ("bookable", "alias") and e.get("code"):
+                    leg_invalid = True
+                if e.get("code") and _state == "bookable" and _targets:
+                    leg_invalid = True
+                if e.get("code") and _state == "alias" and (not _targets or any(not isinstance(t, str) or not re.fullmatch(r"(singles_basket:(0[1-9]|10)|featured12_singles_basket:0[1-8])", t) or t == e.get("subentry_id") for t in _targets) or len(set(_targets)) != 1):
+                    leg_invalid = True
+                if e.get("subentry_id") is not None and e.get("subentryId") is not None and e.get("subentry_id") != e.get("subentryId"):
+                    leg_invalid = True
+                if e.get("subentry_index") is not None and e.get("subentryIndex") is not None and e.get("subentry_index") != e.get("subentryIndex"):
+                    leg_invalid = True
+                _catidx = e.get("_category_index")
+                _nums = set()
+                if _catidx is not None:
+                    _nums.add(_catidx)
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
+                    _v = e.get(_f)
+                    if isinstance(_v, str):
+                        _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
+                        _mm = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", _norm)
+                        if _mm:
+                            _nums.add(int(_mm.group(1)))
+                if len(_nums) > 1:
+                    _catidx = -1
+                elif _nums:
+                    _catidx = _nums.pop()
+                _effidx = e.get("subentry_index") if e.get("subentry_index") is not None else e.get("subentryIndex")
+                if _catidx is not None and (_effidx is None or _catidx != _effidx
+                        or not isinstance(_sstatus, str)
+                        or _sstatus.strip().lower() not in ("booked", "short", "short_shipped")):
+                    leg_invalid = True
+                _idx = e.get("subentry_index")
+                if _idx is None:
+                    _idx = e.get("subentryIndex")
+                if e.get("code") and (not isinstance(_idx, int) or isinstance(_idx, bool)
+                        or e.get("subentry_id") != "singles_basket:%02d" % _idx):
+                    leg_invalid = True
+                legs = e.get("legs")
+                _lid = e.get("leg_identity")
+                if _lid is not None and not (isinstance(_lid, (list, tuple)) and len(_lid) == 4 and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in _lid)):
+                    leg_invalid = True
+                if isinstance(legs, list) and legs:
+                    if len(legs) != 1:
+                        leg_invalid = True
+                    for leg in legs:
+                        if isinstance(leg, dict):
+                            def _part(*fields):
+                                values = []
+                                for field in fields:
+                                    if field not in leg or leg.get(field) in (None, ""):
+                                        continue
+                                    value = leg.get(field)
+                                    if not isinstance(value, (str, int)) or isinstance(value, bool):
+                                        return None
+                                    text = str(value).strip().lower()
+                                    if text:
+                                        values.append(text)
+                                if not values:
+                                    return ""
+                                return values[0] if all(x == values[0] for x in values) else None
+                            event = _part("event_id", "eventId") if ("event_id" in leg or "eventId" in leg) else _part("fixture", "game")
+                            key = (event, _part("market", "market_name", "marketName"),
+                                   _part("specifier"), _part("outcome", "selection"))
+                            if any(x is None for x in key):
+                                leg_invalid = True
+                            leg_keys.append(_canon_leg_key(key))
+                        elif isinstance(leg, (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in leg):
+                            leg_keys.append(_canon_leg_key(leg))
+                        else:
+                            leg_invalid = True
+                    if _lid is not None and leg_keys and _canon_leg_key(_lid) != leg_keys[-1]:
+                        leg_invalid = True
+                elif e.get("legs") is not None:
+                    leg_invalid = True
+                elif isinstance(e.get("leg_identity"), (list, tuple)) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in e["leg_identity"]):
+                    leg_keys.append(_canon_leg_key(e["leg_identity"]))
+                elif e.get("leg_identity") is not None:
+                    leg_invalid = True
+                elif e.get("code"):
+                    leg_invalid = True
+            if any(len(k) != 4 or not k[0] or not k[1] or not k[3]
+                   for k in leg_keys):
+                leg_invalid = True
+            if len(indexes) != len(nested):
+                leg_invalid = True
+            if len(ids) != len(set(ids)) \
+                    or len(codes_seen) != len(set(codes_seen)) \
+                    or len(indexes) != len(set(map(repr, indexes))) \
+                    or leg_invalid \
+                    or len(leg_keys) != len(set(leg_keys)) \
+                    or any(isinstance(i, bool) or not isinstance(i, int)
+                           or i < 1 or i > 10 for i in indexes):
+                nested = []
+            queue = nested
+            if not queue:
+                queue = [{"category": name, "state": "named_exception",
+                          "empty_reason": "Singles Basket subentries gated or over cap. No code."}]
+        else:
+            queue = [entries[0] if entries else {}]
+        for entry in queue:
+            code = entry.get("code") if entry.get("state") in ("bookable", "alias") or (name != "singles_basket" and entry.get("state") is None) else ""
+            code = code or ("" if name == "singles_basket"
+                            or entry.get("state") in ("named_exception", "lawful_empty")
+                            else codes.get(name) or "")
+            _count = codes_leg_count(entry)
+            if code and _count is not None and 1 <= _count <= 50:
+                legs = _count if _count is not None else "?"
+                odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
+                # F-351: achieved-odds display name, never the internal
+                # category / target name over a sub-band slip.
+                heading = entry.get("display_name") or name
+                if entry.get("subentry_id"):
+                    heading = "%s %s" % (heading, entry["subentry_id"])
+                line = (f"- {heading}: "
+                        f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
+                        f" - {legs} legs @{odds}")
+                if entry.get("shortfall"):
+                    line += f" - {entry['shortfall']}"
+                lines.append(line)
             else:
-                err = ""
-                b = booking.get(name)
-                if isinstance(b, dict) and b.get("error"):
-                    err = f" ({b['error']})"
-                lines.append(f"- {name}: unbooked - no code{err}")
+                # F-344: empty_reason verbatim, never generic unbooked text.
+                reason = entry.get("empty_reason")
+                if not reason:
+                    try:
+                        slips_doc = load_json(os.path.join(run_dir, "slips.json"))
+                        for s in slips_doc.get("slips", []):
+                            if s.get("category") == name or s.get("name") == name:
+                                reason = s.get("empty_reason"); break
+                    except Exception:
+                        pass
+                if reason:
+                    lines.append(f"- {name}: {reason}")
+                else:
+                    err = ""
+                    b = booking.get(name)
+                    if isinstance(b, dict) and b.get("error"):
+                        err = f" ({b['error']})"
+                    lines.append(f"- {name}: unbooked - no code{err}")
     if not lines:
         raise ValueError("codes.json carries no slips to list")
     return lines

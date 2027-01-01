@@ -41,11 +41,20 @@ test('review: tier fence strips slip fields nested in selections', () => {
 
 test('review: tier views never share mutable objects with the board', () => {
   const ob = tierReadModel(board, 'obong-owo', { now: NOW });
+  // Feeling Lucky is WhatsApp only: code, link and legs strip on
+  // the board and on every tier view, whatever arrived.
+  assert.equal(ob.feelingLucky.code, null);
+  assert.equal(ob.feelingLucky.loadUrl, null);
+  assert.equal(ob.feelingLucky.legs, 0);
+  assert.equal(ob.feelingLucky.status, 'whatsapp_only');
   ob.specialist.categories[0].code = 'MUTATED';
   ob.feelingLucky.code = 'MUTATED';
   const specialist = board.categories.find((c) => c.name === 'Goal Rush');
   assert.equal(specialist.code, null);
-  assert.equal(board.feelingLucky.code, 'TEST40');
+  assert.equal(board.feelingLucky.code, null);
+  assert.equal(board.feelingLucky.loadUrl, null);
+  assert.equal(board.feelingLucky.legs, 0);
+  assert.equal(board.feelingLucky.status, 'whatsapp_only');
 });
 
 test('review: challenge padded user id cannot take a second entry', () => {
