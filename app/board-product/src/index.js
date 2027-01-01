@@ -608,11 +608,14 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const trimmerText = out.trimmer ? [out.trimmer.note, out.trimmer.warning,
     ...(out.trimmer.weakestLegs ?? []).flatMap((l) =>
       [l.game, l.market, l.selection])] : [];
-  const fixedLabels = ['Booked.',
+  const fixedLabels = [INVALID_CODE_LABEL, 'Booked.',
     'Lottery ticket: long slip, honest hit rate is low.',
     'Empty today: no clean legs qualified. Ships empty, never padded.',
     'Named exception: no code or link on this row.'];
-  if (codePhrasing([out.name === def51?.name ? null : out.name,
+  if (codePhrasing([def51 ? null : out.category,
+    BOARD_51_DEFS.some((d) => d.category === out.aliasOf)
+      ? null : out.aliasOf,
+    out.name === def51?.name ? null : out.name,
     fixedLabels.includes(out.label) ? null : out.label,
     out.shortfall, ...trimmerText]
     .filter(Boolean).join(' '))) {
@@ -723,8 +726,8 @@ export function unknownCategoryRow(entry) {
       + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
   const name = def51?.name
     ?? (crossField || (codePhrasing(`${category ?? ''} ${derivedName ?? ''}`)
-      && /(code|otp|password|secret|token|pin|auth|promo|credential|passkey)/i
-        .test(`${category ?? ''} ${derivedName ?? ''}`))
+      && `${category ?? ''} ${derivedName ?? ''}`.toLowerCase()
+        .split(/[^a-z0-9]+/).some((w) => w.length === 6))
       ? 'Unnamed category' : derivedName)
     ?? 'Unnamed category';
   return {
@@ -1228,10 +1231,15 @@ function cleanCodesDoc(doc) {
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
     const slipRow = tuples && row.code ? { ...row, legs: tuples } : row;
     if (tuples && codePhrasing([slipRow.label, slipRow.name,
+      slipRow.shortfall, slipRow.aliasOf, slipRow.trimmer?.note,
+      slipRow.trimmer?.warning,
       ...tuples.flatMap((t) => [t.eventId, t.market,
         t.specifier == null ? '' : String(t.specifier), t.outcome])]
       .filter(Boolean).join(' '))) {
       slipRow.label = 'Booked.';
+      slipRow.shortfall = null;
+      slipRow.trimmer = null;
+      delete slipRow.aliasOf;
       slipRow.legs = tuples.map((t) => ({ ...t, eventId: null,
         market: null, specifier: null, outcome: null }));
     }
@@ -1292,6 +1300,18 @@ function cleanVerdictsDoc(doc) {
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
+  if (codePhrasing([...(universe ?? []),
+    ...verdicts.flatMap((row) => [row.home, row.away, row.league,
+      row.kickoff_wat, row.verdict, row.market, row.outcome,
+      row.rationale])].filter(Boolean).join(' '))) {
+    delete out.fixture_universe_event_ids;
+    for (const row of verdicts) {
+      for (const f of ['eventId', 'home', 'away', 'league', 'kickoff_wat',
+        'verdict', 'market', 'outcome', 'rationale', 'no_bet_reason',
+        'story_runner_up']) row[f] = null;
+      row.gate_labels = [];
+    }
+  }
   return out;
 }
 
@@ -1354,11 +1374,25 @@ export function sanitizeBoardPayload(payload) {
   if (hasField(payload, 'earlyReport')) {
     out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
   }
-  if (codePhrasing([out.codeLabel, out.categoryVersion,
-    out.earlyReport?.note].filter(Boolean).join(' '))) {
+  const topJoin = codePhrasing([out.generation_id, out.codeLabel,
+    out.categoryVersion, out.earlyReport?.note]
+    .filter(Boolean).join(' '));
+  if (topJoin) {
+    delete out.generation_id;
     out.codeLabel = null;
     delete out.categoryVersion;
     if (out.earlyReport) out.earlyReport.note = null;
+  }
+  for (const sel of out.selections ?? []) {
+    if (codePhrasing([out.generation_id, sel.home, sel.away, sel.fixture,
+      sel.market, sel.pick, sel.story, sel.rationale]
+      .filter(Boolean).join(' '))) {
+      delete out.generation_id;
+      for (const f of ['home', 'away', 'fixture', 'market', 'pick',
+        'story']) if (f in sel) sel[f] = null;
+      sel.rationale = 'Rationale withheld: code shaped text refused.';
+      sel.labels = [];
+    }
   }
   if (hasField(payload, 'codes')) out.codes = cleanCodesDoc(readField(payload, 'codes'));
   if (hasField(payload, 'verdicts')) {

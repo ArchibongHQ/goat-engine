@@ -939,10 +939,14 @@ function cleanCoverage(coverage, fixtures) {
     note: boundFeedText(field(coverage, 'note'))
       ?? 'Coverage is stated from the board audit, never estimated.',
   };
-  if (codePhrasing([out.note,
+  if (codePhrasing([out.note, ...out.missingEventIds,
+    ...out.extraEventIds, ...out.duplicateEventIds,
     ...out.problems.flatMap((problem) => [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
     out.note = 'Coverage is stated from the board audit, never estimated.';
+    out.missingEventIds = [];
+    out.extraEventIds = [];
+    out.duplicateEventIds = [];
     out.problems = out.problems.map((problem) => (
       { eventId: null, issue: null }));
   }
@@ -1112,7 +1116,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const suppliedNote = view.note
     === 'Clean slips ship short or empty, never padded.' ? null : view.note;
   if (codePhrasing([view.source, suppliedNote, view.bundleKeyId,
-    view.coverage?.note,
+    view.coverage?.note, view.freeTrialClaim?.generationId,
+    ...(view.coverage?.missingEventIds ?? []),
+    ...(view.coverage?.extraEventIds ?? []),
+    ...(view.coverage?.duplicateEventIds ?? []),
     ...(view.coverage?.problems ?? []).flatMap((problem) =>
       [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
@@ -1124,6 +1131,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         'Coverage is stated from the board audit, never estimated.';
       view.coverage.problems = (view.coverage.problems ?? [])
         .map(() => ({ eventId: null, issue: null }));
+      view.coverage.missingEventIds = [];
+      view.coverage.extraEventIds = [];
+      view.coverage.duplicateEventIds = [];
+      view.freeTrialClaim = null;
     }
   }
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.

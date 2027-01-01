@@ -1131,3 +1131,36 @@ test('74 dashboard51 label trimmer revealed name cross field', () => {
     name: 'code teston', code: 'ABC123', legs: 3 } });
   assert.ok(!/teston/i.test(JSON.stringify(rm)));
 });
+
+test('75 unknown stems codes slip coverage ids generation join', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    generation_id: 'code',
+    categories: [{ category: 'mystery_row', name: 'book teston' },
+      { category: 'book', name: 'teston' }],
+    selections: [{ fixtureId: 'sr:1', home: 'teston', away: 'B',
+      market: 'Over', pick: 'Over', rationale: 'plain', labels: [] }],
+    verdicts: { date: '2027-01-01',
+      fixture_universe_event_ids: ['code'],
+      verdicts: [{ eventId: 'sr:match:1', home: 'teston' }] },
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'ABC123',
+        label: 'plain', shortfall: 'code',
+        trimmer: { note: 'code' },
+        legs: [{ market: 'teston', outcome: 'B' }] }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [], counts: {},
+    coverage: { missingEventIds: ['code'],
+      problems: [{ eventId: 'sr:match:1', issue: 'teston' }],
+      note: 'plain' } }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('76 invalid code row keeps label and shortfall', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'STATS_BEST', name: 'Arsenal Fans',
+      status: 'booked', code: 'bad!', shortfall: 'thin pool' }] });
+  const row = clean.categories.find((c) => c.category === 'STATS_BEST');
+  assert.match(row.label, /invalid/i);
+  assert.equal(row.shortfall, 'thin pool');
+});
