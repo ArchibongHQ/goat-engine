@@ -399,6 +399,18 @@ def slip_lines(run_dir, date_str):
             leg_keys = []
             leg_invalid = False
             for e in nested:
+                if e.get("status") in ("EMPTY", "UNAVAILABLE", "empty", "named_exception", "lawful_empty"):
+                    leg_invalid = True
+                if e.get("leg_count") not in (None, 1) or e.get("booked_legs") not in (None, 1):
+                    leg_invalid = True
+                if isinstance(e.get("legs"), list) and not e.get("legs") and e.get("code"):
+                    leg_invalid = True
+                if isinstance(e.get("legs"), int) and e.get("legs") != 1:
+                    leg_invalid = True
+                if e.get("state") == "alias" and not (e.get("alias_target") or e.get("aliasTarget")):
+                    leg_invalid = True
+                if e.get("state") == "bookable" and (e.get("alias_target") or e.get("aliasTarget")):
+                    leg_invalid = True
                 legs = e.get("legs")
                 if isinstance(legs, list) and legs:
                     if len(legs) != 1:
@@ -426,7 +438,7 @@ def slip_lines(run_dir, date_str):
                 leg_invalid = True
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
-                    or len(indexes) != len(set(indexes)) \
+                    or len(indexes) != len(set(map(repr, indexes))) \
                     or leg_invalid \
                     or len(leg_keys) != len(set(leg_keys)) \
                     or any(isinstance(i, bool) or not isinstance(i, int)

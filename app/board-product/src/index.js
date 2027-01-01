@@ -508,11 +508,11 @@ function cleanTrimmer(t) {
     warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
   };
 }
-function dedupeSubentries(subentries) {
+function dedupeSubentries(subentries, cap = 10) {
   const ids = subentries.map((x) => x.subentryId);
   const indexes = subentries.map((x) => x.subentryIndex);
   const codes = subentries.map((x) => x.code).filter(Boolean);
-  const invalid = indexes.some((x) => !Number.isInteger(x) || x < 1 || x > 10);
+  const invalid = indexes.some((x) => !Number.isInteger(x) || x < 1 || x > cap);
   const dup = invalid || new Set(ids).size !== ids.length
     || new Set(indexes).size !== indexes.length
     || new Set(codes).size !== codes.length;
@@ -542,7 +542,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
-    status: code && (readField(row, 'alias_target')
+    status: cat === 'singles_basket' && ['booked','short','BOOKED','SHORT_SHIPPED'].includes(status)
+        && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code')))
+      ? 'booked'
+      : code && (readField(row, 'alias_target')
         ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'))
       ? 'alias'
       : code ? 'booked'
@@ -567,8 +570,8 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
         const subCode = validBookingCode(readField(sub, 'code'));
         const state = readField(sub, 'state');
         const served = subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
-        const idx = Number(readField(sub, 'subentry_index')
-          ?? readField(sub, 'subentryIndex')) || i + 1;
+        const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
+        const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
         return { subentryId: boundText(readField(sub, 'subentry_id')
             ?? readField(sub, 'subentryId'), 80)
             || `singles_basket:${String(idx).padStart(2, '0')}`,
@@ -825,8 +828,8 @@ export function cleanFeatured12(raw) {
         const state = subCode
           ? (aliasTarget ? 'alias' : 'bookable')
           : 'named_exception';
-        const idx = Number(readField(sub, 'subentry_index')
-          ?? readField(sub, 'subentryIndex')) || i + 1;
+        const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
+        const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
         return { subentryId: boundText(readField(sub, 'subentry_id')
             ?? readField(sub, 'subentryId'), 80)
             || `featured12_singles_basket:${String(idx).padStart(2, '0')}`,
@@ -839,7 +842,7 @@ export function cleanFeatured12(raw) {
           legs: subCode ? snapshotRows(readField(sub, 'legs'), 1)
             .map(cleanFeaturedLeg).filter(Boolean) : [] };
       });
-      const cleanSubs = dedupeSubentries(subentries);
+      const cleanSubs = dedupeSubentries(subentries, 8);
       const anyCode = cleanSubs.some((x) => x.code);
       return { key, name, status: anyCode ? 'BOOKED' : 'EMPTY',
         code: null, loadUrl: null, subentries: cleanSubs,
@@ -1343,9 +1346,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           ? validBookingCode(rawCode) : null;
         const aliasTarget = boundText(readField(row, 'alias_target')
           ?? readField(row, 'aliasTarget'), 120);
-        const idx = Number(readField(row, 'subentry_index')
-          ?? readField(row, 'subentryIndex')
-          ?? String(readField(row, 'category') || '').split('_').pop()) || i + 1;
+        const rawIdx = readField(row, 'subentry_index') ?? readField(row, 'subentryIndex')
+          ?? Number(String(readField(row, 'category') || '').split('_').pop());
+        const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
         return { subentryId: boundText(readField(row, 'subentry_id')
             ?? readField(row, 'subentryId'), 80)
             || `singles_basket:${String(idx).padStart(2, '0')}`,
@@ -1587,7 +1590,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       loadUrl: sportyBetLoadUrl(c.code),
       linkStatus: linkStatusFor(c.code, recordedLinks(c),
         readField(c, 'linkStatus')),
-      legs: boundLegs(c.legs),
+      legs: boundLegs(c.legs), status: c.status || (c.code ? 'booked' : 'empty'),
       subentries: c.subentries || [],
       lottery: c.category === 'lottery_ticket',
       synthetic: board.synthetic === true,

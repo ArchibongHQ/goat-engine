@@ -908,7 +908,18 @@ def expand_singles_basket(slips):
             raise ValueError(
                 "adopted basket inherited code or link refused: %s"
                 % ",".join(inherited))
+        if slip.get("singles") and slip.get("subentries"):
+            raise ValueError("adopted basket mixed singles and subentries refused")
         singles = slip.get("singles") or slip.get("subentries") or []
+        if singles and slip.get("legs"):
+            raise ValueError("adopted basket mixed legs and subentries refused")
+        if slip.get("status") in ("EMPTY", "UNAVAILABLE", "empty") and (singles or slip.get("legs")):
+            raise ValueError("adopted basket empty status with legs refused")
+        for single in singles:
+            if not isinstance(single, dict) or len(single.get("legs") or []) != 1:
+                raise ValueError("adopted basket subentry must carry exactly one leg")
+            if single.get("state") in ("named_exception", "lawful_empty"):
+                raise ValueError("adopted basket excepted subentry with leg refused")
         legs = slip.get("legs") or [
             {**s["legs"][0],
              "subentry_index": s.get("subentry_index")
@@ -947,7 +958,7 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket duplicate subentry index: %d" % i)
             seen_indexes.add(i)
             leg_key = (str(leg.get("event_id") or leg.get("eventId") or ""),
-                       leg.get("market") or leg.get("market_name") or leg.get("marketName"),
+                       str(leg.get("market") or leg.get("market_name") or leg.get("marketName") or ""),
                        str(leg.get("specifier") or ""),
                        str(leg.get("outcome") or leg.get("selection") or ""))
             if leg_key in seen_legs:
