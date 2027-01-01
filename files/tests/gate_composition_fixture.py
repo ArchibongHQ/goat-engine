@@ -37,7 +37,8 @@ import release_gate_composition as composition  # noqa: E402
 import run_manifest  # noqa: E402
 import suite_gate  # noqa: E402
 from judge_authority_fixture import (  # noqa: E402
-    fresh_census_doc, passing_fixtures, passing_judge_census)
+    census_slips, fresh_census_doc, passing_fixtures,
+    passing_judge_census)
 
 GENERATION_ID = "fixture-board-gen-20261225-1"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -257,6 +258,8 @@ def _finish_gate_composition(run_dir, verdicts_doc, slips_doc):
             "judge_present_class_census": _judge_census,
         },
         "fixtures": passing_fixtures(),
+        "repository_slips": census_slips(),
+        "applied_verdicts": [],
         "arbiter_fresh_census": fresh_census_doc(),
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,
