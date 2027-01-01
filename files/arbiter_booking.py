@@ -160,7 +160,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             if identity_set in minted_by_identity:
                 prior = minted_by_identity[identity_set]
                 prior.setdefault("alias_categories", []).append(slip["key"])
-                codes.append({
+                slip_records.append({
                     "slip_key": slip["slip_key"],
                     "display": slip["display"], "code": prior["code"],
                     "sportybet_link": prior.get("sportybet_link"),

@@ -414,8 +414,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
         score_notes = [note for note in manifest["notes"]
                        if note.startswith("Score matrix record-only")]
         self.assertTrue(score_notes)
-        self.assertIn("852 import closure", score_notes[-1])
-        self.assertIn("916 unique names", score_notes[-1])
+        self.assertIn("853 import closure", score_notes[-1])
+        self.assertIn("917 unique names", score_notes[-1])
         self.assertEqual(manifest["notes"][-1], score_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
@@ -425,8 +425,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(manifest["import_closure"]), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 853 closure, 917 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
+        self.assertEqual(len(manifest["import_closure"]), 853)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
 
 
 if __name__ == "__main__":
