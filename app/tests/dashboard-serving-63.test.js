@@ -7,7 +7,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import {
   BOARD_51_DEFS, FEATURED12_DEFS, boardFromCodes, collectBoardCodes,
   dashboard51Surface, scrubServedPayload,
-  dashboard63Surface, sanitizeBoardPayload, signBundle, tierReadModel,
+  cleanServedRow, dashboard63Surface,
+  sanitizeBoardPayload, signBundle, tierReadModel,
 } from '../board-product/src/index.js';
 import { boardForTier } from '../public-app/board-feed.mjs';
 
@@ -2170,4 +2171,288 @@ test('132 shared status feeling and collect variants', () => {
     categories: [{ category: 'goal_rush', label: 'Feeling Lucky',
       status: 'booked', code: 'TEST08', legs: 3 }] }, { tier: 'jjc' });
   assert.ok(!labelClaim.some((r) => r.code === 'TEST08'));
+});
+
+test('133 sanitize trial identity collect hostile variants', () => {
+  const claimFields = ['label', 'key', 'id', 'slug', 'row_id',
+    'rowId', 'source_key', 'sourceKey', 'section', 'type', 'title'];
+  for (const field of claimFields) {
+    const row = { category: 'goal_rush', status: 'booked',
+      code: 'TEST08', legs: 3, [field]: 'Feeling Lucky' };
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [row] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'), field);
+    const rm = tierReadModel({ status: 'published',
+      categories: [row] }, 'jjc');
+    assert.ok(!JSON.stringify(rm).includes('TEST08'), field);
+    const trial = tierReadModel({ status: 'published',
+      categories: [] }, 'free-trial', { freeTrialSlip: {
+        category: 'three_odds', code: 'TEST08', legs: 3,
+        [field]: 'Feeling Lucky' } });
+    assert.ok(!JSON.stringify(trial).includes('TEST08'), field);
+  }
+  for (const name of [['Feeling', 'Lucky'],
+    { text: 'Feeling Lucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  for (const shape of [{ codes: ['TEST09'] },
+    { slipCodes: ['TEST09'] }, ['TEST09'], { Code: 'TEST09' },
+    { sharecode: 'TEST09' }, { reloadCode: 'TEST09' },
+    { 'booking-code': 'TEST09' },
+    { sportybetLink: 'https://x/?shareCode=TEST09' },
+    { bookingLink: 'https://x/?share_code=TEST09' },
+    { shareLink: 'https://x/?code=TEST09' },
+    { load_link: 'https://x/#TEST09' },
+    { url: { value: 'https://x/?shareCode=TEST09' } },
+    { link: { text: 'https://x/?share-code=TEST09' } },
+    { url: 'https://x/shareCode:TEST09' },
+    { url: 'https://x/TEST09' }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const hostile = { code: 'TEST09' };
+  Object.defineProperty(hostile, 'boom', {
+    enumerable: true, get() { throw new Error('x'); } });
+  const codes = collectBoardCodes(hostile);
+  assert.ok(codes.has('TEST09'));
+  const served = scrubServedPayload(
+    { note: 'hint t e s t 0 9 done' }, codes);
+  assert.ok(!JSON.stringify(served).includes('t e s t'));
+  const board = { categories: [{ category: 'goal_rush',
+    status: 'booked', code: 'TEST08', legs: 3 }] };
+  Object.defineProperty(board, 'status', {
+    enumerable: true, get() { throw new Error('x'); } });
+  assert.ok(dashboard51Surface(board, { tier: 'jjc' })
+    .every((r) => !r.code));
+});
+
+test('134 deep split identity status collect loss variants', () => {
+  const names = [{ a: 'Feeling', b: { c: 'Lucky' } },
+    [['Feeling'], ['Lucky']],
+    { a: { b: { c: 'Feeling' } }, d: { e: 'Lucky' } },
+    { 'Feeling Lucky': 1 }, { Feeling: 1, Lucky: 2 }];
+  for (const name of names) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  for (const extra of [{ label: 'Lucky' }, { title: 'Lucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name: 'Feeling',
+        status: 'booked', code: 'TEST08', legs: 3, ...extra }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  const board = { categories: [{ category: 'goal_rush',
+    status: 'booked', code: 'TEST08', legs: 3 }] };
+  Object.defineProperty(board, 'status', {
+    enumerable: true, get() { throw new Error('x'); } });
+  assert.ok(!JSON.stringify(sanitizeBoardPayload(board))
+    .includes('TEST08'));
+  assert.ok(!JSON.stringify(tierReadModel(board, 'jjc'))
+    .includes('TEST08'));
+  for (const shape of ['TEST09', { code: 'test09' },
+    { code: 'TES-T09' }, { code: 'xxTEST09xx' },
+    { couponCode: 'TEST09' }, { bet_code: 'TEST09' },
+    { shareCodes: ['TEST09'] }, { codes: { TEST09: true } },
+    { sportybetUrl: 'https://x/test09' },
+    { linkUrl: 'https://x/#test09' },
+    { deepLink: 'https://x/?shareCode=TES-T09' },
+    { url: 'https://x/?shareCode%253DTEST09' }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  let deep = { code: 'TEST09' };
+  for (let i = 0; i < 80; i += 1) deep = { child: deep };
+  const clean = sanitizeBoardPayload({ status: 'published',
+    deep, categories: [{ category: 'goal_rush',
+      label: 'hint t e s t 0 9 done', status: 'booked',
+      code: 'TEST08', legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('t e s t'));
+  const shared = { code: 'TEST09' };
+  let graph = shared;
+  for (let i = 0; i < 24; i += 1) graph = { a: graph, b: graph };
+  const started = Date.now();
+  assert.ok(collectBoardCodes(graph).has('TEST09'));
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('135 key value identity pattern collect loss split', () => {
+  for (const name of [{ feeling: 'lucky' }, { feel: 'inglucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  const row = { category: 'goal_rush', name: 'Feeling',
+    status: 'booked', code: 'TEST08', legs: 3 };
+  Object.defineProperty(row, 'label', { enumerable: true,
+    get() { throw new Error('x'); } });
+  assert.ok(!JSON.stringify(sanitizeBoardPayload({
+    status: 'published', categories: [row] })).includes('TEST08'));
+  for (const shape of [{ codeValue: 'TEST09' },
+    { codesList: ['TEST09'] },
+    { bookingHref: 'https://x/?shareCode=TEST09' },
+    { urlValue: 'https://x/test09' },
+    { code: { a: { b: { c: 'TEST09' } } } },
+    { link: { a: { b: { c: 'https://x/?shareCode=TEST09' } } } }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.ok(collectBoardCodes(revoked.proxy).size >= 1);
+  let deep = { code: 'TEST09' };
+  for (let i = 0; i < 80; i += 1) deep = { child: deep };
+  const clean = sanitizeBoardPayload({ status: 'published',
+    deep, categories: [{ category: 'goal_rush', label: 't e s',
+      shortfall: 't 0 9', status: 'booked', code: 'TEST08',
+      legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('t e s'));
+  assert.ok(!JSON.stringify(clean).includes('t 0 9'));
+});
+
+test('136 sibling wrapper scrambled identity synonyms', () => {
+  for (const shape of [{ code: { a: 'TEST09', b: 1 } },
+    { link: { a: 'https://x/?shareCode=TEST09', b: 1 } },
+    { code: { link: 'TEST09' } }, { share: 'TEST09' },
+    { booking: 'TEST09' }, { coupon: 'TEST09' },
+    { c0de: 'TEST09' }]) {
+    const codes = collectBoardCodes(shape);
+    assert.ok(codes.has('TEST09')
+      || codes.has('\u0000collect-loss'), JSON.stringify(shape));
+  }
+  assert.ok(collectBoardCodes(Object.create({ code: 'TEST09' }))
+    .has('TEST09'));
+  const clean = sanitizeBoardPayload({ status: 'published',
+    categories: [{ category: 'goal_rush', name: 'feel',
+      label: 'ucky', title: 'ingl', status: 'booked',
+      code: 'TEST08', legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  for (const field of ['heading', 'display_title', 'slip_id']) {
+    const row = { category: 'goal_rush', status: 'booked',
+      code: 'TEST08', legs: 3, [field]: 'Feeling Lucky' };
+    assert.ok(!JSON.stringify(sanitizeBoardPayload({
+      status: 'published', categories: [row] }))
+      .includes('TEST08'), field);
+  }
+});
+
+test('137 honest mint stamp survives collect and scrub', () => {
+  // The paid daily report carries codeIssuedAt beside the code.
+  // Collection must not window-scan the timestamp into spurious
+  // codes, and the scrub must not null the stamp a paid tier is
+  // entitled to see. A code-shaped stamp value still scrubs.
+  const stamp = '2027-01-01T19:30:00.000Z';
+  const row = { category: 'steady_2', status: 'booked',
+    code: 'TEST32', legs: 2, codeIssuedAt: stamp,
+    codeExpired: false };
+  const codes = collectBoardCodes({ categories: [row] });
+  assert.ok(codes.has('TEST32'));
+  assert.ok(!codes.has('\u0000collect-loss'));
+  for (const code of codes) {
+    assert.ok(!stamp.replace(/[^A-Za-z0-9]/g, '')
+      .toUpperCase().includes(code), code);
+  }
+  const served = scrubServedPayload(
+    { categories: [{ ...row }] }, codes);
+  assert.equal(served.categories[0].code, 'TEST32');
+  assert.equal(served.categories[0].codeIssuedAt, stamp);
+  const forged = scrubServedPayload({ categories: [{
+    ...row, codeIssuedAt: 'TEST99' }] }, codes);
+  assert.equal(forged.categories[0].codeIssuedAt, null);
+});
+
+test('138 feeling lucky basket subentry serves no code', () => {
+  // Feeling Lucky is WhatsApp only. A basket subentry claiming
+  // that identity must not print its code on any serving path,
+  // while an honest sibling subentry keeps serving.
+  const leg = (i) => ({ event_id: `e${i}`, market: 'Over/Under',
+    specifier: 'total=2.5', outcome: 'Over' });
+  const sub = (i, code, extra = {}) => ({
+    subentry_id: `singles_basket:0${i}`, subentry_index: i,
+    state: 'bookable', code, legs: [leg(i)], ...extra });
+  const claim = { name: 'Feeling Lucky', category: 'feeling_lucky' };
+  const row = cleanServedRow({ category: 'singles_basket',
+    status: 'booked',
+    subentries: [sub(1, 'TEST01', claim), sub(2, 'TEST02')] },
+  { category: 'singles_basket', name: 'Singles Basket' });
+  assert.deepEqual(row.subentries.map((x) => x.code),
+    [null, 'TEST02']);
+  assert.equal(row.subentries[0].loadUrl, null);
+  assert.equal(row.subentries[0].state, 'named_exception');
+  const doc = codes63();
+  const basket = doc.codes.find((e) => e.category === 'singles_basket');
+  const claimedCode = basket.subentries[0].code;
+  basket.subentries[0] = { ...basket.subentries[0], ...claim };
+  const rows = dashboard63Surface(boardFromCodes(doc),
+    { tier: 'odogwu' });
+  const served = rows.find((r) => r.category === 'singles_basket');
+  assert.ok(!JSON.stringify(served).includes(claimedCode),
+    JSON.stringify(served));
+  assert.ok(served.code || served.subentries?.some((x) => x.code),
+    'honest sibling still serves');
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    codes: doc });
+  assert.ok(!JSON.stringify(clean).includes(claimedCode));
+});
+
+test('139 feeling lucky basket fallback serves no claimed code', () => {
+  // Unproved honest siblings must not let the claiming first
+  // subentry code survive as the basket parent through the
+  // Featured cross-check fallback, and no live subentry at all
+  // must serve no basket code.
+  const claim = { name: 'Feeling Lucky', category: 'feeling_lucky' };
+  const doc = codes63();
+  const basket = doc.codes.find((e) => e.category === 'singles_basket');
+  const claimedCode = basket.subentries[0].code;
+  basket.subentries[0] = { ...basket.subentries[0], ...claim };
+  doc.reload_records = doc.reload_records.filter((r) =>
+    !r.category.startsWith('featured12_singles_basket#')
+    || r.category === 'featured12_singles_basket#0');
+  const rows = dashboard63Surface(boardFromCodes(doc),
+    { tier: 'odogwu' });
+  const served = rows.find((r) => r.category === 'singles_basket');
+  assert.ok(!JSON.stringify(served).includes(claimedCode),
+    JSON.stringify(served));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    codes: doc });
+  assert.ok(!JSON.stringify(clean).includes(claimedCode));
+  const direct = sanitizeBoardPayload({ date: '2027-01-01',
+    featured12: { generation_id: 'gen-1',
+      slips: doc.codes.slice(0, 12),
+      reload_records: doc.reload_records } });
+  assert.ok(!JSON.stringify(direct.featured12)
+    .includes(claimedCode), JSON.stringify(direct.featured12));
+  const directSlip = { section: 'featured12',
+    category: 'singles_basket', slot: 2,
+    row_id: 'featured12_singles_basket',
+    source_key: 'singles_basket', status: 'BOOKED',
+    code: claimedCode, booking_reload_exact: true,
+    booking_codes: basket.subentries.map((x) => x.code),
+    subentries: basket.subentries, legs: basket.legs,
+    combinedOdds: 4.5 };
+  const direct2 = sanitizeBoardPayload({ date: '2027-01-01',
+    featured12: { generation_id: 'gen-1', slips: [directSlip],
+      reload_records: doc.reload_records } });
+  assert.ok(!JSON.stringify(direct2.featured12)
+    .includes(claimedCode), JSON.stringify(direct2.featured12));
+  const none = codes63();
+  const noneBasket = none.codes.find(
+    (e) => e.category === 'singles_basket');
+  const noneCodes = noneBasket.subentries.map((x) => x.code);
+  noneBasket.subentries = noneBasket.subentries.map(
+    (x) => ({ ...x, ...claim }));
+  const noneRows = dashboard63Surface(boardFromCodes(none),
+    { tier: 'odogwu' });
+  const noneServed = noneRows.find(
+    (r) => r.category === 'singles_basket');
+  for (const code of noneCodes) {
+    assert.ok(!JSON.stringify(noneServed).includes(code),
+      JSON.stringify(noneServed));
+  }
+  assert.equal(noneServed.code, null);
 });
