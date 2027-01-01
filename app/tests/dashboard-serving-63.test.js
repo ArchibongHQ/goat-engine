@@ -2171,3 +2171,59 @@ test('132 shared status feeling and collect variants', () => {
       status: 'booked', code: 'TEST08', legs: 3 }] }, { tier: 'jjc' });
   assert.ok(!labelClaim.some((r) => r.code === 'TEST08'));
 });
+
+test('133 sanitize trial identity collect hostile variants', () => {
+  const claimFields = ['label', 'key', 'id', 'slug', 'row_id',
+    'rowId', 'source_key', 'sourceKey', 'section', 'type', 'title'];
+  for (const field of claimFields) {
+    const row = { category: 'goal_rush', status: 'booked',
+      code: 'TEST08', legs: 3, [field]: 'Feeling Lucky' };
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [row] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'), field);
+    const rm = tierReadModel({ status: 'published',
+      categories: [row] }, 'jjc');
+    assert.ok(!JSON.stringify(rm).includes('TEST08'), field);
+    const trial = tierReadModel({ status: 'published',
+      categories: [] }, 'free-trial', { freeTrialSlip: {
+        category: 'three_odds', code: 'TEST08', legs: 3,
+        [field]: 'Feeling Lucky' } });
+    assert.ok(!JSON.stringify(trial).includes('TEST08'), field);
+  }
+  for (const name of [['Feeling', 'Lucky'],
+    { text: 'Feeling Lucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  for (const shape of [{ codes: ['TEST09'] },
+    { slipCodes: ['TEST09'] }, ['TEST09'], { Code: 'TEST09' },
+    { sharecode: 'TEST09' }, { reloadCode: 'TEST09' },
+    { 'booking-code': 'TEST09' },
+    { sportybetLink: 'https://x/?shareCode=TEST09' },
+    { bookingLink: 'https://x/?share_code=TEST09' },
+    { shareLink: 'https://x/?code=TEST09' },
+    { load_link: 'https://x/#TEST09' },
+    { url: { value: 'https://x/?shareCode=TEST09' } },
+    { link: { text: 'https://x/?share-code=TEST09' } },
+    { url: 'https://x/shareCode:TEST09' },
+    { url: 'https://x/TEST09' }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const hostile = { code: 'TEST09' };
+  Object.defineProperty(hostile, 'boom', {
+    enumerable: true, get() { throw new Error('x'); } });
+  const codes = collectBoardCodes(hostile);
+  assert.ok(codes.has('TEST09'));
+  const served = scrubServedPayload(
+    { note: 'hint t e s t 0 9 done' }, codes);
+  assert.ok(!JSON.stringify(served).includes('t e s t'));
+  const board = { categories: [{ category: 'goal_rush',
+    status: 'booked', code: 'TEST08', legs: 3 }] };
+  Object.defineProperty(board, 'status', {
+    enumerable: true, get() { throw new Error('x'); } });
+  assert.ok(dashboard51Surface(board, { tier: 'jjc' })
+    .every((r) => !r.code));
+});
