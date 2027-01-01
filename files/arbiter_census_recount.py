@@ -92,8 +92,12 @@ def alias_disagreement(row):
     if not isinstance(row, dict):
         return None
     first, second = row.get("eventId"), row.get("event_id")
-    if isinstance(first, str) and first.strip() \
-            and isinstance(second, str) and second.strip() \
+    for value in (first, second):
+        if value is not None and not (
+                isinstance(value, str) and value.strip()):
+            return "event_identity_disagreement:%s,%s" % (
+                first, second)
+    if isinstance(first, str) and isinstance(second, str) \
             and first.strip() != second.strip():
         return "event_identity_disagreement:%s,%s" % (
             first.strip(), second.strip())
@@ -946,7 +950,7 @@ def fresh_census_result_reasons(result,
         for event_id in skipped_no_bet:
             applied_row = verdicts.get(event_id)
             if applied_row is not None:
-                if applied_row.get("verdict") in (None, "SELECTION"):
+                if applied_row.get("verdict") != "NO_BET":
                     add("skipped_exclusion_unproven:%s" % event_id)
             elif event_id in signed_ids \
                     or "No bet" not in exclusions.get(event_id, ""):

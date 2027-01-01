@@ -445,6 +445,30 @@ class ReviewBlockTests(unittest.TestCase):
         self.assertEqual(
             acr.fresh_census_result_reasons(result), [])
 
+    def test_non_string_alias_and_malformed_verdict_refuse(self):
+        self.assertTrue(acr.alias_disagreement(
+            {"eventId": 999, "event_id": EVENT}))
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        result["arbiter_fresh_census"] = census
+        result["generation_id"] = "2027-01-01-main-test"
+        result["fixtures"][0]["final_pick"]["eventId"] = 999
+        result["repository_slips"]["categories"]["steady_5"][
+            "legs"][0]["eventId"] = 999
+        self.assertTrue(acr.fresh_census_result_reasons(result))
+        # Malformed selection spelling never proves a No bet skip.
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=[{"eventId": EVENT,
+                              "verdict": "selection "}])
+        result["arbiter_fresh_census"] = census
+        result["generation_id"] = "2027-01-01-main-test"
+        reasons = acr.fresh_census_result_reasons(result)
+        self.assertTrue(any(
+            "skipped_exclusion_unproven" in r for r in reasons),
+            reasons)
+
 
 if __name__ == "__main__":
     unittest.main()
