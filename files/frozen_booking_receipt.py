@@ -282,9 +282,13 @@ def freeze_receipt(run_dir, doc):
     """Write once under lock; identical returns, different refuses."""
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         _refuse("receipt document carries no frozen schema")
-    if doc.get("content_hash") != content_hash(doc):
-        _refuse("receipt content hash mismatch; freeze refused")
     problems = validate_receipt_doc(doc)
+    try:
+        digest = content_hash(doc)
+    except (TypeError, ValueError, RecursionError):
+        _refuse("receipt document is not serialisable; refused")
+    if doc.get("content_hash") != digest:
+        _refuse("receipt content hash mismatch; freeze refused")
     if problems:
         _refuse("receipt document refused: %s" % "; ".join(problems))
     if len(json.dumps(doc).encode()) > MAX_RECEIPT_BYTES:
@@ -348,8 +352,10 @@ def delivery_receipt_problems(run_dir, *, board_date,
             or doc.get("schema_version") != SCHEMA_VERSION:
         return ["frozen booking receipt schema mismatch; "
                 "delivery refused"]
-    problems = ["%s; delivery refused" % p
-                for p in validate_receipt_doc(doc)]
+    structural = validate_receipt_doc(doc)
+    if structural:
+        return ["%s; delivery refused" % p for p in structural]
+    problems = []
     if doc.get("content_hash") != content_hash(doc):
         problems.append("frozen receipt content hash mismatch; "
                         "delivery refused")
@@ -497,7 +503,8 @@ def validate_receipt_doc(doc):
             continue
         section = "featured12" if index < 12 else "adopted"
         slot = index + 1 if index < 12 else index - 11
-        if row.get("section") != section or row.get("slot") != slot:
+        if row.get("section") != section or row.get("slot") != slot \
+                or isinstance(row.get("slot"), bool):
             problems.append("frozen receipt row order broken")
         state = row.get("state")
         if state not in STATES:
@@ -506,8 +513,9 @@ def validate_receipt_doc(doc):
         counts[state] += 1
         source_key = row.get("source_key")
         display = row.get("display_name")
-        if not isinstance(source_key, str) \
+        if not isinstance(source_key, str) or not source_key.strip() \
                 or not isinstance(display, str) \
+                or not display.strip() \
                 or len(source_key) > 200 or len(display) > 200:
             problems.append("frozen receipt row identity malformed")
             continue
@@ -546,9 +554,31 @@ def validate_receipt_doc(doc):
                         or not re.fullmatch(r"[0-9a-f]{64}",
                                             row.get(field) or ""):
                     problems.append("coded row leg hash malformed")
+            if row.get("requested_leg_count") != \
+                    row.get("booked_leg_count") \
+                    or isinstance(row.get("booked_leg_count"), bool):
+                problems.append("coded row leg counts disagree")
+            odds = row.get("combined_odds")
+            if not isinstance(odds, (int, float)) \
+                    or isinstance(odds, bool) or odds <= 0 \
+                    or odds != odds or odds in (float("inf"),):
+                problems.append("coded row combined odds malformed")
+            if not isinstance(row.get("reload_drift"), list) \
+                    or len(row["reload_drift"]) > 50:
+                problems.append("coded row reload drift malformed")
+            if row.get("journal_entry_id") is not None and (
+                    not isinstance(row["journal_entry_id"], str)
+                    or len(row["journal_entry_id"]) > 200):
+                problems.append("coded row journal identity malformed")
             if state == "booked":
                 if code in booked:
                     problems.append("duplicate canonical claim")
+                if any(other.get("leg_set_hash") ==
+                       row.get("leg_set_hash")
+                       for other in booked.values()):
+                    problems.append(
+                        "identical leg sets under different codes; "
+                        "alias one code")
                 booked[code] = row
             else:
                 aliases.append(row)
@@ -589,19 +619,58 @@ def validate_receipt_doc(doc):
                     or not isinstance(entry.get("bytes"), int) \
                     or entry["bytes"] < 0:
                 problems.append("frozen artefact entry malformed")
-    coverage = doc.get("signed_final_coverage") or {}
+    coverage = doc.get("signed_final_coverage")
+    coverage = coverage if isinstance(coverage, dict) else {}
     if coverage.get("uncovered") != 0 \
             or coverage.get("recount_ok") is not True:
         problems.append("signed-final coverage not exact")
-    arbiter = doc.get("arbiter") or {}
+    arbiter = doc.get("arbiter")
+    arbiter = arbiter if isinstance(arbiter, dict) else {}
     if arbiter.get("degraded") is True and (
             arbiter.get("judge_claim_allowed") is not False
             or "degraded deterministic Arbiter" not in str(
                 arbiter.get("label") or "")):
         problems.append("degraded Arbiter judge claim forged")
-    enrichment = doc.get("enrichment") or {}
+    enrichment = doc.get("enrichment")
+    enrichment = enrichment if isinstance(enrichment, dict) else {}
     if enrichment.get("generation_id") != doc.get("generation_id"):
         problems.append("enrichment census generation mismatch")
+    groups = doc.get("alias_groups")
+    rebuilt = {}
+    for alias in aliases:
+        canonical = by_id.get(alias.get("canonical_row_id") or "")
+        if canonical is not None:
+            rebuilt.setdefault(canonical["row_id"], {
+                "canonical_row_id": canonical["row_id"],
+                "code": canonical["code"],
+                "link": canonical["link"],
+                "alias_row_ids": []})["alias_row_ids"].append(
+                    alias["row_id"])
+    expected_groups = sorted(
+        rebuilt.values(), key=lambda g: g["canonical_row_id"])
+    if groups != expected_groups:
+        problems.append("alias groups disagree with rows")
+    carried = doc.get("early_carried")
+    if not isinstance(carried, list) or len(carried) > 63:
+        problems.append("early carried record malformed")
+    else:
+        for entry in carried:
+            if not isinstance(entry, dict) \
+                    or entry.get("reload_verified") is not True \
+                    or entry.get("source_generation") in (
+                        None, "", doc.get("generation_id")):
+                problems.append("early carried provenance broken")
+                break
+            try:
+                booking_links.validate_share_code(entry.get("code"))
+            except ValueError:
+                problems.append("early carried code malformed")
+                break
+    supersedes = doc.get("supersedes")
+    if supersedes is not None and (
+            not isinstance(supersedes, dict)
+            or len(json.dumps(supersedes, default=str)) > 2000):
+        problems.append("supersedes record malformed")
     return problems
 
 
