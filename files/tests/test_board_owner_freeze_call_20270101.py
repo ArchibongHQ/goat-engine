@@ -51,6 +51,7 @@ def write_run_folder(run_dir):
             run_dir, "withheld_%s.json" % DATE), "w") as fh:
         json.dump({"generation_id": "2027-01-01-main-withheld01",
                    "status": "withheld", "fixed": False,
+                   "run_date": DATE,
                    "page_sha256": "a" * 64}, fh)
 
 
@@ -185,6 +186,62 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         with open(path) as fh:
             source = fh.read()
         self.assertNotIn("board-owner-%s", source)
+
+
+    def test_12_booked_rows_binding_refuses_forged_code(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01",
+                booked_rows=[{"decision": "booked",
+                              "code": "ZZZ999",
+                              "reload_verified": True}])
+
+    def test_13_owner_claim_newline_refuses(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner\nforged")
+
+    def test_14_supersedes_forged_status_refuses(self):
+        with open(os.path.join(
+                self.dir, "withheld_%s.json" % DATE), "w") as fh:
+            json.dump({"generation_id": "old-gen",
+                       "status": "cleared", "fixed": True,
+                       "run_date": "1999-01-01",
+                       "page_sha256": "a" * 64}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_15_duplicate_json_keys_refuse(self):
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            fh.write('{"generation_id": "wrong", '
+                     '"generation_id": "%s", "rows": %s}'
+                     % (GEN, json.dumps(rows63())))
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_16_feeling_lucky_leg_refuses(self):
+        rows = rows63()
+        rows[12]["legs"] = [dict(rows[12]["legs"][0],
+                                 market="Feeling Lucky"),
+                            rows[12]["legs"][1]]
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN, "rows": rows}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_17_caller_pops_owner_claim_before_send(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "booking_production_caller.py")
+        with open(path) as fh:
+            self.assertIn('delivery.pop("owner_claim"', fh.read())
 
 
 if __name__ == "__main__":

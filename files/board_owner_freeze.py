@@ -13,6 +13,8 @@ mints, reloads, sends or invents a row, code or count.
 """
 import json
 import os
+import re
+import stat
 from datetime import datetime, timedelta, timezone
 
 import frozen_booking_receipt
@@ -25,18 +27,51 @@ def _refuse(message):
     raise frozen_booking_receipt.ReceiptRefused(message)
 
 
+def _strict_object(pairs):
+    doc = {}
+    for key, value in pairs:
+        if key in doc:
+            raise ValueError("duplicate key")
+        doc[key] = value
+    return doc
+
+
 def _load(run_dir, filename, label):
     """Load one run folder JSON object or refuse by name."""
+    if os.path.islink(str(run_dir)):
+        _refuse("run folder is a symlink; freeze refused")
     path = os.path.join(str(run_dir), filename)
-    if os.path.islink(path) or not os.path.isfile(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW
+                     | os.O_NONBLOCK)
+    except OSError:
         _refuse("%s artefact absent in run folder; freeze refused"
                 % label)
-    if os.path.getsize(path) > MAX_ARTEFACT_BYTES:
-        _refuse("%s artefact oversized; freeze refused" % label)
     try:
-        with open(path, "rb") as handle:
-            doc = json.loads(handle.read().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) \
+                or info.st_size > MAX_ARTEFACT_BYTES:
+            _refuse("%s artefact malformed; freeze refused" % label)
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fd, 1048576)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_ARTEFACT_BYTES:
+                _refuse("%s artefact oversized; freeze refused"
+                        % label)
+            chunks.append(chunk)
+    except frozen_booking_receipt.ReceiptRefused:
+        raise
+    except OSError:
+        _refuse("%s artefact unreadable; freeze refused" % label)
+    finally:
+        os.close(fd)
+    try:
+        doc = json.loads(b"".join(chunks).decode("utf-8"),
+                         object_pairs_hook=_strict_object)
+    except (UnicodeDecodeError, ValueError, RecursionError):
         _refuse("%s artefact unreadable; freeze refused" % label)
     if not isinstance(doc, dict):
         _refuse("%s artefact malformed; freeze refused" % label)
@@ -56,6 +91,10 @@ def _rows(run_dir, generation_id):
         _refuse("codes emit is not exactly 63 rows; freeze refused")
     if not all(isinstance(row, dict) for row in rows):
         _refuse("codes emit row malformed; freeze refused")
+    folded = re.sub(r"[^a-z]", "", json.dumps(rows).lower())
+    if "feelinglucky" in folded:
+        _refuse("Feeling Lucky is never a board row; "
+                "freeze refused")
     return [dict(row) for row in rows]
 
 
@@ -111,8 +150,6 @@ def _early_carried(run_dir, generation_id):
     if not os.path.lexists(path):
         return []
     doc = _load(run_dir, "early_codes.json", "early carried")
-    if isinstance(doc.get("early_carried"), list):
-        return doc["early_carried"]
     slips = doc.get("slips")
     if not isinstance(slips, list):
         _refuse("early carried record malformed; freeze refused")
@@ -149,6 +186,11 @@ def _supersedes(run_dir, board_date, generation_id):
     if not os.path.lexists(os.path.join(str(run_dir), filename)):
         return None
     doc = _load(run_dir, filename, "withheld notice")
+    if doc.get("status") != "withheld" \
+            or doc.get("fixed") is not False \
+            or doc.get("run_date") != board_date:
+        _refuse("withheld notice provenance broken; "
+                "freeze refused")
     withheld_gen = doc.get("generation_id")
     if not isinstance(withheld_gen, str) \
             or not withheld_gen.strip() \
@@ -163,7 +205,7 @@ def _supersedes(run_dir, board_date, generation_id):
 
 
 def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
-                           owner_claim, created_at=None):
+                           owner_claim, created_at=None, booked_rows=None):
     """Assemble freeze_board_receipt inputs from the run folder.
 
     Inputs are the real run folder text path, board date, governing
@@ -171,9 +213,25 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
     keyword set freeze_board_receipt takes. Any absent artefact,
     generation mismatch or non-63 emit refuses by name.
     """
-    if not isinstance(owner_claim, str) or not owner_claim.strip():
+    if not isinstance(owner_claim, str) \
+            or not owner_claim.strip() \
+            or owner_claim != owner_claim.strip() \
+            or any(ord(ch) < 32 for ch in owner_claim):
         _refuse("board owner claim identity is absent")
+    if not isinstance(board_date, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", board_date):
+        _refuse("board date malformed; freeze refused")
     rows = _rows(run_dir, generation_id)
+    if booked_rows is not None:
+        emit_codes = {row.get("code") for row in rows
+                      if row.get("state") in ("booked", "alias")}
+        booked_codes = {row.get("code") for row in booked_rows
+                        if isinstance(row, dict)
+                        and row.get("decision") in ("booked", "alias")
+                        and row.get("reload_verified") is True}
+        if emit_codes != booked_codes:
+            _refuse("codes emit disagrees with booked rows; "
+                    "freeze refused")
     arbiter, coverage = _arbiter_and_coverage(
         run_dir, generation_id)
     return {
@@ -192,7 +250,7 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
 
 
 def freeze_from_run_folder(run_dir, *, board_date, generation_id,
-                           owner_claim, created_at=None):
+                           owner_claim, created_at=None, booked_rows=None):
     """Freeze the board receipt from run folder artefacts.
 
     Called by the board owner after the final report and before any
@@ -202,7 +260,7 @@ def freeze_from_run_folder(run_dir, *, board_date, generation_id,
     inputs = assemble_freeze_inputs(
         run_dir, board_date=board_date,
         generation_id=generation_id, owner_claim=owner_claim,
-        created_at=created_at)
+        created_at=created_at, booked_rows=booked_rows)
     return frozen_booking_receipt.freeze_board_receipt(
         str(run_dir), board_date=board_date,
         generation_id=generation_id, **inputs)

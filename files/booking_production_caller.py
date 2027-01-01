@@ -750,7 +750,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                         run_dir, board_date=board_date,
                         generation_id=generation_id,
                         owner_claim=(delivery or {}).get(
-                            "owner_claim"))
+                            "owner_claim"),
+                        booked_rows=out["rows"])
             except frozen_booking_receipt.ReceiptRefused as exc:
                 gate = gate + [str(exc)]
         gate = gate + frozen_booking_receipt.\
@@ -770,6 +771,7 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         # them. The ledger is loaded from the run folder after
         # the send, where send_board_once recorded it.
         delivery.pop("ledger_entries", None)
+        delivery.pop("owner_claim", None)
         sent = caller.send_board_once(run_dir, **delivery)
         out["delivery"] = sent
         actual = sent.get("receipt") if type(sent) is dict \
