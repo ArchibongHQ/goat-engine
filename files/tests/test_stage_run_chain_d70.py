@@ -127,6 +127,15 @@ class TestStageRunChainD70(unittest.TestCase):
                 fh.write(b'{"fake": true}\n')
         return src
 
+    def test_board_emit63_stages_with_chain(self):
+        # 1 Jan 2027: slip_builder hard imports board_emit63 for
+        # the exactly 63 ordered board rows. It was in the gate
+        # module manifest but missing from this staging list, so
+        # a staged run folder died on import at the slips step
+        # and the early suite went red. It is stdlib only, so
+        # staging it closes the chain.
+        self.assertIn("board_emit63.py", stage_run_chain.STAGE_FILES)
+
     def test_stages_all_four_files_byte_identical(self):
         self.assertIn("slim_events.py", stage_run_chain.STAGE_FILES)
         with tempfile.TemporaryDirectory() as tmp:
