@@ -830,3 +830,49 @@ test('round 40 bound identity token serves in any descriptive field', () => {
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
   }
 });
+
+test('round 41 camelCase identity keys refuse bound club name', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // Identity fields must carry their own identity, never a club
+  // name the leg tuple happens to prove. The camelCase spellings
+  // of the identity keys refuse like the snake_case forms, and
+  // slot and generation are identity fields too.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.rowId = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.sourceKey = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.aliasOf = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.primaryState = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.eventId = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.generation = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.slot = 'BAYERN'; } },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
+  }
+  // Honest neighbours still serve: a descriptive field carrying
+  // the bound club name, and lawful camelCase identity values.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.team = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.primaryState = 'bookable'; row.aliasOf = 'steady_2'; } },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+});

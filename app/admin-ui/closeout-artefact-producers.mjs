@@ -418,11 +418,12 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
       // those fields must carry their own identity or the row
       // code, never a club name. A sentence carrying the token
       // is not a whole value and still faces the fences below.
-      const identityKey = ['category', 'row_id', 'source_key',
-        'key', 'section', 'status', 'primary_state', 'alias_of',
-        'name', 'generation_id', 'generationId', 'date',
-        'event_id', 'specifier', 'fixture', 'market',
-        'outcome'].includes(key);
+      const identityKey = ['category', 'row_id', 'rowId',
+        'source_key', 'sourceKey', 'key', 'section', 'status',
+        'primary_state', 'primaryState', 'alias_of', 'aliasOf',
+        'name', 'generation_id', 'generationId', 'generation',
+        'date', 'event_id', 'eventId', 'specifier', 'fixture',
+        'market', 'outcome', 'slot'].includes(key);
       if (!codeLikeKey && !identityKey
           && identityTokens.has(whole.toUpperCase())) {
         continue;
