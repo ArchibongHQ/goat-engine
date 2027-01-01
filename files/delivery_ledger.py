@@ -334,12 +334,16 @@ def parse_key(key):
     parts = key.split("|")
     if len(parts) == 3:
         return (parts[0], parts[1], parts[2], 1)
-    if len(parts) == 4 and parts[3].startswith("attempt-"):
+    if len(parts) == 4 and (parts[3].startswith("attempt-")
+                            or parts[3].isdigit()):
+        raw = parts[3][len("attempt-"):] \
+            if parts[3].startswith("attempt-") else parts[3]
         try:
-            attempt = int(parts[3][len("attempt-"):])
+            attempt = int(raw)
         except ValueError:
             raise ValueError("malformed dedupe key: %r" % key)
-        if attempt < 2:
+        if attempt < 1 or (parts[3].startswith("attempt-")
+                           and attempt < 2):
             raise ValueError("malformed dedupe key: %r" % key)
         return (parts[0], parts[1], parts[2], attempt)
     raise ValueError("malformed dedupe key: %r" % key)
