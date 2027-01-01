@@ -310,7 +310,7 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
                          "codes")
         with self.assertRaises(ValueError):
             dl.record_intent(
-                self.path, "2027-01-01", "with\u0456eld.html", "123")
+                self.path, "2027-01-01", "w\u0456thheld.html", "123")
 
 
 if __name__ == "__main__":
