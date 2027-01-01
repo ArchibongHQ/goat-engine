@@ -526,7 +526,7 @@ function servedLegIdentity(sub) {
     return values.length && values.every((x) => x === values[0])
       ? values[0] : values.length ? null : '';
   };
-  const event = part('event_id', 'eventId', 'fixture', 'game');
+  const event = hasField(leg, 'event_id') || hasField(leg, 'eventId') ? part('event_id', 'eventId') : part('fixture', 'game');
   const market = part('market', 'market_name', 'marketName');
   const outcome = part('outcome', 'selection');
   const specifier = hasField(leg, 'specifier') ? part('specifier') : null;
