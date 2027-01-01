@@ -303,7 +303,7 @@ class TestUnknownSpend(FreezeCase):
     def test_partial_identity_cannot_disprove_replacement(self):
         counter = self.counter(released_budget())
         counter.record("oddspapi", "/v4/odds", status="timeout",
-                       fixture_id="fixture-1")
+                       fixture_id="id123")
         with self.assertRaises(cc.UnknownSpendReplacementError):
             counter.check_before_quota_call(
                 "oddspapi", "/v4/odds", event_id="sr:match:1")
