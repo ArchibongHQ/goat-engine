@@ -19,8 +19,10 @@
 # GOAT_EXPECTED_HEAD and GOAT_SUITE_LOAD_CEILING environment variables.
 # GOAT_WRAPPER_HEARTBEAT_SECONDS shortens the heartbeat interval for
 # tests only and defaults to 60 seconds. GOAT_WRAPPER_LOAD_FILE supplies
-# a recorded load value for tests only, honoured only with --runner;
-# production reads /proc/loadavg. This wrapper runs the test runner
+# a recorded load value for tests only, honoured only with
+# --test-mode (with or without --runner, so the default runner path
+# can be proved without depending on host load); production reads
+# /proc/loadavg and its status records test_mode=0. This wrapper runs the test runner
 # only; it does not run the baseline gate, and its status is
 # never baseline proof. Baseline and worker-log import scan are separate
 # named steps after a green runner result.
@@ -35,7 +37,7 @@ run_id="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
 [ -n "$run_id" ] || run_id="$$-$(date +%s)"
 
 usage() {
-  echo "usage: run-exact-suite.sh --checkout DIR --log FILE --heartbeat FILE --status FILE --expected-head SHA --workers 1|2 --load-ceiling NUM [--test-mode --runner PATH]" >&2
+  echo "usage: run-exact-suite.sh --checkout DIR --log FILE --heartbeat FILE --status FILE --expected-head SHA --workers 1|2 --load-ceiling NUM [--test-mode [--runner PATH]]" >&2
 }
 
 checkout=""
@@ -103,7 +105,7 @@ load_values() {
   # lets both Linux and Windows prove the same ceiling decision
   # without depending on the host load average; a single recorded
   # value fills all three windows for older fixtures.
-  if [ -n "${GOAT_WRAPPER_LOAD_FILE:-}" ] && [ -n "$runner_override" ]; then
+  if [ -n "${GOAT_WRAPPER_LOAD_FILE:-}" ] && [ -n "$test_mode" ]; then
     if [ -r "$GOAT_WRAPPER_LOAD_FILE" ]; then
       awk 'NR == 1 { if (NF >= 3) print $1, $2, $3; else if (NF == 1) print $1, $1, $1; else print "unknown unknown unknown"; exit }' "$GOAT_WRAPPER_LOAD_FILE" 2>/dev/null
       return
@@ -240,7 +242,7 @@ if [ -n "$runner_override" ] && [ -z "$test_mode" ]; then
   setup_fail "--runner requires --test-mode"
 fi
 if [ -n "${GOAT_WRAPPER_LOAD_FILE:-}" ] && [ -z "$test_mode" ]; then
-  setup_fail "GOAT_WRAPPER_LOAD_FILE is honoured only with --test-mode --runner override"
+  setup_fail "GOAT_WRAPPER_LOAD_FILE is honoured only with --test-mode"
 fi
 if [ -n "${GOAT_WRAPPER_HEARTBEAT_SECONDS:-}" ] && [ -z "$test_mode" ]; then
   setup_fail "GOAT_WRAPPER_HEARTBEAT_SECONDS is honoured only with --test-mode"
