@@ -2051,8 +2051,11 @@ const crossRowIdentityKeys = (rows) => {
           }
         }
           if (slot12Indexes.has(index)
-              && ['narrative_summary', 'shortfall_reason',
-                'shortfallReason', 'reason', 'title', 'label', 'channel', 'summary', 'meta'].includes(parent)
+              && !['key', 'category', 'source_key', 'sourceKey',
+                'row_id', 'rowId', 'slot', 'section', 'type',
+                'status', 'generation_id', 'generationId', 'id',
+                'slug'].includes(parent)
+              && v !== 'Featured Slot 12'
               && (/\b(?:s12|sl ?12|slot ?12|twelfth|12th|watsap\w*|whatsap\w*|wapp|wa only|wa|extern\w*|mint\w*|dispatch\w*|booking codes?|codes? only|links? only|chats? only|lucky( only)?|feeling|off ?board|offsite|never booked|not booked|unbook\w*|non ?bookable|no booking|without( a)? code|code ?free|codeless\w*|chat only|message only|messaging only|dm only|text only|telegram only|sms only|email only|channel only|broadcast only|share only|send only|sent only|outside board|private chat|pending code|exception code|code elsewhere|hidden code|sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot)\b/.test(v.toLowerCase().replace(/[-_:.#]+/g, ' ').replace(/\s+/g, ' ')) || ['whatsapp','feelinglucky','sharecode','sportybet','externaldispatch','luckyonly','chatonly','nocode','linkonly','offboard','neverbooked','mintonly','bookingcode','slot12','sl12','s12only','namedexception','slottwelve'].some((x) => v.toLowerCase().replace(/[^a-z0-9]/g, '').includes(x)) || v.length > 500)) {
             slot12Whole = true;
           }

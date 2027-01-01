@@ -3275,10 +3275,11 @@ def _cross_row_fragment_indexes(slips):
                     return
                 if len(v)>20000:
                     over_cap[0]=True; return
-                if index in slot12_indexes and parent in (
-                        "narrative_summary","shortfall_reason",
-                        "shortfallReason","reason","note","title",
-                        "label","channel","summary","meta"):
+                if index in slot12_indexes and parent not in (
+                        "key","category","source_key","sourceKey",
+                        "row_id","rowId","slot","section","type",
+                        "status","generation_id","generationId","id",
+                        "slug") and v!="Featured Slot 12":
                     if len(v)>500:
                         slot12_whole[0]=True
                     _norm=re.sub(r"[-_:.#]+"," ",v.lower())

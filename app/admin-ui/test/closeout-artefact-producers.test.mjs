@@ -2621,3 +2621,32 @@ test('round64 nb filler channel fields receipts', () => {
   assert.equal(ok(row({ legs: [leg({ league: 'NB II' })] })), true);
   assert.equal(ok(row()), true);
 });
+
+test('round65 slot12 any field receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const field of ['name', 'description', 'subtitle',
+      'caption', 'badge', 'display_name', 'comment', 'text']) {
+    assert.equal(ok([row(),
+      { ...slot12, [field]: 'signal only' }]), false, field);
+  }
+  assert.equal(ok([row(), slot12]), true);
+});

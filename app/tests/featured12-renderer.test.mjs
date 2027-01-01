@@ -3613,3 +3613,28 @@ test('round64 nb filler channel fields', () => {
   assert.equal(clientCards(nb).includes('TEST09'), true);
   assert.equal(served([row()]).includes('TEST09'), true);
 });
+
+test('round65 slot12 any field', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const field of ['name', 'description', 'subtitle',
+      'caption', 'badge', 'display_name', 'comment', 'text']) {
+    const rows = [row(), { ...slot12, [field]: 'signal only' }];
+    assert.equal(served(rows).includes('TEST09'), false, field);
+    assert.equal(clientCards(rows).includes('TEST09'), false, field);
+  }
+  assert.equal(served([row(), slot12]).includes('TEST09'), true);
+});
