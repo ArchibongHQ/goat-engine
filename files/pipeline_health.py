@@ -281,6 +281,9 @@ def _expected_fingerprints(run_dir, date):
                                "main_chat_board_delivery.txt"),
         ("main", "report"): report,
         ("main", "all_fixtures"): fixtures_main,
+        ("dashboard", "codes"): sha("codes.json"),
+        ("dashboard", "report"): report,
+        ("dashboard", "all_fixtures"): fixtures_main,
     }
 
 
@@ -299,7 +302,7 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     crons_dir = crons_dir or DEFAULT_CRONS_DIR
     gaps, covered = [], {}
     # Telegram: ledger SENT families (withheld variant counts).
-    sent, wa_sent, wa_attempted = set(), set(), {}
+    sent, dashboard_sent, wa_sent, wa_attempted = {}, {}, set(), {}
     ledger_path = ledger_path or CANONICAL_LEDGER_PATH
     try:
         import importlib.util
@@ -311,13 +314,15 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
         spec.loader.exec_module(mod)
         report = mod.delivery_completeness(
             ledger_path, date,
-            expected_channel_kinds=["telegram", "whatsapp"],
+            expected_channel_kinds=["dashboard", "telegram", "whatsapp"],
             expected_fingerprints=_expected_fingerprints(
                 run_dir, date))
         wa_attempted = {}
         for chan, det in (report.get("channels") or {}).items():
-            if mod.channel_kind(chan) == "telegram":
-                sent.update(det.get("sent") or [])
+            if mod.channel_kind(chan) == "dashboard":
+                dashboard_sent[chan] = set(det.get("sent") or [])
+            elif mod.channel_kind(chan) == "telegram":
+                sent[chan] = set(det.get("sent") or [])
             elif mod.channel_kind(chan) == "whatsapp":
                 wa_sent.update(det.get("sent") or [])
                 for fam, statuses in (det.get("statuses")
@@ -328,11 +333,18 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
                         wa_attempted[fam] = bad[0]
     except Exception as exc:  # noqa: BLE001 - named gap, not silence
         gaps.append(f"telegram: ledger unverifiable ({exc!r})")
-    for family in ("codes", "report", "all_fixtures"):
-        if family in sent:
-            covered[f"telegram/{family}"] = "SENT"
-        else:
-            gaps.append(f"telegram/{family}: not SENT")
+    # One named surface per kind must carry every family. Unioning
+    # split labels would pass a dashboard no reader can open whole.
+    for kind, by_label in (("dashboard", dashboard_sent),
+                           ("telegram", sent)):
+        whole = any({"codes", "report", "all_fixtures"}.issubset(fams)
+                    for fams in by_label.values())
+        for family in ("codes", "report", "all_fixtures"):
+            if whole:
+                covered[f"{kind}/{family}"] = "SENT"
+            else:
+                gaps.append(f"{kind}/{family}: not SENT on one "
+                            f"{kind} surface")
     # WhatsApp: scheduled self-recording jobs cover their families
     # only until fire + grace (F-354/F-362).
     schedule = _whatsapp_schedule(crons_dir, date)
@@ -578,15 +590,20 @@ def reconcile_deliver_stage(run_dir, ledger_path=None, date=None,
         mod = _ledger_module()
         report = mod.delivery_completeness(
             ledger_path, date,
-            expected_channel_kinds=["telegram", "whatsapp"])
+            expected_channel_kinds=["dashboard", "telegram", "whatsapp"])
         sent = {}
         for chan, det in (report.get("channels") or {}).items():
-            sent.setdefault(mod.channel_kind(chan), set()).update(
-                det.get("sent") or [])
+            sent.setdefault(mod.channel_kind(chan), []).append(
+                set(det.get("sent") or []))
+        dashboard = {"codes", "report", "all_fixtures"}
         telegram = {"codes", "report", "all_fixtures"}
         whatsapp = {"board", "all_fixtures"}
-        if not telegram.issubset(sent.get("telegram", set())) \
-                or not whatsapp.issubset(sent.get("whatsapp", set())):
+        if not any(dashboard.issubset(fams)
+                   for fams in sent.get("dashboard", [])) \
+                or not any(telegram.issubset(fams)
+                           for fams in sent.get("telegram", [])) \
+                or not any(whatsapp.issubset(fams)
+                           for fams in sent.get("whatsapp", [])):
             return False
         doc = load_stage_results(run_dir)
         doc.setdefault("date", date)
@@ -594,7 +611,7 @@ def reconcile_deliver_stage(run_dir, ledger_path=None, date=None,
         if previous and previous.get("status") == "ok":
             return False
         evidence = (
-            "delivery ledger %s proves Telegram codes/report/"
+            "delivery ledger %s proves dashboard and Telegram codes/report/"
             "all-fixtures and WhatsApp board/all-fixtures SENT "
             "for %s" % (ledger_path, date))
         doc.setdefault("corrections", []).append({
@@ -678,7 +695,7 @@ def _delivery_completeness(ledger_path, date, run_dir=None):
             board_generated_at=(_board_generated_at(run_dir)
                                 if run_dir else None),
             expected_channel_kinds=(
-                ["telegram", "whatsapp", "main"]
+                ["dashboard", "telegram", "whatsapp", "main"]
                 if run_dir and (board_present(run_dir)
                                 or _main_package(run_dir))
                 else None))

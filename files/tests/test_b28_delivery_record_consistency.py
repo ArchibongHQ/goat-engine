@@ -278,6 +278,12 @@ class ChecklistCloseAndStageTests(Base):
             dl.record_channel_delivery(
                 self.ledger, DATE, "telegram:111", artifact,
                 "telegram message id recorded")
+        for artifact in ("codes_text", "report", "all_fixtures"):
+            dl.record_channel_delivery(
+                self.ledger, DATE, "dashboard:primary", artifact,
+                "dashboard readback recorded",
+                content=dl.proof_for_text("dashboard " + artifact),
+                generation="test-gen")
         dl.record_channel_delivery(
             self.ledger, DATE, WA, "whatsapp_board", "board job fired",
             source_file=os.path.join(self.run, "report.html"))

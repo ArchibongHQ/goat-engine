@@ -131,6 +131,28 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
         path = os.path.join(run, "delivery_ledger.json")
         entries = {}
         sent_at = "2026-12-19T05:05:00+00:00"
+        for name, data in (
+                ("telegram_codes_message.txt", b"codes"),
+                ("main_chat_board_delivery.txt", b"codes"),
+                ("report.html", b"report"),
+                ("all_fixtures_2026-12-19.html", b"fixtures"),
+                ("feeling_lucky_message.txt", b"lucky")):
+            with open(os.path.join(run, name), "wb") as f:
+                f.write(data)
+            # Keep artefact times at the fixture board time so the
+            # checklist freshness check judges the fixture, not the
+            # wall clock of the test run.
+            os.utime(os.path.join(run, name),
+                     (1797654300, 1797654300))
+        with open(os.path.join(run, "codes.json"), "rb") as f:
+            codes_hash = hashlib.sha256(f.read()).hexdigest()
+        hashes = {
+            "codes_text": hashlib.sha256(b"codes").hexdigest(),
+            "report.html": hashlib.sha256(b"report").hexdigest(),
+            "all_fixtures.html": hashlib.sha256(b"fixtures").hexdigest(),
+            "whatsapp_board": hashlib.sha256(b"report").hexdigest(),
+            "feeling_lucky": hashlib.sha256(b"lucky").hexdigest(),
+        }
         families = {
             "secret-chat": ("codes_text", "report.html",
                             "all_fixtures.html"),
@@ -139,6 +161,8 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                                      "feeling_lucky"),
             "main:secret-chat": ("codes_text", "report.html",
                                  "all_fixtures.html"),
+            "dashboard:primary": ("codes_text", "report.html",
+                                  "all_fixtures.html"),
         }
         n = 0
         for chat_id, artifacts in families.items():
@@ -149,6 +173,10 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                     "artifact": artifact, "chat_id": chat_id,
                     "message_id": "msg-%d" % n,
                     "evidence": "[presentation_id: pres-1]",
+                    "content_sha256": (
+                        codes_hash if chat_id.startswith("dashboard:")
+                        and artifact == "codes_text"
+                        else hashes[artifact]),
                     "updated_at_utc": sent_at}
         entries["old"] = {"run_date": "2026-12-18",
                           "status": "FAILED_TERMINAL",
@@ -177,8 +205,8 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                               if a.startswith("alert_")], alerts)
             state = record["semantic_state"]
             self.assertEqual(state["board"], "shipped")
-            self.assertEqual(state["ledger"]["entries_today"], 9)
-            self.assertEqual(state["ledger"]["by_status"], {"SENT": 9})
+            self.assertEqual(state["ledger"]["entries_today"], 12)
+            self.assertEqual(state["ledger"]["by_status"], {"SENT": 12})
             self.assertEqual(state["health"]["result"], "pass")
             with open(record["summary_path"]) as f:
                 body = f.read()
