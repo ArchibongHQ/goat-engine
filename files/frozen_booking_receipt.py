@@ -325,6 +325,11 @@ def _artefact_hashes(artefact_paths, board_date, run_dir=None):
     return out
 
 
+def _run_folder_text_ok(run_dir):
+    """Run folder must be non-empty text, never a made up name."""
+    return isinstance(run_dir, str) and bool(run_dir.strip())
+
+
 def build_receipt(*, board_date, generation_id, settled_head,
                   live_head, manifest_digest, owner_claim,
                   created_at, rows, artefact_paths, reload_calls,
@@ -336,7 +341,8 @@ def build_receipt(*, board_date, generation_id, settled_head,
     sends or invents a category, code or sharp record. The run
     folder binding is required, never optional.
     """
-    if run_dir is None or _run_folder_unsafe(run_dir):
+    if not _run_folder_text_ok(run_dir) \
+            or _run_folder_unsafe(run_dir):
         _refuse("receipt builder is not bound to a run folder")
     receipt_path(".", board_date)
     if not isinstance(generation_id, str) or not generation_id.strip():
@@ -451,6 +457,8 @@ def _load_existing(path):
 
 def freeze_receipt(run_dir, doc):
     """Write once under lock; identical returns, different refuses."""
+    if not _run_folder_text_ok(run_dir):
+        _refuse("run folder is not named; freeze refused")
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         _refuse("receipt document carries no frozen schema")
     problems = validate_receipt_doc(doc)
@@ -510,6 +518,8 @@ def delivery_receipt_problems(run_dir, *, board_date,
                               generation_id, settled_head=None,
                               live_head=None):
     """Named reasons delivery must wait; empty means gate passes."""
+    if not _run_folder_text_ok(run_dir):
+        return ["run folder is not named; delivery refused"]
     if _run_folder_unsafe(run_dir):
         return ["run folder is a symlink; delivery refused"]
     try:
@@ -984,6 +994,7 @@ def validate_receipt_doc(doc):
     supersedes = doc.get("supersedes")
     if supersedes is not None and (
             not isinstance(supersedes, dict) or not supersedes
+            or "generation_id" not in supersedes
             or set(supersedes) - {"generation_id", "content_hash"}
             or ("generation_id" in supersedes and (
                 not isinstance(supersedes["generation_id"], str)
@@ -1073,6 +1084,8 @@ def freeze_board_receipt(run_dir, *, board_date, generation_id,
     by reading back. The board owner calls this exactly once in
     packet order; it never mints, reloads or sends.
     """
+    if not _run_folder_text_ok(run_dir):
+        _refuse("run folder is not named; freeze refused")
     if _run_folder_unsafe(run_dir):
         _refuse("run folder is a symlink; freeze refused")
     head, digest = expected_release(run_dir)

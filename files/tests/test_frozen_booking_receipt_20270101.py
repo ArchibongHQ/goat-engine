@@ -709,6 +709,25 @@ class FrozenReceiptTest(unittest.TestCase):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             receipt_mod.freeze_receipt(plain, doc)
 
+    def test_39_supersedes_generation_and_run_folder_text(self):
+        hash_only = {"content_hash": "a" * 64}
+        problems = self._forged_problems(
+            lambda d: d.update(supersedes=hash_only))
+        self.assertTrue(problems, problems)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, supersedes=hash_only)
+        doc = build(self.dir)
+        cwd = os.getcwd()
+        tmp = tempfile.mkdtemp()
+        try:
+            os.chdir(tmp)
+            for bad in (None, "", 12345):
+                with self.assertRaises(receipt_mod.ReceiptRefused):
+                    receipt_mod.freeze_receipt(bad, doc)
+            self.assertEqual(os.listdir(tmp), [])
+        finally:
+            os.chdir(cwd)
+
 
 if __name__ == "__main__":
     unittest.main()
