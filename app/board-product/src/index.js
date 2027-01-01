@@ -458,7 +458,8 @@ const codePhrasing = (t) => {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
+    'seatassignment', 'traveldocument', 'baggage', 'lading'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -884,7 +885,8 @@ const cleanAliasTarget = (value) => {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
+    'seatassignment', 'traveldocument', 'baggage', 'lading'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1602,7 +1604,8 @@ export function sanitizeBoardPayload(payload) {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
+    'seatassignment', 'traveldocument', 'baggage', 'lading'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1667,10 +1670,11 @@ export function sanitizeBoardPayload(payload) {
       const leet = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
       addCount(leet);
       addCount(w.replace(/[0-9]/g, ''));
-      for (let i = 0; i < w.length; i += 1) {
-        for (let j = i + 3; j <= w.length; j += 1) {
-          const sub = w.slice(i, j);
-          if (w.length - sub.length <= 1 && stems.some((stem) => stem.startsWith(sub)
+      const normW = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
+      for (let i = 0; i < normW.length; i += 1) {
+        for (let j = i + 3; j <= normW.length; j += 1) {
+          const sub = normW.slice(i, j);
+          if (normW.length - sub.length <= 2 && stems.some((stem) => stem.startsWith(sub)
               || stem.endsWith(sub))) addCount(sub);
         }
       }
@@ -1706,7 +1710,9 @@ export function sanitizeBoardPayload(payload) {
   };
   try { walkRaw(payload); } catch { /* hostile getter fails closed elsewhere */ }
   const rawCue = rawTexts.some((t) => {
-    const norm = t.trim().toLowerCase().replace(/[^a-z]/g, '');
+    const norm = t.trim().toLowerCase()
+      .replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))
+      .replace(/[^a-z]/g, '');
     return ['link', 'confirmation', 'verification', 'receipt', 'identity',
       'identifier', 'serial', 'number', 'digits', 'sequence', 'reference',
       'credential', 'passphrase', 'pass', 'reservation', 'order', 'invoice',
@@ -1720,9 +1726,24 @@ export function sanitizeBoardPayload(payload) {
       || /^[a-z]+(code|link|pass)$/.test(norm)
       || norm === 'confirmationnumber' || norm === 'bookinglocator'
       || ['locator', 'reference', 'key', 'pnr', 'itinerary', 'folio',
-        'stub', 'docket', 'checkin'].some((stem) => norm.includes(stem));
+        'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill', 'seatassignment', 'traveldocument', 'baggage', 'lading'].some((stem) => norm.includes(stem)) || norm === 'bet';
   });
-  const wholeJoin = (rawCue && payloadEntries.length > 0)
+  const rawWords = rawTexts.flatMap((t) => t.toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean)
+    .map((w) => w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))));
+  const rawCounts = new Map();
+  for (const w of rawWords) rawCounts.set(w, (rawCounts.get(w) ?? 0) + 1);
+  const rawSplitCue = stems.filter((stem) => stem.length >= 9).some((stem) => {
+    const go = (pos, used) => pos === stem.length ? used.length > 1
+      : [...Array(stem.length - pos)].some((_, i) => {
+        const piece = stem.slice(pos, pos + i + 1);
+        return (rawCounts.get(piece) ?? 0)
+          > used.filter((x) => x === piece).length
+          && go(pos + i + 1, [...used, piece]);
+      });
+    return go(0, []);
+  });
+  const wholeJoin = ((rawCue || rawSplitCue) && payloadEntries.length > 0)
     || entries.some((e) => codePhrasing(e.value))
     || ((cueEntries.length || splitCue)
       && (payloadEntries.length || splitPayload)

@@ -1001,10 +1001,11 @@ const codePhrasing = (t) => {
     'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
     'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
     'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin'];
+    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
+    'seatassignment', 'traveldocument', 'baggage', 'lading'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem)
-      || (stem.length >= 4 && (w.includes(stem)
+      || (w.length - stem.length <= 2 && (w.includes(stem)
         || w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))
           .includes(stem))));
   if (words.some((w) => w.length >= 9
@@ -1179,7 +1180,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     field(field(safe, 'freeTrialSlip'), 'shortfall')];
   const splitPieces = splitTexts
     .filter((t) => typeof t === 'string')
-    .flatMap((t) => t.toLowerCase().split(/[^a-z]+/).filter(Boolean))
+    .flatMap((t) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))
     .filter((w) => w.length <= 15
       && !['empty', 'today', 'clean', 'legs', 'qualified', 'ships',
         'never', 'padded', 'booked', 'lottery', 'ticket', 'long', 'slip',
@@ -1207,7 +1208,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       'combination', 'combo', 'wallet', 'account', 'member', 'guest',
       'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
       'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-      'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'id'];
+      'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
+    'seatassignment', 'traveldocument', 'baggage', 'lading', 'id'];
     let partials = new Set(['']);
     for (const w of splitPieces) {
       const next = new Set(partials);
@@ -1224,10 +1226,11 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       addCount(w);
       addCount(w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? '')));
       addCount(w.replace(/[0-9]/g, ''));
-      for (let i = 0; i < w.length; i += 1) {
-        for (let j = i + 3; j <= w.length; j += 1) {
-          const sub = w.slice(i, j);
-          if (w.length - sub.length <= 1 && stemList.some((stem) => stem.startsWith(sub)
+      const normW = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
+      for (let i = 0; i < normW.length; i += 1) {
+        for (let j = i + 3; j <= normW.length; j += 1) {
+          const sub = normW.slice(i, j);
+          if (normW.length - sub.length <= 2 && stemList.some((stem) => stem.startsWith(sub)
               || stem.endsWith(sub))) addCount(sub);
         }
       }

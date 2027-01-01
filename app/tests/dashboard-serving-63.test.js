@@ -1629,3 +1629,38 @@ test('111 board embedded whole cue', () => {
     assert.ok(!/teston/i.test(JSON.stringify(view)), home);
   }
 });
+
+test('112 embedded pad leet split pieces', () => {
+  for (const selections of [
+    [{ story: 'xxvouc' }, { story: 'herxx' }, { pick: 'teston' }],
+    [{ story: 'xv0uc' }, { story: 'her' }, { pick: 'teston' }],
+    [{ story: 'authentica' }, { story: 'tor' }, { pick: 'teston' }],
+    [{ story: 'fing3r' }, { story: 'print' }, { pick: 'teston' }]]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: 'plain' }],
+      selections });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  }
+});
+
+test('113 fused leet orphan synonyms bet raw', () => {
+  for (const cue of ['bookingrefer3nce', 'accessk3y', 'manifest',
+    'waybill', 'consignment', 'baggage', 'bet']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('114 board leet split embedded short stems', () => {
+  for (const [home, away] of [['vouc', 'h3r'], ['xpnr', 'Chelsea'],
+    ['xkey', 'Chelsea'], ['xqr', 'Chelsea'], ['manifest', 'Chelsea']]) {
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      counts: {}, fixtures: [{ eventId: 'sr:match:1', home, away,
+        league: 'teston' }],
+      slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+    'odogwu');
+    assert.ok(!/teston/i.test(JSON.stringify(view)), home);
+  }
+});
