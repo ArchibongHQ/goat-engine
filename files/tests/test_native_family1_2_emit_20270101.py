@@ -103,7 +103,13 @@ class FamilyEmitStateTest(unittest.TestCase):
             self.assertNotIn("alias_of", entry, kind)
 
     def test_identical_rungs_alias_earliest_never_pad(self):
-        chosen = [leg("e%d" % i, "GOALS", 1.80, chance=0.9 - i * 0.01)
+        # Alias rows retain their legs for display under the
+        # 63 row law, with alias_of set and booking
+        # eligibility false, so one code is shared and zero
+        # extra booking calls happen. The lower bound stamp
+        # keeps the legs in the Top 20 clean pool.
+        chosen = [leg("e%d" % i, "GOALS", 1.80,
+                      chance=0.9 - i * 0.01, lower_bound_ev=0.0)
                   for i in range(3)]
         entries = by_kind(build(chosen))
         self.assertEqual(entries["STATS_BEST"]["state"], "bookable")
@@ -114,7 +120,11 @@ class FamilyEmitStateTest(unittest.TestCase):
             self.assertEqual(entries[kind]["state"], "alias", kind)
             self.assertEqual(entries[kind]["alias_of"],
                              "STATS_BEST", kind)
-            self.assertEqual(entries[kind]["legs"], [], kind)
+            self.assertEqual(
+                [x["eventId"] for x in entries[kind]["legs"]],
+                ["e0", "e1", "e2"], kind)
+            self.assertFalse(entries[kind]["booking_eligible"],
+                             kind)
 
     def test_mapped_population_is_named_exception_not_bookable(self):
         mapped = leg("e1", "GOALS", 1.80)
@@ -306,8 +316,12 @@ class ReviewRepairRetainedTest(unittest.TestCase):
                          "bookable")
 
     def test_alias_qualified_count_true(self):
+        # The lower bound stamp keeps the legs in the Top 20
+        # clean pool, so every rung aliases with the true
+        # qualified count.
         entries = by_kind(build(
-            [leg("e%d" % i, "GOALS", 1.80) for i in range(3)]))
+            [leg("e%d" % i, "GOALS", 1.80, lower_bound_ev=0.0)
+             for i in range(3)]))
         for kind in ("STATS_BEST_TOP5", "STATS_BEST_TOP10",
                      "STATS_GOALS", "STATS_TOP20",
                      "TOP39_PRICE_ONLY"):
@@ -784,8 +798,19 @@ class StructuralIdentityTest(unittest.TestCase):
             leg("e1", "RESULT_HANDICAP", 1.80,
                 market="Team To Win", outcome="Arsenal",
                 specifier=""),
+            # Cards book only where the pricing basis is
+            # proven first, so the lawful identity case
+            # carries the proven basis stamp.
             leg("e1", "CARDS", 1.80, market="Sending Off",
-                outcome="Yes", specifier=""),
+                outcome="Yes", specifier="",
+                pricing_basis={"proven": True, "story": "CARDS",
+                               "eventId": "e1", "sample_home": 12,
+                               "sample_away": 11, "rate_home": 2.1,
+                               "rate_away": 1.9,
+                               "opponent_adjusted": True,
+                               "referee_basis": "referee sample 20",
+                               "provenance_home": "home counts",
+                               "provenance_away": "away counts"}),
             leg("e1", "GOALS", 1.80,
                 market="First Team To Score", outcome="Home",
                 specifier=""),
