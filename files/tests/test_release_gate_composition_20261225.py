@@ -36,7 +36,8 @@ from judge_authority_fixture import passing_authority_fields  # noqa: E402
 def _with_authority(record):
     fields = passing_authority_fields(record.get("generation_id") or "board-2026-12-25-gen107")
     record.setdefault("summary", {}).update(fields["summary"])
-    for key in ("judge_contract", "fixtures", "arbiter_fresh_census"):
+    for key in ("judge_contract", "fixtures", "repository_slips",
+                "arbiter_fresh_census"):
         record[key] = fields[key]
     return record
 

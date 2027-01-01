@@ -64,8 +64,11 @@ def census_slips(event_ids=("sr:match:1",)):
 def passing_fixtures(records=None):
     records = passing_records() if records is None else records
     fixtures = [{"record": record} for record in records]
-    fixtures.append({"event_id": "sr:match:1",
-                     "final_pick": census_final()})
+    if fixtures:
+        # The census final rides on a judge fixture, as in the
+        # real record where every fixture carries both.
+        fixtures[0]["event_id"] = "sr:match:1"
+        fixtures[0]["final_pick"] = census_final()
     return fixtures
 
 
