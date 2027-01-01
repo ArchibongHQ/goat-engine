@@ -106,3 +106,18 @@ test('hand-built fixture label without provenance is dropped', () => {
       decision: 'selection', pick: 'Over 1.5 Yes', xgLabel: REAL }] }, 'jjc');
   assert.equal(paid.fixtures[0].xgLabel, null);
 });
+
+test('per-side google source without kind keeps builder label', () => {
+  const label = 'Expected goals data: home Google AI Mode gapfill low confidence, weight 0.50, not measured; away Not publicly available weight 0.00 not measured.';
+  const paid = boardForTier(boardWith([selection({
+    xg_kind: undefined, xg_source: undefined,
+    xg_home_source: 'google_ai', xg_label: label })]), 'jjc');
+  assert.equal(paid.fixtures[0].xgLabel, label);
+});
+test('provenance strings are allowlisted in served fixture', () => {
+  const paid = boardForTier(boardWith([selection({
+    xg_kind: '<img src=x onerror=alert(1)>',
+    xg_source: 'javascript:alert(1)\nForged', xg_label: REAL })]), 'jjc');
+  assert.equal(paid.fixtures[0].xgProvenance.xg_kind, null);
+  assert.equal(paid.fixtures[0].xgProvenance.xg_source, null);
+});

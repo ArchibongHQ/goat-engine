@@ -101,6 +101,25 @@ class WhatsAppXgLabelTests(unittest.TestCase):
         self.assertEqual(text.count("Alpha"), 1)
         self.assertNotIn("Gamma", text)
 
+    def test_malformed_verdicts_never_crash_payload(self):
+        verdicts = [
+            {"eventId": ["unhashable"], "verdict": "SELECTION",
+             "home": "A", "away": "B", "market": "Over 1.5",
+             "outcome": 3, "odds": 1.8, "confidence": 70,
+             "slip_eligible": True,
+             "kickoff_wat": "2099-01-01 20:00:00+01:00"},
+            {"eventId": "sr:match:8", "verdict": "SELECTION",
+             "home": "C", "away": "D", "market": 5,
+             "market_family": 7, "outcome": "Yes", "odds": 1.8,
+             "confidence": 70, "slip_eligible": True,
+             "kickoff_wat": "2099-01-01 20:00:00+01:00"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp, verdicts, [["unhashable"], "sr:match:8"])
+            text = cw.build_board_payload(
+                run, "2027-01-01", False)["delivery_text"]
+        self.assertIn("Slips", text)
+
 
 if __name__ == "__main__":
     unittest.main()

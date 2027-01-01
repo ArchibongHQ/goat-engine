@@ -640,7 +640,7 @@ def revised_note(run_dir, date_str, old_code_specs):
             [code for _name, code in pairs])
 
 
-def strongest_lines(run_dir):
+def _strongest_lines_inner(run_dir):
     """Strongest pick lines with the canonical expected-goals label.
 
     Purpose: WhatsApp prints the identical per-pick sentence the
@@ -711,6 +711,17 @@ def strongest_lines(run_dir):
             fmt_odds(verdict.get("odds"))))
         lines.append("   " + _xl.verdict_label(verdict))
     return lines
+
+def strongest_lines(run_dir):
+    """Fail-soft wrapper: one malformed verdict must never kill
+    WhatsApp job creation; the slips section still ships and the
+    label section is simply absent. Inputs and outputs as
+    _strongest_lines_inner."""
+    try:
+        return _strongest_lines_inner(run_dir)
+    except Exception:
+        return []
+
 
 def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)

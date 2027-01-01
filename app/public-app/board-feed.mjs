@@ -351,7 +351,8 @@ function expectedXgLabel(v) {
     : v.xg_away_source;
   if (v.xg_home_kind || v.xg_away_kind
     || v.xg_home_low_confidence === true
-    || v.xg_away_low_confidence === true) {
+    || v.xg_away_low_confidence === true
+    || xgIsGoogle(v.xg_home_source) || xgIsGoogle(v.xg_away_source)) {
     if (overallKind && !['real', 'measured'].includes(overallKind)) {
       return `Expected goals data: ${xgSideText('basis', overallKind, v.xg_source)}.`;
     }
@@ -372,8 +373,8 @@ const XG_PROVENANCE_FIELDS = ['xg_kind', 'xg_source', 'xg_home_kind',
 function xgProvenance(v) {
   const out = {};
   for (const key of XG_PROVENANCE_FIELDS) {
-    out[key] = typeof v?.[key] === 'string' && v[key].length <= 80
-      ? v[key] : null;
+    out[key] = typeof v?.[key] === 'string'
+      && /^[A-Za-z0-9 _+\-]{1,80}$/.test(v[key]) ? v[key] : null;
   }
   for (const key of ['low_confidence', 'xg_low_confidence',
     'xg_home_low_confidence', 'xg_away_low_confidence']) {
