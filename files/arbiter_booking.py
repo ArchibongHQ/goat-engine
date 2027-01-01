@@ -91,6 +91,21 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
         return _refuse("board_stale_zero_codes")
 
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
+    basket_indexes = []
+    for slip in bookable:
+        if slip.get("key") == "singles_basket":
+            for pos, leg in enumerate(slip["legs"], 1):
+                idx = leg.get("subentry_index")
+                if idx is None:
+                    idx = leg.get("subentryIndex")
+                if idx is None:
+                    idx = slip.get("subentry_index") or pos
+                if isinstance(idx, bool) or not isinstance(idx, int) \
+                        or idx < 1 or idx > 10:
+                    return _refuse("adopted_basket_index_invalid_zero_codes")
+                basket_indexes.append(idx)
+    if len(basket_indexes) != len(set(basket_indexes)):
+        return _refuse("adopted_basket_duplicate_index_zero_codes")
     if sum(len(s["legs"]) for s in bookable
            if s.get("key") == "singles_basket") > 10:
         return _refuse("adopted_basket_cap_10_exceeded_zero_codes")

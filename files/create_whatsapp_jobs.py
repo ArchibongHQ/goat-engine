@@ -302,8 +302,17 @@ def slip_lines(run_dir, date_str):
              "slip_key", "slipKey", "row_id", "rowId", "subentry_id",
              "subentryId")).lower())
            for rows in by_category.values() for e in rows):
+        basket_cats = {cat for cat, rows in by_category.items()
+                       if any("singlesbasket" in re.sub(
+                           r"[^a-z0-9]", "", " ".join(
+                               str(e.get(f) or "") for f in
+                               ("category", "key", "name", "display_name",
+                                "displayName", "slip_key", "slipKey",
+                                "row_id", "rowId", "subentry_id",
+                                "subentryId")).lower()) for e in rows)}
         order = ["singles_basket"] + [n for n in order
-                                      if "singlesbasket" not in re.sub(
+                                      if n not in basket_cats
+                                      and "singlesbasket" not in re.sub(
                                           r"[^a-z0-9]", "", str(n).lower())]
     for raw_name in order:
         norm_name = re.sub(r"[^a-z0-9]", "", str(raw_name).lower())
@@ -365,7 +374,9 @@ def slip_lines(run_dir, date_str):
                        if (e.get("subentry_index") or e.get("subentryIndex")) is not None]
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
-                    or len(indexes) != len(set(indexes)):
+                    or len(indexes) != len(set(indexes)) \
+                    or any(isinstance(i, bool) or not isinstance(i, int)
+                           or i < 1 or i > 10 for i in indexes):
                 nested = []
             queue = nested
             if not queue:

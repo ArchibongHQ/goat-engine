@@ -913,7 +913,11 @@ def expand_singles_basket(slips):
             {**s["legs"][0],
              "subentry_index": s.get("subentry_index")
              if s.get("subentry_index") is not None
-             else s["legs"][0].get("subentry_index")}
+             else s.get("subentryIndex")
+             if s.get("subentryIndex") is not None
+             else s["legs"][0].get("subentry_index")
+             if s["legs"][0].get("subentry_index") is not None
+             else s["legs"][0].get("subentryIndex")}
             for s in singles if s.get("legs")]
         aggregate += len(legs)
         if aggregate > 10:
@@ -952,6 +956,9 @@ def expand_singles_basket(slips):
             one = dict(slip)
             one["category"] = "singles_basket"
             one["key"] = "singles_basket"
+            for stale in ("slip_key", "slipKey", "rowId", "subentryId",
+                          "displayName", "subentryIndex"):
+                one.pop(stale, None)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)
             one["display_name"] = one["name"]
