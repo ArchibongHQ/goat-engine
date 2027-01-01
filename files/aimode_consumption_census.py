@@ -1157,6 +1157,8 @@ def _xg_reader_consumed(verdict, record, field):
                     and kind == "proxy" and weight <= 0.5)
     if kind != "real":
         return False
+    if side_source:
+        return side_source in ("backfill_xg", "backfill", "gapfill")
     return source in ("backfill_xg", "backfill", "gapfill")
 
 
@@ -1753,10 +1755,14 @@ def build_aimode_consumption_census(records=None, verdicts=None,
 
     verdict_rows = _verdict_rows(verdicts)
     event_rows = _event_rows(events)
-    verdict_by_id = {_event_id(v): v for v in verdict_rows
-                     if _event_id(v)}
-    event_by_id = {_event_id(e): e for e in event_rows
-                   if _event_id(e)}
+    verdict_by_id = {}
+    for _v in verdict_rows:
+        if _event_id(_v) and _event_id(_v) not in verdict_by_id:
+            verdict_by_id[_event_id(_v)] = _v
+    event_by_id = {}
+    for _e in event_rows:
+        if _event_id(_e) and _event_id(_e) not in event_by_id:
+            event_by_id[_event_id(_e)] = _e
     slip_ids = _slip_event_ids(slips)
     fixture_total = len(verdict_rows) or len(event_rows)
 
@@ -1789,9 +1795,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                                           "consumed_arbiter")):
                     value = True
                 if field == "expected_goals" and value \
-                        and not record.get("_summary_count") \
-                        and not record.get("consumed_verdict") \
-                        and not record.get("consumed_arbiter"):
+                        and (event_rows or verdict_rows) \
+                        :
                     # Writer claim alone never counts. Proof is a
                     # same-generation reader verdict or readback
                     # of the labelled side in the joined input.
@@ -1822,6 +1827,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                         "backfill", "xg_gapfill")
                     _reader = _verdict is not None and \
                         _xg_reader_consumed(_verdict, record, field)
+                    if record.get("_summary_count"):
+                        _readback = _reader = False
                     if not (_readback or _reader):
                         value = 0
                         rec["_conflicts"].add(
@@ -1831,10 +1838,16 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get(stage)
             if value is not None:
                 rec[stage] += _count(value)
-        rec["consumed_verdict"] += _count(
-            record.get("consumed_verdict"))
-        rec["consumed_arbiter"] += _count(
-            record.get("consumed_arbiter"))
+        _proof_ok = not (
+            field == "expected_goals"
+            and (event_rows or verdict_rows)
+            and any("expected_goals_consumed_without" in c
+                    for c in rec["_conflicts"]))
+        if _proof_ok:
+            rec["consumed_verdict"] += _count(
+                record.get("consumed_verdict"))
+            rec["consumed_arbiter"] += _count(
+                record.get("consumed_arbiter"))
         for name in ("identity_present", "card_rate_consumed",
                      "availability_consumed", "evidence_only"):
             rec[name] += _count(record.get(name))
@@ -1978,8 +1991,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                              or record.get("consumed_arbiter"))
         if verdict is not None and not consumed_here:
             verdict_value = _verdict_value(verdict, field)
-            if _xg_reader_consumed(verdict, record, field) or \
-                    _explicit_consumed(verdict, field) or (
+            if _xg_reader_consumed(verdict, record, field) or (
+                    field != "expected_goals"
+                    and _explicit_consumed(verdict, field)) or (
+                    field != "expected_goals" and
                     _present(verdict_value)
                     and _present(record.get("value"))
                     and _same_value(verdict_value,

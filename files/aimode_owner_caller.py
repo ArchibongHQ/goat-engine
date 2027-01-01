@@ -178,7 +178,8 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
-               affected_ids=None, unavailable_ids=None):
+               affected_ids=None, unavailable_ids=None,
+               reader_ids=None):
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
@@ -295,6 +296,9 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         if consumed_ids:
             _record_consumed(job, agent_id, consumed_ids, now,
                              accepted_ids, joined_ids)
+        if reader_ids:
+            _record_stage(job, agent_id, reader_ids,
+                          "reader_consumed", now)
         if affected_ids:
             _record_stage(job, agent_id, affected_ids, "affected", now)
         if unavailable_ids:
@@ -392,10 +396,11 @@ def _record_stage(job, agent_id, task_ids, stage, now):
         if task is None:
             raise ValueError(
                 "%s record names unknown task_id: %r" % (stage, task_id))
-        if stage == "affected" and task["state"] != "consumed":
+        if stage in ("affected", "reader_consumed") \
+                and task["state"] != "consumed":
             raise ValueError(
-                "affected record names task %r in state %r, not consumed"
-                % (task_id, task["state"]))
+                "%s record names task %r in state %r, not consumed"
+                % (stage, task_id, task["state"]))
         if stage in ("accepted", "joined") and task["state"] in (
                 "pending", "claimed", "unavailable_named", "expired"):
             raise ValueError(
@@ -446,7 +451,8 @@ def _print_result(result):
         print("field %s funnel: %s" % (field, " ".join(
             "%s=%d" % (stage, funnel.get(stage, 0))
             for stage in ("answered", "accepted", "joined",
-                          "consumed", "affected"))))
+                          "consumed", "reader_consumed",
+                          "affected"))))
     efficiency = census.get("efficiency") or {}
     print("efficiency: queries_sent_total=%d consumed_tasks=%d "
           "queries_per_consumed_task=%r basis=%s" % (
@@ -699,6 +705,7 @@ def main(argv=None):
     parser.add_argument("--accepted")
     parser.add_argument("--joined")
     parser.add_argument("--affected")
+    parser.add_argument("--reader-consumed")
     parser.add_argument("--now", type=float)
     parser.add_argument("--gate-only", action="store_true")
     args = parser.parse_args(argv)
@@ -750,7 +757,9 @@ def main(argv=None):
         now=args.now,
         accepted_ids=bound["accepted"],
         joined_ids=bound["joined"],
-        affected_ids=_ids(args.affected, "affected_task_ids"))
+        affected_ids=_ids(args.affected, "affected_task_ids"),
+        reader_ids=_ids(args.reader_consumed,
+                        "reader_consumed_task_ids"))
     _print_result(result)
     if result["refused_unknown_queries"]:
         print("refused unknown evidence queries: %r"

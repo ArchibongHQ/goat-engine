@@ -170,7 +170,8 @@ class AimodeXgConsumptionTest(unittest.TestCase):
                             joined_events=[event()])
         self.assertIn("readback", str(caught.exception))
         joined = [event(xg={"home": {
-            "xgf": 1.41, "xga": 1.45, "src": "google_ai"}})]
+            "xgf": 1.41, "xga": 1.45, "src": "google_ai",
+            "kind": "proxy", "weight": 0.5, "measured": False}})]
         derived = derive_consumed(
             tasks, {"q home": "verbatim"}, records,
             joined_events=joined)
@@ -196,6 +197,18 @@ class AimodeXgConsumptionTest(unittest.TestCase):
         row = [f for f in census["fields"]
                if f["field"] == "expected_goals"][0]
         self.assertEqual(row["consumed"], 0)
+        census2 = build_aimode_consumption_census(records=
+            [{"field": "expected_goals", "team": "Auckland FC",
+              "eventId": "sr:match:1", "denominator": 1,
+              "queried": 1, "answered": 1, "accepted": 1,
+              "joined_bucket": 1, "consumed": 1,
+              "consumed_verdict": 1, "consumed_arbiter": 1}],
+            events=[event()], verdicts=[])
+        row2 = [f for f in census2["fields"]
+                if f["field"] == "expected_goals"][0]
+        self.assertEqual(row2["consumed"], 0)
+        self.assertEqual(row2["consumed_verdict"], 0)
+        self.assertEqual(row2["consumed_arbiter"], 0)
 
     def test_join_normalises_forged_stamp_and_duplicates(self):
         """Forged kind and weight never ride into analysis."""

@@ -182,7 +182,7 @@ class ApplyAndConsume(unittest.TestCase):
         high, _ = self.filled(home_xgf=2.4, away_xgf=2.1)
         split_low = t1.expected_goals_split(low, None)
         split_high = t1.expected_goals_split(high, None)
-        self.assertEqual(split_low["kind"], "xg")
+        self.assertEqual(split_low["kind"], "proxy")
         self.assertEqual(split_low["source"], "google_ai")
         self.assertLess(split_low["total"], split_high["total"])
         rate_low = t1.rate_fixture(low, {}, None, None)

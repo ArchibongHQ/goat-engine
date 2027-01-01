@@ -339,6 +339,8 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 and league_mean_total:
             attack, a_q = shrink_rating(
                 _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
+            if _ai_src == "google_ai":
+                attack = 1.0 + (attack - 1.0) * 0.5
             a_src = _ai_src
             fb.append("attack: backfill xgf %.2f over %s matches"
                       % (_f(_ai.get("xgf")), _ai.get("n")))
@@ -346,6 +348,8 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 and league_mean_total:
             defence, d_q = shrink_rating(
                 _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
+            if _ai_src == "google_ai":
+                defence = 1.0 + (defence - 1.0) * 0.5
             d_src = _ai_src
             fb.append("defence: backfill xga %.2f over %s matches"
                       % (_f(_ai.get("xga")), _ai.get("n")))
@@ -458,8 +462,11 @@ def expected_goals_split(event, enrichment):
             _sources.append(
                 "google_ai" if _src == "google_ai"
                 else BACKFILL_XG_LABEL)
+        _proxy = "google_ai" in _sources
         return {"home": round(mu_h, 2), "away": round(mu_a, 2),
-                "total": round(mu_h + mu_a, 2), "kind": "xg",
+                "total": round(mu_h + mu_a, 2),
+                "kind": "proxy" if _proxy else "xg",
+                "weight": 0.5 if _proxy else 1.0,
                 "source": "+".join(dict.fromkeys(_sources)),
                 "reason": None,
                 "sample_home": ph.get("n"), "sample_away": pa.get("n")}

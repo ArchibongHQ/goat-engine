@@ -16,7 +16,7 @@ many queries in sequence, shards in parallel -> parse_answer()
 validates each answer -> cache -> apply_to_events() writes
 event["xg"] in the Oracle bucket shape for missing sides only,
 never overwriting a measured side. Consumers already wired:
-story_selector.build_features (per-side blend at full weight),
+story_selector.build_features (per-side blend at proxy weight),
 tier1_ratings (split, combined xG, attack and defence ratings),
 oracle_bucket_stats.derive_oracle_xg (Arbiter evidence slot).
 """
@@ -113,7 +113,11 @@ def measured_side(event, side):
     or overwrites these sides.
     """
     carried = (event.get("xg") or {}).get(side) or {}
-    if _f(carried.get("xgf")) is not None and _f(carried.get("xga")) is not None:
+    carried_src = str(carried.get("src") or carried.get("source")
+                      or "").lower()
+    if carried_src != "google_ai" \
+            and _f(carried.get("xgf")) is not None \
+            and _f(carried.get("xga")) is not None:
         return True
     fotmob = ((event.get("external") or {}).get("fotmob") or {})
     row = fotmob.get("xg_%s" % side) or {}
@@ -562,7 +566,14 @@ def join_applied_xg(events, applied):
     counts = {"fixtures_joined": 0, "sides_filled": 0,
               "applied_rows_unmatched": 0}
     matched = set()
+    seen_targets = set()
     for event in events or []:
+        if isinstance(event, dict) and event.get("eventId") in by_id:
+            if event["eventId"] in seen_targets:
+                raise ValueError(
+                    "duplicate analysis expected-goals row for "
+                    "event %r refuses by name" % event["eventId"])
+            seen_targets.add(event["eventId"])
         if not isinstance(event, dict):
             continue
         source = by_id.get(event.get("eventId"))
@@ -577,7 +588,13 @@ def join_applied_xg(events, applied):
         filled = 0
         for side in ("home", "away"):
             block = applied_pair.get(side)
-            if _usable_xg_side(pair.get(side)):
+            existing = pair.get(side)
+            existing_src = str(
+                (existing or {}).get("src")
+                or (existing or {}).get("source") or "").lower() \
+                if isinstance(existing, dict) else ""
+            if _usable_xg_side(existing) \
+                    and existing_src != "google_ai":
                 continue
             if not _usable_xg_side(block):
                 continue
@@ -593,13 +610,17 @@ def join_applied_xg(events, applied):
             if xgf is None or xga is None or sample is None \
                     or not RATE_MIN <= xgf <= RATE_MAX \
                     or not RATE_MIN <= xga <= RATE_MAX \
-                    or sample < SAMPLE_MIN:
+                    or sample < SAMPLE_MIN or sample > 200:
                 continue
             pair[side] = {
                 "xgf": xgf, "xga": xga, "n": int(sample),
-                "competition": block.get("competition"),
-                "season": block.get("season"),
-                "source_urls": block.get("source_urls") or [],
+                "competition": str(block.get("competition") or "")[:120]
+                or None,
+                "season": str(block.get("season") or "")[:40] or None,
+                "source_urls": [
+                    str(url)[:300] for url in
+                    (block.get("source_urls") or [])
+                    if isinstance(url, str)][:5],
                 "src": "google_ai", "kind": "proxy",
                 "weight": 0.5, "measured": False,
                 "low_confidence": True}

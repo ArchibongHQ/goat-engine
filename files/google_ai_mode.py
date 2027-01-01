@@ -7347,7 +7347,10 @@ def stamp_consumption_records(records, applied_events,
     by_id = {str(e.get("eventId") or ""): e
              for e in applied_events or [] if isinstance(e, dict)}
     verdict_rows = verdicts
+    doc_generation = None
     if isinstance(verdict_rows, dict):
+        doc_generation = verdict_rows.get("generation_id") \
+            or verdict_rows.get("generation")
         verdict_rows = verdict_rows.get("verdicts") or []
     verdict_by_id = {
         str(v.get("eventId") or v.get("event_id") or ""): v
@@ -7393,6 +7396,13 @@ def stamp_consumption_records(records, applied_events,
             side = _side_for_team(event, record.get("team"))
             landed = bool(side and isinstance(xg.get(side), dict)
                           and xg[side].get("xgf") is not None)
+        generation = None
+        if isinstance(verdict, dict):
+            generation = verdict.get("generation_id") \
+                or verdict.get("generation")
+        generation = generation or doc_generation
+        if generation and not record.get("generation_id"):
+            record["generation_id"] = generation
         record["joined_bucket"] = 1 if landed else 0
         consumed = bool(landed and reader_stamp(verdict, field))
         record["consumed"] = 1 if consumed else 0

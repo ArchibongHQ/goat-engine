@@ -73,9 +73,16 @@ def _write_json_atomic(path, payload):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, sort_keys=True)
             handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         if os.path.exists(path) and not os.path.islink(path):
             os.chmod(tmp, os.stat(path).st_mode & 0o777)
         os.replace(tmp, path)
+        dir_fd = os.open(folder, os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -156,6 +163,18 @@ def _xg_readback_ok(record, joined_events):
                     or not isinstance(value, (int, float)) \
                     or not math.isfinite(value):
                 return False
+        if not all(0.05 <= block[key] <= 4.5
+                   for key in ("xgf", "xga")):
+            return False
+        if str(block.get("kind") or "").lower() != "proxy":
+            return False
+        weight = block.get("weight")
+        if isinstance(weight, bool) or not isinstance(
+                weight, (int, float)) or not math.isfinite(weight) \
+                or not 0 < weight <= 0.5:
+            return False
+        if block.get("measured") is not False:
+            return False
         source = str(block.get("src") or block.get("source")
                      or "").lower()
         return source == "google_ai"
