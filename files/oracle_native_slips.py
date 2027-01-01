@@ -523,12 +523,16 @@ def _banned_text(text):
     # removing every separator cannot change the verdict.
     compact = "".join(tokens)
     if any(name in compact for name in (
-            "bttsno", "bttsng", "ggno", "ggng",
+            "bttsno", "bttsng", "bttsang", "bttsanng",
+            "ggno", "ggng", "ggang", "gganng",
             "bothteamstoscoreno", "bothteamstoscoreng",
+            "bothteamstoscoreang", "bothteamstoscoreanng",
             "wineitherhalfno", "eitherhalfno",
-            "nogoal", "nogoals", "zerogoals")):
+            "nogoal", "noagoal", "zerogoal", "zeroagoal",
+            "nilgoal", "goalless", "noscore", "zeroscore",
+            "nilscore")):
         return True
-    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs)?"
+    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", compact):
         return True
     # Joined Under spellings judge as spaced ones, with a
@@ -557,12 +561,16 @@ def _banned_text(text):
     # complement must not join the pieces left behind into a
     # banned spelling that was never judged as a whole.
     if any(name in probe for name in (
-            "bttsno", "bttsng", "ggno", "ggng",
+            "bttsno", "bttsng", "bttsang", "bttsanng",
+            "ggno", "ggng", "ggang", "gganng",
             "bothteamstoscoreno", "bothteamstoscoreng",
+            "bothteamstoscoreang", "bothteamstoscoreanng",
             "wineitherhalfno", "eitherhalfno",
-            "nogoal", "nogoals", "zerogoals")):
+            "nogoal", "noagoal", "zerogoal", "zeroagoal",
+            "nilgoal", "goalless", "noscore", "zeroscore",
+            "nilscore")):
         return True
-    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs)?"
+    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", probe):
         return True
     # Any Under left is a banned direction, whatever number,
