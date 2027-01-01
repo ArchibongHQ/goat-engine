@@ -3292,3 +3292,52 @@ class ReviewRound12(unittest.TestCase):
         self.assertTrue(shown([row()]))
         self.assertTrue(shown([row(legs=[leg(
             league="SC Premier League")])]))
+
+    def test_round63_plural_glued_channel_timing(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html({"slips": rows})
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [], "legs_count": 0}
+        for fixture in ("No Name v Chelsea", "PlaceholderFC v Chelsea",
+                        "WinnerFC v Chelsea", "Qualifiers v Chelsea",
+                        "Winners v Chelsea", "Empty Rovers v Chelsea",
+                        "FL v Chelsea", "WA v Chelsea"):
+            with self.subTest(fixture=fixture):
+                self.assertFalse(shown([row(legs=[leg(fixture=fixture)])]))
+        for league in ("Tester League", "DummyLeague",
+                       "Bundesliga tester", "Bundesliga X",
+                       "ENG Q League"):
+            with self.subTest(league=league):
+                self.assertFalse(shown([row(legs=[leg(league=league)])]))
+        for reason in ("signal only", "telegram", "DMs only",
+                       "inbox only", "slot dozen", "elsewhere only"):
+            with self.subTest(reason=reason):
+                self.assertFalse(shown([row(), dict(
+                    slot12, shortfall_reason=reason)]))
+        self.assertTrue(shown([row()]))
+        self.assertTrue(shown([row(legs=[leg(
+            league="WA Premier League")])]))
+        self.assertTrue(shown([row(legs=[leg(
+            league="ROM Liga I")])]))
