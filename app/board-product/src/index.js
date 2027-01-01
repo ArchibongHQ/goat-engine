@@ -621,8 +621,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     .filter(Boolean).join(' '))) {
     out.name = def51?.name ?? name ?? 'Slip';
     out.display_name = out.name;
-    out.label = code ? 'Booked.' : 'Empty today: no clean legs qualified. Ships empty, never padded.';
-    out.shortfall = null;
+    out.label = out.label === INVALID_CODE_LABEL ? INVALID_CODE_LABEL
+      : code ? 'Booked.'
+        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
+    if (out.label !== INVALID_CODE_LABEL) out.shortfall = null;
     out.trimmer = null;
   }
   return out;
@@ -725,10 +727,22 @@ export function unknownCategoryRow(entry) {
     && categoryCount
       + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
   const name = def51?.name
-    ?? (crossField || (codePhrasing(`${category ?? ''} ${derivedName ?? ''}`)
-      && `${category ?? ''} ${derivedName ?? ''}`.toLowerCase()
-        .split(/[^a-z0-9]+/).some((w) => w.length === 6))
-      ? 'Unnamed category' : derivedName)
+    ?? (crossField || (() => {
+      const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
+        'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
+        'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
+        'password', 'secret', 'access', 'entry', 'login', 'passphrase',
+        'share', 'otp', 'auth', 'credential', 'passkey', 'promo'];
+      const nameWords = `${derivedName ?? ''}`.toLowerCase()
+        .split(/[^a-z0-9]+/).filter(Boolean);
+      const catWords = `${category ?? ''}`.toLowerCase()
+        .split(/[^a-z0-9]+/).filter(Boolean);
+      return nameWords.some((w, i) =>
+        stems.some((stem) => w.startsWith(stem))
+        && nameWords.some((x, j) => j > i && x.length >= 6))
+        || (catWords.length === 1 && stems.includes(catWords[0])
+          && nameWords.some((x) => x.length >= 6));
+    })() ? 'Unnamed category' : derivedName)
     ?? 'Unnamed category';
   return {
     category, name, layer: def51?.layer ?? null, code: null, legs: 0,
@@ -836,6 +850,12 @@ export const boundId = (value) => typeof value === 'string'
     || FEATURED12_DEFS.some(([k]) => k === value)
     || (/^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !/^[A-Za-z0-9]{6,}$/.test(value)
+  && !value.toLowerCase().split(/[._:-]+/).some((seg) =>
+    ['code', 'codes', 'book', 'booking', 'reference', 'voucher', 'coupon',
+      'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token',
+      'key', 'pin', 'use', 'apply', 'unlock', 'claim', 'password',
+      'secret', 'access', 'entry', 'login', 'passphrase', 'share', 'otp',
+      'auth', 'credential', 'passkey', 'promo'].includes(seg))
   && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,}$/.test(seg)
     && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
       'oracle', 'native', 'matchx'].includes(seg.toLowerCase()))
@@ -1058,7 +1078,8 @@ export function cleanSelection(selection) {
       && readField(selection, 'rationale').trim()
       ? 'Rationale withheld: code shaped text refused.' : ''));
   put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)));
-  if (codePhrasing([out.fixtureId, out.id, out.home, out.away,
+  if (codePhrasing([readField(selection, 'fixtureId'),
+    readField(selection, 'id'), out.home, out.away,
     out.fixture, out.market,
     out.pick, out.story, out.rationale, ...(out.labels ?? [])]
     .filter(Boolean).join(' '))) {
@@ -1230,14 +1251,18 @@ function cleanCodesDoc(doc) {
     const tuples = cleanLegTuples(readField(slip, 'legs'))
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
     const slipRow = tuples && row.code ? { ...row, legs: tuples } : row;
-    if (tuples && codePhrasing([slipRow.label, slipRow.name,
+    if (tuples && codePhrasing([
+      slipRow.label === INVALID_CODE_LABEL ? null : slipRow.label,
+      slipRow.name,
       slipRow.shortfall, slipRow.aliasOf, slipRow.trimmer?.note,
       slipRow.trimmer?.warning,
+      ...(slipRow.trimmer?.weakestLegs ?? []).flatMap((l) =>
+        [l.game, l.market, l.selection]),
       ...tuples.flatMap((t) => [t.eventId, t.market,
         t.specifier == null ? '' : String(t.specifier), t.outcome])]
       .filter(Boolean).join(' '))) {
-      slipRow.label = 'Booked.';
-      slipRow.shortfall = null;
+      slipRow.label = slipRow.code ? 'Booked.' : slipRow.label;
+      if (slipRow.label !== INVALID_CODE_LABEL) slipRow.shortfall = null;
       slipRow.trimmer = null;
       delete slipRow.aliasOf;
       slipRow.legs = tuples.map((t) => ({ ...t, eventId: null,
@@ -1262,6 +1287,7 @@ function cleanVerdictsDoc(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
   const verdicts = snapshotRows(readField(doc, 'verdicts'), 2000).map((v) => ({
     eventId: boundId(readField(v, 'eventId') ?? readField(v, 'event_id')),
+    rawEventId: readField(v, 'eventId') ?? readField(v, 'event_id'),
     home: scrubbedText(readField(v, 'home'), 120),
     away: scrubbedText(readField(v, 'away'), 120),
     league: scrubbedText(readField(v, 'league'), 120),
@@ -1280,7 +1306,7 @@ function cleanVerdictsDoc(doc) {
     no_bet_reason: scrubbedText(readField(v, 'no_bet_reason')),
     story_runner_up: scrubbedText(readField(v, 'story_runner_up')),
   })).map((row) => {
-    if (codePhrasing([row.eventId, row.home, row.away, row.league, row.kickoff_wat,
+    if (codePhrasing([row.rawEventId, row.home, row.away, row.league, row.kickoff_wat,
       row.verdict, row.market, row.outcome, row.rationale,
       row.no_bet_reason, row.story_runner_up,
       ...(row.gate_labels ?? [])].filter(Boolean).join(' '))) {
@@ -1289,6 +1315,7 @@ function cleanVerdictsDoc(doc) {
         'story_runner_up']) row[f] = null;
       row.gate_labels = [];
     }
+    delete row.rawEventId;
     return row;
   });
   const out = { date: boundDate(readField(doc, 'date')), verdicts };
@@ -1300,10 +1327,12 @@ function cleanVerdictsDoc(doc) {
   if (generated) out.generated_at_utc = generated;
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
-  if (codePhrasing([...(universe ?? []),
-    ...verdicts.flatMap((row) => [row.home, row.away, row.league,
-      row.kickoff_wat, row.verdict, row.market, row.outcome,
-      row.rationale])].filter(Boolean).join(' '))) {
+  if (codePhrasing([...snapshotRows(
+      readField(doc, 'fixture_universe_event_ids'), 2000),
+    ...verdicts.flatMap((row) => [row.eventId, row.home, row.away,
+      row.league, row.kickoff_wat, row.verdict, row.market, row.outcome,
+      row.rationale, row.no_bet_reason, row.story_runner_up,
+      ...(row.gate_labels ?? [])])].filter(Boolean).join(' '))) {
     delete out.fixture_universe_event_ids;
     for (const row of verdicts) {
       for (const f of ['eventId', 'home', 'away', 'league', 'kickoff_wat',
@@ -1374,7 +1403,10 @@ export function sanitizeBoardPayload(payload) {
   if (hasField(payload, 'earlyReport')) {
     out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
   }
-  const topJoin = codePhrasing([out.generation_id, out.codeLabel,
+  const rawGeneration = readField(payload, 'generation_id')
+    ?? readField(payload, 'generationId')
+    ?? readField(payload, 'board_generation');
+  const topJoin = codePhrasing([rawGeneration, out.codeLabel,
     out.categoryVersion, out.earlyReport?.note]
     .filter(Boolean).join(' '));
   if (topJoin) {
@@ -1384,8 +1416,10 @@ export function sanitizeBoardPayload(payload) {
     if (out.earlyReport) out.earlyReport.note = null;
   }
   for (const sel of out.selections ?? []) {
-    if (codePhrasing([out.generation_id, sel.home, sel.away, sel.fixture,
-      sel.market, sel.pick, sel.story, sel.rationale]
+    if (codePhrasing([rawGeneration, sel.fixtureId, sel.id, sel.home,
+      sel.away, sel.fixture,
+      sel.market, sel.pick, sel.story, sel.rationale,
+      ...(sel.labels ?? [])]
       .filter(Boolean).join(' '))) {
       delete out.generation_id;
       for (const f of ['home', 'away', 'fixture', 'market', 'pick',

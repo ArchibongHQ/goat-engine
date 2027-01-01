@@ -837,6 +837,12 @@ const boundFeedId = (value) => typeof value === 'string'
     || value === 'hundred_odds'
     || (/^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !/^[A-Za-z0-9]{6,}$/.test(value)
+  && !value.toLowerCase().split(/[._:-]+/).some((seg) =>
+    ['code', 'codes', 'book', 'booking', 'reference', 'voucher', 'coupon',
+      'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token',
+      'key', 'pin', 'use', 'apply', 'unlock', 'claim', 'password',
+      'secret', 'access', 'entry', 'login', 'passphrase', 'share', 'otp',
+      'auth', 'credential', 'passkey', 'promo'].includes(seg))
   && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,}$/.test(seg)
     && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
       'oracle', 'native', 'matchx'].includes(seg.toLowerCase()))
@@ -889,7 +895,7 @@ function cleanFixture(f) {
       coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
-  if (codePhrasing([out.eventId, out.home, out.away, out.league, out.pick,
+  if (codePhrasing([field(f, 'eventId'), out.home, out.away, out.league, out.pick,
     out.kickoffWat, out.rationale, out.runnerUp, out.explanation?.story,
     out.explanation?.alternative, out.explanation?.note,
     ...(out.explanation?.missing ?? []),
@@ -939,9 +945,13 @@ function cleanCoverage(coverage, fixtures) {
     note: boundFeedText(field(coverage, 'note'))
       ?? 'Coverage is stated from the board audit, never estimated.',
   };
-  if (codePhrasing([out.note, ...out.missingEventIds,
-    ...out.extraEventIds, ...out.duplicateEventIds,
-    ...out.problems.flatMap((problem) => [problem.eventId, problem.issue])]
+  if (codePhrasing([out.note,
+    ...snapshotRows(field(coverage, 'missingEventIds'), 100),
+    ...snapshotRows(field(coverage, 'extraEventIds'), 100),
+    ...snapshotRows(field(coverage, 'duplicateEventIds'), 100),
+    ...snapshotRows(field(coverage, 'problems'), 100)
+      .flatMap((problem) => [field(problem, 'eventId'),
+        field(problem, 'issue')])]
     .filter(Boolean).join(' '))) {
     out.note = 'Coverage is stated from the board audit, never estimated.';
     out.missingEventIds = [];
@@ -1117,9 +1127,14 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     === 'Clean slips ship short or empty, never padded.' ? null : view.note;
   if (codePhrasing([view.source, suppliedNote, view.bundleKeyId,
     view.coverage?.note, view.freeTrialClaim?.generationId,
-    ...(view.coverage?.missingEventIds ?? []),
-    ...(view.coverage?.extraEventIds ?? []),
-    ...(view.coverage?.duplicateEventIds ?? []),
+    field(field(safe, 'freeTrialClaim'), 'generationId'),
+    ...snapshotRows(field(field(safe, 'coverage'), 'missingEventIds'), 100),
+    ...snapshotRows(field(field(safe, 'coverage'), 'extraEventIds'), 100),
+    ...snapshotRows(field(field(safe, 'coverage'), 'duplicateEventIds'), 100),
+    ...boardFixtures.flatMap((fixture) => [fixture.home, fixture.away,
+      fixture.league, fixture.pick, fixture.rationale]),
+    ...boardSlips.flatMap((slip) => [
+      slip.label === 'Booked.' ? null : slip.label]),
     ...(view.coverage?.problems ?? []).flatMap((problem) =>
       [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
@@ -1136,6 +1151,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       view.coverage.duplicateEventIds = [];
       view.freeTrialClaim = null;
     }
+    view.fixtures = boardFixtures.map((fixture) => ({ ...fixture,
+      home: null, away: null, league: null, pick: null, rationale: null,
+      runnerUp: null, labels: [], explanation: null }));
+    view.slips = [];
   }
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
   const userSlips = fenceAliases(boardSlips.filter(

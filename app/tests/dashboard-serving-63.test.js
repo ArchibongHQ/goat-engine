@@ -1164,3 +1164,36 @@ test('76 invalid code row keeps label and shortfall', () => {
   assert.match(row.label, /invalid/i);
   assert.equal(row.shortfall, 'thin pool');
 });
+
+test('77 unknown padded codes weakest coverage fixture ids', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    generation_id: 'code',
+    categories: [{ category: 'mystery_row', name: 'book testonx' }],
+    selections: [{ labels: ['teston'] }],
+    verdicts: { date: '2027-01-01',
+      fixture_universe_event_ids: ['code'],
+      verdicts: [{ eventId: 'sr:match:1', no_bet_reason: 'teston' }] },
+    codes: { date: '2027-01-01', codes: {},
+      fixture_universe_event_ids: ['code'],
+      slips: [{ category: 'STATS_BEST', status: 'booked', code: 'ABC123',
+        label: 'plain', trimmer: { weakestLegs: [{ game: 'code' }] },
+        legs: [{ market: 'teston', outcome: 'B' }] }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'sr:match:1', home: 'teston' }],
+    counts: {}, coverage: { missingEventIds: ['code'], problems: [],
+      note: 'plain' } }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('78 invalid label preserved every reset', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'STATS_BEST', name: 'Book Club',
+      status: 'booked', code: 'bad!', shortfall: 'thin pool' }],
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'bad!',
+        shortfall: 'thin pool',
+        legs: [{ market: 'Over', outcome: 'Over' }] }] } });
+  assert.match(JSON.stringify(clean), /invalid/i);
+  assert.ok(!JSON.stringify(clean.codes.slips).includes('Booked.'));
+});
