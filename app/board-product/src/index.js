@@ -1389,7 +1389,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     return raw.map((sub) => {
       const subCode = validBookingCode(readField(sub, 'code'));
       const state = readField(sub, 'state');
+      // Feeling Lucky is WhatsApp only, subentries included: a
+      // claiming subentry serves no code or link, siblings do.
       const served = readField(sub, 'codeExpired') !== true
+        && !rowFeelingClaim(sub)
         && subCode && (state == null
           || ['bookable', 'alias'].includes(state)) ? subCode : null;
       const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
@@ -2294,6 +2297,7 @@ export function cleanFeatured12(raw, reloadRecords) {
           const rawSubCode = readField(entry, 'code');
           const subCode = !expired
             && readField(entry, 'codeExpired') !== true
+            && !rowFeelingClaim(entry)
             && (subState == null
               || ['bookable', 'alias'].includes(subState))
             ? validBookingCode(rawSubCode) : null;
@@ -2466,14 +2470,22 @@ export function cleanFeatured12(raw, reloadRecords) {
     });
     if (bad) refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
     else {
+      // A refused single stays as a codeless named exception in
+      // leg order, so honest siblings keep serving and the
+      // parent code is the first live subentry code, never a
+      // refused subentry code.
       row.subentries = row.subentries.filter(
-        (entry) => entry.booking_reload_exact);
-      row.bookingCodes = [row.code,
-        ...row.subentries.slice(1).map((entry) => entry.code)]
+        (entry) => entry.booking_reload_exact || !entry.code);
+      const liveCodes = row.subentries.map((entry) => entry.code)
         .filter(Boolean);
-      if (row.subentries.length !== row.legs.length) {
+      if (row.subentries.length !== row.legs.length
+          || !liveCodes.length) {
         row.subentries = [];
         row.bookingCodes = [row.code];
+      } else {
+        row.code = liveCodes[0];
+        row.loadUrl = sportyBetLoadUrl(row.code);
+        row.bookingCodes = liveCodes;
       }
     }
   }
@@ -2571,9 +2583,20 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
           booking_reload_exact: proved,
           reload_code: proved ? subCode : null };
       });
+    // Basket parent code is the first live subentry code. When
+    // an earlier single was refused, that subentry exact reload
+    // record proves the parent code at its own leg.
+    const firstLive = subentries.findIndex((sub) =>
+      validBookingCode(readField(sub, 'code')));
+    const basketParentProved = rowId === 'featured12_singles_basket'
+      && firstLive >= 0
+      && validBookingCode(readField(subentries[firstLive], 'code'))
+        === code
+      && subentries[firstLive].booking_reload_exact === true;
     return { ...r, subentries,
-      booking_reload_exact: Boolean(code && entry
-        && entry.code === code && legsExact) };
+      booking_reload_exact: Boolean(code && ((entry
+        && entry.code === code && legsExact)
+        || basketParentProved)) };
   });
 }
 // Producer: attach exact reload records from a receipts artefact
@@ -2795,8 +2818,24 @@ function cleanCodesDoc(doc) {
       const featuredUnproved = rawCodes.length === 63 && i < 12
         && ['booked', 'short', 'alias'].includes(state)
         && readField(entry, 'booking_reload_exact') !== true;
-      const validCode = codeless || featuredUnproved ? null
+      let validCode = codeless || featuredUnproved ? null
         : validBookingCode(readField(entry, 'code'));
+      // Basket parent code is the first live subentry code: a
+      // Feeling Lucky claiming subentry code never prints as
+      // the parent code in the codes list either.
+      const entrySubs = snapshotRows(readField(entry, 'subentries'), 50);
+      if (validCode && entrySubs.length
+          && (readField(entry, 'category') === 'singles_basket'
+            || readField(entry, 'key') === 'singles_basket')) {
+        const liveSubCodes = entrySubs
+          .filter((sub) => !rowFeelingClaim(sub)
+            && readField(sub, 'codeExpired') !== true)
+          .map((sub) => validBookingCode(readField(sub, 'code')))
+          .filter(Boolean);
+        if (!liveSubCodes.includes(validCode)) {
+          validCode = liveSubCodes[0] ?? null;
+        }
+      }
       const downgraded = !codeless && !validCode;
       return {
         section: rawCodes.length === 63 && i < 12 ? 'featured12' : 'adopted51',

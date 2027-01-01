@@ -7,7 +7,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import {
   BOARD_51_DEFS, FEATURED12_DEFS, boardFromCodes, collectBoardCodes,
   dashboard51Surface, scrubServedPayload,
-  dashboard63Surface, sanitizeBoardPayload, signBundle, tierReadModel,
+  cleanServedRow, dashboard63Surface,
+  sanitizeBoardPayload, signBundle, tierReadModel,
 } from '../board-product/src/index.js';
 import { boardForTier } from '../public-app/board-feed.mjs';
 
@@ -2363,4 +2364,38 @@ test('137 honest mint stamp survives collect and scrub', () => {
   const forged = scrubServedPayload({ categories: [{
     ...row, codeIssuedAt: 'TEST99' }] }, codes);
   assert.equal(forged.categories[0].codeIssuedAt, null);
+});
+
+test('138 feeling lucky basket subentry serves no code', () => {
+  // Feeling Lucky is WhatsApp only. A basket subentry claiming
+  // that identity must not print its code on any serving path,
+  // while an honest sibling subentry keeps serving.
+  const leg = (i) => ({ event_id: `e${i}`, market: 'Over/Under',
+    specifier: 'total=2.5', outcome: 'Over' });
+  const sub = (i, code, extra = {}) => ({
+    subentry_id: `singles_basket:0${i}`, subentry_index: i,
+    state: 'bookable', code, legs: [leg(i)], ...extra });
+  const claim = { name: 'Feeling Lucky', category: 'feeling_lucky' };
+  const row = cleanServedRow({ category: 'singles_basket',
+    status: 'booked',
+    subentries: [sub(1, 'TEST01', claim), sub(2, 'TEST02')] },
+  { category: 'singles_basket', name: 'Singles Basket' });
+  assert.deepEqual(row.subentries.map((x) => x.code),
+    [null, 'TEST02']);
+  assert.equal(row.subentries[0].loadUrl, null);
+  assert.equal(row.subentries[0].state, 'named_exception');
+  const doc = codes63();
+  const basket = doc.codes.find((e) => e.category === 'singles_basket');
+  const claimedCode = basket.subentries[0].code;
+  basket.subentries[0] = { ...basket.subentries[0], ...claim };
+  const rows = dashboard63Surface(boardFromCodes(doc),
+    { tier: 'odogwu' });
+  const served = rows.find((r) => r.category === 'singles_basket');
+  assert.ok(!JSON.stringify(served).includes(claimedCode),
+    JSON.stringify(served));
+  assert.ok(served.code || served.subentries?.some((x) => x.code),
+    'honest sibling still serves');
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    codes: doc });
+  assert.ok(!JSON.stringify(clean).includes(claimedCode));
 });
