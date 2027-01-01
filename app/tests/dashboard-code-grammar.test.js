@@ -291,3 +291,28 @@ test('daily and context apply basket identity gates', () => {
   ])];
   assert.doesNotMatch(slipCards(sameLeg), /data-copy=/);
 });
+
+
+test('duplicate leg identity canonicalises key order case aliases', () => {
+  const { dailyBoardSummary, slipCards, featured12Cards } =
+    clientRender();
+  const adopted = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'E1', market: 'M', outcome: 'O' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { selection: ' o ', market_name: 'm', event_id: 'e1' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(adopted), /data-copy=/);
+  assert.equal(dailyBoardSummary({ slips: adopted }).ready, 0);
+  const featured = { slips: [featuredBasket([
+    sub('featured12_singles_basket:01', 1, 'TEST01', {
+      legIdentity: 'E1 M O',
+    }),
+    sub('featured12_singles_basket:02', 2, 'TEST02', {
+      legIdentity: ' e1 m o ',
+    }),
+  ])] };
+  assert.doesNotMatch(featured12Cards(featured), /data-copy=/);
+});
