@@ -17,6 +17,9 @@ import { CLOSEOUT_ARTEFACT_FILES } from './closeout-artefact-loaders.mjs';
 import {
   produceMobileMotionProof,
 } from '../public-app/mobile-motion-proof-producer.mjs';
+import {
+  BOARD_51_DEFS, CATEGORY_DEFS,
+} from '../board-product/src/index.js';
 
 // Producer identities stamped on the artefacts, so the operator
 // binding recorded for the closeout can name these producers as
@@ -236,19 +239,65 @@ const isFeelingLuckyClaim = (row) => {
   }
   return false;
 };
-const SAFE_TEXT_KEYS = new Set(['category', 'row_id', 'source_key',
-  'key', 'section', 'name', 'status', 'primary_state', 'alias_of',
-  'generation_id', 'generationId', 'fixture', 'market', 'outcome',
-  'selection', 'event_id', 'league', 'home', 'away', 'note', 'reason']);
-const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
+// Registry display names by category, derived from the board
+// product registry that defines the 51 adopted rows and the core
+// categories, plus the Featured registry above. A row name is
+// identity text: it must be the registry name (or a registry
+// alias) for that row category. It is never judged by spelling,
+// so Steady 2, Bold 10 and Stats Best 40 serve on their own rows
+// and refuse on any other row.
+const REGISTRY_NAMES = (() => {
+  const byCategory = new Map();
+  const add = (category, names) => {
+    const set = byCategory.get(category) || new Set();
+    for (const name of names) if (name) set.add(name);
+    byCategory.set(category, set);
+  };
+  for (const def of BOARD_51_DEFS) {
+    add(def.category, [def.name, ...def.aliases]);
+  }
+  for (const def of CATEGORY_DEFS) add(def.category, [def.name]);
+  for (const [key, value] of FEATURED_REGISTRY) {
+    add('featured12_' + key, [value[0]]);
+    add(key, [value[0]]);
+  }
+  return byCategory;
+})();
+// A fixture identity names two sides around a v or vs separator.
+// A single-token fixture is not a fixture identity.
+const fixtureIdentity = (value) => {
+  if (typeof value !== 'string') return false;
+  const sides = value.trim().split(/\s+(?:v|vs\.?)\s+/i);
+  return sides.length >= 2
+    && /[A-Za-z0-9]/.test(sides[0])
+    && /[A-Za-z0-9]/.test(sides.slice(1).join(' '));
+};
+// Extra code claim fence, structural form. Identity text is
+// bound, not shape judged: leg fixture, market and outcome bind
+// to the reload record leg tuple checked in
+// produceBookingReceipts, row name binds to the registry name
+// for the category, generation binds to the board generation,
+// date binds to the calendar, event identity and specifier bind
+// to their grammars. No club, league or display name is judged
+// as a code token by spelling, and no word list decides. What
+// refuses is a code claim in a field that carries no identity:
+// a code-like key, a sharecode link, an unknown field, or free
+// text presenting an uppercase six-character token as a code
+// (whole field, after a code cue, split across separators, or
+// carrying a digit anywhere in free text). A booking code is
+// uppercase, so lowercase words are not code claims. Descriptive
+// uppercase words inside a sentence are not claims either.
+const hasExtraCodeClaim = (rawRow, allowedCodes, category,
+  boardGeneration) => {
   if (!rawRow || typeof rawRow !== 'object') return false;
   const allowed = new Set([...allowedCodes, category,
     'BOOKED', 'EMPTY', 'ALIAS', 'SHORT', 'SHORT_SHIPPED']);
   const seen = new WeakSet();
-  const stack = [[rawRow, null]];
+  // Stack entries: value, key, isLegField, parentIsLegsArray.
+  const stack = [[rawRow, null, false, false]];
   let nodes = 0;
   while (stack.length) {
-    const [value, key] = stack.pop();
+    const [value, key, isLegField, parentIsLegs] = stack.pop();
     nodes += 1;
     if (nodes > 100000) return true;
     if (typeof value === 'number') {
@@ -258,9 +307,6 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         return true;
       }
     } else if (typeof value === 'string') {
-      const identityKeys = ['category', 'row_id', 'source_key', 'key',
-        'section', 'status', 'primary_state', 'alias_of', 'name',
-        'generation_id', 'generationId', 'date'];
       const featuredKeys = [...FEATURED_REGISTRY.keys()];
       const knownByKey = {
         category: ADOPTED_51.has(value) || featuredKeys.includes(value)
@@ -276,110 +322,105 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           'named_exception'].includes(value),
         alias_of: ADOPTED_51.has(value)
           || featuredKeys.some((k) => value === 'featured12_' + k),
-        name: [...FEATURED_REGISTRY.values()].some((v) => value === v[0])
-          || ['Steady 5', 'Double Pick', 'Goal Rush', 'Lottery Ticket',
-            'Single Pick', 'Singles Basket'].includes(value),
       };
-      if (identityKeys.includes(key) && knownByKey[key]) continue;
+      if (key in knownByKey && knownByKey[key]) continue;
+      if (key === 'name') {
+        const bound = REGISTRY_NAMES.get(category);
+        const lawful = bound
+          ? bound.has(value)
+          : [...REGISTRY_NAMES.values()]
+            .some((names) => names.has(value));
+        if (!lawful) return true;
+        continue;
+      }
       if (['generation_id', 'generationId'].includes(key)) {
-        const gen = value.trim();
-        const genGroups = gen.match(/[A-Za-z0-9]+/g) || [];
-        let genBad = !/^[A-Za-z0-9][A-Za-z0-9-]{0,255}$/.test(gen)
-          && !/^\d{4}-\d{2}-\d{2}-[a-z]+-\d+-[a-f0-9]+$/.test(gen);
-        if (/^\d{4}-\d{2}-\d{2}-[a-z]+-\d+-[a-f0-9]+$/.test(gen)
-            || /^gen\d{8}$/.test(gen)) continue;
-        for (let i = 0; i < genGroups.length && !genBad; i += 1) {
-          let token = '';
-          for (let j = i; j < genGroups.length && token.length < 6; j += 1) {
-            token += genGroups[j];
-            if (token.length === 6 && !allowed.has(token)
-                && ((/[A-Za-z]/.test(token) && /[0-9]/.test(token))
-                  || /^[A-Za-z]{6}$/.test(token))) genBad = true;
-          }
+        // Generation identity binds to the board generation. Any
+        // other value, however it is spelled, is not this board.
+        if (!boardGeneration
+            || value.trim() !== String(boardGeneration).trim()) {
+          return true;
         }
-        if (!genBad && /[A-Za-z0-9]{7,}/.test(gen)) {
-          for (const word of gen.match(/[A-Za-z0-9]{7,}/g) || []) {
-            for (let i = 0; i + 6 <= word.length; i += 1) {
-              const token = word.slice(i, i + 6);
-              if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
-                genBad = true;
-              }
-            }
-          }
-        }
-        if (genBad) return true;
         continue;
       }
       if (key === 'date') {
         const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (!match || Number(match[2]) < 1 || Number(match[2]) > 12
-            || Number(match[3]) < 1 || Number(match[3]) > 31
-            || Number(match[3]) > [31, 29, 31, 30, 31, 30, 31, 31, 30,
-              31, 30, 31][Number(match[2]) - 1]) return true;
+        if (!match) return true;
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const leap = year % 4 === 0
+          && (year % 100 !== 0 || year % 400 === 0);
+        const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31,
+          31, 30, 31, 30, 31][month - 1];
+        if (month < 1 || month > 12 || day < 1 || day > monthDays) {
+          return true;
+        }
         continue;
-      }
-      if (key === 'name') {
-        const registryNames = ['1,000 odds target', '100 odds target', '3 odds', '3.0 Odds Enhanced', 'Arbiter Best 40', 'Banker Treble', 'Bold 10', 'Bold 20', 'Both teams to score (BTTS)', 'Clean Sheet', 'Corners 10', 'Corners Rush 10', 'Double Pick', 'EV+ Six', 'Either team to win a half ladder', 'Evening kickoffs', 'GOAT only Best 40', 'Goal Rush', 'Halves 10', 'Ladder: Either team to win a half', 'Ladder: Over 1.5 goals', 'Ladder: Over 2.5 goals', 'Long 100+', 'Long 50', 'Lottery ticket', 'Lower Level Fixtures', 'Morning kickoffs', 'NONSENIOR', 'Non-senior', 'Oracle and GOAT Agreement 40', 'Oracle and GOAT Best 40', 'Oracle only Best 40', 'Over 1.5 goals ladder', 'Over 2.5 goals ladder', 'Overnight', 'Single Pick', 'Singles Basket', 'Singles Basket (separate codes)', 'Stats Best 40', 'Stats Best 40 (Top 10)', 'Stats Best 40 (Top 5)', 'Stats: Cards', 'Stats: Corners', 'Stats: Correct score', 'Stats: Fouls', 'Stats: Goals', 'Stats: Halves', 'Stats: Offsides', 'Stats: Player shots', 'Stats: Result & handicap', 'Stats: Shots', 'Stats: Team goals', 'Steady 2', 'Steady 5', 'TOP39', 'Top 20', 'Top best 40 (price only)', 'Value Picks', 'corners_rush_10', 'double_pick', 'evening_kickoffs', 'ladder_either_half', 'ladder_over_15', 'ladder_over_25', 'morning_kickoffs', 'stats_best_40', 'stats_best_40_top_10', 'stats_best_40_top_5', 'stats_btts', 'stats_cards', 'stats_corners', 'stats_correct_score', 'stats_fouls', 'stats_goals', 'stats_halves', 'stats_offsides', 'stats_player_shots', 'stats_result_handicap', 'stats_shots', 'stats_team_goals', 'target_1000_odds', 'target_100_odds', 'top_20', 'top_best_40_price_only', 'xG 10'];
-        if (knownByKey.name || registryNames.includes(value)) continue;
-        return true;
       }
       if (key === 'event_id') {
-        if (!/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) return true;
+        if (!/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) {
+          return true;
+        }
         continue;
+      }
+      if (key === 'specifier') {
+        const text = value.trim();
+        if (text && !/^[+-]?[0-9]+(\.[0-9]+)?$/.test(text)) {
+          return true;
+        }
+        continue;
+      }
+      if (isLegField) {
+        // Leg identity and descriptive fields. Fixture must name
+        // two sides; the rest bind through the reload leg tuple
+        // and are never spelling-judged.
+        if (key === 'fixture' && !fixtureIdentity(value)) {
+          return true;
+        }
+        if (['fixture', 'market', 'outcome', 'selection', 'home',
+          'away', 'league', 'family', 'pick'].includes(key)) {
+          continue;
+        }
       }
       let decoded = value;
       for (let i = 0; i < 3; i += 1) {
         try { decoded = decodeURIComponent(decoded); } catch { break; }
       }
-      for (const match of decoded.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
+      for (const match of decoded
+        .matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
         if (!allowed.has(match[1])) return true;
       }
-      const textField = SAFE_TEXT_KEYS.has(key)
-        || ['note', 'reason', 'shortfall_reason', 'shortfallReason',
-          'date', 'generation_id', 'generationId'].includes(key);
-      const tokenRefuses = (token) => {
-        if (allowed.has(token)) return false;
-        const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
-        const upperToken = /^[A-Z0-9]{6}$/.test(token);
-        if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
-        const knownWord = ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
-          || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
-            && !'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(token)
-            && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN',
-              'WINDOW', 'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN']
-              .includes(token));
-        const sequenceToken = upperToken && ([...token].every((ch, i) =>
-            i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
-          || [...token].every((ch, i) =>
-            i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
-          || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
-          || 'POIUYTREWQLKJHGFDSAMNBVCXZ'.includes(token)
-          || !/[AEIOU]/.test(token)
-          || token.includes('XYZ') || token.includes('ABC')
-          );
-        const repeated = token[1] === token[3] && token[3] === token[5]
-          && token[2] === token[4];
-        return letterDigit || (upperToken && (!knownWord || repeated))
-          || (/^[a-z]{6}$/.test(token)
-            && ['fixture', 'note', 'reason'].includes(key)
-            && ['banana', 'orange', 'silver', 'purple', 'golden',
-              'window', 'castle', 'bridge', 'market', 'garden']
-              .includes(token));
-      };
-      for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
-        if (tokenRefuses(match[0])) return true;
+      const codeLikeKey = Boolean(key
+        && /code|share|link|url|href/i.test(key));
+      const whole = decoded.trim();
+      if (/^[A-Za-z0-9]{6}$/.test(whole) && !allowed.has(whole)
+          && (codeLikeKey || /^[A-Z0-9]{6}$/.test(whole))) {
+        return true;
       }
-      const groups = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
-        .map((match) => match[0])
+      // Free-text tokens: a digit-bearing uppercase token anywhere
+      // is a code claim; an all-letter uppercase token is a claim
+      // only beside a code cue word.
+      const words = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
+        .map((match) => match[0]);
+      const cues = new Set(['use', 'code', 'share', 'load', 'enter',
+        'try', 'booking', 'claim']);
+      for (let i = 0; i < words.length; i += 1) {
+        const token = words[i];
+        if (!/^[A-Z0-9]{6}$/.test(token) || allowed.has(token)) {
+          continue;
+        }
+        if (/[0-9]/.test(token)) return true;
+        const before = (words[i - 1] || '').toLowerCase();
+        const after = (words[i + 1] || '').toLowerCase();
+        if (cues.has(before) || cues.has(after)) return true;
+      }
+      // Split claims: groups joining to one uppercase token, such
+      // as BAN ANA or TEST-09, refuse. Lawful joined forms are
+      // the registry line names and calendar dates.
+      const groups = words
         .filter((group) => !['v', 'vs'].includes(group.toLowerCase()));
       const lawfulWindow = (slice, token) => {
-        const upper = token.toUpperCase();
-        if (['note', 'reason', 'name'].includes(key)
-            && ['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40'].includes(upper)) {
-          return true;
-        }
-        if (['market', 'outcome', 'selection', 'pick', 'family', 'note', 'reason'].includes(key)
-            && /^(over|under)[0-9]+$/i.test(token)) {
+        if (['FINAL4', 'TEMPO6', 'BEST40'].includes(token)) {
           return true;
         }
         const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun',
@@ -391,45 +432,35 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       };
       for (let i = 0; i < groups.length; i += 1) {
         let token = '';
-        for (let j = i; j < groups.length && token.length < 6; j += 1) {
+        for (let j = i; j < groups.length && token.length < 6;
+          j += 1) {
           token += groups[j];
-          const slice = groups.slice(i, j + 1);
-          const lineWindow = ['market', 'outcome', 'selection', 'pick', 'family'].includes(key)
-            && /^(over|under)[0-9]+$/i.test(token);
-          if ((j > i || groups[i].length === 6) && token.length === 6
-              && !lineWindow
-              && !lawfulWindow(slice, token)
-              && !(key === 'fixture' && slice.length > 1
-                && /^[A-Za-z]{6}$/.test(token)
-                && slice.every((g) => g.length <= 3
-                  && !/[aeiou]/i.test(g)))
-              && tokenRefuses(token)) {
+          if (j > i && token.length === 6
+              && /^[A-Z0-9]{6}$/.test(token)
+              && !allowed.has(token)
+              && !lawfulWindow(groups.slice(i, j + 1), token)) {
             return true;
           }
         }
       }
-      for (const match of decoded.matchAll(/\b[A-Za-z0-9]{7,}\b/g)) {
-        const word = match[0];
-        if (!/[0-9]/.test(word)) continue;
-        if (['category', 'row_id', 'source_key', 'key', 'section', 'name',
-            'status', 'primary_state', 'alias_of', 'generation_id',
-            'generationId', 'league', 'home', 'away', 'date'].includes(key)) continue;
+      // Longer uppercase words carrying a digit hide a code
+      // window, such as TEST09X.
+      for (const word of words) {
+        if (word.length <= 6 || !/^[A-Z0-9]+$/.test(word)
+            || !/[0-9]/.test(word)) continue;
         for (let i = 0; i + 6 <= word.length; i += 1) {
-          if (tokenRefuses(word.slice(i, i + 6))) return true;
-        }
-      }
-      const token = value.trim();
-      if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
-        const codeLikeKey = key && /code|share|link|url|href/i.test(key);
-        const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
-        if (codeLikeKey || letterDigit || !SAFE_TEXT_KEYS.has(key)) {
-          return true;
+          const token = word.slice(i, i + 6);
+          if (/[0-9]/.test(token) && !allowed.has(token)) {
+            return true;
+          }
         }
       }
     } else if (Array.isArray(value)) {
       if (seen.has(value)) continue;
       seen.add(value);
-      for (const item of value) stack.push([item, key]);
+      for (const item of value) {
+        stack.push([item, key, false, key === 'legs']);
+      }
     } else if (value && typeof value === 'object') {
       if (seen.has(value)) continue;
       seen.add(value);
@@ -438,13 +469,13 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
             && !allowed.has(childKey)
             && ((/[A-Za-z]/.test(childKey) && /[0-9]/.test(childKey))
               || /^[A-Z0-9]{6}$/.test(childKey))) return true;
-        stack.push([item, childKey]);
+        stack.push([item, childKey, parentIsLegs, false]);
       }
     }
   }
   return false;
 };
-function bookedPopulation(board) {
+function bookedPopulation(board, boardGeneration) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
     ? featured : obj(featured)?.slips;
@@ -548,7 +579,8 @@ function bookedPopulation(board) {
         }
       }
     }
-    if (hasExtraCodeClaim(rawRow, allowedCodes, category)) {
+    if (hasExtraCodeClaim(rawRow, allowedCodes, category,
+        boardGeneration)) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!nonEmpty(category)) {
@@ -824,10 +856,14 @@ function bookedPopulation(board) {
 // against the loaded board. Completeness is proven, not assumed:
 // every booked code in the population must carry at least one
 // exact reload record naming one of its categories, the exact
-// code and the board generation, so a partial set can never earn
-// pipeline proof while other booked categories were never
-// reload-verified. Records naming a category or code outside the
-// population, a wrong generation, a non-exact reload or a
+// code, the board generation and the exact leg tuple (fixture,
+// market, outcome, specifier, event identity) the board row
+// carries, so a partial set can never earn pipeline proof while
+// other booked categories were never reload-verified, and leg
+// identity text is proved by the record instead of judged by
+// spelling. Records naming a category or code outside the
+// population, a wrong generation, a non-exact reload, a leg
+// tuple the board row does not carry, or a
 // duplicate category refuse the whole artefact, never a partial
 // receipt set. One receipt is emitted per booked code, naming
 // every category that code serves, because identical sets alias
@@ -838,7 +874,8 @@ function bookedPopulation(board) {
 export function produceBookingReceipts(board, reloadRecords) {
   const identity = boardIdentity(board);
   if (!identity) return refuse('booking_receipts_board_unbound');
-  const population = bookedPopulation(board);
+  const population = bookedPopulation(board,
+    identity.generation_id);
   if (typeof population === 'string') return refuse(population);
   if (population.size === 0) return refuse('booking_receipts_no_booked_codes');
   const records = arr(reloadRecords);
@@ -849,25 +886,6 @@ export function produceBookingReceipts(board, reloadRecords) {
   const categoryCode = new Map();
   for (const [code, categories] of population) {
     for (const category of categories) categoryCode.set(category, code);
-  }
-  const seenCategories = new Set();
-  const verifiedCodes = new Set();
-  for (const record of records) {
-    const r = obj(record);
-    const generation = r?.generation_id ?? r?.generationId;
-    const reloadExact = r?.booking_reload_exact ?? r?.reload_exact;
-    if (!r || !nonEmpty(r.category) || !nonEmpty(r.code)
-      || seenCategories.has(r.category)
-      || categoryCode.get(r.category) !== r.code
-      || generation !== identity.generation_id
-      || reloadExact !== true) {
-      return refuse('booking_receipts_record_unbound');
-    }
-    seenCategories.add(r.category);
-    verifiedCodes.add(r.code);
-  }
-  if (verifiedCodes.size !== population.size) {
-    return refuse('booking_receipts_incomplete');
   }
   const legsByCategory = new Map();
   for (const row of [...(board?.slips || []), ...(board?.board51 || []),
@@ -889,6 +907,37 @@ export function produceBookingReceipts(board, reloadRecords) {
           event_id: leg.event_id ?? '' }]);
       });
     }
+  }
+  const legTuple = (leg) => JSON.stringify(
+    [leg?.fixture, leg?.market, leg?.outcome,
+      leg?.specifier ?? '', leg?.event_id ?? '']
+      .map((v) => typeof v === 'string' ? 'string:' + v
+        : v == null ? ''
+          : typeof v === 'number' ? 'number:' + v
+            : 'object:' + JSON.stringify(v)));
+  const legSetOf = (legs) => Array.isArray(legs)
+    ? JSON.stringify(legs.map(legTuple).sort()) : null;
+  const seenCategories = new Set();
+  const verifiedCodes = new Set();
+  for (const record of records) {
+    const r = obj(record);
+    const generation = r?.generation_id ?? r?.generationId;
+    const reloadExact = r?.booking_reload_exact ?? r?.reload_exact;
+    if (!r || !nonEmpty(r.category) || !nonEmpty(r.code)
+      || seenCategories.has(r.category)
+      || categoryCode.get(r.category) !== r.code
+      || generation !== identity.generation_id
+      || reloadExact !== true
+      || legSetOf(r.legs) === null
+      || legSetOf(r.legs)
+        !== legSetOf(legsByCategory.get(r.category))) {
+      return refuse('booking_receipts_record_unbound');
+    }
+    seenCategories.add(r.category);
+    verifiedCodes.add(r.code);
+  }
+  if (verifiedCodes.size !== population.size) {
+    return refuse('booking_receipts_incomplete');
   }
   const receipts = [...population].map(([code, categories]) => ({
     category: categories.find((c) => !c.includes('#')) ?? categories[0],

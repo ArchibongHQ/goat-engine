@@ -60,6 +60,8 @@ const capture = {
 const reload = [{
   category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
   booking_reload_exact: true,
+  legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+    specifier: '1.5', event_id: 'sr:match:1' }],
 }];
 const folder = () => mkdtempSync(join(tmpdir(), 'closeout-producers-'));
 
@@ -169,6 +171,8 @@ test('booking receipts prove completeness over the booked population', () => {
     {
       category: 'single_pick', code: 'ABC123', generation_id: 'g1',
       booking_reload_exact: true,
+      legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes',
+        specifier: '1.5', event_id: 'sr:match:2' }],
     },
   ]);
   assert.equal(complete.ok, true);
@@ -210,6 +214,9 @@ test('alias codes and featured rows join the booked population', () => {
     {
       category: 'featured12_value_six', code: 'ABC123',
       generation_id: 'g1', booking_reload_exact: true,
+      legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i,
+        market: 'Over', outcome: 'Yes', specifier: '1.5',
+        event_id: 'sr:match:'+i })),
     },
   ]);
   assert.equal(produced.ok, true);
@@ -541,6 +548,16 @@ test('round 19 lawful caps pass and split codes refuse', () => {
     });
     return { ...board, board51, slips: board51 };
   };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
   for (const mutate of [
     (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'FULHAM v WOLVES'; },
     (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'MAN UNITED v CELTIC'; },
@@ -548,7 +565,9 @@ test('round 19 lawful caps pass and split codes refuse', () => {
     (row) => { if (row.category === 'steady_2') row.note = 'UNITED won at home'; },
     (row) => { if (row.category === 'steady_2') row.legs[0].event_id = 'sr:match:123456'; },
   ]) {
-    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, true);
+    const mutated = mirror(mutate);
+    assert.equal(
+      produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
   }
   for (const mutate of [
     (row) => { if (row.category === 'steady_2') row.note = 'use %54EST09 today'; },
@@ -556,6 +575,77 @@ test('round 19 lawful caps pass and split codes refuse', () => {
     (row) => { if (row.category === 'steady_2') { row.legs[0].market = '1st Half Over'; row.legs[0].outcome = 'Yes'; delete row.legs[0].specifier; } },
     (row) => { if (row.category === 'steady_2') row.legs[0].specifier = 'banana'; },
   ]) {
-    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, false);
+    const mutated = mirror(mutate);
+    assert.equal(
+      produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
   }
+});
+
+test('round 36 identity text binds to reload and registry, not shape', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // Honest identity text serves however it is spelled, because the
+  // reload record proves the exact leg tuple and the name is the
+  // registry name for the row category.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'BAYERN v DORTMUND'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'GOLDEN Arrows v CASTLE'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'MONACO v LYON'; },
+    (row) => { if (row.category === 'steady_2') row.name = 'Steady 2'; },
+    (row) => { if (row.category === 'steady_2') row.name = 'Double Pick'; },
+    (row) => { if (row.category === 'STATS_BEST') row.name = 'Stats Best 40'; },
+    (row) => { if (row.category === 'bold_10') row.name = 'Bold 10'; },
+    (row) => { if (row.category === 'steady_2') row.generation_id = 'g1'; },
+    (row) => { if (row.category === 'steady_2') row.date = '2028-02-29'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(
+      produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+  // Forged identity refuses: fixture text the reload record does
+  // not prove, a name bound to another category, a generation
+  // that is not the board generation, an impossible date, and a
+  // code claim in free text.
+  const splitFixture = mirror((row) => {
+    if (row.category === 'steady_2') row.legs[0].fixture = 'BAN v ANA';
+  });
+  assert.equal(
+    produceBookingReceipts(splitFixture, reloadFor(mirror(() => {}))).ok,
+    false);
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'TEST09'; },
+    (row) => { if (row.category === 'steady_2') row.name = 'Bold 10'; },
+    (row) => { if (row.category === 'steady_2') row.name = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.generation_id = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.date = '2027-02-31'; },
+    (row) => { if (row.category === 'steady_2') row.date = '2027-02-29'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'use TEST09 today'; },
+    (row) => { if (row.category === 'steady_2') row.extra = 'BANANA'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(
+      produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
+  }
+  // A reload record with no leg tuple proves nothing.
+  assert.equal(produceBookingReceipts(mirror(() => {}), [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+  }]).ok, false);
 });

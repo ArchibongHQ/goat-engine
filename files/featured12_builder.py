@@ -739,61 +739,24 @@ def _specifier_complete(leg):
     return spec_ok
 
 def _leg_text_clean(leg):
-    """Refuse a second code shaped token in leg text fields, fenced
-    by field: parsed lines pass in market and outcome, event
-    identity must match the Sportradar grammar, known club words
-    pass, longer all-letter words pass."""
-    known={"FULHAM","WOLVES","CELTIC","UNITED","LALIGA","GETAFE",
-           "GIRONA","NAPOLI","TORINO","ZWOLLE","VIPERS","EXETER",
-           "BURTON","LONDON","MADRID","BERLIN","HEARTS","DUNDEE",
-           "SPARTA","SLAVIA","DINAMO","MORTON","QUEENS","ALBION",
-           "ROVERS","BOLTON","OXFORD","GDANSK","ZABRZE","TRNAVA"}
-    def known_word(token):
-        return token in known or (token.isupper() and token.isalpha()
-            and any(c in "AEIOU" for c in token)
-            and token not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-            and token not in {"BANANA","ORANGE","SILVER","PURPLE",
-                "GOLDEN","WINDOW","CASTLE","BRIDGE","MARKET",
-                "GARDEN"})
-    def bad(token,field):
-        if token.isdigit():
-            return False
-        if any(c.isalpha() for c in token) \
-                and any(c.isdigit() for c in token):
-            if field in ("market","outcome") and re.fullmatch(
-                    r"(over|under)[0-9]+",token,re.I):
-                return False
-            return True
-        return token.isupper() and token.isalpha() \
-            and not known_word(token)
-    def field_bad(text,field):
-        groups=[g for g in re.findall(r"[A-Za-z0-9]+",str(text or ""))
-                if g.lower() not in ("v","vs")]
-        for i in range(len(groups)):
-            token=""
-            for j in range(i,len(groups)):
-                token+=groups[j]
-                if len(token)>6:
-                    break
-                if len(token)==6 and not (field=="fixture"
-                        and j>i and token.isalpha()
-                        and all(len(g)<=3 and not any(
-                            c in "aeiouAEIOU" for c in g)
-                            for g in groups[i:j+1])) \
-                        and bad(token,field):
-                    return True
-        for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",str(text or "")):
-            if not any(c.isdigit() for c in word):
-                continue
-            for i in range(len(word)-5):
-                if bad(word[i:i+6],field):
-                    return True
+    """Leg identity text is bound, not shape judged.
+
+    Fixture, market and outcome are identity fields: a code prints
+    only when the reload record proves the exact leg tuple
+    (fixture, market, outcome, specifier, event_id) for that code,
+    so spelling a club name like a code token proves nothing and
+    refusing it breaks lawful boards. What this fence checks is
+    identity shape only: the fixture names two sides around a
+    v or vs separator, and the event identity matches the
+    Sportradar grammar. A single-token fixture is not a fixture
+    identity and refuses."""
+    fixture=leg.get("fixture")
+    if not isinstance(fixture,str):
         return False
-    if field_bad(leg.get("fixture"),"fixture"):
-        return False
-    if field_bad(leg.get("market"),"market"):
-        return False
-    if field_bad(leg.get("outcome"),"outcome"):
+    sides=re.split(r"\s+(?:v|vs\.?)\s+",fixture.strip(),
+                   maxsplit=1,flags=re.I)
+    if len(sides)!=2 or not all(
+            re.search(r"[A-Za-z0-9]",side) for side in sides):
         return False
     return bool(re.fullmatch(r"(sr:match:[0-9]+|[0-9]+)",
                              str(leg.get("event_id") or "")))

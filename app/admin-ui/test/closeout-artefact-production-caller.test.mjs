@@ -54,6 +54,8 @@ const capture = {
 const reload = [{
   category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
   booking_reload_exact: true,
+  legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+    specifier: '1.5', event_id: 'sr:match:1' }],
 }];
 const runFolder = () => mkdtempSync(join(tmpdir(), 'closeout-run-'));
 

@@ -469,6 +469,40 @@ class ReviewBlockers(unittest.TestCase):
         self.assertEqual(f._slip_identity(deep)[1],
                          "FEELING_LUCKY_BOARD_REFUSED")
 
+    def test_round36_leg_text_binds_to_reload_identity_not_shape(self):
+        # Honest club spellings render their proved code because
+        # the reload record proves the exact leg tuple; fixture
+        # text the record does not prove, and a single-token
+        # fixture, render no code.
+        def render(fixture, record_fixture=None):
+            leg_row = {"fixture": fixture, "market": "Over",
+                       "outcome": "Yes", "specifier": "1.5",
+                       "bookie_odds": 1.9, "event_id": "sr:match:1"}
+            record_leg = dict(
+                leg_row, fixture=record_fixture or fixture)
+            slip = {"key": "single_pick",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "status": "BOOKED", "primary_state": "bookable",
+                    "booking_code": "ABC123", "legs": [leg_row]}
+            return f.render_featured12_html({
+                "generation_id": "g1", "slips": [slip],
+                "reload_records": [{
+                    "category": "featured12_single_pick",
+                    "code": "ABC123", "generation_id": "g1",
+                    "booking_reload_exact": True,
+                    "legs": [record_leg]}],
+                "rejected_audit_log": []})
+        self.assertIn("shareCode=ABC123",
+                      render("BAYERN v DORTMUND"))
+        self.assertIn("shareCode=ABC123",
+                      render("GOLDEN Arrows v CASTLE"))
+        self.assertNotIn("shareCode=ABC123",
+                         render("BAN v ANA", "A v B"))
+        self.assertNotIn("shareCode=ABC123", render("TEST09"))
+
 
 if __name__ == "__main__":
     unittest.main()

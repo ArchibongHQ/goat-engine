@@ -835,48 +835,19 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  const knownWord = (token) => ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
-    || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
-      && !'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.includes(token)
-      && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN', 'WINDOW',
-        'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN'].includes(token));
-  const tokenBad = (token, field) => {
-    if (/^[0-9]{6}$/.test(token)) return false;
-    if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
-      if (['market', 'outcome'].includes(field)
-          && /^(over|under)[0-9]+$/i.test(token)) return false;
-      return true;
-    }
-    return /^[A-Z]{6}$/.test(token) && !knownWord(token);
-  };
-  const fieldBad = (text, field) => {
-    const groups = [...String(text || '').matchAll(/[A-Za-z0-9]+/g)]
-      .map((match) => match[0])
-      .filter((group) => !['v', 'vs'].includes(group.toLowerCase()));
-    for (let i = 0; i < groups.length; i += 1) {
-      let token = '';
-      for (let j = i; j < groups.length && token.length < 6; j += 1) {
-        token += groups[j];
-        const slice = groups.slice(i, j + 1);
-        if (token.length === 6
-            && !(field === 'fixture' && slice.length > 1
-              && /^[A-Za-z]{6}$/.test(token)
-              && slice.every((g) => g.length <= 3 && !/[aeiou]/i.test(g)))
-            && tokenBad(token, field)) return true;
-      }
-    }
-    return [...String(text || '').matchAll(/\b[A-Za-z0-9]{7,}\b/g)]
-      .some((match) => {
-        const word = match[0];
-        if (!/[0-9]/.test(word)) return false;
-        for (let i = 0; i + 6 <= word.length; i += 1) {
-          if (tokenBad(word.slice(i, i + 6), field)) return true;
-        }
-        return false;
-      });
-  };
-  const fixtureCodeToken = fieldBad(fixture, 'fixture')
-    || fieldBad(market, 'market') || fieldBad(outcome, 'outcome')
+  // Leg identity text is bound, not shape judged: a code serves
+  // only when the reload record proves the exact leg tuple
+  // (fixture, market, outcome, specifier, event_id), so a club
+  // spelled like a code token is lawful and a fixture the record
+  // does not prove serves no code. Identity shape only here: the
+  // fixture names two sides, the event identity matches its
+  // grammar. A single-token fixture is not a fixture identity.
+  const fixtureSides = String(fixture || '')
+    .split(/\s+(?:v|vs\.?)\s+/i);
+  const fixtureIdentity = fixtureSides.length >= 2
+    && /[A-Za-z0-9]/.test(fixtureSides[0])
+    && /[A-Za-z0-9]/.test(fixtureSides.slice(1).join(' '));
+  const fixtureCodeToken = !fixtureIdentity
     || !/^(sr:match:[0-9]+|[0-9]+)$/.test(eventId || '');
   if (!fixture || !market || !outcome || !(odds > 1) || !eventId
       || fixtureCodeToken

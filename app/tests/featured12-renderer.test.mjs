@@ -649,3 +649,30 @@ test('round 16 served records and specifier fence', () => {
   assert.equal(noSpecifier.slips[0].code, null);
   assert.deepEqual(noSpecifier.reload_records, []);
 });
+
+test('round 36 served leg text binds to reload identity, not shape', () => {
+  const claim = (fixture, recordFixture = fixture) => cleanFeatured12({
+    generation_id: 'g1',
+    reload_records: [{
+      category: 'featured12_single_pick', code: 'ABC123',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [{ fixture: recordFixture, market: 'Over', outcome: 'Yes',
+        specifier: '1.5', event_id: 'sr:match:1' }],
+    }],
+    slips: [{
+      key: 'single_pick', row_id: 'featured12_single_pick',
+      section: 'featured12', slot: 1, source_key: 'single_pick',
+      name: 'Single Pick (Anchor)', status: 'BOOKED',
+      booking_code: 'ABC123', booking_reload_exact: true,
+      legs: [{ fixture, market: 'Over', outcome: 'Yes',
+        specifier: '1.5', bookie_odds: 1.9, event_id: 'sr:match:1' }],
+    }],
+  }).slips[0].code;
+  assert.equal(claim('BAYERN v DORTMUND'), 'ABC123');
+  assert.equal(claim('GOLDEN Arrows v CASTLE'), 'ABC123');
+  assert.equal(claim('MONACO v LYON'), 'ABC123');
+  // Fixture text the reload record does not prove serves no code,
+  // and a single-token fixture is not a fixture identity.
+  assert.equal(claim('BAN v ANA', 'A v B'), null);
+  assert.equal(claim('TEST09'), null);
+});
