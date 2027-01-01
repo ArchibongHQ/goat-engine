@@ -816,7 +816,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
-  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'county', 'albion', 'wanderers', 'athletic', 'rovers', 'county',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint', 'gent', 'koln', 'ajax', 'ahli', 'mainz', 'genk', 'sofia', 'ahly', 'lech', 'nassr', 'zenit', 'legia']);
 const fragmentPair = (text) => {
@@ -1168,6 +1168,7 @@ const digitSequenceLawful = (match, field) => {
   if (total < 4) return chunks.every((c) => c.length === 1);
   if (/^\d{4}-\d{2}(-\d{2})?$/.test(match)) return true;
   if (/^\d{4}-\d{4}$/.test(match)) return true;
+  if (/^\d{4}\/\d{4}$/.test(match)) return true;
   if (/^\d{4}\/\d{2}\/\d{2}$/.test(match)) return true;
   if (/^\d{2}-\d{2}-\d{4}$/.test(match)) return true;
   if (/^\d+\.\d+\s*-\s*\d+\.\d+$/.test(match)) return true;
@@ -1195,7 +1196,14 @@ const scrubDigitSequences = (text, field) => {
     folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
     folded = folded.replace(/\b[WDL]\d\b/g, ' odds ')
       .replace(/\b\d+\s+wins\s+from\s+\d+\b/gi, ' odds ')
-      .replace(/(?<![\d.])\d-\d(?![\d.])/g, ' odds ');
+      .replace(/(?<![\d.])\d-\d(?![\d.])/g, ' odds ')
+      .replace(/\b[WDL]{3,}\b/g, ' odds ')
+      .replace(/\b\d+\s+wins?,\s*\d+\s+draws?,\s*\d+\s+loss(?:es)?\b/gi, ' odds ')
+      .replace(/\b\d+\s+from\s+\d+\b/gi, ' odds ')
+      .replace(/\bin\s+\d+\s+of\s+last\s+\d+\b/gi, ' odds ');
+  }
+  if (field === 'specifier') {
+    folded = folded.trim().replace(/^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$/i, 'odds');
   }
   folded = folded.replace(/\b\d{1,2}:\d{2}\b/g, ' odds ')
     .replace(/\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:\s+\d{4})?\b/gi, ' odds ')
@@ -1756,7 +1764,7 @@ const structuralRefuse = (slip) => {
             'booking_url', 'shareCode', 'share_code', 'event_id', 'eventId',
               'sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
               'kickoff_wat', 'board_date', 'date', 'generation_id',
-              'generationId'].includes(k)) return true;
+              'generationId', 'specifier'].includes(k)) return true;
         }
         if (depth === 0 && ['id', 'slug', 'source', 'channel', 'product',
           'origin', 'title', 'kind', 'delivery', 'label', 'name',
@@ -1768,6 +1776,8 @@ const structuralRefuse = (slip) => {
           && x !== undefined && x !== null
           && (typeof x !== 'string'
             || /&#x?[0-9a-f]+;?/i.test(x))) return true;
+        if (k === 'specifier' && x !== undefined && x !== null
+          && typeof x !== 'string') return true;
         if (k === 'section' && x !== undefined && x !== null
           && (typeof x !== 'string' || x !== x.trim())) return true;
         if (depth === 1 && ['key', 'category', 'row_id', 'rowId',

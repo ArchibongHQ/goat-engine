@@ -2400,3 +2400,38 @@ test('round37 builder neighbours honest prose', () => {
     shortfall_reason: 'pool exhausted at 7 lawful legs, never padded' }] })
     .slips[5].code, 'TEST09');
 });
+
+test('round38 specifier shapes and prose', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [{ legs: [leg({ specifier: 12 })] },
+      { legs: [leg({ specifier: true })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const [specifier, outcome] of [['total=1.5', 'Over 1.5'],
+      ['hcp=-0.25', 'Home -0.25'], ['total=2.50', 'Over 2.5']]) {
+    assert.equal(served(row({ legs: [leg({ specifier, outcome })] })),
+      'TEST09', specifier);
+    assert.equal(client({ legs: [leg({ specifier, outcome })] }),
+      true, specifier);
+  }
+  for (const value of ['season 2026/2027 form',
+      'clean sheets 3 from 5 today', 'form WWDLW today',
+      'clean sheets in 4 of last 5 today',
+      'date 1 January 2027 today',
+      'form 3 wins, 1 draw, 1 loss today',
+      'clean sheet rate 60 percent today']) {
+    assert.equal(served(row({ legs: [leg({ narrative_summary: value })] })),
+      'TEST09', value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] }),
+      true, value);
+  }
+});

@@ -173,7 +173,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -561,6 +561,7 @@ def _digit_sequence_lawful(match,field):
     if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
     if re.fullmatch(r"\d{1,2}:\d{2}",match): return True
     if re.fullmatch(r"\d{4}-\d{4}",match): return True
+    if re.fullmatch(r"\d{4}/\d{4}",match): return True
     if re.fullmatch(r"\d{4}/\d{2}/\d{2}",match): return True
     if re.fullmatch(r"\d{2}-\d{2}-\d{4}",match): return True
     if re.fullmatch(r"\d+\.\d+\s*-\s*\d+\.\d+",match): return True
@@ -594,6 +595,16 @@ def _scrub_digit_sequences(text,field):
         folded=re.sub(r"\b\d+\s+wins\s+from\s+\d+\b",
                       " odds ",folded,flags=re.I)
         folded=re.sub(r"(?<![\d.])\d-\d(?![\d.])"," odds ",folded)
+        folded=re.sub(r"\b[WDL]{3,}\b"," odds ",folded)
+        folded=re.sub(r"\b\d+\s+wins?,\s*\d+\s+draws?,\s*\d+\s+loss(?:es)?\b",
+                      " odds ",folded,flags=re.I)
+        folded=re.sub(r"\b\d+\s+from\s+\d+\b"," odds ",folded,
+                      flags=re.I)
+        folded=re.sub(r"\bin\s+\d+\s+of\s+last\s+\d+\b",
+                      " odds ",folded,flags=re.I)
+    if field=="specifier":
+        folded=re.sub(r"^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$",
+                      "odds",folded.strip(),flags=re.I)
     folded=re.sub(r"\b\d{1,2}:\d{2}\b"," odds ",folded)
     folded=re.sub(
         r"\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:\s+\d{4})?\b",
@@ -1192,7 +1203,7 @@ def _structural_refuse(slip):
                             "share_code",
                             "event_id","eventId","sharp_captured_at","kickoff",
                             "captured_at","kickoff_iso","kickoff_wat",
-                            "board_date","date","generation_id","generationId"):
+                            "board_date","date","generation_id","generationId","specifier"):
                         return True
                 if depth==0 and k in ("id","slug","source","channel",
                         "product","origin","title","kind","delivery",
@@ -1206,6 +1217,12 @@ def _structural_refuse(slip):
                         "display_html") and x is not None and (
                         not isinstance(x,str)
                         or re.search(r"&#x?[0-9a-f]+;?",x,re.I)):
+                    return True
+                if x is not None and not isinstance(
+                        x,(str,int,float,bool,list,tuple,dict)):
+                    return True
+                if k=="specifier" and x is not None \
+                        and not isinstance(x,str):
                     return True
                 if k=="section" and x is not None and (
                         not isinstance(x,str) or x!=x.strip()):

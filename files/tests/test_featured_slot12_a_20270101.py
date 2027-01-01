@@ -1820,3 +1820,46 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("TEST09", render(row(legs=[
                     leg(narrative_summary=value)])))
+
+    def test_round38_specifier_shapes_and_prose(self):
+        import datetime
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in ({"legs": [leg(specifier=12)]},
+                      {"legs": [leg(specifier=True)]},
+                      {"family": datetime.datetime(2027, 1, 1)}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for specifier, outcome in (("total=1.5", "Over 1.5"),
+                                   ("hcp=-0.25", "Home -0.25"),
+                                   ("total=2.50", "Over 2.5")):
+            with self.subTest(specifier=specifier):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(specifier=specifier, outcome=outcome)])))
+        for value in ("season 2026/2027 form",
+                      "clean sheets 3 from 5 today",
+                      "form WWDLW today",
+                      "clean sheets in 4 of last 5 today",
+                      "date 1 January 2027 today",
+                      "form 3 wins, 1 draw, 1 loss today",
+                      "clean sheet rate 60 percent today"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
