@@ -890,7 +890,7 @@ def _numbered_basket_token(obj):
     if not isinstance(obj, dict):
         return None
     found = set()
-    for field in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
+    for field in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId", "subentry_id", "subentryId"):
         value = obj.get(field)
         if isinstance(value, str):
             norm = re.sub(r"[^a-z0-9]+", "_", value.strip().lower())

@@ -757,7 +757,7 @@ const aliasGate = (obj, state, ownId) => {
 };
 const parentTokenInvalid = (obj, subs) => {
   const nums = new Set();
-  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId']) {
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId', 'subentry_id', 'subentryId']) {
     const v = readField(obj, f);
     if (typeof v !== 'string') continue;
     const m = /^_?(?:featured12_?)?singles_?basket_?(\d+)_?$/.exec(v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
@@ -777,7 +777,7 @@ const subGateInvalid = (obj) => {
   if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
   const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
   if (ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB) return true;
-  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId']) {
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId', 'subentry_id', 'subentryId']) {
     const v = readField(obj, f);
     if (typeof v !== 'string') continue;
     const norm = v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
@@ -900,6 +900,7 @@ export function cleanFeatured12(raw) {
       const parentState = readField(slip, 'state');
       const eligible = (parentStatus === 'BOOKED'
         || parentStatus === 'SHORT_SHIPPED')
+        && !parentTokenInvalid(slip, allSubs)
         && (parentState === null || parentState === undefined || parentState === 'bookable');
       const allSubs = snapshotRows(readField(slip, 'subentries'), 32);
       const capBreach = allSubs.length > 8;
