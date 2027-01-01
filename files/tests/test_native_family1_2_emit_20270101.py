@@ -324,5 +324,33 @@ class ReviewRepairThreeTest(unittest.TestCase):
                             "bookable")
 
 
+class ReviewRepairFourTest(unittest.TestCase):
+    def test_bare_no_beside_btts_yes_refused(self):
+        for field in ("outcome", "key", "selection"):
+            bad = leg("e1", "BTTS", 1.80,
+                      market="Both Teams To Score",
+                      outcome="Yes", specifier="")
+            bad[field] = "No"
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", field)
+
+    def test_correct_score_zero_spellings_refused(self):
+        for text in ("Correct Score 0-0", "Correct Score nil-nil",
+                     "Correct Score 0 : 0"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_non_text_specifier_refused(self):
+        bad = leg("e1", "GOALS", 1.80)
+        bad["book_as"]["specifier"] = ["total=2.5"]
+        entries = by_kind(build([bad]))
+        self.assertNotEqual(entries["STATS_BEST"]["state"],
+                            "bookable")
+
+
 if __name__ == "__main__":
     unittest.main()
