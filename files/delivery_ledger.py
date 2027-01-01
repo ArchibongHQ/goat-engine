@@ -496,7 +496,8 @@ def _is_withheld_artifact(artifact):
     return name.startswith("withheld")
 
 
-def _validate_key_fields(run_date, artifact, channel):
+def _validate_key_fields(run_date, artifact, channel,
+                         require_date=True):
     """Pipe and control characters in key fields would let one
     label parse as another label plus an attempt suffix."""
     import unicodedata
@@ -513,6 +514,8 @@ def _validate_key_fields(run_date, artifact, channel):
             raise ValueError(
                 "delivery key field %r contains a pipe, control or "
                 "format character; refused" % (value,))
+    if require_date and not run_date:
+        raise ValueError("run date is required; refused")
     if run_date:
         try:
             parsed = datetime.strptime(str(run_date), "%Y-%m-%d")
@@ -551,7 +554,7 @@ def _validate_channel_label(channel):
     """Named label required for prefixed kinds. Bare numeric ids
     stay legacy Telegram; bare dashboard/whatsapp/main refuse."""
     text = str(channel or "").strip()
-    _validate_key_fields("", "", text)
+    _validate_key_fields("", "", text, require_date=False)
     kind = channel_kind(text)
     if kind == "telegram" and not re.match(
             r"(?i)^telegram\s*[:/_-]\s*$", text):
@@ -561,7 +564,7 @@ def _validate_channel_label(channel):
     match = re.match(
         r"(?i)^(dashboard|whats[\s_.-]*app|main|telegram)"
         r"[\s:/_.-]+(.+)$", text)
-    if not match or not match.group(2).strip():
+    if not match or not re.search(r"[A-Za-z0-9]", match.group(2)):
         raise ValueError(
             "channel %r must name a label, for example "
             "dashboard:primary" % (channel,))
@@ -1154,6 +1157,10 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
     if entry is None:
         raise KeyError("no ledger entry for %r; call record_intent "
                        "before sending" % key)
+    if _entry_identity(key, entry) is None:
+        raise LedgerError(
+            "entry %s fields contradict its key; settlement refused"
+            % key)
     if entry.get("status") != INTENDED:
         raise LedgerError("entry %s is %s, not INTENDED; a completed "
                           "entry is never rewritten" % (key,
@@ -1267,6 +1274,10 @@ def resolve_attempt(path, key, verdict, message_id=None, note=None,
     entry = ledger["entries"].get(key)
     if entry is None:
         raise KeyError("no ledger entry for %r" % key)
+    if _entry_identity(key, entry) is None:
+        raise LedgerError(
+            "entry %s fields contradict its key; settlement refused"
+            % key)
     status = entry.get("status")
     if status == SENT:
         raise LedgerError("entry %s is already SENT; it cannot be "
@@ -2342,6 +2353,14 @@ def delivery_completeness(ledger_or_path, run_date,
             satisfied = set(groups[-1]) if groups else set()
         satisfied_by_label[chat_id] = satisfied
         for family in expected_families(chat_id):
+            seen_all = sorted(set(chan["statuses"].get(family, [])))
+            unresolved = [x for x in (INTENDED, AMBIGUOUS)
+                          if x in seen_all]
+            if family in satisfied and unresolved:
+                missing.append({
+                    "channel": chat_id, "family": family,
+                    "status": unresolved[0],
+                    "statuses_seen": seen_all})
             if family not in satisfied:
                 seen = sorted(set(chan["statuses"].get(family, [])))
                 attempted = [x for x in ATTEMPTED_STATUSES if x in seen]
