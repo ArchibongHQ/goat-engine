@@ -1196,3 +1196,36 @@ test('round24 admin padded date presentation positions', () => {
   assert.equal(produceBookingReceipts(mk([row({ date: '2027-01-01' })]),
     reloadRow).ok, true);
 });
+
+test('round25 admin sharp fixture reasons split honest alias', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const value of ['SHARP_FIXTURE_AMBIGUOUS',
+      'SHARP_FIXTURE_NOT_FOUND']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ sharp_reason: value })] })]), reloadRow).ok, true,
+      value);
+  }
+  for (const value of ['https://x.example/title-1',
+      'https://x.example/race-ab', 'https://x.example/sharp-1',
+      'https://x.example/event-1', 'https://x.example/after-1',
+      'https://x.example/proof-1', 'https://x.example/bonus-1',
+      'https://x.example/code-ab', 'https://x.example/link-ab',
+      'https://x.example/title-ab12', 'https://x.example/event-xy99',
+      'https://x.example/after-zz12']) {
+    assert.equal(produceBookingReceipts(mk([row({ link: value })]),
+      reloadRow).ok, false, value);
+  }
+  for (const value of ['title 1', 'title-ab12', 'sharp abcde',
+      'event xy99', 'race ab', 'after zz12']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ narrative_summary: value })] })]), reloadRow).ok,
+      false, value);
+  }
+});

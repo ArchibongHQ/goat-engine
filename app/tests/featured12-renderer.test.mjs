@@ -1765,3 +1765,41 @@ test('round24 padded date presentation positions honest date', () => {
       true, field);
   }
 });
+
+test('round25 sharp fixture reasons split honest alias', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const value of ['SHARP_FIXTURE_AMBIGUOUS',
+      'SHARP_FIXTURE_NOT_FOUND']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ sharp_reason: value })] })] }).slips[0].code,
+      'TEST09', value);
+    assert.equal(client({ legs: [leg({ sharp_reason: value })] })
+      .includes('TEST09'), true, value);
+  }
+  for (const value of ['https://x.example/title-1',
+      'https://x.example/race-ab', 'https://x.example/sharp-1',
+      'https://x.example/event-1', 'https://x.example/after-1',
+      'https://x.example/proof-1', 'https://x.example/bonus-1',
+      'https://x.example/code-ab', 'https://x.example/link-ab',
+      'https://x.example/title-ab12', 'https://x.example/event-xy99',
+      'https://x.example/after-zz12']) {
+    assert.equal(cleanFeatured12({ slips: [row({ link: value })] })
+      .slips[0].code, null, value);
+    assert.equal(client({ link: value }).includes('TEST09'), false, value);
+  }
+  for (const value of ['title 1', 'title-ab12', 'sharp abcde',
+      'event xy99', 'race ab', 'after zz12']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ narrative_summary: value })] })] }).slips[0].code,
+      null, value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), false, value);
+  }
+});

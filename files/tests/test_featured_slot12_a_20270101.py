@@ -1074,3 +1074,47 @@ class ReviewRound12(unittest.TestCase):
         for field in ("date", "board_date"):
             with self.subTest(field=field):
                 self.assertIn("TEST09", render(row(**{field: "2027-01-01"})))
+
+    def test_round25_sharp_fixture_reasons_split_honest_alias(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for value in ("SHARP_FIXTURE_AMBIGUOUS", "SHARP_FIXTURE_NOT_FOUND"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(
+                    row(legs=[leg(sharp_reason=value)])))
+        for value in ("https://x.example/title-1",
+                      "https://x.example/race-ab",
+                      "https://x.example/sharp-1",
+                      "https://x.example/event-1",
+                      "https://x.example/after-1",
+                      "https://x.example/proof-1",
+                      "https://x.example/bonus-1",
+                      "https://x.example/code-ab",
+                      "https://x.example/link-ab",
+                      "https://x.example/title-ab12",
+                      "https://x.example/event-xy99",
+                      "https://x.example/after-zz12"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(link=value)))
+        for value in ("title 1", "title-ab12", "sharp abcde",
+                      "event xy99", "race ab", "after zz12"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(
+                    row(legs=[leg(narrative_summary=value)])))
