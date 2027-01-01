@@ -2141,13 +2141,12 @@ def channel_kind(channel):
     so a label spelling cannot change kind. Bare ids are legacy
     Telegram chat ids, apart from bare kind names."""
     name = _fold_identity(channel).strip().lower()
-    match = re.match(
-        r"^(dash[^a-z0-9]*board|what[^a-z0-9]*s[^a-z0-9]*app|main|"
-        r"tele[^a-z0-9]*gram)(?:.*)?$", name)
-    if match:
-        kind = re.sub(r"[^a-z]", "", match.group(1))
-        return {"dashboard": "dashboard", "whatsapp": "whatsapp",
-                "main": "main", "telegram": "telegram"}[kind]
+    compact = re.sub(r"[^a-z]", "", name)
+    for kind in ("dashboard", "whatsapp", "telegram"):
+        if kind in compact:
+            return kind
+    if compact.startswith("main"):
+        return "main"
     return "telegram"
 
 def expected_families(channel):
