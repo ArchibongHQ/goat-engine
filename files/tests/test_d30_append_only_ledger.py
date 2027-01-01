@@ -59,19 +59,22 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
     def test_resend_after_not_sent_creates_new_entry(self):
         # First attempt: intent, then the operator verifies nothing went
         # out (read-back) and resolves it not-sent.
-        key = dl.record_intent(self.ledger, self.date,
-                               dl.ARTIFACT_CODES_TEXT, self.chat)
+        key = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, self.chat,
+            content=dl.proof_for_text("codes"))
         self.assertEqual(key, dl.make_key(self.date,
                                           dl.ARTIFACT_CODES_TEXT, self.chat))
         dl.resolve_attempt(self.ledger, key, "not-sent")
         before = json.dumps(self._entry(key), sort_keys=True)
         # A fresh intent creates a NEW entry; the old one is untouched.
-        key2 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_CODES_TEXT, self.chat)
+        key2 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, self.chat,
+            content=dl.proof_for_text("codes"))
         self.assertNotEqual(key2, key)
         self.assertTrue(key2.endswith("|attempt-2"))
-        status = dl.record_result(self.ledger, key2, ok=True,
-                                  message_id=3001)
+        status = dl.record_result(
+            self.ledger, key2, ok=True, message_id=3001,
+            content=dl.proof_for_text("codes"))
         self.assertEqual(status, dl.SENT)
         after = json.dumps(self._entry(key), sort_keys=True)
         self.assertEqual(after, before)
@@ -126,9 +129,11 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
 
     def test_overwrite_refused(self):
         # record_result on a non-INTENDED entry raises.
-        key = dl.record_intent(self.ledger, self.date,
-                               dl.ARTIFACT_CODES_TEXT, self.chat)
-        dl.record_result(self.ledger, key, ok=True, message_id=2828)
+        key = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, self.chat,
+            content=dl.proof_for_text("codes"))
+        dl.record_result(self.ledger, key, ok=True, message_id=2828,
+                         content=dl.proof_for_text("codes"))
         with self.assertRaises(dl.LedgerError):
             dl.record_result(self.ledger, key, ok=True, message_id=9999)
         # resolve_attempt on an already-resolved entry raises.
@@ -137,31 +142,37 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
                                message_id=2828)
         # record_intent on SENT raises AlreadyDeliveredError.
         with self.assertRaises(dl.AlreadyDeliveredError):
-            dl.record_intent(self.ledger, self.date,
-                             dl.ARTIFACT_CODES_TEXT, self.chat)
+            dl.record_intent(
+                self.ledger, self.date, dl.ARTIFACT_CODES_TEXT,
+                self.chat, content=dl.proof_for_text("codes"))
         # A NOT_SENT entry cannot be re-resolved to SENT (history flip).
-        key2 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_REPORT, self.chat)
+        key2 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_REPORT, self.chat,
+            content=dl.proof_for_text("report"))
         dl.resolve_attempt(self.ledger, key2, "not-sent")
         with self.assertRaises(dl.LedgerError):
             dl.resolve_attempt(self.ledger, key2, "delivered",
                                message_id=1234)
         # AMBIGUOUS refuses a fresh intent (mirror of the 8 Dec codes
         # case: a scratch AMBIGUOUS entry, 0 attempts resolved).
-        key3 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_CODES_TEXT, "999")
+        key3 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
+            content=dl.proof_for_text("codes"))
         dl.record_result(self.ledger, key3, ok=False, http_code=500,
-                         kind="http_5xx")
+                         kind="http_5xx",
+                         content=dl.proof_for_text("codes"))
         self.assertEqual(self._entry(key3)["status"], dl.AMBIGUOUS)
         with self.assertRaises(dl.UnresolvedAttemptError):
-            dl.record_intent(self.ledger, self.date,
-                             dl.ARTIFACT_CODES_TEXT, "999")
+            dl.record_intent(
+                self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
+                content=dl.proof_for_text("codes"))
         # ... but resolve_attempt is its ONLY settlement path, exactly
         # once: not-sent, then a fresh intent is allowed.
         dl.resolve_attempt(self.ledger, key3, "not-sent")
         self.assertEqual(self._entry(key3)["status"], dl.NOT_SENT)
-        key4 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_CODES_TEXT, "999")
+        key4 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
+            content=dl.proof_for_text("codes"))
         self.assertNotEqual(key4, key3)
 
     def test_content_hash_and_length(self):
@@ -187,9 +198,9 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
         # A mismatched digest at result time is AMBIGUOUS, never SENT —
         # even with ok:true and a message_id.
         other = dl.proof_for_text("different text entirely\n")
-        key2 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_REPORT, self.chat,
-                                content=proof)
+        key2 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_REPORT, self.chat,
+            content=dl.proof_for_text("report bytes"))
         status = dl.record_result(self.ledger, key2, ok=True,
                                   message_id=3101, content=other)
         self.assertEqual(status, dl.AMBIGUOUS)
@@ -197,9 +208,9 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
                          "content-mismatch")
         self.assertIsNone(self._entry(key2)["message_id"])
         # A missing result digest when the intent had one is AMBIGUOUS.
-        key3 = dl.record_intent(self.ledger, self.date,
-                                dl.ARTIFACT_REPORT, "777",
-                                content=proof)
+        key3 = dl.record_intent(
+            self.ledger, self.date, dl.ARTIFACT_REPORT, "777",
+            content=dl.proof_for_text("report bytes"))
         status = dl.record_result(self.ledger, key3, ok=True,
                                   message_id=3102)
         self.assertEqual(status, dl.AMBIGUOUS)
@@ -259,8 +270,9 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
             dl.load_ledger(self.ledger), "2026-12-09", "report.html",
             "123")
         self.assertTrue(allowed)
-        key2 = dl.record_intent(self.ledger, "2026-12-09", "report.html",
-                                "123")
+        key2 = dl.record_intent(
+            self.ledger, "2026-12-09", "report.html", "123",
+            content=dl.proof_for_text("report"))
         self.assertTrue(key2.endswith("|attempt-2"))
 
     def test_live_ledger_fixture_copy(self):

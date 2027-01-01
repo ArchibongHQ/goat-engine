@@ -156,10 +156,12 @@ class TestMultiChunkClassification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, "2026-12-02",
-                                   dl.ARTIFACT_CODES_TEXT, "123")
-            status = dl.record_result(ledger, key, ok=True,
-                                      message_id=[42, None])
+            key = dl.record_intent(
+                ledger, "2026-12-02", dl.ARTIFACT_CODES_TEXT, "123",
+                content=dl.proof_for_text("codes"))
+            status = dl.record_result(
+                ledger, key, ok=True, message_id=[42, None],
+                content=dl.proof_for_text("codes"))
             self.assertEqual(status, dl.AMBIGUOUS)
             entry = dl.load_ledger(ledger)["entries"][key]
             self.assertEqual(entry["status"], dl.AMBIGUOUS)
@@ -368,9 +370,11 @@ class TestMutationRed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, "2026-12-02",
-                                   dl.ARTIFACT_REPORT, "123")
-            dl.record_result(ledger, key, ok=True, message_id=9)
+            key = dl.record_intent(
+                ledger, "2026-12-02", dl.ARTIFACT_REPORT, "123",
+                content=dl.proof_for_text("report"))
+            dl.record_result(ledger, key, ok=True, message_id=9,
+                             content=dl.proof_for_text("report"))
             with open(ledger, "rb") as f:
                 raw = bytearray(f.read())
             raw[raw.index(b'"version"') + 10] ^= 0x01  # corrupt a byte
@@ -383,12 +387,15 @@ class TestMutationRed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, "2026-12-02",
-                                   dl.ARTIFACT_REPORT, "123")
-            dl.record_result(ledger, key, ok=True, message_id=9)
+            key = dl.record_intent(
+                ledger, "2026-12-02", dl.ARTIFACT_REPORT, "123",
+                content=dl.proof_for_text("report"))
+            dl.record_result(ledger, key, ok=True, message_id=9,
+                             content=dl.proof_for_text("report"))
             with self.assertRaises(dl.AlreadyDeliveredError):
-                dl.record_intent(ledger, "2026-12-02",
-                                 dl.ARTIFACT_REPORT, "123")
+                dl.record_intent(
+                    ledger, "2026-12-02", dl.ARTIFACT_REPORT, "123",
+                    content=dl.proof_for_text("report"))
 
     def test_mutated_page_input_goes_red_not_silent(self):
         # A code smuggled into an unstripped field (artifact name) must

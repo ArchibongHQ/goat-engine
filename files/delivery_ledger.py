@@ -628,6 +628,28 @@ def _latest_entry(ledger, run_date, artifact, chat_id):
     return family[-1]
 
 
+def _later_settled_attempt(ledger, entry_key):
+    """True when a later attempt on the same label settled the
+    legacy entry as not sent or superseded."""
+    try:
+        run_date, artifact, chat_id, attempt = parse_key(entry_key)
+    except (ValueError, TypeError):
+        return False
+    for other_key, other in (ledger.get("entries") or {}).items():
+        if other_key == entry_key or not isinstance(other, dict):
+            continue
+        if other.get("status") not in (NOT_SENT, SUPERSEDED):
+            continue
+        try:
+            o_date, o_artifact, o_chat, o_attempt = parse_key(other_key)
+        except (ValueError, TypeError):
+            continue
+        if (o_date, o_artifact, o_chat) == (run_date, artifact, chat_id) \
+                and o_attempt > attempt:
+            return True
+    return False
+
+
 def _payload_claim_entry(ledger, run_date, artifact, chat_id,
                          payload_hash, generation=None,
                          statuses=(SENT, INTENDED, AMBIGUOUS),
@@ -675,7 +697,8 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if payload_hash and entry_hash == payload_hash:
             return key, entry
         if entry_hash is None and family is not None \
-                and artifact_family(entry_artifact) == family:
+                and artifact_family(entry_artifact) == family \
+                and not _later_settled_attempt(ledger, key):
             return key, entry
     return None, None
 
