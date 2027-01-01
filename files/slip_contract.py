@@ -890,9 +890,11 @@ def expand_singles_basket(slips):
     out = []
     aggregate = 0
     seen_indexes = set()
+    seen_legs = set()
     for slip in slips or []:
-        if not isinstance(slip, dict) or \
-                slip.get("category") != "singles_basket":
+        if not isinstance(slip, dict) or not (
+                str(slip.get("category") or "").startswith("singles_basket")
+                or "singles basket" in str(slip.get("name") or "").lower()):
             out.append(slip)
             continue
         inherited = [field for field in
@@ -926,12 +928,20 @@ def expand_singles_basket(slips):
             out.append(empty)
             continue
         for pos, leg in enumerate(legs, 1):
-            i = leg.get("subentry_index") or pos
+            i = leg.get("subentry_index")
+            if i is None:
+                i = pos
             if isinstance(i, bool) or not isinstance(i, int) or i < 1 or i > 10:
                 raise ValueError("adopted basket subentry index invalid: %r" % (i,))
             if i in seen_indexes:
                 raise ValueError("adopted basket duplicate subentry index: %d" % i)
             seen_indexes.add(i)
+            leg_key = (leg.get("event_id") or leg.get("eventId"),
+                       leg.get("market"), str(leg.get("specifier") or ""),
+                       str(leg.get("outcome") or ""))
+            if leg_key in seen_legs:
+                raise ValueError("adopted basket duplicate leg identity")
+            seen_legs.add(leg_key)
             one = dict(slip)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)

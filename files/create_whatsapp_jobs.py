@@ -293,9 +293,22 @@ def slip_lines(run_dir, date_str):
         except ValueError:
             booking = {}
     lines = []
+    seen_basket = False
     for raw_name in board_order(config, slips, codes):
         name = "singles_basket" if str(raw_name).startswith("singles_basket") else raw_name
-        entries = by_category.get(name) or []
+        if name == "singles_basket":
+            if seen_basket:
+                continue
+            seen_basket = True
+            entries = [e for cat, rows in by_category.items()
+                       if str(cat).startswith("singles_basket")
+                       for e in rows]
+            flat = [e for e in entries if not e.get("subentries")]
+            if flat and not any(e.get("subentries") for e in entries):
+                entries = [{"category": name, "status": "BOOKED",
+                            "subentries": flat}]
+        else:
+            entries = by_category.get(name) or []
         # Basket subentries each emit their own line and code.
         # Parent codes map fallback never resurrects a stale
         # combined basket code on a named exception subentry.

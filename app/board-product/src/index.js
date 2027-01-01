@@ -508,6 +508,17 @@ function cleanTrimmer(t) {
     warning: (() => { const w = readField(t, 'warning'); return typeof w === 'string' && w.length <= 1000 && !/[<>]/.test(w) && !scriptScheme(w) ? w : null; })(),
   };
 }
+function dedupeSubentries(subentries) {
+  const ids = subentries.map((x) => x.subentryId);
+  const indexes = subentries.map((x) => x.subentryIndex);
+  const codes = subentries.map((x) => x.code).filter(Boolean);
+  const dup = new Set(ids).size !== ids.length
+    || new Set(indexes).size !== indexes.length
+    || new Set(codes).size !== codes.length;
+  return dup ? subentries.map((x) => ({ ...x, state: 'named_exception',
+    code: null, loadUrl: null, aliasTarget: null,
+    reason: 'Duplicate basket subentry identity. No code.' })) : subentries;
+}
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const isBasketRow = (category ?? safeCategory(readField(row, 'category'))) === 'singles_basket';
@@ -544,7 +555,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
     trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
-    ...(cat === 'singles_basket' ? { subentries: (() => {
+    ...(cat === 'singles_basket' ? { subentries: dedupeSubentries((() => {
       const raw = snapshotRows(readField(row, 'subentries'), 32);
       if (raw.length > 10 || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
       return raw.map((sub, i) => {
@@ -563,7 +574,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
           reason: served ? null : boundLabel(readField(sub, 'reason'),
             'No code. Empty today, never padded.') };
       });
-    })() } : {}),
+    })()) } : {}),
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code
@@ -573,10 +584,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
 export function cleanFeelingLucky(row) {
   if (!row || typeof row !== 'object') return null;
   const rawCode = readField(row, 'code');
-  const basketLabel = ['category', 'key', 'slip_key', 'row_id',
-    'subentry_id', 'name', 'display_name']
+  const basketLabel = ['category', 'key', 'slip_key', 'slipKey', 'row_id',
+    'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
     .map((f) => String(readField(row, f) ?? '')).join(' ');
-  const isBasketRow = /singles_basket/.test(basketLabel);
+  const isBasketRow = /singles[ _-]?basket/i.test(basketLabel);
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {
@@ -823,11 +834,12 @@ export function cleanFeatured12(raw) {
           legs: subCode ? snapshotRows(readField(sub, 'legs'), 1)
             .map(cleanFeaturedLeg).filter(Boolean) : [] };
       });
-      const anyCode = subentries.some((x) => x.code);
+      const cleanSubs = dedupeSubentries(subentries);
+      const anyCode = cleanSubs.some((x) => x.code);
       return { key, name, status: anyCode ? 'BOOKED' : 'EMPTY',
-        code: null, loadUrl: null, subentries,
-        legs: subentries.flatMap((x) => x.legs),
-        legsCount: subentries.filter((x) => x.code).length,
+        code: null, loadUrl: null, subentries: cleanSubs,
+        legs: cleanSubs.flatMap((x) => x.legs),
+        legsCount: cleanSubs.filter((x) => x.code).length,
         combinedOdds: null,
         shortfallReason: anyCode ? null : capBreach
           ? 'Featured Singles Basket cap 8 exceeded. No subentry code is served.'
@@ -970,7 +982,8 @@ function cleanCodesDoc(doc) {
     if (excess) return null;
     for (const key of codeKeys) {
       const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-      if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
+      if (!def || def[0] === 'singles_basket'
+        || !['user', 'free-trial', 'early'].includes(def[2])) continue;
       let value = null;
       try { value = validBookingCode(rawCodes[key]); } catch { value = null; }
       if (value && !hasField(codes, def[0])) codes[def[0]] = value;
@@ -1338,10 +1351,11 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           aliasTarget: code ? aliasTarget : null,
           reason: code ? null : boundLabel(readField(row, 'reason'), 'No code. Empty today, never padded.') };
       });
-      const anyCode = subentries.some((x) => x.code);
+      const cleanSubs = dedupeSubentries(subentries);
+      const anyCode = cleanSubs.some((x) => x.code);
       return { ...base, status: anyCode ? 'booked' : 'empty',
-        code: null, loadUrl: null, subentries,
-        legs: subentries.filter((x) => x.code).length,
+        code: null, loadUrl: null, subentries: cleanSubs,
+        legs: cleanSubs.filter((x) => x.code).length,
         label: anyCode ? 'Booked.' : allRows.length > 10
           ? 'Singles Basket cap 10 exceeded. No subentry code is served.'
           : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
