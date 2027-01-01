@@ -730,7 +730,8 @@ export const FEATURED12_DEFS = Object.freeze([
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
 const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D36 effect=gate
-  if (['Over 1.5','Over 2.5','Under 3.5','1st Half Over 0.5','Both Halves Over 0.5','Team Totals Over 0.5','Draw No Bet','Home or Draw'].includes(value)) return value;
+  if (typeof value === 'string' && /^(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(value)) return value;
+  if (['Draw No Bet','Home or Draw'].includes(value)) return value;
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-') : null;
   // Free text must not smuggle a code or link past the allowlist,

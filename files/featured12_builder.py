@@ -132,6 +132,8 @@ def _strip_code_link(slip):
     return slip
 
 def _code_shaped_text(v):
+    if isinstance(v,str) and re.fullmatch(r"(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?",v.strip()):
+        return False
     if isinstance(v,str) and v.strip() in (
         "Over 1.5","Over 2.5","Under 3.5","1st Half Over 0.5","Both Halves Over 0.5","Team Totals Over 0.5","Draw No Bet","Home or Draw","Featured slot 12 category not named yet; named exception row, never padded"):
         return False
