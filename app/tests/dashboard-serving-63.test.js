@@ -187,3 +187,103 @@ test('12 signed bundle and feed readback parity for 63 rows', () => {
   assert.equal(feed.board63.length, 63);
   assert.ok(feed.board63.find((r) => r.category === 'TOP39_PRICE_ONLY').code);
 });
+
+test('13 alias fence holds on board63, overnight alias leaks nothing', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [
+      { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 },
+      { category: 'steady_2', status: 'alias', aliasOf: 'overnight', code: 'TESTON', legs: 3 },
+      { category: 'steady_5', status: 'alias', aliasOf: 'steady_2', code: 'TESTON', legs: 3 },
+    ], fixtures: [], counts: {} }, 'jjc');
+  assert.ok(!JSON.stringify(view.board63).includes('TESTON'));
+  const lawful = boardFromCodes({ date: '2027-01-01', codes: {},
+    slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'TEST01', legs: 3 },
+      { category: 'STATS_BEST_TOP5', status: 'alias', aliasOf: 'STATS_BEST', code: 'TEST01', legs: 3 },
+    ] });
+  const row = dashboard51Surface(lawful, { tier: 'jjc' })
+    .find((r) => r.category === 'STATS_BEST_TOP5');
+  assert.equal(row.status, 'alias');
+  assert.equal(row.aliasOf, 'STATS_BEST');
+  assert.equal(row.code, 'TEST01');
+});
+
+test('14 withheld and unknown tier serve no code on any surface', () => {
+  const board = boardFromCodes(codes63());
+  const withheld = { ...board, status: 'withheld' };
+  for (const rows of [dashboard51Surface(withheld, { tier: 'odogwu' }),
+    dashboard63Surface(withheld, { tier: 'odogwu' }),
+    dashboard63Surface(board, { tier: 'nobody' })]) {
+    assert.ok(rows.every((r) => !r.code && !r.loadUrl));
+  }
+  const trial = tierReadModel(withheld, 'free-trial',
+    { freeTrialSlip: { category: 'three_odds', code: 'TEST03', legs: 3 } });
+  assert.ok(!JSON.stringify(trial).includes('TEST03'));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: codes63(), status: 'withheld',
+    categories: [{ category: 'steady_5', status: 'booked', code: 'TEST05',
+      legs: 3, trimmer: { weakestLegs: [{ fixture: 'A v B' }] } }] });
+  assert.ok(!JSON.stringify(clean).includes('TEST05'));
+  assert.ok(!JSON.stringify(clean).includes('weakestLegs'));
+  assert.ok(clean.codes.codes.every((c) => !c.code && c.status !== 'booked'));
+});
+
+test('15 slot 12 and unlawful alias strip in sanitised codes list', () => {
+  const doc = codes63();
+  doc.codes[11] = { section: 'featured12',
+    category: 'featured12_signed_final_4', slot: 12,
+    status: 'booked', code: 'TEST99', legs: 4 };
+  doc.codes[12] = { ...doc.codes[12], status: 'lawful-empty', code: null, legs: 0 };
+  doc.codes[13] = { ...doc.codes[13], status: 'alias',
+    aliasOf: doc.codes[12].category, code: 'TEST98', legs: 3 };
+  doc.slips = doc.codes.slice(12);
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  assert.ok(!JSON.stringify(clean.codes).includes('TEST99'));
+  assert.ok(!JSON.stringify(clean.codes).includes('TEST98'));
+});
+
+test('16 featured states reasons and legs survive codes list', () => {
+  const doc = codes63();
+  doc.codes[0] = { ...doc.codes[0], status: 'alias',
+    aliasOf: 'singles_basket', code: doc.codes[1].code, legs: 3,
+    reason: 'Same set as Singles Basket.' };
+  doc.codes[2] = { ...doc.codes[2], status: 'short',
+    reason: 'Short: three legs qualified.' };
+  doc.codes[3] = { ...doc.codes[3], status: 'lawful-empty',
+    code: null, legs: 0, reason: 'No clean pair today.' };
+  const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
+  assert.equal(rows[0].status, 'alias');
+  assert.equal(rows[0].aliasOf, 'singles_basket');
+  assert.ok(rows[0].code && rows[0].legs === 3 && rows[0].linkStatus);
+  assert.equal(rows[1].legs, 3);
+  assert.match(rows[2].label, /Short: three legs/);
+  assert.match(rows[3].label, /No clean pair/);
+});
+
+test('17 mixed generation and list slip disagreement refuse', () => {
+  const mixed = codes63();
+  delete mixed.generation_id;
+  mixed.slips = mixed.slips.map((s, i) => ({ ...s,
+    generation_id: i ? 'gen-2' : 'gen-1' }));
+  assert.throws(() => boardFromCodes(mixed), /generation/);
+  const listMixed = codes63();
+  listMixed.codes = listMixed.codes.map((c) => ({ ...c, generation_id: 'gen-2' }));
+  assert.throws(() => boardFromCodes(listMixed), /generation/);
+  const disagree = codes63();
+  disagree.codes[12] = { ...disagree.codes[12],
+    status: 'lawful-empty', code: null, legs: 0 };
+  assert.throws(() => boardFromCodes(disagree), /disagree|mismatch/);
+});
+
+test('18 code shaped text never rides trimmer or withheld selections', () => {
+  const board = boardFromCodes(codes63());
+  const trial = tierReadModel(board, 'free-trial', { freeTrialSlip: {
+    category: 'three_odds', code: 'TEST03', legs: 3,
+    trimmer: { warning: 'other code TEST99' } } });
+  assert.ok(!JSON.stringify(trial).includes('TEST99'));
+  const withheld = { ...board, status: 'withheld', selections: [{
+    fixtureId: 'sr:1', home: 'A', away: 'B', market: 'Over 1.5',
+    pick: 'Over 1.5', odds: 1.4, confidence: 0.8,
+    rationale: 'code TEST99 here', labels: [] }] };
+  const rm = tierReadModel(withheld, 'jjc');
+  assert.ok(!JSON.stringify(rm).includes('TEST99'));
+});

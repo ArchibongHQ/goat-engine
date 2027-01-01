@@ -407,13 +407,15 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
           'steady_5', 'consensus_8', 'value_six', 'goal_rush',
           'xg_edge_6', 'halves_tempo_6', 'lottery_ticket',
           'feeling_lucky_whatsapp'][i],
-        status: field(entry, 'status') === 'booked' ? 'BOOKED'
-          : field(entry, 'status') === 'short' ? 'SHORT_SHIPPED'
-            : field(entry, 'status') === 'named-exception'
-              ? 'UNAVAILABLE' : 'EMPTY',
-        code: field(entry, 'code'), legs: field(entry, 'legs'),
+        status: { booked: 'BOOKED', short: 'SHORT_SHIPPED',
+          alias: 'ALIAS', locked: 'LOCKED',
+          'named-exception': 'UNAVAILABLE' }[field(entry, 'status')] ?? 'EMPTY',
+        code: i === 11 ? null : field(entry, 'code'),
+        legs: field(entry, 'legs'),
+        legsCount: boundLegs(field(entry, 'legs')),
+        aliasOf: field(entry, 'aliasOf') ?? field(entry, 'alias_of'),
         combinedOdds: field(entry, 'combinedOdds'),
-        label: field(entry, 'label'),
+        reason: field(entry, 'reason') ?? field(entry, 'label'),
       })) };
     }
     for (const entry of parsed.adopted) {
@@ -510,6 +512,17 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
   const generationId = codes.generation_id || codes.generationId
     || codes.board_generation || verdictsDoc.generation_id
     || verdictsDoc.generationId || null;
+  const gens = new Set([codes.generation_id, codes.generationId,
+    codes.board_generation, verdictsDoc.generation_id,
+    verdictsDoc.generationId,
+    ...(Array.isArray(codes.codes)
+      ? codes.codes.map((c) => field(c, 'generation_id')
+        ?? field(c, 'generationId')) : []),
+    ...(codes.slips || []).map((sl) => field(sl, 'generation_id')
+      ?? field(sl, 'generationId'))].filter(Boolean).map(String));
+  if (gens.size > 1) {
+    throw new Error('board generation mismatch: mixed generation board refuses');
+  }
   const boardDate = verdictsDoc.date || codes.date || null;
   let freeTrialClaim = null;
   if (validBookingCode(rawTrial?.code) && generationId && boardDate
@@ -981,7 +994,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     const board51 = surfaceFor(knownTier);
     return { ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
-      board63: dashboard63Surface({ categories: boardSlips,
+      board63: dashboard63Surface({ categories: slips,
         freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
         earlyOvernight: overnight, featured12: view.featured12,
         unknownRows: view.unknownRows }, { tier: knownTier }),
@@ -989,8 +1002,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
       earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
   }
-  const revealed = freeTrialSlip?.category === 'three_odds'
-    && validBookingCode(freeTrialSlip?.code) ? cleanSlip(freeTrialSlip) : null;
+  const revealedSnap = freeTrialSlip && typeof freeTrialSlip === 'object'
+    ? { category: field(freeTrialSlip, 'category'),
+      code: field(freeTrialSlip, 'code'),
+      legs: field(freeTrialSlip, 'legs'),
+      name: field(freeTrialSlip, 'name'),
+      label: field(freeTrialSlip, 'label'),
+      trimmer: field(freeTrialSlip, 'trimmer') } : null;
+  const revealed = revealedSnap?.category === 'three_odds'
+    && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'
     : freeTrialRevealState || ((validBookingCode(field(field(safe, 'freeTrialSlip'), 'code')) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
   return {
@@ -1011,7 +1031,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
           ? 'Your one Free Trial code has had its 24 hours and is gone.'
           : 'No 3 odds code to send today, so this day does not use the reveal. The next coded day is the one reveal day. Nothing is padded.',
     board51: surfaceFor('free-trial', revealed),
-    board63: dashboard63Surface({ categories: boardSlips,
+    board63: dashboard63Surface({ categories: userSlips,
       freeTrialSlip: revealed, featured12: view.featured12,
       unknownRows: view.unknownRows },
     { tier: 'free-trial', freeTrialSlip: revealed }),
