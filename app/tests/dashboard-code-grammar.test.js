@@ -37,7 +37,7 @@ test('non grammar shapes refuse: no code, no link, code_refused', () => {
     assert.equal(sportyBetLoadUrl(shape), null, shape);
     assert.equal(linkStatusFor(shape, null), 'code_refused', shape);
     const row = cleanServedRow(
-      { category: 'steady_5', code: shape },
+      { category: 'steady_5', code: shape, legs: 5 },
       { category: 'steady_5', name: 'Steady 5' });
     assert.equal(row.code, null, shape);
     assert.equal(row.loadUrl, null, shape);
@@ -53,7 +53,7 @@ test('six character mixed and all letter shapes still book with exact link', () 
       sportyBetLoadUrl(shape),
       `https://www.sportybet.com/ng/?shareCode=${shape}`);
     const row = cleanServedRow(
-      { category: 'steady_5', code: shape },
+      { category: 'steady_5', code: shape, legs: 5 },
       { category: 'steady_5', name: 'Steady 5' });
     assert.equal(row.code, shape);
     assert.equal(
@@ -104,7 +104,7 @@ function clientRender() {
   const localStorage = { getItem: () => null };
   return new Function(
     'localStorage',
-    `${explainer}\n${render}\nreturn { sportyLink, slipCards };`,
+    `${explainer}\n${render}\nreturn { sportyLink, slipCards, featured12Cards, boardRenderContext, dailyBoardSummary };`,
   )(localStorage);
 }
 
@@ -135,4 +135,251 @@ test('client render refuses non grammar shapes, honest still books', () => {
     assert.ok(
       lottery.includes(`data-lottery-ack="${shape}"`), shape);
   }
+});
+
+
+// Basket blockers: counts from rendered units, one board-wide
+// duplicate set, verified alias targets, expiry-aware header.
+const sub = (id, index, code, extra = {}) => ({
+  subentryId: id, subentryIndex: index, code,
+  state: 'bookable', status: 'booked', ...extra,
+});
+const basket = (subs, extra = {}) => ({
+  name: 'Singles Basket', category: 'singles_basket',
+  status: 'booked', state: 'bookable', legs: subs.length,
+  subentries: subs, ...extra,
+});
+const featuredBasket = (subs) => ({
+  name: 'Featured Singles Basket', key: 'featured12_singles_basket',
+  status: 'BOOKED', state: 'bookable', subentries: subs,
+});
+
+test('daily text lists basket codes and counts rendered units', () => {
+  const { dailyBoardSummary } = clientRender();
+  const got = dailyBoardSummary({ slips: [
+    basket([
+      sub('singles_basket:01', 1, 'TEST01'),
+      sub('singles_basket:02', 2, 'TEST02'),
+    ]),
+    { name: 'Empty', status: 'empty', legs: 0 },
+  ] });
+  assert.equal(got.ready, 2);
+  assert.equal(got.empty, 1);
+  assert.match(got.lines[0], /TEST01/);
+  assert.match(got.lines[0], /TEST02/);
+  assert.doesNotMatch(got.lines[0], /no code, empty or gated/);
+});
+
+test('duplicate plain against basket subentry prints code once', () => {
+  const { slipCards } = clientRender();
+  const html = slipCards([
+    { name: 'Plain', status: 'booked', code: 'TEST01', legs: 1 },
+    basket([sub('singles_basket:01', 1, 'TEST01')]),
+  ]);
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /Alias of an earlier slip/);
+});
+
+test('duplicate Featured against adopted prints code once', () => {
+  const { featured12Cards, slipCards, boardRenderContext } =
+    clientRender();
+  const featured = { slips: [
+    featuredBasket([
+      sub('featured12_singles_basket:01', 1, 'TEST01')]),
+  ] };
+  const adopted = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias',
+      aliasTarget: 'featured12_singles_basket:01',
+    }),
+  ])];
+  const ctx = boardRenderContext([featured.slips, adopted]);
+  const html = featured12Cards(featured, ctx)
+    + slipCards(adopted, ctx);
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /alias of featured12_singles_basket:01/);
+});
+
+test('alias absent codeless and non-earliest targets refuse', () => {
+  const { slipCards, boardRenderContext } = clientRender();
+  const absent = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:02',
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(absent), /data-copy="TEST01"/);
+
+  const codeless = [
+    basket([sub('singles_basket:01', 1, null)]),
+    basket([sub('singles_basket:02', 2, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:01',
+    })]),
+  ];
+  assert.doesNotMatch(
+    slipCards(codeless, boardRenderContext([codeless])),
+    /data-copy="TEST01"/);
+
+  const nonEarliest = [
+    { name: 'Plain', status: 'booked', code: 'TEST01', legs: 1 },
+    basket([sub('singles_basket:01', 1, 'TEST01')]),
+    basket([sub('singles_basket:02', 2, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:01',
+    })]),
+  ];
+  const html = slipCards(
+    nonEarliest, boardRenderContext([nonEarliest]));
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /not the earliest live holder/);
+});
+
+test('mixed live expired Featured basket header counts live only', () => {
+  const { featured12Cards } = clientRender();
+  const html = featured12Cards({ slips: [
+    featuredBasket([
+      sub('featured12_singles_basket:01', 1, 'TEST01'),
+      sub('featured12_singles_basket:02', 2, 'TEST02', {
+        codeExpired: true,
+      }),
+    ]),
+  ] });
+  assert.match(html, /- 1 legs/);
+  assert.equal(html.split('data-copy=').length - 1, 1);
+  assert.doesNotMatch(html, /TEST02/);
+});
+
+
+test('daily and context apply basket identity gates', () => {
+  const { dailyBoardSummary, slipCards, featured12Cards,
+    boardRenderContext } = clientRender();
+  const dupId = { slips: [basket([
+    sub('singles_basket:01', 1, 'TEST01'),
+    sub('singles_basket:01', 1, 'TEST02'),
+  ])] };
+  assert.equal(dailyBoardSummary(dupId).ready, 0);
+  assert.doesNotMatch(dailyBoardSummary(dupId).lines[0], /TEST0/);
+
+  const absentAlias = { slips: [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:02',
+    }),
+  ])] };
+  assert.equal(dailyBoardSummary(absentAlias).ready, 0);
+
+  const gatedTarget = { slips: [featuredBasket([
+    sub('featured12_singles_basket:01', 1, 'TEST01', {
+      name: 'featured12_singles_basket_02',
+    }),
+  ])] };
+  const adoptedAlias = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias',
+      aliasTarget: 'featured12_singles_basket:01',
+    }),
+  ])];
+  const ctx = boardRenderContext([gatedTarget.slips, adoptedAlias]);
+  const html = featured12Cards(gatedTarget, ctx)
+    + slipCards(adoptedAlias, ctx);
+  assert.doesNotMatch(html, /data-copy="TEST01"/);
+
+  const sameLeg = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(sameLeg), /data-copy=/);
+});
+
+
+test('duplicate leg identity canonicalises key order case aliases', () => {
+  const { dailyBoardSummary, slipCards, featured12Cards } =
+    clientRender();
+  const adopted = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'E1', market: 'M', outcome: 'O' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { selection: ' o ', market_name: 'm', event_id: 'e1' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(adopted), /data-copy=/);
+  assert.equal(dailyBoardSummary({ slips: adopted }).ready, 0);
+  const featured = { slips: [featuredBasket([
+    sub('featured12_singles_basket:01', 1, 'TEST01', {
+      legIdentity: 'E1 M O',
+    }),
+    sub('featured12_singles_basket:02', 2, 'TEST02', {
+      legIdentity: ' e1 m o ',
+    }),
+  ])] };
+  assert.doesNotMatch(featured12Cards(featured), /data-copy=/);
+});
+
+
+test('leg identity whitespace specifier list forms duplicate', () => {
+  const { slipCards, dailyBoardSummary } = clientRender();
+  const exact = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: ['e1', 'm', '', 'o'],
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+  ])];
+  const spaced = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'e1', market: 'm', specifier: 'total=2.50', outcome: 'over  2.5' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', specifier: 2.5, outcome: 'over 2.5' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(spaced), /data-copy=/);
+  assert.doesNotMatch(slipCards(exact), /data-copy=/);
+  assert.equal(dailyBoardSummary({ slips: exact }).ready, 0);
+});
+
+test('empty plain slip renders no code on cards', () => {
+  const { slipCards, featured12Cards } = clientRender();
+  assert.doesNotMatch(slipCards([
+    { name: 'Empty', status: 'booked', code: 'TEST01', legs: 0 },
+  ]), /data-copy=/);
+  assert.doesNotMatch(featured12Cards({ slips: [{
+    name: 'Empty', key: 'single_pick', status: 'BOOKED',
+    code: 'TEST01', legs: [],
+  }] }), /data-copy=/);
+});
+
+test('empty and placeholder plain codes never serve', () => {
+  for (const legs of [0, undefined, null, 51, [null], [{}], ['x']]) {
+    const row = dashboard51Surface(
+      { slips: [{ category: 'steady_5', code: 'TEST01', legs }] })
+      .find((r) => r.category === 'steady_5');
+    assert.equal(row.code, null, String(legs));
+    assert.equal(row.loadUrl, null, String(legs));
+    assert.equal(cleanServedRow(
+      { category: 'steady_5', code: 'TEST01', legs }).code, null);
+  }
+});
+
+test('client slipCards placeholder and 51 array legs refuse', () => {
+  const { slipCards } = clientRender();
+  const real = { fixture: 'A v B', market: 'Total', outcome: 'Over' };
+  for (const legs of [[{}], [null], Array(51).fill(real)]) {
+    const html = slipCards([{ name: 'Steady', category: 'steady_5',
+      status: 'booked', code: 'ABC123', legs }]);
+    assert.equal(html.includes('data-copy'), false);
+    assert.equal(html.includes('shareCode=ABC123'), false);
+  }
+});
+
+test('expired plain code never serves in dashboard51', () => {
+  const row = dashboard51Surface({ slips: [{ category: 'steady_5',
+    code: 'ABC123', legs: 1, codeExpired: true }] })
+    .find((r) => r.category === 'steady_5');
+  assert.equal(row.code, null);
+  assert.equal(row.loadUrl, null);
+  assert.equal(row.codeExpired, true);
 });

@@ -1746,10 +1746,10 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(manifest["import_closure"]), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 920)
+        # Test-change-reason: combined PR 1325 with PR 1319 basket
+        # recount 64 core plus 857 import closure equals 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)
+        self.assertEqual(len(names), 921)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

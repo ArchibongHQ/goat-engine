@@ -439,7 +439,14 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(emit_notes)
         self.assertIn("856 import closure", emit_notes[-1])
         self.assertIn("920 unique names", emit_notes[-1])
-        self.assertEqual(manifest["notes"][-1], emit_notes[-1])
+        # Combined with the basket link contract merge, recount
+        # 64 core plus 857 import closure equals 921 unique.
+        basket_notes = [note for note in manifest["notes"]
+                        if note.startswith("Basket link contract")]
+        self.assertTrue(basket_notes)
+        self.assertIn("857 import closure", basket_notes[-1])
+        self.assertIn("921 unique names", basket_notes[-1])
+        self.assertEqual(manifest["notes"][-1], basket_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -448,8 +455,9 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(manifest["import_closure"]), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: combined PR 1325 with PR 1319 basket
+        # recount 64 core plus 857 import closure equals 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)  # Test-change-reason: board_emit_delivery and board_emit63 joined closure 1 Jan 2027; basket_contract joined closure 1 Jan 2027 PR 1319.
 
 
 if __name__ == "__main__":

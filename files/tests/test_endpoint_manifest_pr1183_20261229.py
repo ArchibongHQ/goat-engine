@@ -68,10 +68,11 @@ class EndpointManifestPr1183Test(unittest.TestCase):
         self.assertTrue((FILES / REASONS_NAME).is_file())
         self.assertEqual(len(core), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(closure), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: combined PR 1325 with PR 1319 basket
+        # recount 64 core plus 857 import closure equals 921 unique.
+        self.assertEqual(len(closure), 857)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 920)
+        self.assertEqual(len(set(core + closure)), 921)
 
 
 if __name__ == "__main__":

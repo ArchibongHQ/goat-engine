@@ -13,8 +13,10 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 try:
  import sharp_record as _sharp
+ import basket_contract as _basket
 except Exception:  # package-style import fallback
  from files import sharp_record as _sharp
+ from files import basket_contract as _basket
 
 BANNED = ("correct score","exact score","multiscore","scorecast","wincast","red card",
  "sending off","penalty awarded","exact winning margin","hat trick",
@@ -379,6 +381,21 @@ def _metrics(legs):
     for l in legs: comb*=_f(l["bookie_odds"]) if _f(l["bookie_odds"]) is not None else 0.0
     return joint,comb,(joint*comb-1 if legs else None)
 
+def _basket_fields(key,legs,state="bookable"):
+    """Basket subentries for Featured row, empty list for others.
+
+    Purpose: emit identity at compile. Input row key and legs.
+    Output subentries, discarded and dropped fields. Cap refusal
+    propagates from basket_contract naming the row.
+    """
+    if key!="singles_basket":
+        return {"subentries":[],"discarded_legs":[],"discarded_count":0,
+                "dropped_legs":[],"dropped_count":0}
+    return {"subentries":_basket.subentries(
+                _basket.FEATURED_BASKET_ROW,legs,_basket.FEATURED_CAP,state),
+            "discarded_legs":[],"discarded_count":0,
+            "dropped_legs":[],"dropped_count":0}
+
 def _compile(spec,pool,usage,rejected):
     key,name,typ,mn,target,mx,lo,hi,clo,chi,_,_,x=spec
     cand=[]
@@ -431,9 +448,15 @@ def _compile(spec,pool,usage,rejected):
     elif chi is not None and comb>chi: reason="combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="joint probability below floor"
     if reason:
+        fields=_basket_fields(key,[],"lawful_empty")
+        if key=="singles_basket":
+            fields["discarded_legs"]=[{"leg_identity":list(_basket.leg_identity(l)),
+                "fixture":l.get("fixture"),"reason":reason} for l in selected]
+            fields["discarded_count"]=len(selected)
         return {"key":key,"name":name,"type":typ,"status":"EMPTY","legs":[],"legs_count":0,
           "target_legs":target,"combined_odds":0,"joint_hit_prob":0,"slip_ev":None,
-          "shortfall_reason":reason,"booking_code":None,"booking_eligible":False}
+          "shortfall_reason":reason,"booking_code":None,"booking_codes":[],
+          "sportybet_link":None,"booking_eligible":False,**fields}
     status="BOOKED" if len(selected)>=target else "SHORT_SHIPPED"
     if typ=="accumulator":
         for l in selected: usage[l["event_id"]]=usage.get(l["event_id"],0)+1
@@ -441,7 +464,8 @@ def _compile(spec,pool,usage,rejected):
       "legs_count":len(selected),"target_legs":target,"combined_odds":comb,
       "joint_hit_prob":joint,"slip_ev":sev,
       "shortfall_reason":None if status=="BOOKED" else "pool exhausted at %d lawful legs, never padded"%len(selected),
-      "booking_code":None,"booking_eligible":True,
+      "booking_code":None,"booking_codes":[],"sportybet_link":None,
+      "booking_eligible":True,**_basket_fields(key,selected),
       "guidance":{"singles_stake_pct":[1,2],"accumulator_stake_pct":[.25,.5],
                   "bonus_adjusted_ev":"verified bonus terms required, otherwise Not publicly available"}}
 
@@ -476,65 +500,174 @@ def build_featured12(raw_legs,now=None):
     return board
 
 def rebind_featured(slip,live,now=None):
-    """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
+    """Featured drift rebind with named dropped legs.
+
+    Purpose: drop only kickoff inside buffer, suspended, missing
+    live odds, sharp failure or non-positive value, naming each
+    dropped leg and cause. Stale code and link clear on every
+    transition. Live lookup accepts full identity key or event id
+    for caller compatibility, identity key wins.
+    """
     now=_parse_dt(now) or datetime.now(timezone.utc); spec=SPEC.get((slip or {}).get("key"))
+    base={**(slip or {}),"booking_code":None,"booking_codes":[],
+          "sportybet_link":None}
     if spec is None:
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
-                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
-                "booking_eligible":False,"shortfall_reason":"unknown featured category"}
-    kept=[]
-    for leg in slip.get("legs",[]):
-        info=(live or {}).get(leg.get("event_id")) or {}
+        dropped=[{"leg_identity":list(_basket.leg_identity(l)),
+                  "fixture":l.get("fixture"),"reason":"unknown_featured_category"}
+                 for l in (slip or {}).get("legs",[])]
+        return {**base,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_eligible":False,
+                "shortfall_reason":"unknown featured category",
+                "subentries":[],"dropped_legs":dropped,
+                "dropped_count":len(dropped)}
+    kept=[]; dropped=[]
+    for leg_pos,leg in enumerate(slip.get("legs",[]),1):
+        idx=leg.get("subentry_index")
+        if idx is None: idx=leg.get("subentryIndex")
+        if idx is None: idx=leg_pos
+        leg={**leg,"subentry_index":idx}
+        ident=_basket.leg_identity(leg)
+        info=(live or {}).get(ident) or (live or {}).get(str(ident)) or (live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}
         ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat") or leg.get("kickoff"))
-        if ko is None or ko<now+timedelta(minutes=10): continue
-        if info.get("suspended"): continue
+        cause=None
+        if ko is None or ko<now+timedelta(minutes=10): cause="kickoff_missing_or_inside_buffer"
+        elif info.get("suspended"): cause="suspended"
         odds=_f(info.get("odds"))
-        if odds is None or odds<=1: continue
-        _ok,_reason=_sharp.revalidate_for_booking(leg.get("sharp_record"),leg)
-        if not _ok: continue
+        if cause is None and (odds is None or odds<=1): cause="live_odds_missing"
+        if cause is None:
+            _ok,_reason=_sharp.revalidate_for_booking(leg.get("sharp_record"),leg)
+            if not _ok: cause="sharp_revalidation_failed:%s"%_reason
         p=_f(leg.get("model_prob"))
-        if p is None or ev(p,odds)<=0: continue
+        if cause is None and (p is None or ev(p,odds)<=0): cause="model_probability_missing_or_ev_not_positive"
+        if cause:
+            dropped.append({"leg_identity":list(ident),
+                            "subentry_index":leg["subentry_index"],
+                            "fixture":leg.get("fixture"),"reason":cause})
+            continue
         x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
-    joint,comb,sev=_metrics(kept)
-    x=spec[-1]
-    reason=None
+    joint,comb,sev=_metrics(kept); x=spec[-1]; reason=None
     if len(kept)<spec[3]: reason="live rebind below minimum legs %d/%d"%(len(kept),spec[3])
     elif spec[8] is not None and comb<spec[8]: reason="live rebind combined odds below minimum"
     elif spec[9] is not None and comb>spec[9]: reason="live rebind combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="live rebind joint probability below floor"
+    fields=_basket_fields(spec[0],kept if not reason else [],
+                          "bookable" if not reason else "lawful_empty")
+    fields["dropped_legs"]=dropped; fields["dropped_count"]=len(dropped)
     if reason:
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
-                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
-                "booking_eligible":False,"shortfall_reason":reason}
+        if spec[0]=="singles_basket":
+            fields["discarded_legs"]=[{"leg_identity":list(_basket.leg_identity(l)),
+                "fixture":l.get("fixture"),"reason":reason} for l in kept]
+            fields["discarded_count"]=len(kept)
+        return {**base,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_eligible":False,
+                "shortfall_reason":reason,**fields}
     status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
-    return {**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
+    return {**base,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
             "joint_hit_prob":joint,"slip_ev":sev,"booking_eligible":True,
             "status":status,
-            "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
+            "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4]),
+            **fields}
 
 def _esc(v):
     return html.escape("" if v is None else str(v))
 
 def render_featured12_html(board):
-    """Featured-first presentation, all dynamic text escaped."""
+    """Featured-first presentation, all dynamic text escaped.
+
+    Basket subentry codes render only under canonical identity,
+    parent agreement, duplicate and leg identity gates. A gated
+    basket never falls back to a parent code.
+    """
     slips=(board or {}).get("slips") or []
-    out=['<section class="featured12"><h2>Featured 12</h2>']
+    out=['<section class="featured12"><h2>Featured 12</h2>']; seen=set()
     for slip in slips:
-        title=str(slip.get("name") or "")
+        if not isinstance(slip,dict): continue
+        legs=[l for l in slip.get("legs") if isinstance(l,dict)] if isinstance(slip.get("legs"),list) else []
+        title=str(slip.get("name") or slip.get("displayName") or slip.get("display_name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
-            title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
+            target=slip.get("target_legs")
+            target=target if isinstance(target,int) and not isinstance(target,bool) and 0<=target<=50 else len(legs)
+            title += " (%d/%d legs shipped)"%(len(legs),target)
         out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
-        out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
-          _esc(slip.get("status")),slip.get("legs_count",0),
+        out.append('<p>Status %s | legs %d | combined %s | joint %s | slip EV %s</p>'%(
+          _esc(slip.get("status")),len(legs),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
-        if slip.get("booking_code"): out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
-        link=str(slip.get("sportybet_link") or "")
-        if link.lower().startswith(("http://","https://")):
-            out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+        had_subs=slip.get("subentries") is not None
+        subentries=slip.get("subentries") if isinstance(slip.get("subentries"),list) else []
+        if slip.get("status") not in ("BOOKED","SHORT_SHIPPED"): subentries=[]
+        if subentries:
+            nums=set()
+            for f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId"):
+                v=slip.get(f)
+                if isinstance(v,str):
+                    norm=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+                    m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",norm) or re.fullmatch(r"(?:featured12_)?singles_basket_(?:separate_codes_|no_)?(\d+)(?:_of_\d+)?",norm) or re.fullmatch(r"featured12_singles_basket_(\d+)",norm)
+                    if m: nums.add(int(m.group(1)))
+            pa=slip.get("subentry_index"); pb=slip.get("subentryIndex")
+            bad=pa is not None and pb is not None and pa!=pb
+            pidx=pa if pa is not None else pb
+            if pidx is not None:
+                if isinstance(pidx,int) and not isinstance(pidx,bool): nums.add(pidx)
+                else: bad=True
+            ids=[]; idxs=[]; codes=[]; legids=[]
+            parent_legids=set()
+            for leg in legs:
+                if isinstance(leg,dict):
+                    try: parent_legids.add(tuple(str(y).strip().lower() for y in _basket.leg_identity(leg)))
+                    except Exception: pass
+            for x in subentries:
+                if not isinstance(x,dict): bad=True; continue
+                if x.get("subentry_id") is not None and x.get("subentryId") is not None and x.get("subentry_id")!=x.get("subentryId"): bad=True
+                if x.get("subentry_index") is not None and x.get("subentryIndex") is not None and x.get("subentry_index")!=x.get("subentryIndex"): bad=True
+                ids.append(x.get("subentry_id") or x.get("subentryId"))
+                idxs.append(x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex"))
+                if x.get("code") is not None:
+                    if not isinstance(x.get("code"),str) or not re.fullmatch(r"[A-Z0-9]{6}",x["code"]): bad=True
+                    else: codes.append(x["code"])
+                xlegs=x.get("legs") if isinstance(x.get("legs"),list) else []
+                lid=None
+                if len(xlegs)==1 and isinstance(xlegs[0],dict):
+                    try: lid=tuple(str(y).strip().lower() for y in _basket.leg_identity(xlegs[0]))
+                    except Exception: lid=None
+                if x.get("code") and (not lid or len(lid)!=4 or not lid[0] or not lid[1] or not lid[3] or (lid not in parent_legids)): bad=True
+                supplied=x.get("leg_identity")
+                if supplied is not None:
+                    if not isinstance(supplied,(list,tuple)) or _basket.canonical_identity_tuple(supplied)!=lid: bad=True
+                for f in ("name","display_name","displayName"):
+                    v=x.get(f)
+                    if isinstance(v,str):
+                        norm=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+                        m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",norm)
+                        if m and int(m.group(1))!=(x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex")): bad=True
+                if x.get("state")=="alias":
+                    t=x.get("alias_target") or x.get("aliasTarget") or x.get("alias_of") or x.get("aliasOf")
+                    if not isinstance(t,str) or not re.fullmatch(r"(singles_basket:(0[1-9]|10)|featured12_singles_basket:0[1-8])",t): bad=True
+                legids.append(lid)
+            bad=bad or len(ids)!=len(subentries) or len(set(map(repr,ids)))!=len(ids) or len(set(map(repr,idxs)))!=len(idxs) or len(set(codes))!=len(codes) or len(set([l for l in legids if l]))!=len([l for l in legids if l]) or any(v in seen for v in ids+codes+[l for l in legids if l]) or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8 or sid!="featured12_singles_basket:%02d"%i for sid,i in zip(ids,idxs)) or (nums and (len(nums)!=1 or len(subentries)!=1 or idxs[0] not in nums))
+            if bad: subentries=[]
+            else: seen.update(ids+codes+[l for l in legids if l])
+        if subentries:
+            for sub in subentries:
+                sid=sub.get("subentry_id") or sub.get("subentryId")
+                if sub.get("state") in ("bookable","alias") and isinstance(sub.get("code"),str) and re.fullmatch(r"[A-Z0-9]{6}",sub["code"]):
+                    out.append('<p>%s Code %s</p>'%(_esc(sid),_esc(sub["code"])))
+                    link="https://www.sportybet.com/ng/?shareCode="+sub["code"]
+                    out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+                elif sub.get("reason"):
+                    out.append('<p>%s %s</p>'%(_esc(sid),_esc(sub["reason"])))
+        elif not had_subs and slip.get("status") in ("BOOKED","SHORT_SHIPPED") and not any("singlesbasket" in re.sub(r"[^a-z0-9]","",str(slip.get(f) or "").lower()) for f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId")):
+            code=slip.get("booking_code"); alt=slip.get("bookingCode")
+            actual=[l for l in legs if any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
+            if 1<=len(actual)<=50 and len(actual)==len(legs) and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) and (alt is None or alt==code) and code not in seen:
+                seen.add(code)
+                out.append('<p>Code %s</p>'%_esc(code))
+                link="https://www.sportybet.com/ng/?shareCode="+code
+                out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
-        for leg in slip.get("legs") or []:
+        for leg in legs:
+            if not isinstance(leg,dict): continue
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture")),_esc(leg.get("market")),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
@@ -544,34 +677,82 @@ def render_featured12_html(board):
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))
     return "".join(out)
 
-def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
-    """Book eligible featured slips via injected seams; alias identical sets.
-    Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
+def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reload_code=None):
+    """Book eligible featured slips via injected seams.
+
+    Purpose: one code and link per basket subentry, alias identical
+    sets to earliest claim with zero extra mint, partial mint as
+    named exception, stale pair cleared. Code and link expose only
+    after exact reload when reload seam is supplied. Inputs board,
+    live lookup, mint seam. Output copied board with subentries.
+    """
+    if reload_code is None:
+        raise ValueError("featured reload seam required: zero codes minted")
     result=deepcopy(board or {}); minted={}; codes=[]
+    if sum(len(s.get("legs") or []) for s in result.get("slips") or []
+           if s.get("key")=="singles_basket" and s.get("booking_eligible"))>_basket.FEATURED_CAP:
+        raise ValueError("featured basket cap 8 exceeded: aggregate subentries")
     for slip in result.get("slips") or []:
+        slip["sportybet_link"]=None
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            if slip.get("key")=="singles_basket": slip["subentries"]=[]
             continue
-        rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
-        slip.update(rebound)
+        rebound=rebind_featured(slip,{_basket.leg_identity(l):(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
+        slip.update(rebound); slip["sportybet_link"]=None
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            if slip.get("key")=="singles_basket": slip["subentries"]=[]
             continue
-        chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
-        slip_codes=[]
-        for chunk in chunks:
-            identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
-            code=minted.get(identity)
-            if code is None:
+        is_basket=slip["key"]=="singles_basket"
+        chunks=[[l] for l in slip["legs"]] if is_basket else [slip["legs"]]
+        slip_codes=[]; subentries=[]
+        for pos,chunk in enumerate(chunks,1):
+            index=chunk[0].get("subentry_index") or pos
+            identity=tuple(sorted(_basket.leg_identity(l) for l in chunk))
+            prior=minted.get(identity); code=None; state="bookable"; alias_target=None; reason=None; failed_code=None
+            if prior:
+                code,alias_target=prior; state="alias"
+            else:
                 code=mint_code(deepcopy(chunk))
+                if not isinstance(code,str) or not re.fullmatch(r"[A-Z0-9]{6}",code):
+                    code=None
                 if code:
-                    minted[identity]=code; codes.append(code)
+                    if reload_code is not None:
+                        try:
+                            reloaded=[_basket.canonical_identity_tuple(x) for x in reload_code(code)]
+                        except Exception:
+                            reloaded=[]
+                        if sorted(reloaded)!=sorted(identity):
+                            state="named_exception"; reason="exact_reload_mismatch"; failed_code=code; code=None
+                    if code and any(c==code for c,_t in minted.values()):
+                        state="named_exception"; reason="duplicate_minted_code"; failed_code=code; code=None
+                    if code:
+                        target=("%s:%02d"%(_basket.FEATURED_BASKET_ROW,index)
+                                if is_basket else slip["key"])
+                        minted[identity]=(code,target); codes.append(code)
+                else:
+                    state="named_exception"; reason="mint_returned_no_valid_code"
             slip_codes.append(code)
+            link=None
+            if code and link_builder:
+                try: link=link_builder(code)
+                except Exception: link=None
+            if is_basket:
+                subentries.append({"row_id":_basket.FEATURED_BASKET_ROW,
+                    "subentry_id":"%s:%02d"%(_basket.FEATURED_BASKET_ROW,index),
+                    "subentry_index":index,"state":state,"legs":deepcopy(chunk),
+                    "leg_identity":list(identity[0]),"code":code,
+                    "sportybet_link":link,"alias_target":alias_target,
+                    "failed_code":failed_code,"reason":reason})
+            elif code:
+                slip["sportybet_link"]=link
+            elif not is_basket:
+                slip["status"]="EMPTY"; slip["booking_eligible"]=False
+                slip["shortfall_reason"]="mint_returned_no_valid_code"
         slip["booking_codes"]=slip_codes
-        slip["booking_code"]=next((c for c in slip_codes if c),None)
-        if link_builder and slip["booking_code"]:
-            try: slip["sportybet_link"]=link_builder(slip["booking_code"])
-            except Exception: slip["sportybet_link"]=None
+        slip["booking_code"]=None if is_basket else next((c for c in slip_codes if c),None)
+        if is_basket: slip["subentries"]=subentries
     result["booking_codes"]=codes
     result["presentation_html"]=render_featured12_html(result)
     return result
