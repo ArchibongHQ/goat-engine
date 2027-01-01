@@ -992,9 +992,14 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   const loss = () => out.add('\u0000collect-loss');
   const normKey = (k) => foldConfusables(String(k ?? ''))
     .toLowerCase().replace(/[^a-z0-9]/g, '');
-  const isCodeKey = (nk) => nk.includes('code');
-  const isLinkKey = (nk) => nk.includes('link')
-    || nk.includes('url') || nk.includes('href');
+  const isCodeKey = (nk) => !['codelabel', 'linkstatus'].includes(nk)
+    && (nk.startsWith('code')
+    || nk.startsWith('codes') || nk.endsWith('code')
+    || nk.endsWith('codes') || nk.includes('sharecode')
+    || nk.includes('bookingcode'));
+  const isLinkKey = (nk) => nk !== 'linkstatus'
+    && ['link', 'url', 'href'].some(
+    (w) => nk.startsWith(w) || nk.endsWith(w));
   const addSquashed = (text) => {
     const sq = foldConfusables(text).toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
