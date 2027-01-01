@@ -1944,7 +1944,7 @@ def artifact_family(artifact):
             or (name.startswith("main_chat_")
                 and name.endswith("_delivery.txt")):
         return "codes"
-    if name.startswith("all_fixtures"):
+    if "all_fixtures" in name:
         return "all_fixtures"
     if "punter_report" in name or name.startswith("report"):
         return "report"
