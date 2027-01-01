@@ -11,12 +11,39 @@ import {
 import { boardForTier } from '../public-app/board-feed.mjs';
 
 const codeFor = (i) => `T${String(i).padStart(5, '0')}`;
+// Test-change-reason: main Signed Final 4 law, slot 12 is a
+// lawful Featured row and Feeling Lucky is never a board row.
+// Featured codes serve only with lawful legs and exact reload
+// proof, so the fixture carries both, basket codes included.
+const LEG_COUNTS = [1, 3, 3, 2, 4, 5, 4, 4, 4, 4, 12, 3];
+const featuredLegs = (i) => Array.from(
+  { length: LEG_COUNTS[i] }, (_, j) => ({
+  fixture: `Home ${i}${j} v Away ${i}${j}`, market: 'Over',
+  outcome: 'Yes', specifier: '1.5', bookie_odds: 1.9,
+  event_id: `sr:match:${1000 + i * 100 + j}` }));
 const featuredEntries = () => FEATURED12_DEFS.map(([key], i) => ({
   section: 'featured12', category: key, slot: i + 1,
-  status: key === 'feeling_lucky_whatsapp' ? 'named-exception' : 'booked',
-  code: key === 'feeling_lucky_whatsapp' ? null : codeFor(100 + i),
-  legs: key === 'feeling_lucky_whatsapp' ? 0 : 3, combinedOdds: 4.5,
+  row_id: 'featured12_' + key, source_key: key,
+  status: 'booked', code: codeFor(100 + i),
+  booking_reload_exact: true,
+  ...(key === 'singles_basket' ? {
+    booking_codes: [codeFor(101), codeFor(201), codeFor(202)],
+    subentries: [codeFor(101), codeFor(201), codeFor(202)]
+      .map((code) => ({ code, booking_reload_exact: true,
+        reload_code: code })),
+  } : {}),
+  legs: featuredLegs(i), combinedOdds: 4.5,
 }));
+const featuredReloads = () => featuredEntries().flatMap((e) => [
+  { category: e.row_id, code: e.code, generation_id: 'gen-1',
+    booking_reload_exact: true,
+    legs: e.legs.map(({ bookie_odds, ...leg }) => leg) },
+  ...(e.subentries ?? []).map((sub, j) => ({
+    category: `${e.row_id}#${j}`, code: sub.code,
+    generation_id: 'gen-1', booking_reload_exact: true,
+    legs: [{ ...e.legs[j] }].map(
+      ({ bookie_odds, ...leg }) => leg) })),
+]);
 const adoptedEntries = () => BOARD_51_DEFS.map((d, i) => ({
   section: 'adopted51', category: d.category, name: d.name,
   status: 'booked', code: codeFor(i), legs: 3, combinedOdds: 4.5,
@@ -24,6 +51,7 @@ const adoptedEntries = () => BOARD_51_DEFS.map((d, i) => ({
 const codes63 = () => ({
   date: '2027-01-01', generation_id: 'gen-1',
   codes: [...featuredEntries(), ...adoptedEntries()],
+  reload_records: featuredReloads(),
   slips: adoptedEntries(),
 });
 
@@ -51,8 +79,8 @@ test('2 all 51 adopted plus featured 12 read as one ordered 63 view', () => {
   assert.equal(rows.length, 63);
   assert.deepEqual(rows.slice(12).map((r) => r.category),
     BOARD_51_DEFS.map((d) => d.category));
-  assert.ok(rows.slice(0, 11).every((r) => r.code && r.loadUrl));
-  assert.equal(rows[11].code, null);
+  assert.ok(rows.slice(0, 12).every((r) => r.code && r.loadUrl));
+  assert.equal(rows[11].category, 'signed_final_4');
   assert.ok(rows.slice(12).every((r) => r.code || r.category === 'overnight'));
 });
 
@@ -110,8 +138,8 @@ test('6 feeling lucky with a code refuses on every surface', () => {
         market: 'Over 1.5', outcome: 'Over', odds: 1.5 }] }] } });
   assert.ok(!JSON.stringify(clean).includes('ABC123'));
   const rows = dashboard63Surface(boardFromCodes(codes63()), { tier: 'odogwu' });
-  assert.equal(rows[11].code, null);
-  assert.equal(rows[11].legs, 0);
+  assert.equal(rows[11].category, 'signed_final_4');
+  assert.ok(!rows.some((r) => /feeling/.test(r.category)));
 });
 
 test('7 paid tiers see all 63, free trial revealed slip only, overnight odogwu', () => {
@@ -243,18 +271,24 @@ test('15 slot 12 and unlawful alias strip in sanitised codes list', () => {
 
 test('16 featured states reasons and legs survive codes list', () => {
   const doc = codes63();
-  doc.codes[1] = { ...doc.codes[1], status: 'alias',
-    aliasOf: 'single_pick', code: doc.codes[0].code, legs: 3,
-    reason: 'Same set as Single Pick.' };
+  doc.codes[8] = { ...doc.codes[8], status: 'alias',
+    aliasOf: 'value_six', code: doc.codes[6].code,
+    legs: doc.codes[6].legs,
+    reason: 'Same set as Value Six.' };
+  doc.reload_records = doc.reload_records.map((r) =>
+    r.category === 'featured12_xg_edge_6'
+      ? { ...r, code: doc.codes[6].code,
+        legs: doc.codes[6].legs.map(
+          ({ bookie_odds, ...leg }) => leg) } : r);
   doc.codes[2] = { ...doc.codes[2], status: 'short',
     reason: 'Short: three legs qualified.' };
   doc.codes[3] = { ...doc.codes[3], status: 'lawful-empty',
     code: null, legs: 0, reason: 'No clean pair today.' };
   const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
-  assert.equal(rows[1].status, 'alias');
-  assert.equal(rows[1].aliasOf, 'single_pick');
-  assert.ok(rows[1].code && rows[1].legs === 3 && rows[1].linkStatus);
-  assert.equal(rows[0].legs, 3);
+  assert.equal(rows[8].status, 'alias');
+  assert.equal(rows[8].aliasOf, 'value_six');
+  assert.ok(rows[8].code && rows[8].legs === 4 && rows[8].linkStatus);
+  assert.equal(rows[0].legs, 1);
   assert.match(rows[2].label, /Short: three legs/);
   assert.match(rows[3].label, /No clean pair/);
 });
@@ -305,7 +339,8 @@ test('19 withheld and unknown tier trial slip never serves board63', () => {
 test('20 featured alias direction agrees codes list and board63', () => {
   const doc = codes63();
   doc.codes[0] = { ...doc.codes[0], status: 'alias',
-    aliasOf: 'singles_basket', code: doc.codes[1].code, legs: 3 };
+    aliasOf: 'singles_basket', code: doc.codes[1].code,
+    legs: doc.codes[1].legs };
   const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
   const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
   assert.equal(clean.codes.codes[0].status, rows[0].status);
@@ -571,7 +606,8 @@ test('34 tier strict string and withheld normalised', () => {
 test('35 featured alias section order agrees codes and board63', () => {
   const doc = codes63();
   doc.codes[4] = { ...doc.codes[4], status: 'alias',
-    aliasOf: 'consensus_8', code: doc.codes[5].code, legs: 3 };
+    aliasOf: 'consensus_8', code: doc.codes[5].code,
+    legs: doc.codes[5].legs };
   const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
   const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
   assert.equal(clean.codes.codes[4].status, rows[4].status);
@@ -678,12 +714,18 @@ test('42 selection fields and withheld reason scrubbed', () => {
 
 test('43 alias section target earliest agrees', () => {
   const doc = codes63();
-  doc.codes[1] = { ...doc.codes[1], status: 'alias',
-    aliasOf: 'single_pick', code: doc.codes[0].code, legs: 3 };
+  doc.codes[8] = { ...doc.codes[8], status: 'alias',
+    aliasOf: 'value_six', code: doc.codes[6].code,
+    legs: doc.codes[6].legs };
+  doc.reload_records = doc.reload_records.map((r) =>
+    r.category === 'featured12_xg_edge_6'
+      ? { ...r, code: doc.codes[6].code,
+        legs: doc.codes[6].legs.map(
+          ({ bookie_odds, ...leg }) => leg) } : r);
   const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
   const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
-  assert.equal(clean.codes.codes[1].status, rows[1].status);
-  assert.equal(clean.codes.codes[1].code, rows[1].code);
+  assert.equal(clean.codes.codes[8].status, rows[8].status);
+  assert.equal(clean.codes.codes[8].code, rows[8].code);
 });
 
 test('44 codeless early copy does not shadow booked overnight', () => {
@@ -2020,4 +2062,31 @@ test('128 suffix varied five filler lookalikes', () => {
   assert.ok(!text.includes('xxxxxBC'));
   assert.ok(!text.includes(String.fromCodePoint(913, 914)));
   assert.ok(!text.includes(String.fromCodePoint(0xFF21)));
+});
+
+test('129 interior isolated varied Armenian Greek identity', () => {
+  // Test-change-reason: main structural convergence law. Free
+  // text is bounded and markup free only, spelling never refuses
+  // a selection. The actual booking code still never rides in
+  // selection text, and identity refusal binds to codes and
+  // links, not to Armenian or Greek letter shapes.
+  const one = (sel, code = 'ABC123') => sanitizeBoardPayload({
+    date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code, legs: 3 }],
+    selections: [sel] });
+  const arm = String.fromCodePoint(0x561, 0x62D, 0x64F) + '123';
+  const clean = one({ home: arm, away: 'Arsenal',
+    rationale: 'Chelsea form' }, 'AST123');
+  assert.ok(!JSON.stringify(clean.selections).includes('AST123'));
+  const greek = 'F' + String.fromCodePoint(0x395, 0x395)
+    + 'L' + String.fromCodePoint(0x399, 0x39D)
+    + 'GLUC' + String.fromCodePoint(0x39A) + 'Y';
+  const direct = boardForTier({ status: 'published',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'TEST06', legs: 3, label: 'Booked.' }],
+    selections: [{ home: greek, away: 'Arsenal',
+      league: 'Premier League', rationale: 'Chelsea form' }] },
+  'jjc');
+  assert.ok(!JSON.stringify(direct.dailyReport ?? {}).includes(greek));
 });

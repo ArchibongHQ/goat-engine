@@ -784,6 +784,7 @@ export const scrubServedPayload = (root, codes) => {
   const protectedKeys = new Set(['status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
     'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+    'bookingCodes', 'booking_codes', 'reload_code',
     'categoryVersion', 'version', 'generation_id', 'tier',
     'access', 'section']);
   const fixed = new Set(['Booked.',
@@ -1524,7 +1525,6 @@ const actualCodeOrLink = (value) => typeof value === 'string'
       .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok)))(
     foldConfusables(value));
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
-  if (codeToken(value) || codePhrasing(value) || mixedCodeToken(value)) return null;
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-')
     : null;
@@ -2639,6 +2639,7 @@ export function sanitizeBoardPayload(payload) {
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
     'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+    'bookingCodes', 'booking_codes', 'reload_code',
     'categoryVersion', 'version', 'generation_id']);
   const entries = [];
   const collect = (value, key = '', path = []) => {
@@ -2765,20 +2766,41 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   if (Array.isArray(codes)) {
     const parsed = parseCodesList(codes);
     if (parsed.featured.length) {
-      featuredRaw = { slips: parsed.featured.map((entry, i) => {
+      featuredRaw = {
+        generation_id: readField(codesJson, 'generation_id')
+          ?? readField(codesJson, 'generationId'),
+        reload_records: readField(codesJson, 'reload_records'),
+        slips: parsed.featured.map((entry, i) => {
         const st = normaliseRowState(readField(entry, 'status')
           ?? readField(entry, 'state'));
+        const aliasRaw = readField(entry, 'aliasOf')
+          ?? readField(entry, 'alias_of')
+          ?? readField(entry, 'aliasTarget')
+          ?? readField(entry, 'alias_target');
         return {
         key: FEATURED12_DEFS[i][0],
+        row_id: 'featured12_' + FEATURED12_DEFS[i][0],
+        section: 'featured12', slot: i + 1,
+        source_key: FEATURED12_DEFS[i][0],
         status: { booked: 'BOOKED', short: 'SHORT_SHIPPED',
           alias: 'ALIAS', locked: 'LOCKED',
-          'named-exception': 'UNAVAILABLE' }[st] ?? 'EMPTY',
-        code: i === 11 ? null : readField(entry, 'code'),
+          'named-exception': 'NAMED_EXCEPTION' }[st] ?? 'EMPTY',
+        code: readField(entry, 'code'),
+        booking_reload_exact:
+          readField(entry, 'booking_reload_exact') === true,
+        booking_codes: readField(entry, 'booking_codes')
+          ?? readField(entry, 'bookingCodes'),
+        subentries: readField(entry, 'subentries'),
         legs: readField(entry, 'legs'),
         legsCount: boundLegs(readField(entry, 'legs')),
-        aliasOf: readField(entry, 'aliasOf') ?? readField(entry, 'alias_of') ?? readField(entry, 'aliasTarget') ?? readField(entry, 'alias_target'),
+        alias_of: typeof aliasRaw === 'string'
+          && !aliasRaw.startsWith('featured12_')
+          ? 'featured12_' + aliasRaw : aliasRaw,
+        aliasOf: aliasRaw,
         combinedOdds: readField(entry, 'combinedOdds')
           ?? readField(entry, 'combined_odds'),
+        shortfall_reason: readField(entry, 'reason')
+          ?? readField(entry, 'label'),
         reason: readField(entry, 'reason') ?? readField(entry, 'label'),
         };
       }) };
@@ -3055,10 +3077,10 @@ export function dashboard63Surface(board,
           : slip.status === 'SHORT_SHIPPED' ? 'short'
             : slip.status === 'ALIAS' ? 'alias'
               : slip.status === 'LOCKED' ? 'locked'
-                : slip.status === 'UNAVAILABLE' ? 'named-exception'
+                 : ['UNAVAILABLE','NAMED_EXCEPTION'].includes(slip.status) ? 'named-exception'
                   : 'lawful-empty',
     ...(slip.status === 'ALIAS' && tier !== 'free-trial'
-      ? { aliasOf: slip.aliasOf } : {}),
+      ? { aliasOf: String(slip.aliasOf).replace(/^featured12_/, '') } : {}),
     code: tier === 'free-trial' ? null : slip.code,
     bookmaker: tier === 'free-trial' ? null
       : slip.code ? 'SportyBet' : null,

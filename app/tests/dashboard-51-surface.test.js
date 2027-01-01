@@ -45,7 +45,7 @@ test('surface holds exactly 51 rows in contract layer order', () => {
   assert.equal(rows63.length, 63);
   assert.deepEqual(rows63.slice(12).map((r) => r.category),
     BOARD_51_DEFS.map((d) => d.category));
-  assert.equal(rows63[11].category, 'feeling_lucky_whatsapp');
+  assert.equal(rows63[11].category, 'signed_final_4');
   assert.equal(rows63[11].code, null);
   assert.equal(rows63[11].loadUrl, null);
   assert.equal(rows63[11].legs, 0);
