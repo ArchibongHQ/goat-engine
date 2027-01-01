@@ -4150,17 +4150,29 @@ def stamp_board_provenance(rows, now=None, early=False):
     if now_dt is not None:
         _now_utc = now_dt if now_dt.tzinfo else now_dt.replace(
             tzinfo=timezone.utc)
+    def _d(v):
+        return v if isinstance(v, dict) else {}
     _existing = set()
     for r in selections:
-        _arb = r.get("arbiter") or {}
+        _arb = _d(r.get("arbiter"))
+        _fin = _d(_arb.get("final_pick"))
         for _v in (r.get("odds_snapshot_id"),
-                   (_arb.get("final_pick") or {}).get(
-                       "odds_snapshot_id"),
+                   _fin.get("odds_snapshot_id"),
                    _arb.get("odds_snapshot_id"),
-                   (r.get("double_chance_cover") or {}).get(
+                   _d(r.get("double_chance_cover")).get(
                        "snapshot_id"),
-                   (r.get("odds_check") or {}).get(
-                       "snapshot_id")):
+                   _d(r.get("dc_cover_stamp")).get("snapshot_id"),
+                   _d(r.get("odds_check")).get("snapshot_id"),
+                   _d(r.get("arbiter_odds_refresh")).get(
+                       "snapshot_id"),
+                   _d(_arb.get("arbiter_odds_refresh")).get(
+                       "snapshot_id"),
+                   _d(r.get("claimed_probability")).get(
+                       "odds_snapshot_id"),
+                   _d(_arb.get("claimed_probability")).get(
+                       "odds_snapshot_id"),
+                   _d(_fin.get("claimed_probability")).get(
+                       "odds_snapshot_id")):
             if _v:
                 _existing.add(str(_v))
     if selections and len(retrieved) == len(selections) \
@@ -4194,6 +4206,32 @@ def stamp_board_provenance(rows, now=None, early=False):
             if isinstance(row.get("double_chance_cover"), dict):
                 row["double_chance_cover"][
                     "snapshot_id"] = snapshot_id
+            for _holder, _key in (
+                    (row.get("dc_cover_stamp"), "snapshot_id"),
+                    (row.get("arbiter_odds_refresh"),
+                     "snapshot_id"),
+                    (row.get("claimed_probability"),
+                     "odds_snapshot_id")):
+                if isinstance(_holder, dict):
+                    _holder[_key] = snapshot_id
+            if isinstance(_arb, dict):
+                for _holder, _key in (
+                        (_arb.get("arbiter_odds_refresh"),
+                         "snapshot_id"),
+                        (_arb.get("claimed_probability"),
+                         "odds_snapshot_id")):
+                    if isinstance(_holder, dict):
+                        _holder[_key] = snapshot_id
+                _fin = _arb.get("final_pick")
+                if isinstance(_fin, dict) and isinstance(
+                        _fin.get("claimed_probability"), dict):
+                    _fin["claimed_probability"][
+                        "odds_snapshot_id"] = snapshot_id
+    elif len(_existing) > 1:
+        for row in selections:
+            row.pop("odds_snapshot_id", None)
+            if isinstance(row.get("odds_check"), dict):
+                row["odds_check"].pop("snapshot_id", None)
     try:
         import board_presentation as _bp
     except ImportError:
@@ -4206,6 +4244,8 @@ def stamp_board_provenance(rows, now=None, early=False):
                            "placeholder_bindable_markets",
                            "placeholder_markets_bind"):
                     row.pop(_k, None)
+                    if isinstance(row.get("event"), dict):
+                        row["event"].pop(_k, None)
                 _bp.stamp_placeholder(row)
                 if isinstance(row.get("event"), dict) and row[
                         "event"].get("eventId") and str(

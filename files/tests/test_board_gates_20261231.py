@@ -135,6 +135,25 @@ class BoardGatesTest(unittest.TestCase):
         ap.stamp_board_provenance(rows)
         self.assertFalse(rows[0]["placeholder_markets_bind"])
 
+    def test_mixed_refresh_surface_clears_tops(self):
+        import arbiter_producer as ap
+        from datetime import datetime, timezone
+        rows = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "odds_snapshot_id": "snap-A",
+             "odds_check": {"snapshot_id": "snap-A"},
+             "odds_retrieved_at": "2026-12-31T21:17:45Z"},
+            {"eventId": "sr:match:2", "verdict": "SELECTION",
+             "odds_snapshot_id": "snap-A",
+             "odds_check": {"snapshot_id": "snap-A"},
+             "arbiter_odds_refresh": {"snapshot_id": "snap-B"},
+             "odds_retrieved_at": "2026-12-31T21:17:47Z"}]
+        ap.stamp_board_provenance(
+            rows, now=datetime(2026, 12, 31, 21, 45,
+                               tzinfo=timezone.utc))
+        self.assertNotIn("odds_snapshot_id", rows[0])
+        self.assertNotIn("snapshot_id", rows[0]["odds_check"])
+
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
         import run_checklist
