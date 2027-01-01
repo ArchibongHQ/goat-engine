@@ -299,15 +299,23 @@ def slip_lines(run_dir, date_str):
         # Parent codes map fallback never resurrects a stale
         # combined basket code on a named exception subentry.
         nested = []
-        for parent in entries:
+        for parent in entries if name == "singles_basket" else []:
+            if parent.get("state") in ("named_exception", "lawful_empty") \
+                    or parent.get("status") in ("EMPTY", "UNAVAILABLE", "empty"):
+                continue
+            if len(parent.get("subentries") or []) > 10:
+                continue
             for sub in parent.get("subentries") or []:
                 nested.append({**sub, "category": name,
+                               "subentry_id": sub.get("subentry_id"),
                                "display_name": parent.get("display_name") or name,
                                "combined_odds": sub.get("combined_odds")})
         queue = nested if nested else list(entries) if name == "singles_basket" and entries else [entries[0] if entries else {}]
         for entry in queue:
             code = entry.get("code") if entry.get("state") in (None, "bookable", "alias") else ""
-            code = code or ("" if name == "singles_basket" else codes.get(name) or "")
+            code = code or ("" if name == "singles_basket"
+                            or entry.get("state") in ("named_exception", "lawful_empty")
+                            else codes.get(name) or "")
             if code:
                 _count = codes_leg_count(entry)
                 legs = _count if _count is not None else "?"
@@ -315,6 +323,8 @@ def slip_lines(run_dir, date_str):
                 # F-351: achieved-odds display name, never the internal
                 # category / target name over a sub-band slip.
                 heading = entry.get("display_name") or name
+                if entry.get("subentry_id"):
+                    heading = "%s %s" % (heading, entry["subentry_id"])
                 line = (f"- {heading}: "
                         f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
                         f" - {legs} legs @{odds}")

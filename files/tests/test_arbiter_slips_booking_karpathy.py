@@ -261,8 +261,10 @@ def test_singles_basket_one_code_per_leg():
     picks = [pick(i) for i in range(4)]
     built = slips_mod.build_slips(picks)
     basket = [s for s in built if s["key"] == "singles_basket"]
-    result = booking.book_final_slips(basket, board(), live_from(picks),
-                                      lambda legs: "CODE01", now=NOW)
+    minted = []
+    result = booking.book_final_slips(
+        basket, board(), live_from(picks),
+        lambda legs: minted.append(legs) or "CODE%02d" % len(minted), now=NOW)
     assert len(result["codes"]) == len(basket[0]["legs"])
     assert all(len(c["legs"]) == 1 for c in result["codes"])
 

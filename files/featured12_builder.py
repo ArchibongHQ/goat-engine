@@ -521,7 +521,8 @@ def rebind_featured(slip,live,now=None):
                 "subentries":[],"dropped_legs":dropped,
                 "dropped_count":len(dropped)}
     kept=[]; dropped=[]
-    for leg in slip.get("legs",[]):
+    for leg_pos,leg in enumerate(slip.get("legs",[]),1):
+        leg={**leg,"subentry_index":leg.get("subentry_index") or leg_pos}
         ident=_basket.leg_identity(leg)
         info=(live or {}).get(ident) or (live or {}).get(str(ident)) or (live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}
@@ -538,6 +539,7 @@ def rebind_featured(slip,live,now=None):
         if cause is None and (p is None or ev(p,odds)<=0): cause="model_probability_missing_or_ev_not_positive"
         if cause:
             dropped.append({"leg_identity":list(ident),
+                            "subentry_index":leg["subentry_index"],
                             "fixture":leg.get("fixture"),"reason":cause})
             continue
         x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
@@ -584,7 +586,7 @@ def render_featured12_html(board):
             if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []
         if subentries:
             for sub in subentries:
-                if sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
+                if sub.get("state") in ("bookable","alias") and sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
                     out.append('<p>%s Code %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["code"])))
                     link="https://www.sportybet.com/ng/?shareCode="+str(sub["code"])
                     out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
@@ -648,6 +650,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                         reloaded=[tuple(x) for x in reload_code(code)]
                         if sorted(reloaded)!=sorted(identity):
                             state="named_exception"; reason="exact_reload_mismatch"; failed_code=code; code=None
+                    if code and any(c==code for c,_t in minted.values()):
+                        state="named_exception"; reason="duplicate_minted_code"; failed_code=code; code=None
                     if code:
                         target=("%s:%02d"%(_basket.FEATURED_BASKET_ROW,index)
                                 if is_basket else slip["key"])

@@ -109,6 +109,7 @@ const RETIRED_DEFS = [
 ];
 const ALL_DEFS = [
   ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
+  ['singles_basket', 'Singles Basket', 'user'],
   ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
   [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
   [EARLY_DEF[0], EARLY_DEF[1], 'early'],
@@ -509,7 +510,8 @@ function cleanTrimmer(t) {
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
-  const code = validBookingCode(rawCode);
+  const isBasketRow = (category ?? safeCategory(readField(row, 'category'))) === 'singles_basket';
+  const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
     readField(row, 'linkStatus'));
@@ -571,7 +573,8 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
 export function cleanFeelingLucky(row) {
   if (!row || typeof row !== 'object') return null;
   const rawCode = readField(row, 'code');
-  const code = validBookingCode(rawCode);
+  const isBasketRow = (category ?? safeCategory(readField(row, 'category'))) === 'singles_basket';
+  const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
@@ -801,8 +804,12 @@ export function cleanFeatured12(raw) {
         const state = subCode
           ? (aliasTarget ? 'alias' : 'bookable')
           : 'named_exception';
-        return { subentryId: `featured12_singles_basket:${String(i + 1).padStart(2, '0')}`,
-          subentryIndex: i + 1, state, code: subCode,
+        const idx = Number(readField(sub, 'subentry_index')
+          ?? readField(sub, 'subentryIndex')) || i + 1;
+        return { subentryId: boundText(readField(sub, 'subentry_id')
+            ?? readField(sub, 'subentryId'), 80)
+            || `featured12_singles_basket:${String(idx).padStart(2, '0')}`,
+          subentryIndex: idx, state, code: subCode,
           loadUrl: sportyBetLoadUrl(subCode),
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
@@ -1217,9 +1224,14 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
         ?? readField(slip, 'combinedOdds'),
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
+      status: readField(slip, 'status'),
+      subentries: readField(slip, 'subentries'),
     }, { category, name: approvedName });
   };
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  if (present.has('singles_basket')) {
+    categories.push(rowFor(['singles_basket', 'Singles Basket']));
+  }
   const synthetic = readField(codesJson, 'synthetic') === true;
   return {
     date, generatedAt: boundTimestamp(
