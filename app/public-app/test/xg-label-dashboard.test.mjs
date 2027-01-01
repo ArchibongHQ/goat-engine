@@ -15,9 +15,9 @@ const GOOGLE = 'Expected goals data: basis Google AI Mode gapfill low confidence
 function boardWith(verdicts) {
   const dir = mkdtempSync(join(tmpdir(), 'goat-xg-label-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-    date: '2027-01-01', codes: { '3 odds': 'XYZ123' },
+    date: '2027-01-01', codes: { '3 odds': 'TEST03' },
     slips: [{ category: 'three_odds', display_name: '3 odds',
-      code: 'XYZ123', legs: 2, combined_odds: 3.1 }],
+      code: 'TEST03', legs: 2, combined_odds: 3.1 }],
   }));
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
     date: '2027-01-01', verdicts,
