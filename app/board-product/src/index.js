@@ -802,7 +802,7 @@ function cleanFeaturedLeg(leg) {
   const eventId = boundFeaturedText(readField(leg, 'event_id'), 80);
   const specifier = readField(leg, 'specifier');
   const needsSpecifier = /over|under|total|handicap|spread|corner|card|shot|foul|offside/i
-    .test(market || '') && !/[0-9]/.test(market || '');
+    .test(market || '') && !/[0-9]/.test((market || '') + ' ' + (outcome || ''));
   const hasSpecifier = (typeof specifier === 'string' && specifier.trim())
     || typeof specifier === 'number';
   if (!fixture || !market || !outcome || !(odds > 1) || !eventId

@@ -621,7 +621,7 @@ test('round 16 served records and specifier fence', () => {
   const featured = cleanFeatured12({
     generation_id: 'g1',
     reload_records: [{
-      category: 'feeling_lucky', code: 'XYZ789',
+      category: 'feeling_lucky', code: 'TEST09',
       generation_id: 'other', booking_reload_exact: true,
       legs: [{ fixture: 'Feeling Lucky v B', market: 'Over',
         outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:9' }],

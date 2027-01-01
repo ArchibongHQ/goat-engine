@@ -455,10 +455,10 @@ test('round 13 extra code claims and deep feeling lucky refuse', () => {
   };
   const cases = [
     (row) => { if (row.category === 'steady_2') row.shareCode = 'abc123'; },
-    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode=XYZ789'; },
-    (row) => { if (row.category === 'steady_2') row.legs[0].shareCode = 'XYZ789'; },
-    (row) => { if (row.category === 'steady_5') { row.shareCode = 'XYZ789'; row.loadUrl = 'https://example.invalid/?shareCode=XYZ789'; } },
-    (row) => { if (row.category === 'steady_2') row.deep = { a: { b: { c: { d: { e: { f: { g: 'XYZ789' } } } } } } }; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode=TEST09'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].shareCode = 'TEST09'; },
+    (row) => { if (row.category === 'steady_5') { row.shareCode = 'TEST09'; row.loadUrl = 'https://example.invalid/?shareCode=TEST09'; } },
+    (row) => { if (row.category === 'steady_2') row.deep = { a: { b: { c: { d: { e: { f: { g: 'TEST09' } } } } } } }; },
     (row) => { if (row.category === 'steady_2') row.primary_state = 'lawful_empty'; },
     (row) => { if (row.category === 'steady_2') row.deep = { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: { m: 'Feeling Lucky' } } } } } } } } } } } } }; },
     (row) => { if (row.category === 'steady_2') row.tags = [...Array(512).fill('x'), 'Feeling Lucky']; },
@@ -492,11 +492,11 @@ test('round 14 extra code shapes in safe named fields refuse', () => {
     return { ...board, board51, slips: board51 };
   };
   const cases = [
-    (row) => { if (row.category === 'steady_2') row.note = 'XYZ789'; },
-    (row) => { if (row.category === 'steady_5') row.reason = 'XYZ789'; },
-    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'XYZ789'; },
-    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?sharecode=XYZ789'; },
-    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%3DXYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'TEST09'; },
+    (row) => { if (row.category === 'steady_5') row.reason = 'TEST09'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'TEST09'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?sharecode=TEST09'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%3DTEST09'; },
     (row) => { if (row.category === 'steady_2') row.shareCode = 123456; },
   ];
   for (const mutate of cases) {
@@ -514,10 +514,10 @@ test('round 16 residual extra code shapes refuse', () => {
     return { ...board, board51, slips: board51 };
   };
   const cases = [
-    (row) => { if (row.category === 'steady_2') row.note = 'use XYZ789 today'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'use TEST09 today'; },
     (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'ABCDEF'; },
-    (row) => { if (row.category === 'steady_2') row.XYZ789 = 'x'; },
-    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%253DXYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.TEST09 = 'x'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%253DTEST09'; },
     (row) => { if (row.category === 'steady_2') delete row.legs[0].specifier; },
   ];
   // The booked leg market is Over with no line in the base board,

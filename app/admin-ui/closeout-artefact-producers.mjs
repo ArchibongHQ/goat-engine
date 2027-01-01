@@ -471,7 +471,7 @@ function bookedPopulation(board) {
         && legs.some((leg) => { const l = obj(leg) || {};
           const needsSpecifier = typeof l.market === 'string'
             && /over|under|total|handicap|spread|corner|card|shot|foul|offside/i
-              .test(l.market) && !/[0-9]/.test(l.market);
+              .test(l.market) && !/[0-9]/.test(l.market + ' ' + (l.outcome || ''));
           const hasSpecifier = (typeof l.specifier === 'string'
               && l.specifier.trim())
             || typeof l.specifier === 'number';
