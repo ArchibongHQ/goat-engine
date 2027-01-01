@@ -175,11 +175,63 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
             "total_queries zero is required before the gate opens")
 
 
+def _verify_reader_ids(reader_ids, verdicts, generation_id, tasks):
+    """Refuse reader milestones without same-generation proof.
+
+    Inputs: claimed task ids, verdict rows or document, caller
+    generation, job tasks. Outputs: True when every claimed
+    expected-goals task has a verdict for its event stamping
+    proxy kind, google_ai side source and weight in (0, 0.5]
+    at the caller generation. Failure raises naming the task,
+    so a supplied id list alone never stamps reader consumed.
+    """
+    rows = verdicts
+    doc_gen = None
+    if isinstance(rows, dict):
+        doc_gen = rows.get("generation_id") or rows.get("generation")
+        rows = rows.get("verdicts") or []
+    by_id = {}
+    for verdict in rows or []:
+        if isinstance(verdict, dict):
+            by_id.setdefault(
+                str(verdict.get("eventId")
+                    or verdict.get("event_id") or ""), verdict)
+    for task_id in reader_ids:
+        task = tasks.get(task_id) or {}
+        verdict = by_id.get(str(task.get("event_id") or ""))
+        side = task.get("side")
+        ok = bool(verdict) and side in ("home", "away")
+        if ok:
+            gen = str(verdict.get("generation_id")
+                      or verdict.get("generation")
+                      or doc_gen or "").strip()
+            side_src = str(
+                verdict.get("xg_%s_source" % side) or "").lower()
+            src = str(verdict.get("xg_src")
+                      or verdict.get("xg_source") or "").lower()
+            try:
+                weight = float(verdict.get("xg_w_" + side))
+            except (TypeError, ValueError):
+                weight = 0
+            ok = bool(gen and gen == str(generation_id)
+                      and str(verdict.get("xg_kind") or "").lower()
+                      == "proxy"
+                      and (side_src == "google_ai"
+                           or (not side_src and src == "google_ai"))
+                      and weight == weight and 0 < weight <= 0.5)
+        if not ok:
+            raise ValueError(
+                "reader_consumed record names task %r without "
+                "same-generation google_ai verdict proof"
+                % (task_id,))
+    return True
+
+
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
                affected_ids=None, unavailable_ids=None,
-               reader_ids=None):
+               reader_ids=None, verdicts=None):
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
@@ -286,6 +338,9 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                 "refused_unknown_queries": refused,
                 "census": result["census"], "gate": result["gate"]}
     merged_answers.update(result["answers"])
+    if reader_ids:
+        _verify_reader_ids(reader_ids, verdicts, generation_id,
+                           job.tasks)
     try:
         # Funnel order: accepted and joined from validator and apply
         # records, then consumed, then affected after analysis.
@@ -706,6 +761,7 @@ def main(argv=None):
     parser.add_argument("--joined")
     parser.add_argument("--affected")
     parser.add_argument("--reader-consumed")
+    parser.add_argument("--verdicts")
     parser.add_argument("--now", type=float)
     parser.add_argument("--gate-only", action="store_true")
     args = parser.parse_args(argv)
@@ -759,7 +815,9 @@ def main(argv=None):
         joined_ids=bound["joined"],
         affected_ids=_ids(args.affected, "affected_task_ids"),
         reader_ids=_ids(args.reader_consumed,
-                        "reader_consumed_task_ids"))
+                        "reader_consumed_task_ids"),
+        verdicts=(json.load(open(args.verdicts, encoding="utf-8"))
+                  if args.verdicts else None))
     _print_result(result)
     if result["refused_unknown_queries"]:
         print("refused unknown evidence queries: %r"

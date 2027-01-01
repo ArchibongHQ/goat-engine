@@ -2051,7 +2051,8 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                          pace_seconds=DEFAULT_PACE_SECONDS,
                          consumed_ids=None, accepted_ids=None,
                          joined_ids=None, affected_ids=None,
-                         pack_path=None, unavailable_ids=None):
+                         pack_path=None, unavailable_ids=None,
+                         reader_ids=None, verdicts=None):
     """Claim, dispatch, ingest and census in one enrichment call.
 
     The atomic claim and gate live in aimode_owner_caller, so a
@@ -2161,7 +2162,9 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                             accepted_ids=accepted_ids,
                             joined_ids=joined_ids,
                             affected_ids=affected_ids,
-                            unavailable_ids=unavailable_ids)
+                            unavailable_ids=unavailable_ids,
+                            reader_ids=reader_ids,
+                            verdicts=verdicts)
     except ValueError as error:
         if "empty pack" not in str(error):
             raise

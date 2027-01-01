@@ -1794,9 +1794,9 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                                       or record.get(
                                           "consumed_arbiter")):
                     value = True
-                if field == "expected_goals" and value \
-                        and (event_rows or verdict_rows) \
-                        :
+                _claim = value or record.get("consumed_verdict") \
+                    or record.get("consumed_arbiter")
+                if field == "expected_goals" and _claim:
                     # Writer claim alone never counts. Proof is a
                     # same-generation reader verdict or readback
                     # of the labelled side in the joined input.
@@ -1816,21 +1816,35 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                             _event.get("away") or "").strip().lower():
                         _side = "away"
                     _block = _pair.get(_side) if _side else None
+                    _src = str((_block or {}).get("src")
+                               or (_block or {}).get("source")
+                               or "").lower() \
+                        if isinstance(_block, dict) else ""
                     _readback = isinstance(_block, dict) and all(
                         isinstance(_block.get(k), (int, float))
                         and not isinstance(_block.get(k), bool)
                         and math.isfinite(_block[k])
-                        for k in ("xgf", "xga")) and str(
-                        _block.get("src") or _block.get("source")
-                        or "").lower() in (
-                        "google_ai", "backfill_xg", "gapfill",
-                        "backfill", "xg_gapfill")
+                        and 0.05 <= _block[k] <= 4.5
+                        for k in ("xgf", "xga")) and (
+                        _src in ("backfill_xg", "gapfill",
+                                 "backfill", "xg_gapfill")
+                        or (_src == "google_ai"
+                            and str(_block.get("kind") or "").lower()
+                            == "proxy"
+                            and isinstance(_block.get("weight"),
+                                           (int, float))
+                            and not isinstance(_block.get("weight"),
+                                               bool)
+                            and math.isfinite(_block["weight"])
+                            and 0 < _block["weight"] <= 0.5
+                            and _block.get("measured") is False))
                     _reader = _verdict is not None and \
                         _xg_reader_consumed(_verdict, record, field)
                     if record.get("_summary_count"):
                         _readback = _reader = False
                     if not (_readback or _reader):
                         value = 0
+                        record["_xg_claim_vetoed"] = True
                         rec["_conflicts"].add(
                             "expected_goals_consumed_without_"
                             "readback_or_reader:%s" % (_eid or unit))
@@ -1838,11 +1852,7 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get(stage)
             if value is not None:
                 rec[stage] += _count(value)
-        _proof_ok = not (
-            field == "expected_goals"
-            and (event_rows or verdict_rows)
-            and any("expected_goals_consumed_without" in c
-                    for c in rec["_conflicts"]))
+        _proof_ok = not record.pop("_xg_claim_vetoed", False)
         if _proof_ok:
             rec["consumed_verdict"] += _count(
                 record.get("consumed_verdict"))

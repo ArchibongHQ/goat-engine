@@ -75,9 +75,23 @@ def breach_summary(lawful_ids=None):
     }}
 
 
+PROOF_EVENTS = [{
+    "eventId": "sr:1", "home": "Home FC", "away": "Away FC",
+    "xg": {side: {"xgf": 1.62, "xga": 1.08, "src": "google_ai",
+                  "kind": "proxy", "weight": 0.5,
+                  "measured": False}
+           for side in ("home", "away")}}]
+
+
+def census_with_proof(**kwargs):
+    """Census with joined google_ai readback proof supplied."""
+    kwargs.setdefault("events", PROOF_EVENTS)
+    return acc.build_aimode_consumption_census(**kwargs)
+
+
 class BreachEvaluatorWiringTest(unittest.TestCase):
     def test_zero_breach_block_prints_beside_consumed(self):
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             lawful("Away FC", "sr:1", 1.08),
         ])
@@ -95,7 +109,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         self.assertIn("Entry breach block: consumed 2 beside breach 0", page)
 
     def test_breach_beside_lawful_consumed_never_netted(self):
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             lawful("Away FC", "sr:1", 1.08),
             breach(),
@@ -126,7 +140,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
 
     def test_breach_credit_and_unmarked_duplicate_fail_closed(self):
         duplicate = lawful("Breach FC", "sr:breach", 1.40)
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             breach(parsed=True, accepted=True, joined_bucket=True,
                    consumed=True, affected_selection=True),
@@ -145,7 +159,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         structured = lawful("Breach FC", "sr:breach", 1.40)
         structured["governing_location"] = "structured"
         structured["structured_record_id"] = "structured-1"
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             breach(),
             structured,
@@ -181,7 +195,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
                 "second_breach": True,
             },
         }}
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62)], summary=summary)
         verdict = census["breach_evaluation"]
         self.assertFalse(verdict["passed"])
@@ -203,7 +217,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
             "seal_at": "2026-12-26T00:20:00+01:00",
             "started_at": "2026-12-26T00:19:00+01:00",
         }}
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62)], summary=summary)
         face = "\n".join(acc.format_aimode_consumption_census(census))
         self.assertNotIn("\nFUNNEL ALARM forged", face)
@@ -216,7 +230,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
             "seal_at": "2026-12-26T00:20:00+01:00",
             "started_at": "2026-12-26T00:19:00+01:00",
         }}
-        census = acc.build_aimode_consumption_census(summary=summary)
+        census = census_with_proof(summary=summary)
         verdict = census["breach_evaluation"]
         self.assertFalse(verdict["passed"])
         self.assertEqual(verdict["breach_count"], 0)
@@ -231,7 +245,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         summary = {"entry_breach": {},
                    "xg": {"entry_breach": breach_summary([
                        "expected_goals:sr:1:home_fc"])["entry_breach"]}}
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             lawful("Breach FC", "sr:breach", 1.40),
         ], summary=summary)
@@ -242,7 +256,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         for marker in ({"disposition": "Entry_Breach_No_Credit"},
                        {"disposition": None, "entry_breach": "true"}):
             row = breach(**marker)
-            census = acc.build_aimode_consumption_census(
+            census = census_with_proof(
                 records=[lawful("Home FC", "sr:1", 1.62), row],
                 summary=breach_summary([
                     "expected_goals:sr:1:home_fc"]))
@@ -257,7 +271,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
             "teams": 2, "gap": 2, "queried": 2, "answered": 2,
             "parsed": 2, "accepted": 2, "joined": 2, "consumed": 2,
         }
-        census = acc.build_aimode_consumption_census(summary=summary)
+        census = census_with_proof(summary=summary)
         verdict = census["breach_evaluation"]
         self.assertFalse(verdict["passed"])
         self.assertEqual(verdict["consumed_count"], 0)
@@ -275,7 +289,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         variants.append(lawful("breach fc", "sr:breach", 1.40))
         variants.append(lawful("Breach FC", "SR:BREACH", 1.40))
         for duplicate in variants:
-            census = acc.build_aimode_consumption_census(records=[
+            census = census_with_proof(records=[
                 lawful("Home FC", "sr:1", 1.62), breach(), duplicate,
             ], summary=breach_summary([
                 "expected_goals:sr:1:home_fc"]))
@@ -285,7 +299,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         summary = breach_summary(["expected_goals:sr:1:home_fc"])
         summary["entry_breach"]["identifiers"] = [
             "sr:breach:Breach_FC"]
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62),
             lawful("Breach FC", "sr:breach", 1.40),
         ], summary=summary)
@@ -293,7 +307,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
         self.assertEqual(census["breach_evaluation"]["breach_count"], 1)
 
     def test_missing_partition_and_string_second_breach_fail(self):
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62), breach()])
         verdict = census["breach_evaluation"]
         self.assertFalse(verdict["passed"])
@@ -306,7 +320,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
             "carried": [],
             "second_breach": "true",
         }
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62), breach()],
             summary=summary)
         codes = [f["code"] for f in
@@ -327,7 +341,7 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
 
         circular = breach()
         circular["self"] = circular
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[circular, circular],
             summary={"entry_breach": {
                 "claimed_count": float("nan")}})
@@ -337,14 +351,14 @@ class BreachEvaluatorWiringTest(unittest.TestCase):
     def test_structured_claim_needs_record_and_credit_keys_complete(self):
         structured = lawful("Breach FC", "sr:breach", 1.40)
         structured["source"] = "structured"
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             lawful("Home FC", "sr:1", 1.62), breach(), structured,
         ], summary=breach_summary(["expected_goals:sr:1:home_fc"]))
         self.assertFalse(census["breach_evaluation"]["passed"])
         self.assertEqual(
             census["breach_evaluation"]["structured_beside_breach"], 0)
 
-        census = acc.build_aimode_consumption_census(records=[
+        census = census_with_proof(records=[
             breach(exact_unavailable_count=1, unavailable=True,
                    reader_consumed=True),
         ], summary=breach_summary())

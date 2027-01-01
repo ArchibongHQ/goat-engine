@@ -7331,6 +7331,43 @@ def _profile_record(event, profile, fixture):
             "_side": _side_for_team(event, team) if event else None}
 
 
+def _xg_reader_proof(verdict, record, event):
+    """Same-generation google_ai reader proof for one xG record.
+
+    Inputs: verdict row, consumption record, analysis event.
+    Outputs: True only when record and verdict generations match
+    and are non-empty, the verdict stamps proxy kind, google_ai
+    side source and side weight in (0, 0.5]. Explicit consumed
+    stamps never prove expected goals. Failure is False.
+    """
+    if not isinstance(verdict, dict) or not isinstance(event, dict):
+        return False
+    rec_gen = str(record.get("generation_id")
+                  or record.get("generation") or "").strip()
+    ver_gen = str(verdict.get("generation_id")
+                  or verdict.get("generation") or "").strip()
+    if not rec_gen or rec_gen != ver_gen:
+        return False
+    side = _side_for_team(event, record.get("team")
+                          or record.get("unit_id"))
+    if side is None:
+        return False
+    if str(verdict.get("xg_kind") or "").lower() != "proxy":
+        return False
+    side_src = str(verdict.get("xg_%s_source" % side)
+                   or "").lower()
+    src = str(verdict.get("xg_src")
+              or verdict.get("xg_source") or "").lower()
+    if side_src != "google_ai" and not (
+            not side_src and src == "google_ai"):
+        return False
+    try:
+        weight = float(verdict.get("xg_w_" + side))
+    except (TypeError, ValueError):
+        return False
+    return weight == weight and 0 < weight <= 0.5
+
+
 def stamp_consumption_records(records, applied_events,
                               verdicts=None):
     """Stamp joined separately from reader-proven consumed.
@@ -7396,15 +7433,12 @@ def stamp_consumption_records(records, applied_events,
             side = _side_for_team(event, record.get("team"))
             landed = bool(side and isinstance(xg.get(side), dict)
                           and xg[side].get("xgf") is not None)
-        generation = None
-        if isinstance(verdict, dict):
-            generation = verdict.get("generation_id") \
-                or verdict.get("generation")
-        generation = generation or doc_generation
-        if generation and not record.get("generation_id"):
-            record["generation_id"] = generation
         record["joined_bucket"] = 1 if landed else 0
-        consumed = bool(landed and reader_stamp(verdict, field))
+        if field == "expected_goals":
+            consumed = bool(landed and _xg_reader_proof(
+                verdict, record, event))
+        else:
+            consumed = bool(landed and reader_stamp(verdict, field))
         record["consumed"] = 1 if consumed else 0
         record["consumed_verdict"] = 1 if consumed else 0
         record.pop("lawful_not_joined_reason", None)

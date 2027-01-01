@@ -530,7 +530,14 @@ def _stamp_xg_presence(event):
     if not all(_usable_xg_side(pair.get(side))
                for side in ("home", "away")):
         return False
-    if not event.get("oracle_xg"):
+    _oracle = event.get("oracle_xg") or {}
+    _oracle_google = any(
+        str((_oracle.get(side) or {}).get("src")
+            or (_oracle.get(side) or {}).get("source")
+            or "").lower() == "google_ai"
+        for side in ("home", "away")
+        if isinstance(_oracle, dict))
+    if not _oracle or _oracle_google:
         event["oracle_xg"] = {side: dict(pair[side])
                                for side in ("home", "away")}
     coverage = event.get("statscoverage")
@@ -597,6 +604,9 @@ def join_applied_xg(events, applied):
                     and existing_src != "google_ai":
                 continue
             if not _usable_xg_side(block):
+                if existing_src == "google_ai":
+                    pair.pop(side, None)
+                    event["xg"] = pair
                 continue
             if str(block.get("src") or block.get("source") or "") \
                     .lower() != "google_ai":
@@ -716,6 +726,11 @@ def apply_to_events(events, cache):
                 census["sides_filled"] += 1
                 filled_here += 1
             else:
+                _stale = pair.get(side)
+                if isinstance(_stale, dict) and str(
+                        _stale.get("src") or _stale.get("source")
+                        or "").lower() == "google_ai":
+                    pair.pop(side, None)
                 census["still_missing"].append({
                     "eventId": ev.get("eventId"), "side": side,
                     "team": ev.get(side), "league": ev.get("league"),
