@@ -521,7 +521,11 @@ function dedupeSubentries(subentries) {
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
-  const isBasketRow = (category ?? safeCategory(readField(row, 'category'))) === 'singles_basket';
+  const basketLabel = ['category', 'key', 'slip_key', 'slipKey', 'row_id',
+    'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
+    .map((f) => String(readField(row, f) ?? '')).join(' ');
+  const isBasketRow = category === 'singles_basket'
+    || /singles[ _-]?basket/i.test(basketLabel);
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),

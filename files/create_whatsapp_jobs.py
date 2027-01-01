@@ -297,13 +297,13 @@ def slip_lines(run_dir, date_str):
     seen_basket = False
     for raw_name in board_order(config, slips, codes):
         norm_name = re.sub(r"[^a-z0-9]", "", str(raw_name).lower())
-        name = "singles_basket" if norm_name.startswith("singlesbasket") else raw_name
+        name = "singles_basket" if "singlesbasket" in norm_name else raw_name
         if name == "singles_basket":
             if seen_basket:
                 continue
             seen_basket = True
             entries = [e for cat, rows in by_category.items()
-                       if re.sub(r"[^a-z0-9]", "", str(cat).lower()).startswith("singlesbasket")
+                       if "singlesbasket" in re.sub(r"[^a-z0-9]", "", str(cat).lower())
                        for e in rows]
             for e in entries:
                 m = re.search(r"(\d+)$", str(e.get("category") or ""))

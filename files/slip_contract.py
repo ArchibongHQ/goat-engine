@@ -894,7 +894,7 @@ def expand_singles_basket(slips):
     for slip in slips or []:
         label = "".join(ch for ch in " ".join(
             str(slip.get(f) or "") for f in
-            ("category", "key", "name", "display_name")).lower()
+            ("category", "key", "name", "display_name", "displayName", "slip_key", "slipKey", "row_id", "rowId", "subentry_id", "subentryId")).lower()
             if ch.isalnum()) if isinstance(slip, dict) else ""
         if not isinstance(slip, dict) or "singlesbasket" not in label:
             out.append(slip)
@@ -932,7 +932,7 @@ def expand_singles_basket(slips):
             out.append(empty)
             continue
         for pos, leg in enumerate(legs, 1):
-            i = leg.get("subentry_index")
+            i = leg.get("subentry_index") if leg.get("subentry_index") is not None else leg.get("subentryIndex")
             if i is None:
                 i = pos
             if isinstance(i, bool) or not isinstance(i, int) or i < 1 or i > 10:
@@ -941,7 +941,7 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket duplicate subentry index: %d" % i)
             seen_indexes.add(i)
             leg_key = (str(leg.get("event_id") or leg.get("eventId") or ""),
-                       leg.get("market") or leg.get("market_name"),
+                       leg.get("market") or leg.get("market_name") or leg.get("marketName"),
                        str(leg.get("specifier") or ""),
                        str(leg.get("outcome") or leg.get("selection") or ""))
             if leg_key in seen_legs:

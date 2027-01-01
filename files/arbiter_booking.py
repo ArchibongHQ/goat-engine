@@ -439,10 +439,10 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
     try:
         import basket_contract as _basket
         adopted = [r for r in result["codes"] + result.get("slip_records", [])
-                   if "singles_basket" in str(r.get("slip_key") or r.get("key") or "")]
+                   if "singlesbasket" in "".join(ch for ch in str(r.get("slip_key") or r.get("key") or "").lower() if ch.isalnum())]
         featured = []
         for slip in (board.get("featured12") or {}).get("slips") or []:
-            if slip.get("key") == "singles_basket":
+            if "singlesbasket" in "".join(ch for ch in str(slip.get("key") or slip.get("category") or "").lower() if ch.isalnum()):
                 featured.extend(slip.get("subentries") or [])
         result["basket_denominators"] = _basket.denominators(
             len(featured), len(adopted),
