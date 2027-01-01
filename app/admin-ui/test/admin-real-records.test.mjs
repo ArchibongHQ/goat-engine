@@ -115,7 +115,14 @@ function fullStore() {
     ],
     vendorCalls: [
       { vendor: 'Gemini', lastSuccessfulCall: '2026-12-19T11:00:00.000Z',
-        lastFailureAt: '2026-12-19T11:30:00.000Z', lastFailureClass: 'timeout' },
+        lastFailureAt: '2026-12-19T11:30:00.000Z', lastFailureClass: 'timeout',
+        lastCallAt: '2026-12-19T11:30:00.000Z', lastOutcome: 'failure',
+        lastOperation: 'chat', lastLatencyMs: 812, successCount: 3,
+        failureCount: 1, costTotalsMicro: { USD: 42, BAD: 'CANARY_COST' },
+        prompt: 'CANARY_CALL_PROMPT' },
+      { vendor: 'Resend', lastSuccessfulCall: '2026-12-17T11:00:00.000Z',
+        lastCallAt: '2026-12-17T11:00:00.000Z', lastOutcome: 'success',
+        lastFailureClass: 'CANARY_FAILURE_CLASS' },
     ],
   };
 }
@@ -343,7 +350,18 @@ test('vendors: env presence boolean only, call records when present', async () =
     assert.equal(gemini.configuredVisible, true);
     assert.equal(gemini.lastSuccessfulCall, '2026-12-19T11:00:00.000Z');
     assert.equal(gemini.lastFailureClass, 'timeout');
+    assert.equal(gemini.health, 'failure_recorded');
+    assert.equal(gemini.lastLatencyMs, 812);
+    assert.equal(gemini.successCount, 3);
+    assert.deepEqual(gemini.costTotalsMicro, { USD: 42 });
+    assert.ok(!r.text.includes('CANARY_CALL_PROMPT'));
+    assert.ok(!r.text.includes('CANARY_COST'));
     assert.equal(gemini.capHeadroom, 15);
+    const resend = r.body.vendors.find((v) => v.name === 'Resend');
+    assert.equal(resend.health, 'stale', 'last call over 24h old is stale, never green');
+    assert.equal(resend.lastFailureClass, null, 'unlisted failure class is dropped');
+    assert.ok(!r.text.includes('CANARY_FAILURE_CLASS'));
+    assert.equal(r.body.counts.stale, 1);
     const clerk = r.body.vendors.find((v) => v.name === 'Clerk');
     assert.equal(clerk.configuredVisible, false);
     assert.match(clerk.note, /not visible to admin/i);

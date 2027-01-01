@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-services.mjs';
+import { createVendorCallRecorder } from './vendor-calls.mjs';
 
 export { validateVendorEnv };
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
@@ -119,14 +120,45 @@ export function stripPersonalData(text = '') {
 // seam, production passes nothing.
 const VENDOR_TIMEOUT_MS = { default: 10000, cache: 5000, errors: 5000, storage: 15000, ai: 60000 };
 
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database, vendorTimeoutMs, killSwitchPath: killPath = undefined } = {}) {
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database, vendorTimeoutMs, killSwitchPath: killPath = undefined, vendorCallStorePath = null, vendorCallRecorder = null } = {}) {
+  // Vendor call writer: one allowlisted summary row per vendor in
+  // the shared local store, so admin health is derived. Recording
+  // never throws into the call it describes. Placeholder mode
+  // makes no call and records nothing.
+  const recorder = vendorCallRecorder
+    || createVendorCallRecorder({ storePath: vendorCallStorePath });
+  const recordCall = (vendor, operation, started, outcome, extra = {}) => {
+    try {
+      recorder.record({ vendor, operation, outcome,
+        latencyMs: Date.now() - started, ...extra });
+    } catch { /* health recording must never break the call */ }
+  };
   const budget = (kind) => (Number.isFinite(vendorTimeoutMs) && vendorTimeoutMs > 0
     ? vendorTimeoutMs : VENDOR_TIMEOUT_MS[kind] ?? VENDOR_TIMEOUT_MS.default);
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
-  const call = async (url, { method = 'POST', headers = {}, body, timeoutKind = 'default' } = {}) => {
-    const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(budget(timeoutKind)) });
+  // record: { vendor, operation } names the vendorCalls row for
+  // this transport call. Sites whose success is semantic (model
+  // reply present, analytics registered) record in their handler
+  // instead, with the final outcome and any cost.
+  const call = async (url, { method = 'POST', headers = {}, body, timeoutKind = 'default', record = null } = {}) => {
+    const started = Date.now();
+    let res;
+    try {
+      res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(budget(timeoutKind)) });
+    } catch (e) {
+      if (record) recordCall(record.vendor, record.operation, started, 'failure',
+        { failureClass: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network' });
+      throw e;
+    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`vendor_http_${res.status}`);
+    if (!res.ok) {
+      if (record) recordCall(record.vendor, record.operation, started, 'failure',
+        { httpStatus: res.status });
+      throw new Error(`vendor_http_${res.status}`);
+    }
+    if (record) recordCall(record.vendor, record.operation, started,
+      !record.validate || record.validate(data) ? 'success' : 'failure',
+      { httpStatus: res.status, ...(record.validate && !record.validate(data) ? { failureClass: 'invalid_reply' } : {}) });
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
@@ -163,6 +195,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     // composition root. The settings route keys off this flag,
     // never off mode strings or env names.
     databaseConfigured: Boolean(database),
+    vendorCalls: () => recorder.list(),
     status: () => vendorStatus(env),
     validation: () => validation,
 
@@ -181,6 +214,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return attempt('auth', { verified: false }, async () => {
           const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+            record: { vendor: 'Clerk', operation: 'session_verify', validate: (d) => d?.status === 'active' },
           });
           return { ok: true, mode: 'vendor', session: data };
         });
@@ -201,7 +235,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
           return invalid('payments', { reference });
         if (env.PAYSTACK_HELPER_PATH) {
+          const started = Date.now();
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['init', email, String(amountMinor), reference], 60000);
+          recordCall('Paystack', 'initialize', started,
+            data.status === 200 && data.authorization_url ? 'success' : 'failure',
+            { httpStatus: data.status ?? null,
+              ...(data.status ? {} : { failureClass: 'unavailable' }) });
           if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
           return { ok: false, mode: 'vendor-error', status: data.status, error: data.message || data.error || 'paystack_init_failed', reference };
         }
@@ -209,6 +248,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         return attempt('payments', { reference }, async () => {
           const data = await call('https://api.paystack.co/transaction/initialize', {
+            record: { vendor: 'Paystack', operation: 'initialize', validate: (d) => Boolean(d?.data?.authorization_url) },
             headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
             body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
           });
@@ -219,7 +259,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('payments', { reference, verified: false }); if (gated) return gated;
         if (!reference) return invalid('payments', { verified: false });
         if (env.PAYSTACK_HELPER_PATH) {
+          const started = Date.now();
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
+          recordCall('Paystack', 'verify', started,
+            data.status === 200 && data.data_status === 'success' ? 'success' : 'failure',
+            { httpStatus: data.status ?? null,
+              ...(data.status ? {} : { failureClass: 'unavailable' }) });
           return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference,
             paidAt: Date.parse(data.paid_at || data.transaction_date || data.created_at || '') || null };
         }
@@ -227,6 +272,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return attempt('payments', { reference, verified: false }, async () => {
           const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+            record: { vendor: 'Paystack', operation: 'verify', validate: (d) => d?.data?.status === 'success' },
           });
           return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
             amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference,
@@ -247,6 +293,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
         return attempt('bachs', { reference }, async () => {
           const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
+            record: { vendor: 'Bachs', operation: 'checkout', validate: (d) => Boolean(d?.checkout_url || d?.url) },
             headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
             body: { email, amount_minor: amountMinor, reference },
           });
@@ -265,6 +312,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {
           const data = await call('https://api.resend.com/emails', {
+            record: { vendor: 'Resend', operation: 'send', validate: (d) => Boolean(d?.id) },
             headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
               ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
             body: { from, to, subject, text },
@@ -301,7 +349,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'rate_limit', validate: (d) => Number.isFinite(Number(d?.[0]?.result)) && Number(d[0].result) >= 1 }, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < 1) throw new Error('upstash_bad_reply');
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
@@ -324,12 +372,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache',
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'charge_quota', validate: (d) => Number.isFinite(Number(d?.[0]?.result)) && Number(d[0].result) >= amount },
             body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < amount) throw new Error('upstash_bad_reply');
           if (count > limit) {
-            await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
+            await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'charge_quota_rollback' }, body: [['DECRBY', key, String(amount)]] });
             return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
           }
           return { ok: true, mode: 'vendor', allowed: true, remaining: limit - count };
@@ -354,6 +402,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!env.SENTRY_DSN) { outbox.errors.push({ message, context: clean(context) }); return placeholder('sentry', { captured: true }); }
         const dsn = new URL(env.SENTRY_DSN);
         const projectId = dsn.pathname.replace('/', '');
+        const started = Date.now();
         try {
           const res = await fetchImpl(`https://${dsn.host}/api/${projectId}/envelope/`, {
             method: 'POST',
@@ -361,8 +410,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             body: `${JSON.stringify({ sent_at: new Date().toISOString() })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify({ message, extra: clean(context) })}`,
             signal: AbortSignal.timeout(budget('errors')),
           });
+          recordCall('Sentry', 'capture', started, res.ok ? 'success' : 'failure',
+            { httpStatus: res.status });
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
-        } catch {
+        } catch (e) {
+          recordCall('Sentry', 'capture', started, 'failure',
+            { failureClass: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network' });
           return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
         }
         return { ok: true, mode: 'vendor', captured: true };
@@ -412,10 +465,15 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           outbox.objects.push({ key, contentType, bytes: size });
           return placeholder('r2', { key, stored: 'metadata-only' });
         }
+        const started = Date.now();
         try {
           const res = await this._signed('PUT', key, body, contentType);
+          recordCall('Cloudflare R2', 'put_object', started, res.ok ? 'success' : 'failure',
+            { httpStatus: res.status });
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, stored: null };
-        } catch {
+        } catch (e) {
+          recordCall('Cloudflare R2', 'put_object', started, 'failure',
+            { failureClass: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network' });
           return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, stored: null };
         }
         return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: size };
@@ -426,13 +484,21 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!this._keyInScope(key)) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'key_outside_scope', key, body: null };
         if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT)
           return { ok: false, mode: 'local-placeholder', kind: 'r2', key, body: null, reason: 'vendor_not_configured' };
+        const started = Date.now();
         try {
           const res = await this._signed('GET', key, '', 'application/octet-stream');
+          // A 404 is the vendor answering: transport success,
+          // object absent. Health records the answer, not the miss.
+          recordCall('Cloudflare R2', 'get_object', started,
+            res.ok || res.status === 404 ? 'success' : 'failure',
+            { httpStatus: res.status });
           if (res.status === 404) return { ok: false, mode: 'vendor', vendor: 'storage', reason: 'not_found', key, body: null };
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, body: null };
           const body = await res.text();
           return { ok: true, mode: 'vendor', key, body, bytes: Buffer.byteLength(body) };
-        } catch {
+        } catch (e) {
+          recordCall('Cloudflare R2', 'get_object', started, 'failure',
+            { failureClass: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network' });
           return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, body: null };
         }
       },
@@ -461,16 +527,23 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           ? env.UMAMI_HOSTNAME : 'usedefter.app';
         const path = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')
           ? url.slice(0, 512) : '/';
+        const started = Date.now();
         try {
           const res = await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
             headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36' },
             body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, hostname, url: path, name, data: cleanData } },
           });
-          if (res && res.beep === 'boop')
+          if (res && res.beep === 'boop') {
+            recordCall('Umami', 'track', started, 'failure', { failureClass: 'invalid_reply' });
             return { ok: false, mode: 'vendor', vendor: 'analytics', reason: 'not_registered', tracked: false };
-        } catch {
+          }
+        } catch (e) {
+          const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+          recordCall('Umami', 'track', started, 'failure',
+            status ? { httpStatus: status } : { failureClass: 'network' });
           return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'vendor_unavailable', tracked: false };
         }
+        recordCall('Umami', 'track', started, 'success', {});
         return { ok: true, mode: 'vendor', tracked: true };
       },
     },
@@ -504,7 +577,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         };
         // One Gemini attempt on either route. Returns a success
         // shape or a failure shape; never throws, never falls back.
-        const attemptGemini = async (model) => {
+        const attemptGeminiRaw = async (model) => {
           const thinkingLevel = geminiChatThinkingLevel(model);
           if (env.GEMINI_HELPER_PATH) {
             const data = await runHelper(env.GEMINI_HELPER_PATH,
@@ -535,6 +608,23 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
               status, reply: null,
               error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
           }
+        };
+        // One vendorCalls row update per real Gemini attempt,
+        // fallback attempt included. Cost is the receipt estimate
+        // in micro USD. Prompt and reply never enter the record.
+        const attemptGemini = async (model) => {
+          const started = Date.now();
+          const r = await attemptGeminiRaw(model);
+          const usd = r.receipt?.estimatedCostUsd;
+          recordCall('Gemini', 'chat', started, r.ok ? 'success' : 'failure', {
+            httpStatus: r.status ?? (r.ok ? 200 : null),
+            ...(r.ok ? {} : { failureClass: r.error === 'gemini_empty_reply'
+              ? 'invalid_reply' : r.status ? undefined : 'unavailable' }),
+            ...(Number.isFinite(usd) && usd >= 0
+              ? { cost: { currency: 'USD', amountMicro: Math.round(usd * 1e6) } }
+              : {}),
+          });
+          return r;
         };
         if (!geminiStopped && (env.GEMINI_HELPER_PATH || env.GEMINI_API_KEY)) {
           const first = await attemptGemini(chatModel);
@@ -573,6 +663,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         }
         if (!deepseekStopped && env.DEEPSEEK_API_KEY) {
           let data;
+          const started = Date.now();
           try {
             data = await call('https://api.deepseek.com/chat/completions', {
               timeoutKind: 'ai',
@@ -581,11 +672,17 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             });
           } catch (e) {
             const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+            recordCall('DeepSeek', 'chat', started, 'failure',
+              status ? { httpStatus: status } : { failureClass: 'network' });
             return { ok: false, mode: 'vendor-error', provider: 'deepseek',
               model: env.DEEPSEEK_MODEL || 'deepseek-chat', status, reply: null, error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
           }
           const reply = data.choices?.[0]?.message?.content || null;
           outbox.ai.push({ provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', stripped: true });
+          // No DeepSeek price table in the repo, so cost stays
+          // unrecorded rather than guessed.
+          recordCall('DeepSeek', 'chat', started, reply ? 'success' : 'failure',
+            reply ? { httpStatus: 200 } : { httpStatus: 200, failureClass: 'invalid_reply' });
           if (!reply) return { ok: false, mode: 'vendor-error', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: null, error: 'deepseek_empty_reply' };
           return { ok: true, mode: 'vendor', provider: 'deepseek',
             model: env.DEEPSEEK_MODEL || 'deepseek-chat', fallback: true, reply };
