@@ -307,7 +307,7 @@ def identity_proof(team, slug, title, aliases=None):
         if missing_suffix:
             return False, "identity_wrong_team"
         missing_words = {t for t in team_core
-                         if len(t) > 3
+                         if len(t) > 2
                          and t not in slug_core | title_core}
         if missing_words and not _name_agrees(
                 team, (slug_core | title_core) & team_core):
@@ -453,7 +453,8 @@ def freshness_ok(row, run_date):
         y = int(season)
         if y not in (d.year, d.year - 1 if d.month <= 2 else d.year):
             return False, f"stale_season {season} run {d.year}"
-    if not row.get("matches_played"):
+    mp = row.get("matches_played")
+    if not isinstance(mp, int) or isinstance(mp, bool) or mp <= 0:
         return False, "stale_no_matches"
     return True, "ok"
 

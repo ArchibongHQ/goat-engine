@@ -1076,17 +1076,38 @@ def apply_football_data(events, payload):
               "malformed": 0, "matched_fixtures": [],
               "refused_fixtures": [], "partial_fixtures": []}
     matched_keys = set()
+    # Duplicate conflicting fixtures refuse before any stamp, and
+    # string forms of missing identity are unnamed, never a key.
+    _names_by_key = {}
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        for key in (ev.get("eventId"), ev.get("id")):
+            if key and str(key) not in ("None", "null", "undefined"):
+                _names_by_key.setdefault(str(key), set()).add(
+                    (ev.get("home"), ev.get("away")))
+    _conflict_keys = {k for k, v in _names_by_key.items()
+                      if len(v) > 1}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
             counts["malformed"] += 1; continue
-        if not ev.get("eventId") and not ev.get("id"):
+        _eid = ev.get("eventId") or ev.get("id")
+        if not _eid or str(_eid) in ("None", "null", "undefined"):
             counts["malformed"] += 1
             counts["refused_fixtures"].append({
                 "fixture": "%s v %s" % (ev.get("home"),
                                         ev.get("away")),
                 "eventId": None,
                 "reason": "event_identity_missing"})
+            continue
+        if str(_eid) in _conflict_keys:
+            counts["malformed"] += 1
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"),
+                                        ev.get("away")),
+                "eventId": _eid,
+                "reason": "duplicate_conflicting_fixture"})
             continue
         block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
         if not isinstance(block, dict):

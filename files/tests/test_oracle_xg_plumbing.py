@@ -324,6 +324,24 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(counts["matched"], 0)
         self.assertEqual(len(counts["refused_fixtures"]), 2)
 
+    def test_apply_string_missing_identity_and_duplicate_conflict(self):
+        block = {"fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                 "fd_away": {"xg_for": 1.2, "xg_against": 1.4}}
+        events = [{"eventId": "None", "home": "Alpha", "away": "Beta"},
+                  {"eventId": "sr:match:1", "home": "Alpha",
+                   "away": "Beta"},
+                  {"eventId": "sr:match:1", "home": "Gamma",
+                   "away": "Delta"}]
+        payload = {"matched": 2, "covered": 2, "features": {
+            "None": block, "sr:match:1": block}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 0)
+        for ev in events:
+            self.assertNotIn("oracle_football_data", ev)
+        reasons = {r["reason"] for r in counts["refused_fixtures"]}
+        self.assertIn("event_identity_missing", reasons)
+        self.assertIn("duplicate_conflicting_fixture", reasons)
+
     def test_apply_counts_reconcile_by_fixture_name(self):
         events = [
             {"eventId": "sr:match:1", "home": "AFC Wimbledon",

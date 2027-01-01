@@ -512,6 +512,21 @@ class WrongTeamRefusal(unittest.TestCase):
         self.assertNotIn("apwin_xg", verdicts[1])
         self.assertTrue(rec["refused"], rec)
 
+    def test_alias_short_trailing_word_never_dropped(self):
+        self.assertFalse(apwin_xg.identity_proof(
+            "Casa Pia", "casa", "Casa Standings",
+            aliases={"casa pia": "casa"})[0])
+        self.assertFalse(apwin_xg.identity_proof(
+            "Rio Ave", "rio", "Rio Standings",
+            aliases={"rio ave": "rio"})[0])
+
+    def test_malformed_matches_played_never_fresh(self):
+        for mp in (True, "5", -3, 0, None):
+            ok, _why = apwin_xg.freshness_ok(
+                {"season": "2026/27", "matches_played": mp},
+                "2027-01-01")
+            self.assertFalse(ok, mp)
+
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling
         # variants the subset rule alone would refuse.
