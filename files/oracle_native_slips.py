@@ -568,17 +568,32 @@ def _identity_allowlisted(market, outcome, specifier, story):
         "1x", "x2", "12", "1", "x", "2", "home", "away",
         "draw")
     if "both halves under" in m:
-        return o == "no"
+        # The one lawful exception is scoped to the 1.5
+        # line, named in the market or bound by specifier.
+        # Any other line is an unproven identity.
+        line_15 = "1.5" in m.split() or (
+            "x.5" in m.split() and spec_line
+            and float(spec_line.group(1)) == 1.5)
+        if spec_line and float(spec_line.group(1)) != 1.5:
+            line_15 = False
+        return o == "no" and bool(line_15)
     if mtokens & {"btts"} or {"gg", "ng"} <= mtokens \
             or {"both", "teams", "score"} <= mtokens:
         return o in ("gg", "yes")
     if {"correct", "score"} <= mtokens \
             or "multiscores" in mtokens:
-        return score_ok or bool(re.fullmatch(
-            r"\d+ \d+ or \d+ \d+", o))
+        if score_ok:
+            return True
+        pairs = re.findall(r"(\d+) (\d+)", o)
+        return bool(re.fullmatch(r"\d+ \d+ or \d+ \d+", o)) \
+            and any(int(a) or int(b) for a, b in pairs)
     if {"double", "chance"} <= mtokens:
         return combo
-    if "clean" in mtokens and "sheet" in mtokens:
+    if "clean" in mtokens and mtokens & {"sheet", "sheets"}:
+        # Both clean sheets name 0-0. One side clean sheet
+        # Yes, and its No complement, stay lawful.
+        if "both" in mtokens and o == "yes":
+            return False
         return o in ("yes", "no")
     if "either" in mtokens and "half" in mtokens:
         return o == "yes"
@@ -596,9 +611,15 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "scorer" in mtokens or "goalscorer" in mtokens:
         return o not in ("no", "ng", "none", "")
     if mtokens & {"exact", "bounds", "multigoals", "range"}:
+        bounds = [int(x) for x in re.findall(r"\d+", o)]
+        # A bound topping out at one goal from zero is
+        # Under direction, however the range is spelled.
         return bool(re.fullmatch(
             r"\d+( \d+)?( or more| or \d+)?", o)) \
-            and o not in ("0", "0 0")
+            and o not in ("0", "0 0") \
+            and not (bounds and "or more" not in o
+                     and min(bounds) == 0
+                     and max(bounds) <= 1)
     if mtokens & {"total", "goals", "goal", "corners",
                   "cards", "shots", "fouls", "offsides",
                   "bookings", "saves", "substitutions"}:

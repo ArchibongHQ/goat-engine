@@ -463,6 +463,50 @@ class StructuralIdentityTest(unittest.TestCase):
         row = leg("e1", "GOALS_LOW", 1.80)
         self.assertNotEqual(self.state(row), "bookable")
 
+    def test_structural_rereview_banned_identities(self):
+        # Identity shapes, not synonyms: the Both Halves
+        # exception is scoped to the 1.5 line, both clean
+        # sheets name 0-0, a 0-1 goal bound is Under
+        # direction, and a correct score combo of only
+        # 0:0 pairs is exact zero.
+        cases = [
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under 2.5", outcome="No",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under X.5", outcome="No",
+                specifier="total=2.5"),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Both Teams Clean Sheet", outcome="Yes",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Exact Goals",
+                outcome="0-1", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Multigoals",
+                outcome="0 or 1", specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Correct Score",
+                outcome="0:0 or 0:0", specifier=""),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
+        lawful = [
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under 1.5", outcome="No",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Clean Sheet", outcome="Yes",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Multigoals",
+                outcome="1-2", specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Correct Score",
+                outcome="0:0 or 1:1", specifier=""),
+        ]
+        for row in lawful:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
+
 
 if __name__ == "__main__":
     unittest.main()
