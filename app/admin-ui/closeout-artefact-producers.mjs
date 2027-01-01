@@ -244,7 +244,8 @@ function bookedPopulation(board) {
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
-      const identityConflict = ['source_key', 'sourceKey', 'row_id',
+      const identityConflict = /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}))
+        || ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
         'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
           const v = canon(r?.[f]);
@@ -255,8 +256,9 @@ function bookedPopulation(board) {
         || (canon(r?.section) && canon(r?.section) !== 'featured12')
         || (r?.slot !== undefined && r?.slot !== null
           && r?.slot !== registrySlot)
-        || ['external_dispatch', 'named_exception', 'external_dispatch', 'whatsapp'].some(
-          (w) => canon(r?.type).includes(w))
+        || ['external_dispatch', 'named_exception', 'whatsapp'].some(
+          (w) => canon(r?.type).includes(w)
+            && !(key === 'slot12_pending_category' && w === 'named_exception'))
         || (canon(r?.name).includes('featured_slot_12')
           && key !== 'slot12_pending_category')
         || ['whatsapp', 'external_dispatch', 'named_exception'].some(

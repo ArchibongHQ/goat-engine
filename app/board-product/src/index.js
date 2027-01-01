@@ -808,7 +808,8 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
     const slotClaim = readField(slip, 'slot');
-    const identityConflict = ['source_key', 'sourceKey', 'row_id',
+    const identityConflict = /feeling|whatsapp|whats_app/i.test(JSON.stringify({...slip, shortfall_reason: undefined, shortfallReason: undefined}))
+      || ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
       'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
