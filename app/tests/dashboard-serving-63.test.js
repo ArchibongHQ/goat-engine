@@ -1949,3 +1949,28 @@ test('125 four fused short remainder masking key split', () => {
       rationale: 'xKY' }] });
   assert.ok(!JSON.stringify(identity.selections).includes('xFEEL'));
 });
+
+test('126 padded four piece masked remainder direct surfaces cap', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'xxxA', away: 'xxxBC', market: 'xxx12',
+      rationale: 'xxx3' },
+    { home: 'manifestAwaybill', away: 'BC', market: '12',
+      rationale: '3' },
+    { home: 'xxxxFEEL', away: 'xxxxING', market: 'xxxxLUC',
+      rationale: 'xxxxxKY' }] });
+  const text = JSON.stringify(clean.selections);
+  assert.ok(!text.includes('xxxBC'));
+  assert.ok(!text.includes('manifestAwaybill'));
+  assert.ok(!text.includes('xxxxFEEL'));
+  const surface = dashboard51Surface({ categories: [
+    { category: 'steady_2', status: 'booked', code: 'TEST06',
+      legs: 3, label: 'ABC' },
+    { category: 'three_odds', status: 'booked', code: 'TEST03',
+      legs: 3, label: '123' },
+    { category: 'overnight', status: 'booked', code: 'ABC123',
+      legs: 3, label: 'Booked.' }] }, { tier: 'jjc' });
+  assert.ok(!JSON.stringify(surface).includes('"ABC"'));
+  assert.ok(!JSON.stringify(surface).includes('"123"'));
+});

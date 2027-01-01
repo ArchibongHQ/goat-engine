@@ -477,7 +477,11 @@ export const splitTargetContributors = (texts, targets) => {
     ? v.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
   const squashed = texts.map(squash);
   const found = new Set();
-  for (const target of targets.slice(0, 128)) {
+  const orderedTargets = [...new Set(['FEELINGLUCKY', ...targets])];
+  if (orderedTargets.length > 512) {
+    return new Set(texts.keys());
+  }
+  for (const target of orderedTargets) {
     const minChunk = target.length > 6 ? 2 : 1;
     const chunks = [];
     for (let at = 0; at < target.length; at += 1) {
@@ -500,7 +504,7 @@ export const splitTargetContributors = (texts, targets) => {
       }
       for (const [at, chunk] of chunks) {
         if (target.length > 6 && chunk.length < 3
-          && sq.length > chunk.length + 2) continue;
+          && sq.length > 12) continue;
         let from = sq.indexOf(chunk);
         while (from >= 0) {
           if (chunk.length > 1 || sq.length <= 4
@@ -561,7 +565,10 @@ export const splitTargetContributors = (texts, targets) => {
     const exactUsed = used.every((o) =>
       squashed[o.owner].length === o.len);
     const shortFused = used.every((o) =>
-      squashed[o.owner].length <= o.len + 2);
+      squashed[o.owner].length <= o.len + (target.length > 6 ? 5 : 4)
+      || (o.len === 1 && squashed[o.owner].length >= 10
+        && used.every((u) => u === o
+          || squashed[u.owner].length === u.len)));
     const dropWeakest = () => {
       const weakest = [...used].sort((a, b) =>
         a.len - b.len || b.owner - a.owner)[0];
@@ -1157,6 +1164,9 @@ export const boundId = (value) => typeof value === 'string'
   && (/^sr:match:\d+$/.test(value)
     || /^gen-\d{4}-\d{2}-\d{2}(-(main|early))?$/.test(value)
     || /^\d{4}-\d{2}-\d{2}-(main|early)_\d+$/.test(value)
+    || /^\d{4}-\d{2}-\d{2}-[a-z][a-z0-9-]{0,32}$/.test(value)
+    || /^(withheld|daily-run)-\d{4}-\d{2}-\d{2}(-[a-z][a-z0-9-]{0,32})?$/.test(value)
+    || /^(withheld|daily-run)-[a-z][a-z0-9-]{0,48}$/.test(value)
     || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
     || value === 'hundred_odds'
     || BOARD_51_DEFS.some((d) => d.category === value
@@ -2169,7 +2179,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   const earlyRow = preferBooked(
     readField(readField(board, 'earlyOvernight'), 'category') === 'overnight'
       ? readField(board, 'earlyOvernight') : null, live.get('overnight'));
-  return fenceAliases(BOARD_51_DEFS.map((def) => {
+  const rows = fenceAliases(BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
       combinedOdds: null, lottery: def.category === 'lottery_ticket', trimmer: null };
@@ -2264,6 +2274,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
     return { ...base, status: 'lawful-empty',
       label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
   }));
+  return scrubServedPayload(rows,
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(board)));
 }
 
 // One ordered 63 row view: Featured 12 first, then adopted 51,
@@ -2305,7 +2317,8 @@ export function dashboard63Surface(board,
   }));
   const adopted = dashboard51Surface(board, { tier, freeTrialSlip })
     .map((row) => ({ section: 'adopted51', ...row }));
-  return [...featuredRows, ...adopted];
+  return scrubServedPayload([...featuredRows, ...adopted],
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(board)));
 }
 
 export const fingerprint = (payload) =>
