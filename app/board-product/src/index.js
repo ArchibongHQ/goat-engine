@@ -593,7 +593,9 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     .map((f) => String(f ?? '')).join(' ');
   const isBasketRow = cat === 'singles_basket'
     || basketLabel.toLowerCase().replace(/[^a-z0-9]/g,'').includes('singlesbasket');
-  const code = isBasketRow || actualLegCount(row) < 1 ? null : validBookingCode(rawCode);
+  const codeExpired = readField(row, 'codeExpired') === true;
+  const code = codeExpired || isBasketRow || actualLegCount(row) < 1
+    ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
     readField(row, 'linkStatus'));
@@ -604,12 +606,13 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const basketSubs = cat === 'singles_basket' ? dedupeSubentries((() => {
     const raw = snapshotRows(readField(row, 'subentries'), 32);
     const parentState = readField(row, 'state');
-    if (raw.length > 10 || parentTokenInvalid(row, raw) || (parentState !== null && parentState !== undefined && parentState !== 'bookable')
+    if (codeExpired || raw.length > 10 || parentTokenInvalid(row, raw) || (parentState !== null && parentState !== undefined && parentState !== 'bookable')
         || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
     return raw.map((sub) => {
       const subCode = validBookingCode(readField(sub, 'code'));
       const state = readField(sub, 'state');
-      const served = subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
+      const served = readField(sub, 'codeExpired') !== true
+        && subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
       const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
       const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
       const rawId = boundText(readField(sub, 'subentry_id')
@@ -623,8 +626,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
         code: served, loadUrl: sportyBetLoadUrl(served), legIdentity,
         invalidIdentity: Boolean(served && (rawId !== `singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || alias.invalid || subGateInvalid(sub))),
         aliasTarget: served ? aliasTarget : null,
-        reason: served ? null : boundLabel(readField(sub, 'reason'),
-          'No code. Empty today, never padded.') };
+        reason: served ? null : readField(sub, 'codeExpired') === true
+          ? 'This code has expired. Refresh to get current odds.'
+          : boundLabel(readField(sub, 'reason'),
+            'No code. Empty today, never padded.') };
     });
   })()) : null;
   return {
@@ -642,12 +647,15 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
       : (['empty', 'short', 'alias'].includes(status) ? status : 'empty'),
     aliasTarget: code ? boundText(readField(row, 'alias_target')
       ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'), 120) : null,
-    label: code ? boundLabel(readField(row, 'label'),
+    label: codeExpired
+      ? 'This code has expired. Refresh to get current odds.'
+      : code ? boundLabel(readField(row, 'label'),
         cat === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.')
       : (rawCode ? INVALID_CODE_LABEL
         : boundLabel(readField(row, 'label'),
           'Empty today: no clean legs qualified. Ships empty, never padded.')),
+    ...(codeExpired ? { codeExpired: true } : {}),
     shortfall: boundLabel(readField(row, 'shortfall'), null),
     lottery: cat === 'lottery_ticket',
     ...(layer ? { layer } : {}),
@@ -930,7 +938,8 @@ export function cleanFeatured12(raw) {
       const parentStatus = readField(slip, 'status');
       const parentState = readField(slip, 'state');
       const allSubs = snapshotRows(readField(slip, 'subentries'), 32);
-      const eligible = (parentStatus === 'BOOKED'
+      const eligible = readField(slip, 'codeExpired') !== true
+        && (parentStatus === 'BOOKED'
         || parentStatus === 'SHORT_SHIPPED')
         && !parentTokenInvalid(slip, allSubs)
         && (parentState === null || parentState === undefined || parentState === 'bookable');
@@ -939,7 +948,8 @@ export function cleanFeatured12(raw) {
       const subentries = rawSubs.map((sub, i) => {
         const rawSubCode = readField(sub, 'code');
         const subState = readField(sub, 'state');
-        const subCode = ['bookable', 'alias'].includes(subState)
+        const subCode = readField(sub, 'codeExpired') !== true
+          && ['bookable', 'alias'].includes(subState)
           ? validBookingCode(rawSubCode) : null;
         const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
         const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
@@ -959,7 +969,9 @@ export function cleanFeatured12(raw) {
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
           aliasTarget: subCode ? aliasTarget : null,
-          reason: subCode ? null : boundFeaturedText(readField(sub, 'reason'), 240),
+          reason: subCode ? null : readField(sub, 'codeExpired') === true
+            ? 'This code has expired. Refresh to get current odds.'
+            : boundLabel(readField(sub, 'reason'), null),
           legs: subCode ? snapshotRows(readField(sub, 'legs'), 1)
             .map(cleanFeaturedLeg).filter(Boolean) : [] };
       });
@@ -970,9 +982,12 @@ export function cleanFeatured12(raw) {
         legs: cleanSubs.flatMap((x) => x.legs),
         legsCount: cleanSubs.filter((x) => x.code).length,
         combinedOdds: null,
-        shortfallReason: anyCode ? null : capBreach
-          ? 'Featured Singles Basket cap 8 exceeded. No subentry code is served.'
-          : boundFeaturedText(readField(slip, 'shortfall_reason'), 240) };
+        shortfallReason: anyCode ? null
+          : readField(slip, 'codeExpired') === true
+            ? 'This code has expired. Refresh to get current odds.'
+            : capBreach
+              ? 'Featured Singles Basket cap 8 exceeded. No subentry code is served.'
+              : boundLabel(readField(slip, 'shortfall_reason'), null) };
     }
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
@@ -980,7 +995,8 @@ export function cleanFeatured12(raw) {
       ?? readField(slip, 'code');
     const rawLegs = snapshotRows(readField(slip, 'legs'), 50)
       .map(cleanFeaturedLeg).filter(Boolean);
-    const code = (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+    const code = readField(slip, 'codeExpired') !== true
+      && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       && rawLegs.length >= 1 ? validBookingCode(rawCode) : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
@@ -990,12 +1006,14 @@ export function cleanFeatured12(raw) {
     const status = code ? claimed : claimed === 'UNAVAILABLE'
       ? 'UNAVAILABLE' : 'EMPTY';
     const legs = code ? rawLegs : [];
-    const shortfallReason = !code && rawCode
-      && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
-      ? INVALID_CODE_LABEL
-      : boundFeaturedText(readField(slip, 'shortfall_reason')
-        ?? readField(slip, 'shortfall')
-        ?? readField(slip, 'shortfallReason'), 240);
+    const shortfallReason = readField(slip, 'codeExpired') === true
+      ? 'This code has expired. Refresh to get current odds.'
+      : !code && rawCode
+        && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
+        ? INVALID_CODE_LABEL
+        : boundLabel(readField(slip, 'shortfall_reason')
+          ?? readField(slip, 'shortfall')
+          ?? readField(slip, 'shortfallReason'), null);
     return { key, name, status, code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
@@ -1466,14 +1484,16 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const allRows = rawSubs.length ? rawSubs : numbered;
       const parentStatus = readField(sourceRow, 'status');
       const parentState = readField(sourceRow, 'state');
-      const eligible = (!sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus))
+      const eligible = readField(sourceRow, 'codeExpired') !== true
+        && (!sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus))
         && !(sourceRow && parentTokenInvalid(sourceRow, allRows))
         && (parentState === null || parentState === undefined || parentState === 'bookable');
       const rows = eligible && allRows.length <= 10 ? allRows : [];
       const subentries = rows.map((row, i) => {
         const rawCode = readField(row, 'code');
         const state = readField(row, 'state');
-        const code = ['bookable', 'alias'].includes(state)
+        const code = readField(row, 'codeExpired') !== true
+          && ['bookable', 'alias'].includes(state)
           ? validBookingCode(rawCode) : null;
         const aliasVals = ['alias_target', 'aliasTarget', 'alias_of', 'aliasOf']
           .map((f) => readField(row, f)).filter((v) => v !== null && v !== undefined);
@@ -1506,16 +1526,22 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),
           aliasTarget: code ? aliasTarget : null,
-          reason: code ? null : boundLabel(readField(row, 'reason'), 'No code. Empty today, never padded.') };
+          reason: code ? null : readField(row, 'codeExpired') === true
+            ? 'This code has expired. Refresh to get current odds.'
+            : boundLabel(readField(row, 'reason'), 'No code. Empty today, never padded.') };
       });
       const cleanSubs = dedupeSubentries(subentries);
       const anyCode = cleanSubs.some((x) => x.code);
+      const parentExpired = readField(sourceRow, 'codeExpired') === true;
       return { ...base, status: anyCode ? 'booked' : 'empty',
         code: null, loadUrl: null, subentries: cleanSubs,
+        ...(parentExpired ? { codeExpired: true } : {}),
         legs: cleanSubs.filter((x) => x.code).length,
-        label: anyCode ? 'Booked.' : allRows.length > 10
-          ? 'Singles Basket cap 10 exceeded. No subentry code is served.'
-          : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
+        label: anyCode ? 'Booked.' : parentExpired
+          ? 'This code has expired. Refresh to get current odds.'
+          : allRows.length > 10
+            ? 'Singles Basket cap 10 exceeded. No subentry code is served.'
+            : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
     }
     const source = def.category === 'three_odds'
       ? (tier === 'free-trial' ? freeTrialSlip : trialRow)

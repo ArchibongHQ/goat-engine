@@ -12,9 +12,10 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
-  cleanServedRow, dashboard51Surface, linkStatusFor,
+  cleanFeatured12, cleanServedRow, dashboard51Surface, linkStatusFor,
   sportyBetLoadUrl, validBookingCode,
 } from '../board-product/src/index.js';
+import { boardForTier } from '../public-app/board-feed.mjs';
 
 const REFUSED = [
   'ABC_12', // underscore
@@ -149,9 +150,9 @@ const basket = (subs, extra = {}) => ({
   status: 'booked', state: 'bookable', legs: subs.length,
   subentries: subs, ...extra,
 });
-const featuredBasket = (subs) => ({
+const featuredBasket = (subs, extra = {}) => ({
   name: 'Featured Singles Basket', key: 'featured12_singles_basket',
-  status: 'BOOKED', state: 'bookable', subentries: subs,
+  status: 'BOOKED', state: 'bookable', subentries: subs, ...extra,
 });
 
 test('daily text lists basket codes and counts rendered units', () => {
@@ -382,4 +383,57 @@ test('expired plain code never serves in dashboard51', () => {
   assert.equal(row.code, null);
   assert.equal(row.loadUrl, null);
   assert.equal(row.codeExpired, true);
+});
+
+test('cleanSlip keeps codeExpired into board51 and client parent expiry', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [{ category: 'steady_5', name: 'Steady 5', status: 'booked',
+      code: 'ABC123', legs: 1, codeExpired: true },
+    { category: 'singles_basket', name: 'Singles Basket', status: 'booked',
+      state: 'bookable', codeExpired: true,
+      subentries: [sub('singles_basket:01', 1, 'TEST01')] }] }, 'jjc');
+  const steady = view.slips.find((r) => r.category === 'steady_5');
+  assert.equal(steady.code, null);
+  assert.equal(steady.loadUrl, null);
+  assert.equal(steady.codeExpired, true);
+  const row51 = view.board51.find((r) => r.category === 'steady_5');
+  assert.equal(row51.code, null);
+  assert.equal(row51.loadUrl, null);
+  assert.equal(row51.codeExpired, true);
+  const basket51 = view.board51.find((r) => r.category === 'singles_basket');
+  assert.equal(basket51.subentries.some((x) => x.code), false);
+  assert.equal(JSON.stringify(basket51).includes('shareCode=TEST01'), false);
+
+  const { slipCards, featured12Cards, dailyBoardSummary } = clientRender();
+  const expiredParent = [basket([sub('singles_basket:01', 1, 'TEST01')],
+    { codeExpired: true })];
+  assert.doesNotMatch(slipCards(expiredParent), /data-copy=|shareCode=TEST01/);
+  assert.equal(dailyBoardSummary({ slips: expiredParent }).ready, 0);
+  const expiredFeatured = { slips: [featuredBasket(
+    [sub('featured12_singles_basket:01', 1, 'TEST01')],
+    { codeExpired: true })] };
+  assert.doesNotMatch(featured12Cards(expiredFeatured),
+    /data-copy=|shareCode=TEST01/);
+});
+
+test('Featured shortfall reason uses code-shaped label bound', () => {
+  for (const reason of ['ABC123', 'Use ABC123 today', 'AB CD EF',
+    'shareCode=ABC123']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'single_pick', status: 'EMPTY', legs: [],
+        shortfall_reason: reason },
+      { key: 'singles_basket', status: 'EMPTY', subentries: [],
+        shortfall_reason: reason },
+    ] });
+    for (const key of ['single_pick', 'singles_basket']) {
+      const row = featured.slips.find((r) => r.key === key);
+      assert.equal(row.shortfallReason, null, `${key} ${reason}`);
+      assert.equal(JSON.stringify(row).includes('ABC123'), false);
+    }
+  }
+  const honest = cleanFeatured12({ slips: [
+    { key: 'single_pick', status: 'EMPTY', legs: [],
+      shortfall_reason: 'Only 3 strict legs' }] });
+  assert.equal(honest.slips.find((r) => r.key === 'single_pick')
+    .shortfallReason, 'Only 3 strict legs');
 });
