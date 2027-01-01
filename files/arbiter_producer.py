@@ -4145,6 +4145,7 @@ def stamp_board_provenance(rows, now=None, early=False):
             moment = datetime.fromisoformat(
                 str(raw).replace("Z", "+00:00"))
         except (TypeError, ValueError):
+            row.pop("odds_age_hours", None)
             continue
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
@@ -4206,10 +4207,13 @@ def stamp_board_provenance(rows, now=None, early=False):
                 timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         for row in selections:
             row["odds_snapshot_id"] = snapshot_id
+            _sa = row.get("arbiter") if isinstance(
+                row.get("arbiter"), dict) else {}
+            _sf = _sa.get("final_pick") if isinstance(
+                _sa.get("final_pick"), dict) else {}
             row["odds_check"] = {
                 "checked_at": (
-                    ((row.get("arbiter") or {}).get("final_pick")
-                     or {}).get("odds_retrieved_at")
+                    _sf.get("odds_retrieved_at")
                     or row.get("odds_retrieved_at")),
                 "snapshot_id": snapshot_id,
                 "market": row.get("market"),
@@ -4261,6 +4265,23 @@ def stamp_board_provenance(rows, now=None, early=False):
             for _k in ("final_pick", "arbiter_final_pick"):
                 if isinstance(row.get(_k), dict):
                     row[_k].pop("odds_snapshot_id", None)
+                    if isinstance(row[_k].get(
+                            "claimed_probability"), dict):
+                        row[_k]["claimed_probability"].pop(
+                            "odds_snapshot_id", None)
+            if isinstance(row.get("claimed_probability"), dict):
+                row["claimed_probability"].pop(
+                    "odds_snapshot_id", None)
+            if isinstance(_arb, dict):
+                if isinstance(_arb.get("claimed_probability"),
+                              dict):
+                    _arb["claimed_probability"].pop(
+                        "odds_snapshot_id", None)
+                if isinstance(_arb.get("final_pick"), dict) and \
+                        isinstance(_arb["final_pick"].get(
+                            "claimed_probability"), dict):
+                    _arb["final_pick"]["claimed_probability"].pop(
+                        "odds_snapshot_id", None)
     try:
         import board_presentation as _bp
     except ImportError:
