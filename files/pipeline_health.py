@@ -358,11 +358,15 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     schedule = _whatsapp_schedule(crons_dir, date)
     now_wat = _now_wat(now)
     wa_whole = any(
-        set(WHATSAPP_JOB_PREFIXES).issubset(fams)
+        {"board", "all_fixtures"}.issubset(fams)
         for fams in wa_by_label.values())
     for family in WHATSAPP_JOB_PREFIXES:
         fire = schedule.get(family)
-        if wa_whole:
+        if wa_whole and family != "feeling_lucky":
+            covered[f"whatsapp/{family}"] = "SENT (ledger)"
+        elif family == "feeling_lucky" and any(
+                "feeling_lucky" in fams
+                for fams in wa_by_label.values()):
             covered[f"whatsapp/{family}"] = "SENT (ledger)"
         elif family in wa_attempted:
             gaps.append(

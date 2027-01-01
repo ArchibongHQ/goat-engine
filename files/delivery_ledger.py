@@ -741,7 +741,13 @@ def _later_settled_attempt(ledger, entry_key):
         except (ValueError, TypeError):
             continue
         if (o_date, o_artifact, o_chat) == (run_date, artifact, chat_id) \
-                and o_attempt > attempt:
+                and o_attempt > attempt \
+                and other.get("run_date") == run_date \
+                and _canonical_artifact(other.get("artifact")) \
+                == _canonical_artifact(artifact) \
+                and _canonical_label(
+                    other.get("channel") or other.get("chat_id")) \
+                == _canonical_label(chat_id):
             return True
     return False
 
@@ -949,6 +955,10 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         attempt_number = 1
         prior_key = None
     key = make_key(run_date, artifact, chat_id, attempt=attempt_number)
+    while key in ledger["entries"]:
+        attempt_number += 1
+        key = make_key(run_date, artifact, chat_id,
+                       attempt=attempt_number)
     intent_attempt = {
         "at_utc": now,
         "ok": None,
@@ -1366,6 +1376,13 @@ def record_notice(path, run_date, *, artifact=None,
         artifact = derive_artifact_label(source_file)
     elif artifact is None:
         artifact = NOTICE_ARTIFACT
+    _validate_key_fields(run_date, artifact, chat_id)
+    if source_sha256 is not None:
+        canonical_source = _canonical_hash(source_sha256)
+        if canonical_source is None:
+            raise ValueError(
+                "malformed source_sha256 %r" % (source_sha256,))
+        source_sha256 = canonical_source
     digest = _notice_content_hash(content_hash, dedupe_content,
                                   source_file, event, note, artifact)
     # Lane 131: the dedupe digest names stable fields, so it can
@@ -1751,8 +1768,8 @@ def _sent_families(ledger, run_date):
         family = artifact_family(entry.get("artifact"))
         if family is None:
             continue
-        label = str(entry.get("channel") or entry.get("chat_id")
-                    or "")
+        label = _canonical_label(
+            entry.get("channel") or entry.get("chat_id") or "")
         kind = channel_kind(label)
         sent.setdefault(kind, {}).setdefault(label, set()).add(family)
         if kind == "main":
@@ -1959,6 +1976,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         return {"key": _k, "status": SENT, "deduplicated": True}
     attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
+    while key in ledger["entries"]:
+        attempt_number += 1
+        key = make_key(run_date, artifact, channel,
+                       attempt=attempt_number)
     now = _now_iso()
     ledger["entries"][key] = {
         "run_date": run_date, "artifact": artifact,
