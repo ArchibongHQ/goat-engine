@@ -1538,7 +1538,7 @@ export function sanitizeBoardPayload(payload) {
     'Synthetic fixture codes. Not real booking codes, not bookable.',
     ...BOARD_51_DEFS.map((d) => d.name),
     ...FEATURED12_DEFS.map(([, n]) => n)]);
-  const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is|Feeling Lucky is sent on WhatsApp|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract|Free Trial is simple)/;
+  const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is (a strict positive-value view\. Empty stays empty, never padded\. Chance is judgement until calibration proof|not served on this tier or board state\. Nothing is padded)\.|Feeling Lucky is sent on WhatsApp once daily\. It is never served in the app or dashboard\.|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract \([a-z0-9-]+\)\. Reported here with code stripped because this copy did not arrive as a served row\.|Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it\. It stays visible for 24 hours, then disappears\.)$/;
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId']);
   const entries = [];
@@ -1554,6 +1554,7 @@ export function sanitizeBoardPayload(payload) {
         && !fixedPrefix.test(value)
         && !(['name', 'display_name'].includes(key) && parent?.category
           && value.trim().includes(' ')
+          && !/\b(code|book)\b/i.test(value)
           && honestTitleForm(parent.category, value))) {
         entries.push({ path, value });
       }
@@ -1586,15 +1587,14 @@ export function sanitizeBoardPayload(payload) {
   const payloadEntries = entries.filter((e) => isPayload(e.value));
   let splitCue = false; let splitPayload = false;
   const byParent = new Map();
-  for (const e of entries) {
-    const parent = e.path.slice(0, -1).join('.');
-    if (!byParent.has(parent)) byParent.set(parent, []);
-    byParent.get(parent).push(...wordsOf(e.value).filter((w) => w.length < 6));
-  }
+  const labelWords = entries
+    .filter((e) => e.path.includes('labels'))
+    .flatMap((e) => wordsOf(e.value).filter((w) => w.length < 6));
+  byParent.set('labels', labelWords);
   for (const shortWords of byParent.values()) {
     for (let i = 0; i < shortWords.length; i += 1) {
       let acc = '';
-      for (let j = i; j < Math.min(i + 4, shortWords.length); j += 1) {
+      for (let j = i; j < Math.min(i + 8, shortWords.length); j += 1) {
         acc += shortWords[j];
         if (acc.length >= 6) splitPayload = true;
         if (stems.some((stem) => acc.startsWith(stem))) splitCue = true;
@@ -1609,7 +1609,9 @@ export function sanitizeBoardPayload(payload) {
       && cueEntries.some((cue) => payloadEntries
         .some((payload) => payload.path.join('.') !== cue.path.join('.'))));
   if (wholeJoin) {
-    const scrubPaths = new Set([...cueEntries, ...payloadEntries]
+    const scrubPaths = new Set([...cueEntries, ...payloadEntries,
+      ...((splitCue || splitPayload)
+        ? entries.filter((e) => e.path.includes('labels')) : [])]
       .map((e) => e.path.join('.')));
     const scrub = (value, key = '', parent = null, path = []) => {
       if (typeof value === 'string') {

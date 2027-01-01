@@ -1082,7 +1082,11 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // board carrying only codeIssuedAt exposes null. Never
     // fall back to the document generatedAt. Absent or
     // unparseable stays null and never flags expired.
-    if (wholeJoinClear) cleaned.shortfall = null;
+    if (wholeJoinClear) {
+      cleaned.shortfall = null;
+      cleaned.label = cleaned.code ? 'Booked.' : cleaned.label;
+      if (def) { cleaned.name = def[1]; cleaned.display_name = def[1]; }
+    }
     return {
       ...cleaned,
       ...issuedStamp(slip, cleaned.code),
@@ -1146,11 +1150,19 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     ...view.retiredStripped.flatMap((row) => [row.category, row.name]),
     ...(view.featured12?.slips ?? []).flatMap((slip) => [
       slip.shortfallReason, slip.label,
-      ...(slip.legs ?? []).flatMap((leg) => [leg.game, leg.market, leg.selection])]),
+      ...(slip.legs ?? []).flatMap((leg) => [leg.game, leg.fixture,
+        leg.market, leg.selection, leg.outcome, leg.specifier])]),
     field(field(safe, 'earlyOvernight'), 'shortfall'),
+    field(field(safe, 'earlyOvernight'), 'label'),
+    field(field(safe, 'earlyOvernight'), 'name'),
     field(field(safe, 'freeTrialSlip'), 'shortfall'),
+    field(field(safe, 'freeTrialSlip'), 'label'),
+    field(field(safe, 'freeTrialSlip'), 'name'),
     ...boardSlips.flatMap((slip) => [
-      slip.label === 'Booked.' ? null : slip.label, slip.shortfall,
+      ['Booked.', 'Lottery ticket: long slip, honest hit rate is low.']
+        .includes(slip.label) ? null : slip.label,
+      BOARD_51_DEFS.some((d) => d.name === slip.name) ? null : slip.name,
+      slip.shortfall,
       slip.trimmer?.note, slip.trimmer?.warning,
       ...(slip.trimmer?.weakestLegs ?? []).flatMap((l) =>
         [l.game, l.market, l.selection])]),
@@ -1179,16 +1191,18 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     for (const slip of boardSlips) {
       slip.label = slip.code ? 'Booked.' : slip.label;
       slip.shortfall = null; slip.trimmer = null;
+      const def = resolveDef(slip);
+      if (def) { slip.name = def[1]; slip.display_name = def[1]; }
     }
     view.unknownRows = view.unknownRows.map((row) => (
-      { ...row, name: 'Unnamed category' }));
+      { ...row, category: 'unknown', name: 'Unnamed category' }));
     view.shadowStripped = view.shadowStripped.map((row) => (
       { ...row, category: 'unknown', name: 'Unnamed category' }));
     view.retiredStripped = view.retiredStripped.map((row) => (
       { ...row, category: 'unknown', name: 'Unnamed category' }));
     if (view.featured12?.slips) {
       for (const slip of view.featured12.slips) {
-        slip.shortfallReason = null; slip.label = null;
+        slip.shortfallReason = null; slip.label = null; slip.legs = [];
       }
     }
     wholeJoinClear = true;

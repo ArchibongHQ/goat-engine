@@ -1283,3 +1283,54 @@ test('84 invalid label valid code surface payload', () => {
   { tier: 'jjc' });
   assert.equal(rows.find((r) => r.category === 'steady_5').label, invalid);
 });
+
+test('85 fixed prefix suffix and honest title cue payload', () => {
+  for (const shortfall of ['Featured 12 is teston',
+    'Named in the 51 contract teston', 'Free Trial is simple teston',
+    'Feeling Lucky is sent on WhatsApp teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01', categories: [
+      { category: 'steady_5', status: 'booked', code: 'ABC123', shortfall },
+      { category: 'steady_2', status: 'empty', shortfall: 'code' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), shortfall);
+  }
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    unknownRows: [{ category: 'code_teston', name: 'Code Teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('86 split across parents and single letters', () => {
+  for (const selections of [[{ labels: ['tes'] }, { labels: ['ton'] }],
+    [{ labels: ['co'] }, { labels: ['de'] }, { labels: ['teston'] }],
+    [{ labels: ['t', 'e', 's', 't', 'o', 'n'] }]]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty',
+        shortfall: 'code' }], selections });
+    const text = JSON.stringify(clean);
+    assert.ok(!/teston/i.test(text));
+    assert.ok(!text.includes('"tes"') && !text.includes('"ton"'));
+    assert.ok(!text.includes('"t","e","s"'));
+  }
+});
+
+test('87 board join unknown featured legs names labels lottery', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [{ category: 'steady_5', status: 'booked', code: 'ABC123',
+      name: 'teston', shortfall: 'code' }],
+    fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal', away: 'Chelsea',
+      league: 'Premier', rationale: 'plain form' }],
+    unknownRows: [{ category: 'teston', name: 'plain' },
+      { category: 'code_teston', name: 'Code Teston' }],
+    featured12: { slips: [{ key: 'steady_5', status: 'BOOKED',
+      code: 'ABC123', legs: [{ fixture: 'teston', market: 'Over',
+        outcome: 'Yes', odds: 2 }] }] },
+    earlyOvernight: { category: 'overnight', status: 'booked',
+      code: 'ABC123', label: 'teston' },
+    counts: {} }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+  const honest = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [{ category: 'lottery_ticket', status: 'booked', code: 'ABC123',
+      label: 'Lottery ticket: long slip, honest hit rate is low.' }],
+    fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal', away: 'Chelsea',
+      league: 'Premier', rationale: 'plain form' }], counts: {} }, 'jjc');
+  assert.equal(honest.fixtures[0].home, 'Arsenal');
+});
