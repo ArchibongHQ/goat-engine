@@ -244,7 +244,7 @@ function bookedPopulation(board) {
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
-      const identityConflict = /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}))
+      const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFKC').replace(/[\u200b-\u200d\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
         || ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
         'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
