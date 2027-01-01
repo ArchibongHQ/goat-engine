@@ -136,7 +136,7 @@ class Featured12RenderedFirstTest(unittest.TestCase):
         # Featured 12 with no source: all 12 slips EMPTY, no code.
         board = build_report._featured12_report_safe([], regen_time=NOW)
         self.assertEqual(len(board["slips"]), 12)
-        self.assertTrue(all(s["status"] == "EMPTY"
+        self.assertTrue(all(s["status"] in ("EMPTY", "NAMED_EXCEPTION")
                             for s in board["slips"]))
         self.assertTrue(all(not s.get("booking_code")
                             for s in board["slips"]))
@@ -149,7 +149,7 @@ class Featured12RenderedFirstTest(unittest.TestCase):
             for i in range(10)]
         board = build_report._featured12_report_safe(
             no_sharp, regen_time=NOW)
-        self.assertTrue(all(s["status"] == "EMPTY"
+        self.assertTrue(all(s["status"] in ("EMPTY", "NAMED_EXCEPTION")
                             for s in board["slips"]))
         codes = [r["rejection_code"]
                  for r in board["rejected_audit_log"]]

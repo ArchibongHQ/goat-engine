@@ -198,10 +198,12 @@ test('alias codes and featured rows join the booked population', () => {
     board51: [],
     featured12: {
       slips: [
-        { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
+        { key: 'value_six', status: 'BOOKED', code: 'ABC123',
+          legs: [{ fixture: 'Arsenal v Chelsea',
+            market: 'Over 1.5', odds: 1.8 }] },
         { key: 'goal_rush', status: 'EMPTY', code: null },
         {
-          key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+          key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
           code: null,
         },
       ],
@@ -424,7 +426,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
       { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
     featured12: { slips: [
       { key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
-      { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
         code: null, legs: [] }] },
   }, reload);
   assert.equal(produced.ok, true);
@@ -447,4 +449,157 @@ test('a minted result under the wrong kind refuses and clears stale', () => {
   assert.equal(existsSync(path), false);
   assert.equal(
     closeoutArtefactLoaders(() => dir).loadBookingReceipts(), null);
+});
+
+test('forged featured rows earn no booking receipt', () => {
+  for (const row of [
+    { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      code: 'ABC123', legs: [] },
+    { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: 'ABC123', legs: [] },
+    { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+    { key: 'not_a_featured_key', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+    { key: 'goal_rush', status: 'EMPTY', code: 'ABC123', legs: [] },
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      'booking_receipts_board_row_malformed', row.key);
+  }
+});
+
+test('forged slot12 booked and alias rows earn no receipt', () => {
+  for (const row of [
+    { key: 'slot12_pending_category', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+    { key: 'slot12_pending_category', status: 'SHORT_SHIPPED',
+      code: 'ABC123', legs: [] },
+    { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      booking_code: 'ABC123', legs: [] },
+    { key: 'goal_rush', status: 'EMPTY',
+      booking_code: 'ABC123', link: 'https://x/ABC123', legs: [] },
+    { sourceKey: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      'booking_receipts_board_row_malformed', JSON.stringify(row));
+  }
+});
+
+// Test-change-reason: coordinator structural convergence
+// decision 1 Jan 2027, reversible by Peter exact words, never
+// Peter approval. Lexical round tests that refused honest free
+// text by spelling are removed because that is no longer the
+// contract. Identity, code, link, duplicate, basket, hostile
+// shape and allowlist tests remain.
+
+test('structural convergence receipts free text identity code link', () => {
+  const featuredRow = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    type: 'single', status: 'BOOKED', code: 'TEST09',
+    generation_id: 'signalonly', channel: 'whatsapp only',
+    legs: [{ fixture: 'BAN v ANA', market: 'Feeling Lucky Market',
+      league: 'GroupLeague', bookie_odds: 1.8 }], ...over });
+  const withFeatured = (row) => ({ ...board,
+    generationId: 'signalonly',
+    featured12: { slips: [row] } });
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:single_pick', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(
+    withFeatured(featuredRow()), records).ok, true);
+  assert.equal(produceBookingReceipts(withFeatured(featuredRow({
+    nested: { booking_code: 'TEST99' } })), records).ok, true);
+  assert.equal(produceBookingReceipts(withFeatured(featuredRow({
+    sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST99' })),
+    records).ok, true);
+  for (const over of [{ key: 'feeling_lucky' },
+    { source_key: 'feeling_lucky' }, { name: 'Feeling Lucky' },
+    { slot: 12 }, { section: 'whatsapp' },
+    { shareCode: 'TEST99' }]) {
+    assert.equal(produceBookingReceipts(
+      withFeatured(featuredRow(over)), records).ok, false,
+      JSON.stringify(over));
+  }
+});
+
+test('structural rereview basket codes bound to cleaned legs', () => {
+  const basket = { key: 'singles_basket', name: 'Singles Basket',
+    row_id: 'featured12_singles_basket', section: 'featured12',
+    slot: 2, source_key: 'singles_basket',
+    type: 'individual_codes', status: 'BOOKED', code: 'TEST09',
+    booking_codes: ['TEST09', 'TEST99'],
+    legs: [
+      { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+        bookie_odds: 1.8 },
+      { fixture: 'TEST99 v Chelsea', market: 'Over 1.5',
+        bookie_odds: 1.8 }] };
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket_2', code: 'TEST99',
+      generation_id: 'signalonly', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(
+    { ...board, generationId: 'signalonly',
+      featured12: { slips: [basket] } }, records).ok, false);
+});
+
+test('structural rereview2 confusable leg earns no receipt', () => {
+  const row = { key: 'singles_basket', name: 'Singles Basket',
+    row_id: 'featured12_singles_basket', section: 'featured12',
+    slot: 2, source_key: 'singles_basket',
+    type: 'individual_codes', status: 'BOOKED', code: 'TEST09',
+    booking_codes: ['TEST09', 'TEST99'],
+    legs: [
+      { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+        bookie_odds: 1.8 },
+      { fixture: '\u0422\u0415ST99 v Chelsea',
+        market: 'Over 1.5', bookie_odds: 1.8 }] };
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket_2', code: 'TEST99',
+      generation_id: 'signalonly', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(
+    { ...board, generationId: 'signalonly',
+      featured12: { slips: [row] } }, records).ok, false);
+});
+
+test('structural rereview4 fold leg earns no receipt', () => {
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket_2', code: 'TEST99',
+      generation_id: 'signalonly', booking_reload_exact: true }];
+  for (const fixture of ['\u1d1b\u1d07\ua731\u1d1b99 v Chelsea',
+    'TEST\u0669\u0669 v Chelsea',
+    '\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f9}99 v Chelsea',
+    'TEST\ufe0f99 v Chelsea']) {
+    const row = { key: 'singles_basket', name: 'Singles Basket',
+      row_id: 'featured12_singles_basket', section: 'featured12',
+      slot: 2, source_key: 'singles_basket',
+      type: 'individual_codes', status: 'BOOKED', code: 'TEST09',
+      booking_codes: ['TEST09', 'TEST99'],
+      legs: [
+        { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+          bookie_odds: 1.8 },
+        { fixture, market: 'Over 1.5', bookie_odds: 1.8 }] };
+    assert.equal(produceBookingReceipts(
+      { ...board, generationId: 'signalonly',
+        featured12: { slips: [row] } }, records).ok, false, fixture);
+  }
 });
