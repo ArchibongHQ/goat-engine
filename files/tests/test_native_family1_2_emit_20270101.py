@@ -475,5 +475,29 @@ class ReviewRepairNineTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairTenTest(unittest.TestCase):
+    def test_joined_under_variants_refused(self):
+        for text in ("Under25Yes", "Under25No", "TotalUnder25",
+                     "GoalsUnder3Yes", "UnderTwoFiveYes",
+                     "BothHalvesUnder15YesNo",
+                     "BothHalvesUnder15No Under25",
+                     "BothHalvesUnder15No GG No"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_under_neighbours_ship(self):
+        for text in ("Sunderland", "Sunderland No",
+                     "BothHalvesUnder15No",
+                     "BothHalvesUnder25No", "Over25"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
