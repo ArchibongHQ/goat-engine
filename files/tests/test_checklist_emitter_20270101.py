@@ -472,6 +472,67 @@ class ReviewRound3Tests(unittest.TestCase):
             emit_withheld._assert_page_code_free(
                 "<p>code abc123 here</p>")
 
+    def test_summary_and_id_codes_stripped_from_page(self):
+        item = _item("abcdef", "FAIL")
+        tmp = self._run_dir([item])
+        path = os.path.join(tmp, "checklist.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc["summary"] = {"abcdef": 1, "FAIL": "abcdef"}
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        self.assertEqual(self._emit(tmp), 0)
+        page = open(os.path.join(tmp, "withheld.html"),
+                    encoding="utf-8").read()
+        self.assertNotIn("abcdef", page)
+
+    def test_resolve_early_proof_refused_for_blocker_event(self):
+        event = {"verdict_file": "hard_blockers.json",
+                 "fingerprint_files": "bad"}
+        checklist = {"board_fingerprint": {
+            "verdicts": {"file": "early_verdicts.json"},
+            "slips": {"file": "early_slips.json"}}}
+        self.assertIsNotNone(
+            emit_withheld._resolve_binding_problem(
+                event, checklist))
+        event = {"verdict_file": "hard_blockers.json"}
+        self.assertIsNotNone(
+            emit_withheld._resolve_binding_problem(
+                event, checklist))
+
+    def test_null_gate_and_summary_are_malformed(self):
+        self.assertTrue(
+            emit_withheld._final_gate({"final_gate": None})[1])
+        self.assertFalse(
+            emit_withheld._final_gate({})[1])
+
+    def test_no_code_slips_counts_singles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "slips.json"), "w") as fh:
+                json.dump({"slips": [{
+                    "name": "x", "legs": [],
+                    "singles": [{"event_id": "1"}],
+                    "empty_reason": "none qualified"}]}, fh)
+            self.assertEqual(
+                emit_withheld._no_code_slips(tmp), (False, None))
+
+    def test_legacy_validator_both_without_state_is_old_rule(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")],
+                            slips_state=None, slips_sha=_sha(b"{}"))
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            fh.write("{}")
+        path = os.path.join(tmp, "checklist.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc.pop("slips_state", None)
+        doc["board_fingerprint"].pop("slips_state", None)
+        doc["board_fingerprint"]["slips"].pop("slips_state", None)
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        with open(os.path.join(
+                tmp, "validator_result_2027-01-01.json"), "w") as fh:
+            json.dump({"validator_exit": 0}, fh)
+        self.assertIsNone(emit_withheld._validator_state_problem(
+            tmp, "2027-01-01", doc))
+
 
 if __name__ == "__main__":
     unittest.main()

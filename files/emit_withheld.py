@@ -392,8 +392,14 @@ def _validator_state_problem(run_dir, run_date, checklist):
             doc = json.load(fh)
     except (OSError, ValueError):
         return "dated validator result is unreadable"
-    if not isinstance(doc, dict) \
-            or doc.get("slips_state") not in _SLIPS_STATES:
+    if not isinstance(doc, dict):
+        return "dated validator result is not a record"
+    if doc.get("slips_state") not in _SLIPS_STATES:
+        if _checklist_slips_state(checklist) is None \
+                and "slips_state" not in doc:
+            # Both records predate the state word: the legacy
+            # hash-only rule stands, no invented disagreement.
+            return None
         return ("dated validator result carries no valid "
                 "slips_state word")
     if doc.get("generation_id") and checklist.get("generation_id") \
@@ -416,9 +422,11 @@ def _validator_state_problem(run_dir, run_date, checklist):
 
 def _final_gate(checklist):
     """(gate record, malformed flag) for a checklist document."""
+    if "final_gate" not in checklist:
+        return {}, False
     gate = checklist.get("final_gate")
     if gate is None:
-        return {}, False
+        return {}, True
     if not isinstance(gate, dict):
         return {}, True
     return gate, False
@@ -430,7 +438,11 @@ _CODE_WORD_ALLOWLIST = frozenset({
     "empty", "present", "corrupt", "blocked", "failing",
     "evidence", "checklist", "withheld", "validator",
     "report", "early", "main", "final", "failed",
-    "errors", "passed", "result", "status", "reason"})
+    "errors", "passed", "result", "status", "reason",
+    "market", "closed", "during", "season", "window",
+    "before", "within", "across", "behind", "around",
+    "source", "method", "detail", "counts", "latest",
+    "second", "minute", "league", "player", "season"})
 
 
 def _strip_lowercase_codes(text):
@@ -444,7 +456,8 @@ def _strip_lowercase_codes(text):
     """
     def replace(match):
         token = match.group(0)
-        if token.lower() in _CODE_WORD_ALLOWLIST:
+        if token.lower() in _CODE_WORD_ALLOWLIST \
+                or re.fullmatch(r"rule\d+", token):
             return token
         if any(c.islower() for c in token) \
                 and any(c.isalpha() for c in token):
@@ -463,10 +476,22 @@ def _sanitise_failing(failing):
     for item in failing:
         if isinstance(item, dict):
             item = dict(item)
-            for key in ("title", "rule", "evidence"):
+            for key in ("id", "title", "rule", "evidence"):
                 if item.get(key):
                     item[key] = _strip_lowercase_codes(item[key])
         out.append(item)
+    return out
+
+
+def _sanitise_summary(summary):
+    """Copy a checklist summary with code shapes stripped."""
+    if not isinstance(summary, dict):
+        return summary
+    out = {}
+    for key, value in summary.items():
+        clean_key = _strip_lowercase_codes(key)
+        out[clean_key] = (_strip_lowercase_codes(value)
+                          if isinstance(value, str) else value)
     return out
 
 
@@ -504,6 +529,9 @@ def _resolve_binding_problem(event, checklist):
             != slips.startswith("early_"):
         return ("checklist fingerprint mixes early and main "
                 "pass files")
+    if "fingerprint_files" in event \
+            and not isinstance(event["fingerprint_files"], dict):
+        return "withheld event fingerprint binding is malformed"
     bound = event.get("fingerprint_files") or {}
     if isinstance(bound, dict) and bound:
         for key, value in bound.items():
@@ -515,10 +543,14 @@ def _resolve_binding_problem(event, checklist):
             and not verdicts.startswith("early_"):
         return ("early withheld event cannot clear on main "
                 "pass proof")
-    if event_verdict in ("checklist.json",
-                         "checklist_prebooking.json") \
-            and verdicts.startswith("early_"):
-        return ("main withheld event cannot clear on early "
+    same_generation = bool(
+        event.get("generation_id")
+        and checklist.get("generation_id")
+        and event["generation_id"] == checklist["generation_id"])
+    if verdicts.startswith("early_") \
+            and not event_verdict.startswith("early_") \
+            and not same_generation:
+        return ("withheld event cannot clear on early "
                 "pass proof")
     if event.get("generation_id") \
             and checklist.get("generation_id") \
@@ -715,6 +747,9 @@ def _absent_state_refusal(run_dir, checklist, failing):
             and it.get("id") not in _PREBOOKING_PENDING_IDS]
     gate, gate_malformed = _final_gate(checklist)
     if gate.get("blocked") or gate_malformed \
+            or ("summary" in checklist
+                and not isinstance(
+                    checklist.get("summary"), dict)) \
             or checklist.get("validator_result_write_failure"):
         core = core or [{"id": "checklist-final-gate"}]
     if not core:
@@ -1046,8 +1081,12 @@ def _no_code_slips(run_dir):
         if not isinstance(slip, dict):
             return None, None
         legs = slip.get("legs")
-        if legs:
+        singles = slip.get("singles")
+        if legs or singles:
             return False, None
+        if singles is not None \
+                and not isinstance(singles, list):
+            return None, None
         if not isinstance(legs, list) or \
                 not str(slip.get("empty_reason") or "").strip():
             return None, None
@@ -1378,7 +1417,11 @@ def _load_gate_checklist(run_dir):
         gate, gate_malformed = _final_gate(checklist)
         if gate.get("blocked") or gate_malformed \
                 or checklist.get("validator_result_write_failure") \
-                or _checklist_slips_state(checklist) == "corrupt":
+                or ("summary" in checklist
+                    and not isinstance(
+                        checklist.get("summary"), dict)) \
+                or _checklist_slips_state(checklist) in (
+                    "corrupt", "absent"):
             return checklist, name
         if not core:
             raise FileNotFoundError(
@@ -1491,7 +1534,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             # hard blockers record can never defeat the refusal.
             return 5
         gate, gate_malformed = _final_gate(checklist)
-        summary_malformed = checklist_summary is not None \
+        summary_malformed = "summary" in checklist \
             and not isinstance(checklist_summary, dict)
         if summary_malformed:
             checklist_summary = None
@@ -1732,7 +1775,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                 os.path.basename(os.path.abspath(run_dir))),
             artifact=_strip_lowercase_codes(artifact),
             failing=_sanitise_failing(failing),
-            summary=checklist_summary,
+            summary=_sanitise_summary(checklist_summary),
             checklist_path=verdict_file,
             fix_note=_strip_lowercase_codes(fix_note),
             generation_id=generation_id)
@@ -1817,7 +1860,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         return 4
     print("WITHHELD: %s board, %d failing check%s"
           % (run_date, len(failing), "" if len(failing) == 1 else "s"))
-    for it in failing:
+    for it in _sanitise_failing(failing):
         print("  - %s: %s. Evidence: %s"
               % (it.get("id"), it.get("title"),
                  str(it.get("evidence") or "")[:160]))
@@ -1920,6 +1963,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              "status": b.get("status"),
              "evidence": b.get("evidence")} for b in explicit],
         "checklist_summary": None,
+        "fingerprint_files": {},
         "generation_id": generation_id,
         "generation_conflict": generation_conflict,
         "fix_attempts": attempts,
@@ -2011,7 +2055,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     print("WITHHELD: %s board, %d failing check%s"
           % (run_date, len(explicit),
              "" if len(explicit) == 1 else "s"))
-    for b in explicit:
+    for b in _sanitise_failing(explicit):
         print("  - %s: %s" % (b.get("id"), b.get("title")))
     print("Event: %s" % os.path.basename(event_file))
     return 0
@@ -2070,7 +2114,7 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     gate, gate_malformed = _final_gate(checklist)
     summary = checklist.get("summary")
     if gate.get("blocked") or gate_malformed \
-            or (summary is not None
+            or ("summary" in checklist
                 and not isinstance(summary, dict)) \
             or checklist.get("validator_result_write_failure"):
         print("ERROR: resolve refused, checklist final gate is "
