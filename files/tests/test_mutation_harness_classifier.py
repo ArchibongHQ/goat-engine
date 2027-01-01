@@ -554,5 +554,43 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(rep["specified"], 2)
 
 
+
+    def test_73_symlinked_dir_target_refused_no_write_through(self):
+        import tempfile, shutil
+        outside = tempfile.mkdtemp()
+        victim = os.path.join(outside, "victim.py")
+        open(victim, "w").write("VICTIM\n")
+        link = os.path.join(mh.HERE, "zz_link_probe")
+        try:
+            os.symlink(outside, link)
+            with self.assertRaises(ValueError):
+                mh._mutant_tree("zz_link_probe/victim.py", "PWNED\n")
+            self.assertEqual(open(victim).read(), "VICTIM\n")
+        finally:
+            if os.path.islink(link):
+                os.remove(link)
+            shutil.rmtree(outside, ignore_errors=True)
+
+    def test_74_marker_nonstring_outcome_invalid_not_crash(self):
+        for bad in (["pass"], {"x": 1}, 1, None, True):
+            raw = (json.dumps({"schema": 1, "mutant": "m", "phase": "mutant",
+                               "outcome": bad, "label": None,
+                               "exception": None, "nonce": "n"}) + "\n").encode()
+            self.assertIsNone(mh.parse_marker(raw, "m", "mutant", "n", 0))
+
+    def test_75_mutant_root_inside_source_tree_no_recursion(self):
+        import tempfile, shutil
+        holder = os.path.join(mh.HERE, "zz_holder_probe")
+        os.makedirs(holder, exist_ok=True)
+        orig = tempfile.tempdir
+        try:
+            tempfile.tempdir = holder
+            tree = mh._mutant_tree("engine/goal_verifier.py", "x = 1\n")
+            self.assertTrue(os.path.isfile(os.path.join(tree, "engine", "goal_verifier.py")))
+            shutil.rmtree(tree, ignore_errors=True)
+        finally:
+            tempfile.tempdir = orig
+            shutil.rmtree(holder, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main()

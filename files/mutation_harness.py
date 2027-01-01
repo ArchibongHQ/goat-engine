@@ -317,7 +317,7 @@ def parse_marker(raw, mutant, phase, nonce, returncode):
             or marker["phase"] != phase or marker["nonce"] != nonce):
         return None
     outcome = marker["outcome"]
-    if outcome not in OUTCOME_CODES:
+    if not isinstance(outcome, str) or outcome not in OUTCOME_CODES:
         return None
     if outcome == "probe_assert":
         if not isinstance(marker["label"], str) or marker["exception"]:
@@ -396,8 +396,8 @@ def _mutant_tree(mut_rel, mutated_src):
             or not mut_rel):
         raise ValueError("unsafe mutant path: %r" % (mut_rel,))
     root = tempfile.mkdtemp(prefix="goat-mutant-")
-
-    seen = set()
+    root_real = os.path.realpath(root)
+    seen = {root_real}
 
     def mirror(src_dir, dst_dir):
         real = os.path.realpath(src_dir)
@@ -409,21 +409,32 @@ def _mutant_tree(mut_rel, mutated_src):
             if entry in ("__pycache__", "tmp"):
                 continue
             src = os.path.join(src_dir, entry)
+            if os.path.realpath(src) == root_real:
+                continue
             dst = os.path.join(dst_dir, entry)
             if os.path.isdir(src) and not os.path.islink(src):
                 mirror(src, dst)
             else:
                 os.symlink(src, dst)
 
-    mirror(HERE, root)
-    target = os.path.join(root, mut_rel)
-    if os.path.islink(target) or os.path.exists(target):
-        os.remove(target)
-    parent = os.path.dirname(target)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(target, "w", encoding="utf-8") as fh:
-        fh.write(mutated_src)
+    try:
+        mirror(HERE, root)
+        target = os.path.join(root, mut_rel)
+        parent_real = os.path.realpath(os.path.dirname(target) or root)
+        if parent_real != root_real and not parent_real.startswith(
+                root_real + os.sep):
+            raise ValueError(
+                "mutant target escapes mutant root: %r" % (mut_rel,))
+        if os.path.islink(target) or os.path.exists(target):
+            os.remove(target)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(mutated_src)
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
     return root
 
 
