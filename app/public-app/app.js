@@ -1329,11 +1329,23 @@ const leagueRefuse = (text) => {
   const words = toks.filter((t) => !/^[0-9]+$/.test(t));
   const lower = words.map((t) => t.toLowerCase());
   if (lower.includes('bundesliga')
-      && lower.some((t) => ['united', 'rovers'].includes(t)))
+      && lower.some((t) => ['united', 'rovers', 'utd'].includes(t)))
     return true;
+  // Glued league names refuse as one token, a kickoff word
+  // inserted in the Group League fence refuses, and the
+  // reversed two-word League Group refuses. Honest longer
+  // names such as Group Stage Premier League and Champions
+  // League Group Stage still serve.
+  if (lower.some((t) => ['bundesligaunited', 'bundesligarovers',
+        'unitedbundesliga', 'roversbundesliga', 'groupleague',
+        'chatleague'].includes(t))) return true;
+  if (lower.length === 2 && lower[0] === 'league'
+      && lower[1] === 'group') return true;
   if (words.some((t, i) => ['group', 'chat'].includes(
         t.toLowerCase()) && i + 1 < words.length
       && words[i + 1].toLowerCase() === 'league')) return true;
+  if (lower.some((t, i) => t === 'group' && lower[i + 1] === 'kickoff'
+      && lower[i + 2] === 'league')) return true;
   if (toks.some((t) => t.toLowerCase() === 'bot')
       && !(toks[0] === 'BOT' && toks.length > 1
         && ['premier','first','premiership','league','division','fnb']
@@ -1965,7 +1977,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
         if ((k === 'generation_id' || k === 'generationId')
             && (typeof x === 'boolean' || (typeof x === 'string'
               && !/^(g1|\d{4}-\d{2}-\d{2}-(?:early|main|late)-\d{6}-[0-9a-f]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})$/.test(x)
-              && (/(?<![A-Za-z])(?:(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)(?:only)?|only(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger))(?![A-Za-z])/i.test(x) || hyphenPairCode(x)
+              && (/(?<![A-Za-z])(?:(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)(?:only|channel|app|s|signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)?|(?:only|via|channel|app)(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger))(?![A-Za-z])/i.test(x) || hyphenPairCode(x)
               || codeTokens(x).some((tok) => tok.length >= 3
                 && /^[A-Za-z]+$/.test(tok) && /[A-Z]/.test(tok))
               || codeTokens(x).some((tok) => tok.length >= 6

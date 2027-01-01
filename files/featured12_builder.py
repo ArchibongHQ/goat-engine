@@ -826,10 +826,24 @@ def _league_refuse(text):
     # honest Bundesliga league name carries United or Rovers.
     words=[t.lower() for t in toks if not t.isdigit()]
     if "bundesliga" in words and any(
-            w in ("united","rovers") for w in words):
+            w in ("united","rovers","utd") for w in words):
+        return True
+    # Glued league names refuse as one token, a kickoff word
+    # inserted in the Group League fence refuses, and the
+    # reversed two-word League Group refuses. Honest longer
+    # names such as Group Stage Premier League and Champions
+    # League Group Stage still serve.
+    if any(w in ("bundesligaunited","bundesligarovers",
+                 "unitedbundesliga","roversbundesliga",
+                 "groupleague","chatleague") for w in words):
+        return True
+    if words==["league","group"]:
         return True
     if any(a in ("group","chat") and b=="league"
            for a,b in zip(words,words[1:])):
+        return True
+    if any(a=="group" and b=="kickoff" and c=="league"
+           for a,b,c in zip(words,words[1:],words[2:])):
         return True
     if any(t.lower()=="bot" for t in toks) and not (
             toks and toks[0]=="BOT" and len(toks)>1
@@ -1511,7 +1525,10 @@ def _classify_code_refuse(slip):
                             r"|[0-9A-HJKMNP-TV-Z]{26}",x) and (
                         re.search(r"(?<![A-Za-z])(?:(?:signal|telegram|"
                                   r"whatsapp|feeling|lucky|viber|skype|"
-                                  r"imo|discord|messenger)(?:only)?|only"
+                                  r"imo|discord|messenger)(?:only|channel|"
+                                  r"app|s|signal|telegram|whatsapp|feeling|"
+                                  r"lucky|viber|skype|imo|discord|"
+                                  r"messenger)?|(?:only|via|channel|app)"
                                   r"(?:signal|telegram|whatsapp|feeling|"
                                   r"lucky|viber|skype|imo|discord|"
                                   r"messenger))(?![A-Za-z])",x,re.I)
