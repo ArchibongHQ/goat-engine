@@ -1923,3 +1923,29 @@ test('124 masking four piece short remainder repeated single field', () => {
       code: 'ABCABC', legs: 3, label: 'Booked.' }] }, 'free-trial');
   assert.notEqual(repeated.note, 'ABC form ABC');
 });
+
+test('125 four fused short remainder masking key split', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'xA', away: 'BCx', market: '12x',
+      rationale: '3x' },
+    { home: 'xAB', away: 'xC12', market: 'Over 2.5',
+      rationale: 'x3' },
+    { home: 'Chelsea', away: 'Arsenal', market: 'Over 2.5',
+      rationale: 'ABC form ABC' },
+    { home: 'Chelsea', away: 'Arsenal', market: 'Over 2.5',
+      rationale: '123 form 123' }] });
+  const text = JSON.stringify(clean.selections);
+  assert.ok(!text.includes('xA'));
+  assert.ok(!text.includes('BCx'));
+  assert.ok(!text.includes('xAB'));
+  assert.ok(!text.includes('ABC form ABC'));
+  assert.ok(text.includes('Chelsea'));
+  const identity = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'TEST06', legs: 3 }],
+    selections: [{ home: 'xFEEL', away: 'xING', market: 'xLUC',
+      rationale: 'xKY' }] });
+  assert.ok(!JSON.stringify(identity.selections).includes('xFEEL'));
+});

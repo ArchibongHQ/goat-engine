@@ -499,10 +499,16 @@ export const splitTargetContributors = (texts, targets) => {
         return;
       }
       for (const [at, chunk] of chunks) {
+        if (target.length > 6 && chunk.length < 3
+          && sq.length > chunk.length + 2) continue;
         let from = sq.indexOf(chunk);
         while (from >= 0) {
-          occ.push({ at, len: chunk.length, owner: i,
-            from, to: from + chunk.length });
+          if (chunk.length > 1 || sq.length <= 4
+            || (sq.length >= 10 && from > 2
+              && from + chunk.length < sq.length - 2)) {
+            occ.push({ at, len: chunk.length, owner: i,
+              from, to: from + chunk.length });
+          }
           from = sq.indexOf(chunk, from + 1);
         }
       }
@@ -554,13 +560,29 @@ export const splitTargetContributors = (texts, targets) => {
     // needs a long complement or an exact whole field.
     const exactUsed = used.every((o) =>
       squashed[o.owner].length === o.len);
-    if (!exactUsed && (owners.size > 3 || used.length > 3)) {
-      active.delete(used[0].owner); continue;
+    const shortFused = used.every((o) =>
+      squashed[o.owner].length <= o.len + 2);
+    const dropWeakest = () => {
+      const weakest = [...used].sort((a, b) =>
+        a.len - b.len || b.owner - a.owner)[0];
+      active.delete(weakest.owner);
+    };
+    if (!exactUsed && !shortFused
+      && (owners.size > 3 || used.length > 3)) {
+      dropWeakest(); continue;
     }
-    if (used.some((o) => o.len < (target.length > 6 ? 4 : 3)
+    if (owners.size > 6 || used.length > 6) {
+      dropWeakest(); continue;
+    }
+    if (used.reduce((sum, o) => sum + o.len, 0)
+      > target.length + 2) {
+      dropWeakest(); continue;
+    }
+    if (!shortFused && used.some((o) =>
+      o.len < (target.length > 6 ? 4 : 3)
       && squashed[o.owner].length !== o.len
-      && !used.some((u) => u.len >= (target.length > 6 ? 8 : 4)))) {
-      active.delete(used[0].owner); continue;
+      && !used.some((u) => u.len >= (target.length > 6 ? 8 : 3)))) {
+      dropWeakest(); continue;
     }
     const singleDisjoint = owners.size === 1 && used.length > 1
       && used.some((a) => used.some((b) => a !== b
@@ -570,7 +592,7 @@ export const splitTargetContributors = (texts, targets) => {
         && used.some((u) => o.at < u.at + u.len
           && u.at < o.at + o.len));
     if (!singleDisjoint && !multiOwner) {
-      active.delete(used[0].owner); continue;
+      dropWeakest(); continue;
     }
     used.forEach((o) => found.add(o.owner));
     // Duplicate exact pieces of a used chunk scrub too.
@@ -679,12 +701,19 @@ export const scrubServedPayload = (root, codes) => {
     if (typeof value === 'string') {
       if (['key', 'layer'].includes(key)
         && value !== 'feeling_lucky_whatsapp'
+        && !FEATURED12_DEFS.some(([k]) => k === value)
         && (carriesBoardCode(value, codes)
           || value.toUpperCase().replace(/[^A-Z0-9]/g, '')
             .includes('FEELINGLUCKY'))) {
         parent[key] = null;
         return;
       }
+      const contractKeyLayer = (key === 'key'
+          && (FEATURED12_DEFS.some(([k]) => k === value)
+            || value === 'feeling_lucky_whatsapp'))
+        || (key === 'layer' && ['goat-core', 'goat-optional',
+          'best-40', 'oracle-native', 'featured12'].includes(value));
+      if (contractKeyLayer) return;
       const contractCategory = key === 'category'
         && (BOARD_51_DEFS.some((d) => d.category === value)
           || FEATURED12_DEFS.some(([k]) => k === value)
@@ -692,7 +721,7 @@ export const scrubServedPayload = (root, codes) => {
             'feeling_lucky_whatsapp', 'unknown'].includes(value));
       if ((!protectedKeys.has(key)
           || ['eventId', 'generation_id', 'generationId',
-            'categoryVersion', 'version'].includes(key)
+            'categoryVersion', 'version', 'key', 'layer'].includes(key)
           || !protectedShapeOk(key, value))
         && !contractCategory && !fixed.has(value)) {
         entries.push({ text: value, key, parent });
@@ -718,8 +747,8 @@ export const scrubServedPayload = (root, codes) => {
         .includes('FEELINGLUCKY')
         && !e.text.includes('Feeling Lucky is sent on WhatsApp'));
     if (!whole && !scrubbed.has(i)) return;
-    if (['status', 'linkStatus', 'bookmaker', 'layer', 'date',
-      'key', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+    if (['status', 'linkStatus', 'bookmaker', 'date',
+      'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
       'tier', 'access', 'section'].includes(e.key)
       && protectedShapeOk(e.key, e.text)) return;
     if (e.key === 'category') e.parent.category = 'unknown';
@@ -1862,7 +1891,7 @@ export function sanitizeBoardPayload(payload) {
     if (typeof value === 'string') {
       if ((!protectedKeys.has(key)
           || ['eventId', 'generation_id', 'generationId',
-            'categoryVersion', 'version'].includes(key)
+            'categoryVersion', 'version', 'key', 'layer'].includes(key)
           || !protectedShapeOk(key, value)
           || (['unknownRows', 'shadowStripped', 'retiredStripped']
             .includes(path[0]) && ['category', 'name'].includes(key)))

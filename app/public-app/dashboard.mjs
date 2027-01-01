@@ -248,7 +248,12 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         market: f?.market ?? null, outcome: f?.outcome ?? null,
         odds: f?.odds ?? null, rationale: f?.rationale ?? null,
         labels: Array.isArray(f?.labels) ? f.labels : [],
-        explanation: f?.explanation ?? null })) : [];
+        explanation: f?.explanation ? {
+          story: f.explanation.story ?? null,
+          alternative: f.explanation.alternative ?? null,
+          note: f.explanation.note ?? null,
+          missing: Array.isArray(f.explanation.missing)
+            ? f.explanation.missing : [] } : null })) : [];
       const safeDaily = fenced ? { tier, date: board.date,
         access: board.access, categories: safe51,
         board51: safe51, board63: safe63, featured12,
@@ -256,9 +261,13 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         : null;
       const served = scrubServedPayload({
         reports: board ? { status: board.status, date: board.date,
-          access: board.access, counts: board.counts,
+          access: board.access,
+          counts: { fixtures: board.counts?.fixtures ?? 0,
+            selections: board.counts?.selections ?? 0,
+            noBets: board.counts?.noBets ?? 0,
+            bookedSlips: board.counts?.bookedSlips ?? 0 },
           fixtures: safeFixtures,
-          freeTrialPick: fenced ? (board.freeTrialPick || null) : null,
+          freeTrialPick: null,
           freeTrialSlip: safeTrial,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: fenced || board?.access === 'summary'
