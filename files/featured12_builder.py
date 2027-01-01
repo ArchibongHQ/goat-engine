@@ -33,9 +33,80 @@ CATS = [
  ("xg_edge_6","xG Edge 6","accumulator",4,6,6,1.55,2.05,8.0,25.0,.03,.55,dict(league=2,family=.40,rank=("ev","prob"),xg_sample=5)),
  ("halves_tempo_6","Halves & Tempo 6","accumulator",4,6,6,1.45,1.85,8.0,22.0,.025,.60,dict(league=2,family=.50,rank=("ev","prob"),families=("1h over 0.5","2h over 0.5","2h over 1.5","both halves over 0.5 yes"))),
  ("lottery_ticket","Lottery Ticket (Priority)","accumulator",12,18,20,1.28,1.75,100.0,1000.0,.015,.60,dict(tier=1,league=3,family=.40,rank=("ev","prob"),supported=True,no_disagree=True)),
- ("feeling_lucky_whatsapp","Feeling Lucky (WhatsApp)","external_dispatch",3,5,5,1.55,2.00,8.0,20.0,.04,.62,dict(signed=True,league=1,family=.40,rank=("ev","prob"),buffer=10)),
+ # Slot 12 Signed Final 4: coordinator decision under Peter delegation
+ # 1 Jan 2027, reversible by Peter in exact words. Feeling Lucky is
+ # WhatsApp only and never a board row.
+ ("signed_final_4","Signed Final 4","accumulator",3,4,4,1.45,1.85,3.00,11.50,.03,.60,dict(tier=1,signed=True,league=1,family=.25,rank=("prob","ev"))),
 ]
 SPEC={c[0]:c for c in CATS}
+# Namespace identity contract: every Featured row carries row_id,
+# section, slot and source_key together, so a Featured row can never
+# collide with an adopted row of the same name in a slug-keyed map.
+REGISTRY=tuple({"row_id":"featured12_"+c[0],"section":"featured12",
+  "slot":i+1,"source_key":c[0],"name":c[1]} for i,c in enumerate(CATS))
+IDENTITY={r["source_key"]:r for r in REGISTRY}
+IDENTITY_BY_ROW={r["row_id"]:r for r in REGISTRY}
+COLLIDING_KEYS=frozenset({"single_pick","singles_basket","steady_5",
+  "goal_rush","lottery_ticket"})
+_FEELING_LUCKY_FORMS=frozenset({"feeling_lucky","feeling_lucky_whatsapp",
+  "featured12_feeling_lucky","featured12_feeling_lucky_whatsapp",
+  "feeling lucky","feeling lucky (whatsapp)"})
+
+def _is_feeling_lucky(value):
+    return str(value or "").strip().lower() in _FEELING_LUCKY_FORMS
+
+def resolve_identity(value,section=None):
+    """Resolve a Featured identity or refuse by name.
+
+    Returns (identity, None) or (None, refusal_code). A bare slug
+    that also names an adopted row is refused without its section,
+    never guessed into either section. Bare double_pick refuses as
+    retired; core Double Pick is steady_2 and untouched. Feeling
+    Lucky refuses in every form: WhatsApp only, never a board row.
+    """
+    text=str(value or "").strip()
+    if _is_feeling_lucky(text): return None,"FEELING_LUCKY_BOARD_REFUSED"
+    if text in IDENTITY_BY_ROW: return dict(IDENTITY_BY_ROW[text]),None
+    if text=="double_pick" and section!="featured12":
+        return None,"RETIRED_CATEGORY_REFUSED"
+    if text in COLLIDING_KEYS and section!="featured12":
+        return None,"BARE_COLLIDING_SLUG_REFUSED"
+    if text in IDENTITY:
+        if section not in (None,"featured12"):
+            return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+        return dict(IDENTITY[text]),None
+    return None,"UNKNOWN_FEATURED_ROW_REFUSED"
+
+def validate_identity_rows(rows):
+    """Refuse duplicate or mismatched Featured identities by name."""
+    seen=set()
+    for row in rows or []:
+        if not isinstance(row,dict): return "ROW_IDENTITY_MISMATCH_REFUSED"
+        for field in ("row_id","source_key","key","name"):
+            if _is_feeling_lucky(row.get(field)):
+                return "FEELING_LUCKY_BOARD_REFUSED"
+        row_id=row.get("row_id")
+        if not row_id:
+            key=row.get("source_key") or row.get("key")
+            if key in COLLIDING_KEYS: return "BARE_COLLIDING_SLUG_REFUSED"
+            if key=="double_pick": return "RETIRED_CATEGORY_REFUSED"
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row_id in seen: return "DUPLICATE_ROW_ID_REFUSED"
+        seen.add(row_id)
+        identity=IDENTITY_BY_ROW.get(row_id)
+        if identity is None: return "UNKNOWN_FEATURED_ROW_REFUSED"
+        if row.get("section") not in (None,identity["section"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("slot") not in (None,identity["slot"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("source_key") not in (None,identity["source_key"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+    return None
+
+def _identity_fields(source_key):
+    identity=IDENTITY[source_key]
+    return {"row_id":identity["row_id"],"section":identity["section"],
+      "slot":identity["slot"],"source_key":identity["source_key"]}
 
 def _f(v):
     if isinstance(v,bool): return None
@@ -384,7 +455,7 @@ def _compile(spec,pool,usage,rejected):
     cand=[]
     for leg in pool:
         r=_cat_reject(leg,spec,usage)
-        if r: rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":r,"detail":r})
+        if r: rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":IDENTITY[key]["row_id"],"rejection_code":r,"detail":r})
         else: cand.append(leg)
     cand=_rank(cand,spec)
     selected=[]
@@ -409,17 +480,17 @@ def _compile(spec,pool,usage,rejected):
         for leg in cand:
             if len(selected)>=mx: break
             if leg["event_id"] in seen:
-                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"DUPLICATE_EVENT","detail":"DUPLICATE_EVENT"})
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":IDENTITY[key]["row_id"],"rejection_code":"DUPLICATE_EVENT","detail":"DUPLICATE_EVENT"})
                 continue
             if leagues.get(leg.get("league"),0)>=x.get("league",99):
-                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"LEAGUE_CAP","detail":x.get("league",99)})
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":IDENTITY[key]["row_id"],"rejection_code":"LEAGUE_CAP","detail":x.get("league",99)})
                 continue
             if families.get(leg["family"],0)>=fam_cap:
-                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"FAMILY_CAP","detail":fam_cap})
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":IDENTITY[key]["row_id"],"rejection_code":"FAMILY_CAP","detail":fam_cap})
                 continue
             trial=selected+[leg]; _,comb,_=_metrics(trial)
             if chi is not None and comb>chi and typ in ("accumulator","external_dispatch","single"):
-                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":key,"rejection_code":"COMBINED_ODDS_CEILING","detail":chi})
+                rejected.append({"event_id":leg["event_id"],"fixture":leg["fixture"],"market":leg["market"],"category":IDENTITY[key]["row_id"],"rejection_code":"COMBINED_ODDS_CEILING","detail":chi})
                 continue
             selected=trial; seen.add(leg["event_id"])
             leagues[leg.get("league")]=leagues.get(leg.get("league"),0)+1
@@ -431,13 +502,14 @@ def _compile(spec,pool,usage,rejected):
     elif chi is not None and comb>chi: reason="combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="joint probability below floor"
     if reason:
-        return {"key":key,"name":name,"type":typ,"status":"EMPTY","legs":[],"legs_count":0,
+        return {"key":key,**_identity_fields(key),"name":name,"type":typ,"status":"EMPTY","primary_state":"lawful_empty","alias_of":None,"legs":[],"legs_count":0,
           "target_legs":target,"combined_odds":0,"joint_hit_prob":0,"slip_ev":None,
           "shortfall_reason":reason,"booking_code":None,"booking_eligible":False}
     status="BOOKED" if len(selected)>=target else "SHORT_SHIPPED"
     if typ=="accumulator":
         for l in selected: usage[l["event_id"]]=usage.get(l["event_id"],0)+1
-    return {"key":key,"name":name,"type":typ,"status":status,"legs":selected,
+    return {"key":key,**_identity_fields(key),"name":name,"type":typ,"status":status,
+      "primary_state":"bookable","alias_of":None,"legs":selected,
       "legs_count":len(selected),"target_legs":target,"combined_odds":comb,
       "joint_hit_prob":joint,"slip_ev":sev,
       "shortfall_reason":None if status=="BOOKED" else "pool exhausted at %d lawful legs, never padded"%len(selected),
@@ -461,7 +533,7 @@ def build_featured12(raw_legs,now=None):
         for l in pool:
             r=_global_reject(l,now,buf)
             if r:
-                rejected.append({"event_id":l["event_id"],"fixture":l["fixture"],"market":l["market"],"category":key,"rejection_code":r,"detail":r})
+                rejected.append({"event_id":l["event_id"],"fixture":l["fixture"],"market":l["market"],"category":IDENTITY[key]["row_id"],"rejection_code":r,"detail":r})
             else: cat_pool.append(l)
         slips.append(_compile(spec,cat_pool,usage,rejected))
     booked=sum(1 for s in slips if s["status"] in ("BOOKED","SHORT_SHIPPED"))
@@ -470,19 +542,53 @@ def build_featured12(raw_legs,now=None):
       "board_status":"ACTIVE" if booked>=4 else "PARTIAL",
       "pool_audit":{"total_evaluated":len(legs),"admitted_count":len(pool),"rejected_count":len(rejected)},
       "slips":slips,"rejected_audit_log":rejected,"overlap_usage":usage,
-      "presentation_order":[s["key"] for s in slips],
+      "presentation_order":[s["row_id"] for s in slips],
       "probability_label":"judgement, calibration proof pending"}
     board["presentation_html"]=render_featured12_html(board)
     return board
 
+def _slip_identity(slip):
+    """Identity for a slip, or a named refusal. Row identity wins."""
+    slip=slip or {}
+    for field in ("row_id","source_key","key","name"):
+        if _is_feeling_lucky(slip.get(field)):
+            return None,"FEELING_LUCKY_BOARD_REFUSED"
+    if slip.get("row_id"):
+        identity,refusal=resolve_identity(slip["row_id"])
+        if refusal: return None,refusal
+        if slip.get("section") not in (None,identity["section"]):
+            return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+        if slip.get("slot") not in (None,identity["slot"]):
+            return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+        if slip.get("source_key") not in (None,identity["source_key"]):
+            return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+        return identity,None
+    return resolve_identity(slip.get("source_key") or slip.get("key"),
+                            section=slip.get("section"))
+
 def rebind_featured(slip,live,now=None):
-    """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
-    now=_parse_dt(now) or datetime.now(timezone.utc); spec=SPEC.get((slip or {}).get("key"))
-    if spec is None:
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
-                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
-                "booking_eligible":False,"shortfall_reason":"unknown featured category"}
-    kept=[]
+    """Featured drift at booking prices.
+
+    Drops kickoff inside 10 minutes, suspended, missing live odds,
+    invalid sharp record and non-positive expected value, then
+    re-runs the full category fences at the live price: leg odds
+    band, expected value floor, probability floor, data tier,
+    signed stamp, literal tier, family allowance, league cap and
+    family cap. A leg that drifts outside its row definition drops
+    by that fence, for every Featured row, not only slot 12.
+    """
+    now=_parse_dt(now) or datetime.now(timezone.utc)
+    slip=slip or {}
+    identity,refusal=_slip_identity(slip)
+    if refusal:
+        return {**slip,"status":"EMPTY","primary_state":"named_exception",
+                "alias_of":None,"legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,
+                "booking_codes":[],"sportybet_link":None,
+                "booking_eligible":False,"shortfall_reason":refusal}
+    spec=SPEC[identity["source_key"]]
+    kept=[]; leagues={}; families={}
+    fam_cap=max(1,math.floor(spec[4]*spec[-1].get("family",1)))
     for leg in slip.get("legs",[]):
         info=(live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}
@@ -493,9 +599,17 @@ def rebind_featured(slip,live,now=None):
         if odds is None or odds<=1: continue
         _ok,_reason=_sharp.revalidate_for_booking(leg.get("sharp_record"),leg)
         if not _ok: continue
-        p=_f(leg.get("model_prob"))
-        if p is None or ev(p,odds)<=0: continue
-        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(p,odds); kept.append(x)
+        prob=_f(leg.get("model_prob"))
+        if prob is None or ev(prob,odds)<=0: continue
+        x=deepcopy(leg); x["bookie_odds"]=odds; x["calibrated_ev"]=ev(prob,odds)
+        # Overlap usage belongs to compile; empty usage here means
+        # every other category fence is rechecked at live price.
+        if _cat_reject(x,spec,{}): continue
+        if leagues.get(x.get("league"),0)>=spec[-1].get("league",99): continue
+        if families.get(x.get("family"),0)>=fam_cap: continue
+        kept.append(x)
+        leagues[x.get("league")]=leagues.get(x.get("league"),0)+1
+        families[x.get("family")]=families.get(x.get("family"),0)+1
     joint,comb,sev=_metrics(kept)
     x=spec[-1]
     reason=None
@@ -503,14 +617,17 @@ def rebind_featured(slip,live,now=None):
     elif spec[8] is not None and comb<spec[8]: reason="live rebind combined odds below minimum"
     elif spec[9] is not None and comb>spec[9]: reason="live rebind combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="live rebind joint probability below floor"
+    base={**slip,**_identity_fields(identity["source_key"])}
     if reason:
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
-                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
+        return {**base,"status":"EMPTY","primary_state":"lawful_empty",
+                "alias_of":None,"legs":[],"legs_count":0,"combined_odds":0,
+                "joint_hit_prob":0,"slip_ev":None,"booking_code":None,
+                "booking_codes":[],"sportybet_link":None,
                 "booking_eligible":False,"shortfall_reason":reason}
     status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
-    return {**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
+    return {**base,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
             "joint_hit_prob":joint,"slip_ev":sev,"booking_eligible":True,
-            "status":status,
+            "status":status,"primary_state":"bookable","alias_of":None,
             "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
 
 def _esc(v):
@@ -521,6 +638,11 @@ def render_featured12_html(board):
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
     for slip in slips:
+        _identity,_refusal=_slip_identity(slip)
+        if _refusal:
+            out.append('<article class="featured-slip"><h3>Refused board row</h3>')
+            out.append('<p>Status EMPTY | legs 0</p><p>%s</p></article>'%_esc(_refusal))
+            continue
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
             title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
@@ -546,32 +668,67 @@ def render_featured12_html(board):
 
 def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     """Book eligible featured slips via injected seams; alias identical sets.
-    Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
+
+    Singles basket mints per leg, sub-entries keyed by row_id plus
+    index. Identical non-empty leg sets alias the earliest row with
+    one shared code and zero extra mint calls; the alias row records
+    alias_of and primary_state alias. Empty and refused rows mint
+    nothing. Feeling Lucky mints, links and renders nothing here.
+    No stakes.
+    """
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
+        identity,refusal=_slip_identity(slip)
+        if refusal:
+            slip.update(status="EMPTY",primary_state="named_exception",
+              alias_of=None,booking_code=None,booking_codes=[],
+              sportybet_link=None,booking_eligible=False,
+              shortfall_reason=refusal)
+            continue
+        slip.update(_identity_fields(identity["source_key"]))
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            slip["sportybet_link"]=None
+            if slip.get("status")=="EMPTY":
+                slip["primary_state"]="lawful_empty"; slip["alias_of"]=None
             continue
         rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
         slip.update(rebound)
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            slip["sportybet_link"]=None
             continue
-        chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
-        slip_codes=[]
-        for chunk in chunks:
-            identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
-            code=minted.get(identity)
-            if code is None:
+        is_basket=slip["source_key"]=="singles_basket"
+        chunks=[[l] for l in slip["legs"]] if is_basket else [slip["legs"]]
+        slip_codes=[]; subentries=[]; alias_of=None
+        for index,chunk in enumerate(chunks):
+            leg_identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
+            prior=minted.get(leg_identity)
+            if prior is None:
                 code=mint_code(deepcopy(chunk))
                 if code:
-                    minted[identity]=code; codes.append(code)
+                    minted[leg_identity]=(code,slip["row_id"]); codes.append(code)
+                chunk_alias=None
+            else:
+                code,chunk_alias=prior
+                if chunk_alias==slip["row_id"]: chunk_alias=None
             slip_codes.append(code)
+            if is_basket:
+                subentries.append({"subentry_id":"%s#%d"%(slip["row_id"],index),
+                  "row_id":slip["row_id"],"index":index,"code":code,
+                  "alias_of":chunk_alias})
+            elif chunk_alias:
+                alias_of=chunk_alias
         slip["booking_codes"]=slip_codes
+        if is_basket: slip["subentries"]=subentries
         slip["booking_code"]=next((c for c in slip_codes if c),None)
+        slip["alias_of"]=alias_of
+        slip["primary_state"]="alias" if alias_of and slip["booking_code"] else "bookable"
         if link_builder and slip["booking_code"]:
             try: slip["sportybet_link"]=link_builder(slip["booking_code"])
             except Exception: slip["sportybet_link"]=None
+        else:
+            slip["sportybet_link"]=None
     result["booking_codes"]=codes
     result["presentation_html"]=render_featured12_html(result)
     return result
