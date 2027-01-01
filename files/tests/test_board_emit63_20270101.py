@@ -331,6 +331,54 @@ class SecurityResidualTest(unittest.TestCase):
         self.assertNotIn("SPAWN1", str(out["codes"]))
 
 
+class BasketCoverageTest(unittest.TestCase):
+    def test_hostile_or_partial_singles_never_aggregate_code(self):
+        for singles in ({"a": 1}, "junk", ["x"],
+                        [{"legs": [leg(1)]}], [{"legs": []}]):
+            featured = [{"key": "singles_basket",
+                         "legs": [leg(1), leg(2)],
+                         "singles": singles}]
+            booking = {"featured12_singles_basket": {
+                "code": "AGGCODE",
+                "link": "https://example.test/AGG",
+                "reload_exact": True, "legs": [leg(1), leg(2)]}}
+            out = emit.emit_board(featured_slips=featured,
+                                  booking=booking)
+            row = out["rows"][1]
+            self.assertIsNone(row["code"], singles)
+            self.assertEqual(len(row["subentries"]), 2, singles)
+            self.assertEqual(
+                out["census"]["planned_booking_calls"], 2, singles)
+            emit.validate_emit(out)
+
+    def test_validate_refuses_subentry_alias_leg_tamper(self):
+        import copy
+        out = emit.emit_board(
+            featured_slips=[{"key": "single_pick", "legs": [leg(1)]}],
+            adopted_slips={"singles_basket": {
+                "legs": [leg(1), leg(2)],
+                "singles": [{"legs": [leg(1)]},
+                            {"legs": [leg(2)]}]}},
+            booking={"featured12_single_pick": {
+                "code": "ABC123",
+                "link": "https://example.test/ABC123",
+                "reload_exact": True, "legs": [leg(1)]}})
+        broken = copy.deepcopy(out)
+        broken["rows"][49]["subentries"][0]["legs"] = [leg(2)]
+        with self.assertRaises(ValueError):
+            emit.validate_emit(broken)
+
+    def test_player_shots_hard_named_exception(self):
+        native = {"STATS_PLAYER_SHOTS": {"legs": [leg(1)]}}
+        booking = {"STATS_PLAYER_SHOTS": {
+            "code": "PS1", "link": "https://example.test/PS1",
+            "reload_exact": True, "legs": [leg(1)]}}
+        out = emit.emit_board(native_slips=native, booking=booking)
+        row = out["rows"][26]
+        self.assertEqual(row["state"], "named_exception")
+        self.assertIsNone(row["code"])
+
+
 class WiringTest(unittest.TestCase):
     def test_slip_builder_helper_emits_63(self):
         import slip_builder
