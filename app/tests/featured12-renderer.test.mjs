@@ -102,7 +102,8 @@ test('empty, unavailable and invalid-code rows serve no legs', () => {
       shortfall_reason: 'Not publicly available', legs: [leg] },
     { key: 'consensus_8', status: 'SHORT_SHIPPED',
       booking_code: 'ABC123', combined_odds: 2.4,
-      shortfall_reason: 'Only 3 strict legs', legs: [leg] },
+      shortfall_reason: 'Only 5 strict legs', legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
+        market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
   ] });
   const byKey = Object.fromEntries(
     featured.slips.map((x) => [x.key, x]));
@@ -119,7 +120,7 @@ test('empty, unavailable and invalid-code rows serve no legs', () => {
   assert.match(byKey.double_pick.shortfallReason, /code was invalid/);
   assert.equal(byKey.steady_5.status, 'UNAVAILABLE');
   assert.equal(byKey.consensus_8.status, 'SHORT_SHIPPED');
-  assert.equal(byKey.consensus_8.legs.length, 1);
+  assert.equal(byKey.consensus_8.legs.length, 5);
   assert.equal(byKey.consensus_8.combinedOdds, 2.4);
 });
 
@@ -132,9 +133,9 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
         shortfall_reason: 'No strict value today', legs: [] },
       { key: 'consensus_8', status: 'SHORT_SHIPPED',
         booking_code: 'ABC123', combined_odds: 2.4,
-        shortfall_reason: 'Only 3 strict legs',
-        legs: [{ fixture: 'A v B', market: 'Over',
-          outcome: 'Yes', bookie_odds: 1.9 }] },
+        shortfall_reason: 'Only 5 strict legs',
+        legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
+        market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
     ] }) };
   const paid = boardForTier(board, 'jjc');
   const byKey = Object.fromEntries(
@@ -142,9 +143,9 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
   assert.equal(byKey.single_pick.shortfallReason,
     'No strict value today');
   assert.equal(byKey.consensus_8.shortfallReason,
-    'Only 3 strict legs');
+    'Only 5 strict legs');
   assert.equal(byKey.consensus_8.code, 'ABC123');
-  assert.equal(byKey.consensus_8.legs.length, 1);
+  assert.equal(byKey.consensus_8.legs.length, 5);
 });
 
 test('featured proof needs the renderer call shape, not a string', () => {
@@ -505,20 +506,22 @@ test('paren field, comment terminator, keyword name leak nothing',
   });
 
 test('primary state and alias survive the served allowlist', () => {
+  const legs = [0, 1, 2, 3].map((i) => ({
+    fixture: 'A' + i + ' v B' + i, market: 'Over', bookie_odds: 1.9 }));
   const featured = cleanFeatured12({ slips: [
-    { key: 'double_pick', row_id: 'featured12_double_pick',
-      section: 'featured12', slot: 4, source_key: 'double_pick',
-      name: 'Double Pick', status: 'BOOKED', booking_code: 'ABC123',
-      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
       name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123',
-      primary_state: 'alias', alias_of: 'featured12_double_pick',
-      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
+      legs },
+    { key: 'goal_rush', row_id: 'featured12_goal_rush',
+      section: 'featured12', slot: 8, source_key: 'goal_rush',
+      name: 'Goal Rush', status: 'BOOKED', booking_code: 'ABC123',
+      primary_state: 'alias', alias_of: 'featured12_steady_5',
+      legs },
   ] });
-  const row = featured.slips[4];
+  const row = featured.slips[7];
   assert.equal(row.primary_state, 'alias');
-  assert.equal(row.alias_of, 'featured12_double_pick');
+  assert.equal(row.alias_of, 'featured12_steady_5');
   assert.equal(featured.slips[0].primary_state, 'lawful_empty');
 });
 
@@ -549,30 +552,40 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
 });
 
 test('alias pointer must name earlier row with same code', () => {
-  const claim = (key, slot, name, extra = {}) => ({
+  const legsFor = (n) => [0, 1, 2, 3].slice(0, n).map((i) => ({
+    fixture: 'A' + i + ' v B' + i, market: 'Over', bookie_odds: 1.9 }));
+  const claim = (key, slot, name, n, extra = {}) => ({
     key, row_id: 'featured12_' + key, section: 'featured12', slot,
     source_key: key, name, status: 'BOOKED', booking_code: 'ABC123',
-    legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }],
-    ...extra });
+    legs: legsFor(n), ...extra });
   const mutual = cleanFeatured12({ slips: [
-    claim('double_pick', 4, 'Double Pick',
+    claim('steady_5', 5, 'Steady 5', 4,
+      { alias_of: 'featured12_goal_rush' }),
+    claim('goal_rush', 8, 'Goal Rush', 4,
       { alias_of: 'featured12_steady_5' }),
-    claim('steady_5', 5, 'Steady 5',
-      { alias_of: 'featured12_double_pick' }),
   ] });
-  assert.equal(mutual.slips[3].primary_state, 'named_exception');
-  assert.equal(mutual.slips[3].shortfallReason,
-    'ALIAS_TARGET_REFUSED');
   assert.equal(mutual.slips[4].primary_state, 'named_exception');
+  assert.equal(mutual.slips[4].shortfallReason,
+    'ALIAS_TARGET_REFUSED');
+  assert.equal(mutual.slips[7].primary_state, 'named_exception');
   const lawful = cleanFeatured12({ slips: [
-    claim('double_pick', 4, 'Double Pick'),
-    claim('steady_5', 5, 'Steady 5',
-      { alias_of: 'featured12_double_pick' }),
+    claim('steady_5', 5, 'Steady 5', 4),
+    claim('goal_rush', 8, 'Goal Rush', 4,
+      { alias_of: 'featured12_steady_5' }),
   ] });
-  assert.equal(lawful.slips[4].primary_state, 'alias');
-  const circular = claim('single_pick', 1, 'Single Pick (Anchor)');
+  assert.equal(lawful.slips[7].primary_state, 'alias');
+  const diffLegs = cleanFeatured12({ slips: [
+    claim('steady_5', 5, 'Steady 5', 4),
+    claim('goal_rush', 8, 'Goal Rush', 4,
+      { alias_of: 'featured12_steady_5',
+        legs: legsFor(4).map((leg) => ({
+          ...leg, fixture: leg.fixture + 'x' })) }),
+  ] });
+  assert.equal(diffLegs.slips[7].primary_state, 'named_exception');
+  assert.equal(diffLegs.slips[7].code, null);
+  const circular = claim('single_pick', 1, 'Single Pick (Anchor)', 1);
   circular.self = circular;
   const dup = cleanFeatured12({ slips: [circular,
-    claim('single_pick', 1, 'Single Pick (Anchor)')] });
+    claim('single_pick', 1, 'Single Pick (Anchor)', 1)] });
   assert.equal(dup.slips[0].primary_state, 'named_exception');
 });

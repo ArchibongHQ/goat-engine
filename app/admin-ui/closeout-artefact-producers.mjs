@@ -224,12 +224,12 @@ function bookedPopulation(board) {
     ...containers[0].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false];
+        isFeelingLuckyClaim(r), false, false, null];
     }),
     ...containers[1].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false];
+        isFeelingLuckyClaim(r), false, false, null];
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
@@ -249,18 +249,21 @@ function bookedPopulation(board) {
         || (r?.key != null && r.key !== key)
         || (r?.category != null && r.category !== key)
         || (r?.section != null && r.section !== 'featured12')
-        || (!nonEmpty(r?.row_id) && r?.section !== 'featured12'
-          && FEATURED_COLLIDING.has(key));
+        || (key != null && (!nonEmpty(r?.row_id)
+          || r?.section !== 'featured12'
+          || r?.slot !== registry?.[1]
+          || r?.source_key !== key));
       return [
         identity, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), mismatch, true,
+        isFeelingLuckyClaim(r), mismatch, true, r?.primary_state,
       ];
     }),
   ];
   const byCategory = new Map();
   const seenCategories = new Set();
+  const featuredCodeLegs = new Map();
   for (const [category, code, status, isRecord, legs, feeling,
-    mismatch, isFeatured] of rows) {
+    mismatch, isFeatured, primaryState] of rows) {
     if (feeling) return 'booking_receipts_feeling_lucky_board_refused';
     if (mismatch) return 'booking_receipts_board_row_malformed';
     if (isFeatured && nonEmpty(category)) {
@@ -302,6 +305,27 @@ function bookedPopulation(board) {
     if (typeof code !== 'string' || !BOOKING_CODE.test(code)) {
       return 'booking_receipts_board_code_invalid';
     }
+    if (isFeatured && (status !== 'BOOKED'
+        && status !== 'SHORT_SHIPPED'
+        || (primaryState != null && primaryState !== 'bookable'
+          && primaryState !== 'alias'))) {
+      return 'booking_receipts_board_row_malformed';
+    }
+    if (Array.isArray(legs) && legs.length > 50) {
+      return 'booking_receipts_board_row_malformed';
+    }
+    if (isFeatured && Array.isArray(legs)) {
+      const legSet = JSON.stringify(legs.map((leg) => {
+        const l = obj(leg) || {};
+        return [l.fixture || l.event_id || '', l.market || '',
+          l.specifier || '', l.outcome || ''];
+      }).sort());
+      if (featuredCodeLegs.has(code)
+          && featuredCodeLegs.get(code) !== legSet) {
+        return 'booking_receipts_board_code_conflict';
+      }
+      featuredCodeLegs.set(code, legSet);
+    }
     if (byCategory.has(category) && byCategory.get(category) !== code) {
       return 'booking_receipts_board_code_conflict';
     }
@@ -338,6 +362,9 @@ export function produceBookingReceipts(board, reloadRecords) {
   if (population.size === 0) return refuse('booking_receipts_no_booked_codes');
   const records = arr(reloadRecords);
   if (records.length === 0) return refuse('booking_receipts_none_recorded');
+  if (records.length > 512) {
+    return refuse('booking_receipts_board_row_malformed');
+  }
   const categoryCode = new Map();
   for (const [code, categories] of population) {
     for (const category of categories) categoryCode.set(category, code);

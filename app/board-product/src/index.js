@@ -733,8 +733,16 @@ export const FEATURED12_DEFS = Object.freeze([
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE',
     'NAMED_EXCEPTION']);
+const FEATURED_LEG_BOUNDS = {
+  single_pick: [1, 1], singles_basket: [3, 8], '3_odds': [3, 3],
+  double_pick: [2, 2], steady_5: [4, 5], consensus_8: [5, 8],
+  value_six: [4, 6], goal_rush: [4, 6], xg_edge_6: [4, 6],
+  halves_tempo_6: [4, 6], lottery_ticket: [12, 20],
+  signed_final_4: [3, 4],
+};
 const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
-  ([key, name], index) => [key, { name, slot: index + 1 }]));
+  ([key, name], index) => [key,
+    { name, slot: index + 1, bounds: FEATURED_LEG_BOUNDS[key] }]));
 const normaliseIdentityText = (value) => typeof value === 'string'
   && value.length <= 128
   ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -854,7 +862,13 @@ export function cleanFeatured12(raw) {
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
-    const code = claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED'
+    const rawLegs = snapshotRows(readField(slip, 'legs'), 50)
+      .map(cleanFeaturedLeg).filter(Boolean);
+    const [minLegs, maxLegs] = FEATURED_BY_KEY.get(key).bounds;
+    const lawfulLegs = rawLegs.length >= minLegs
+      && rawLegs.length <= maxLegs;
+    const code = (claimed === 'BOOKED'
+      || claimed === 'SHORT_SHIPPED') && lawfulLegs
       ? validBookingCode(rawCode) : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
@@ -864,8 +878,7 @@ export function cleanFeatured12(raw) {
     const status = code ? claimed
       : claimed === 'UNAVAILABLE' || claimed === 'NAMED_EXCEPTION'
         ? claimed : 'EMPTY';
-    const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
-      .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const legs = code ? rawLegs : [];
     const shortfallReason = !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       ? INVALID_CODE_LABEL
@@ -883,9 +896,25 @@ export function cleanFeatured12(raw) {
     const primaryState = code
       ? (aliasOf ? 'alias' : 'bookable')
       : status === 'EMPTY' ? 'lawful_empty' : 'named_exception';
+    const bookingCodes = code
+      ? snapshotRows(readField(slip, 'booking_codes')
+          ?? readField(slip, 'bookingCodes'), 50)
+          .map(validBookingCode).filter(Boolean)
+      : [];
+    const subentries = code && key === 'singles_basket'
+      ? snapshotRows(readField(slip, 'subentries'), 50)
+          .map((entry, entryIndex) => ({
+            subentry_id: identity.row_id + '#' + entryIndex,
+            row_id: identity.row_id, index: entryIndex,
+            code: validBookingCode(readField(entry, 'code')),
+            alias_of: boundFeaturedText(
+              readField(entry, 'alias_of'), 80),
+          })).filter((entry) => entry.code)
+      : [];
     return { key, ...identity,
       name, status, primary_state: primaryState, alias_of: aliasOf,
-      code,
+      code, bookingCodes: bookingCodes.length ? bookingCodes
+        : code ? [code] : [], subentries,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
@@ -894,14 +923,34 @@ export function cleanFeatured12(raw) {
   });
   // Alias pointer cross-check: target must be an earlier row
   // carrying the same valid code, else the claim refuses by name.
+  const legSet = (row) => JSON.stringify(row.legs.map((leg) =>
+    [leg.fixture, leg.market, leg.specifier || '',
+      leg.outcome || '']).sort());
   for (const row of slips) {
+    if (!row.code) continue;
+    const sameCode = slips.filter((x) => x.code === row.code
+      && x.row_id !== row.row_id);
+    const duplicateConflict = sameCode.some((x) =>
+      legSet(x) !== legSet(row));
+    if (duplicateConflict && !row.alias_of) {
+      Object.assign(row, { status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, bookingCodes: [], subentries: [],
+        loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null,
+        shortfallReason: 'DUPLICATE_CODE_REFUSED' });
+      continue;
+    }
     if (!row.alias_of) continue;
     const target = slips.find((x) => x.row_id === row.alias_of);
     if (!target || target.slot >= row.slot
-        || target.code !== row.code) {
+        || target.code !== row.code
+        || target.primary_state !== 'bookable'
+        || legSet(target) !== legSet(row)) {
       Object.assign(row, { status: 'NAMED_EXCEPTION',
         primary_state: 'named_exception', alias_of: null,
-        code: null, loadUrl: null, legs: [], legsCount: 0,
+        code: null, bookingCodes: [], subentries: [],
+        loadUrl: null, legs: [], legsCount: 0,
         combinedOdds: null,
         shortfallReason: 'ALIAS_TARGET_REFUSED' });
     }

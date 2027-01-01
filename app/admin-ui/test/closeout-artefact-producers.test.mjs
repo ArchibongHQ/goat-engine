@@ -198,7 +198,7 @@ test('alias codes and featured rows join the booked population', () => {
     board51: [],
     featured12: {
       slips: [
-        { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
+        { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [] },
         { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'EMPTY', code: null },
         {
           key: 'signed_final_4', row_id: 'featured12_signed_final_4',
@@ -323,7 +323,7 @@ test('malformed slip rows refuse booking receipts by name', () => {
     },
     {
       featured12: {
-        slips: [{ key: 'value_six', status: 'SHORT_SHIPPED', code: null }],
+        slips: [{ key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', status: 'SHORT_SHIPPED', code: null }],
       },
     },
   ]) {
@@ -382,7 +382,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
     { board51: [...board.board51,
       { category: 'value_six', status: 'PENDING', code: null }] },
     { featured12: { slips: [
-      { key: 'value_six', status: 'queued', code: null }] } },
+      { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', status: 'queued', code: null }] } },
     { slips: [...board.slips,
       { category: 'value_six', status: 'empty', code: null, legs: 3 }] },
     { slips: [...board.slips,

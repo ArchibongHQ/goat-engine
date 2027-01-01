@@ -97,7 +97,7 @@ function featured12Cards(featured){
  const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- const feeling=s=>['feeling lucky','feeling lucky whatsapp','featured12 feeling lucky','featured12 feeling lucky whatsapp'].includes(String(s&&s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' '));
+ const feeling=s=>typeof s==='string'&&s.length<=128&&['feeling lucky','feeling lucky whatsapp','featured12 feeling lucky','featured12 feeling lucky whatsapp'].includes(s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' '));
  return head+slips.slice(0,12).filter(s=>s&&typeof s==='object'&&![s.key,s.source_key,s.row_id,s.category,s.name].some(feeling)).map(s=>{
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&(s.primary_state==null||s.primary_state==='bookable'||s.primary_state==='alias')?s.code:null;
   const legs=(validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[]).filter(l=>l&&typeof l==='object').map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');

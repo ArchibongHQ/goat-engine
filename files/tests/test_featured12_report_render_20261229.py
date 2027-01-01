@@ -201,7 +201,8 @@ class Featured12RenderedFirstTest(unittest.TestCase):
         out = build_report.codes_section_html(
             [], {}, display={}, verdicts=verdicts, regen_time=NOW)
         self.assertNotIn("<script>alert(1)</script>", out)
-        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", out)
+        # No code on the row, so legs do not render at all.
+        self.assertNotIn("alert(1)", out)
         self.assertEqual(len(_cards(out)), 51)
 
     def test_unavailable_featured_fails_closed_keeps_51(self):
