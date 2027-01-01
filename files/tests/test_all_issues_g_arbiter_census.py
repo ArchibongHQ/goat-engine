@@ -392,5 +392,75 @@ class D37SyntheticOnlyTests(unittest.TestCase):
         self.assertTrue(census["withheld"])
 
 
+    def test_forged_fixture_exception_does_not_excuse_uncovered(self):
+        import arbiter_producer as producer
+        population = {"fixture_covered_event_ids": [],
+                      "exact_covered_event_ids": [],
+                      "synthetic_only_event_ids": [],
+                      "exact_named_exceptions": []}
+        result = self._result(population)
+        result["fixtures"][0]["exception"] = {
+            "exception_code": "signed_final_lottery_fence_exception",
+            "event_id": self.EVENT}
+        census = producer.fresh_census_from_result(
+            result, applied=[{"eventId": self.EVENT,
+                              "verdict": "SELECTION"}])
+        self.assertEqual(census["counts"]["exceptions"], 0)
+        self.assertTrue(census["withheld"])
+        self.assertFalse(census["booking_allowed"])
+
+    def test_blank_identity_exception_fails_closed(self):
+        import arbiter_producer as producer
+        blank = copy.deepcopy(self.EXCEPTION)
+        blank["exact_identity"] = {"event_id": self.EVENT,
+                                   "market": "", "specifier": "",
+                                   "outcome": ""}
+        population = producer.category_population_census(
+            {"clean_sheet": {"legs": [{
+                "eventId": self.EVENT, "market": "Clean Sheet",
+                "specifier": "", "outcome": "Yes"}]}},
+            [self.EVENT],
+            signed_final_identities=[{"eventId": "sr:other",
+                                      "market": "X", "outcome": "Y"}],
+            exact_coverage={"exact_uncovered": [],
+                            "exact_named_exceptions": [blank]})
+        self.assertEqual(population["synthetic_only_finals"], 1)
+        self.assertEqual(population["exact_named_exceptions"], [])
+
+    def test_recount_rejects_made_up_exception_and_tamper(self):
+        doc = acr.fresh_census(
+            [row("sr:1", covered=False, exact_covered=False,
+                 exception={"exception_code": "made_up",
+                            "event_id": "sr:1"})],
+            "g", HASHES, True, True)
+        self.assertEqual(doc["counts"]["uncovered"], 1)
+        self.assertTrue(doc["withheld"])
+        tampered = copy.deepcopy(doc)
+        tampered["rows"][0]["exception"] = "totally_made_up"
+        tampered["counts"]["uncovered"] = 0
+        self.assertFalse(acr.recount_census(tampered)["ok"])
+        self.assertTrue(acr.withholding_reasons(tampered))
+
+    def test_generation_absence_and_stale_census_refuse(self):
+        import arbiter_producer as producer
+        population = self._population(copy.deepcopy(self.EXCEPTION))
+        result = self._result(population)
+        result["_canonical_slips_document"] = {}
+        census = producer.fresh_census_from_result(
+            result, applied=[{"eventId": self.EVENT,
+                              "verdict": "SELECTION"}])
+        self.assertTrue(any(
+            str(r).startswith("generation_missing")
+            for r in census["withholding_reasons"]))
+        self.assertFalse(census["booking_allowed"])
+        stale = {"generation_id": "gen-new",
+                 "arbiter_fresh_census": census}
+        census["generation_id"] = "gen-old"
+        reasons = acr.fresh_census_result_reasons(stale)
+        self.assertTrue(any(
+            str(r).startswith("generation_mismatch")
+            for r in reasons))
+
+
 if __name__ == "__main__":
     unittest.main()

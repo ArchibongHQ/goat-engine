@@ -27,6 +27,25 @@ REQUIRED_FINAL_FIELDS = (
 )
 
 
+def census_hash(document):
+    """Hash binding rows, generation, booleans and reasons.
+
+    Inputs: census document mapping. Output: sha256 hex.
+    Failure: malformed fields hash as their recorded values,
+    so any later edit to a bound field breaks the hash.
+    """
+    document = document if isinstance(document, dict) else {}
+    return _sha({
+        "rows": document.get("rows"),
+        "hashes": document.get("artefact_hashes") or {},
+        "generation_id": document.get("generation_id"),
+        "booking_allowed": document.get("booking_allowed"),
+        "canonical_promoted": document.get("canonical_promoted"),
+        "withheld": document.get("withheld"),
+        "withholding_reasons": document.get("withholding_reasons"),
+    })
+
+
 def _sha(value):
     """Return sha256 hex of canonical JSON for an artefact mapping."""
     blob = json.dumps(value, sort_keys=True, separators=(",", ":"),
@@ -78,13 +97,11 @@ def fresh_census(final_rows, generation_id, artefact_hashes,
             row["mismatched"] = True
         rows.append(row)
     counts = _counts(rows)
-    return {
+    document = {
         "schema": SCHEMA,
         "generation_id": generation_id if isinstance(generation_id, str)
         else None,
         "artefact_hashes": dict(hashes),
-        "census_hash": _sha({"rows": rows, "hashes": hashes,
-                             "generation_id": generation_id}),
         "generated_at": (now.isoformat()
                          if hasattr(now, "isoformat") else now),
         "booking_allowed": booking_allowed is True,
@@ -99,6 +116,9 @@ def fresh_census(final_rows, generation_id, artefact_hashes,
                 "no_lawful_home"))),
         "faults": _faults(counts),
     }
+    document["withholding_reasons"] = _reasons(document, counts)
+    document["census_hash"] = census_hash(document)
+    return document
 
 
 def _counts(rows):
@@ -119,9 +139,10 @@ def _counts(rows):
             continue
         if row.get("covered"):
             counts["covered"] += 1
-        elif not row.get("exception"):
+        elif row.get("exception") not in CLOSED_EXCEPTIONS:
             # A valid closed exception is named, not uncovered.
-            # The covered flag itself stays honest.
+            # The covered flag itself stays honest, and a made-up
+            # exception string excuses nothing.
             counts["uncovered"] += 1
         if row.get("exact_covered"):
             counts["exact_covered"] += 1
@@ -169,14 +190,12 @@ def recount_census(document):
         for key, value in counts.items():
             if stated.get(key) != value:
                 mismatches.append(key)
-    if sorted(document.get("withholding_reasons", [])) != sorted(
-            _reasons(document, counts)):
-        pass
-    expected_hash = _sha({
-        "rows": rows,
-        "hashes": document.get("artefact_hashes") or {},
-        "generation_id": document.get("generation_id"),
-    })
+    for row in rows:
+        if isinstance(row, dict) and row.get("exception") \
+                and row.get("exception") not in CLOSED_EXCEPTIONS:
+            mismatches.append("exception")
+            break
+    expected_hash = census_hash(document)
     if document.get("census_hash") != expected_hash:
         mismatches.append("census_hash")
     if document.get("faults") != _faults(counts):
@@ -224,7 +243,14 @@ def withholding_reasons(document):
     if not check["ok"]:
         return ["census_recount_mismatch:%s" % m
                 for m in check["mismatches"]]
-    return _reasons(document, check["counts"])
+    reasons = _reasons(document, check["counts"])
+    recorded = document.get("withholding_reasons")
+    if isinstance(recorded, list):
+        for reason in recorded:
+            if isinstance(reason, str) and reason \
+                    and reason not in reasons:
+                reasons.append(reason)
+    return reasons
 
 
 def fresh_census_result_reasons(result):
@@ -245,6 +271,20 @@ def fresh_census_result_reasons(result):
     if not isinstance(census, dict):
         return ["arbiter_fresh_census_invalid_type"]
     try:
-        return withholding_reasons(census)
+        reasons = withholding_reasons(census)
     except Exception:
         return ["census_recount_mismatch:malformed"]
+    census_generation = census.get("generation_id")
+    if not isinstance(census_generation, str) \
+            or not census_generation.strip():
+        if not any(str(r).startswith("generation_missing")
+                   for r in reasons):
+            reasons.append("generation_missing")
+    result_generation = result.get("generation_id")
+    if isinstance(result_generation, str) \
+            and result_generation.strip() \
+            and census_generation != result_generation.strip():
+        reasons.append(
+            "generation_mismatch:%s,%s"
+            % (census_generation, result_generation.strip()))
+    return reasons

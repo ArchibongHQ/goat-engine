@@ -245,6 +245,16 @@ def _d37_exception_valid(row, *probe_sources):
         if isinstance(source, dict):
             probe.update(source)
     event_id = str(row["event_id"])
+    # A missing or blank signed identity proves nothing: the
+    # exception must bind to a real signed market and outcome
+    # on this fixture, never to missing-data fence reasons.
+    probe_event = str(probe.get("eventId")
+                      or probe.get("event_id") or "").strip()
+    if probe_event and probe_event != event_id:
+        return False
+    if not str(probe.get("market") or "").strip() \
+            or not str(probe.get("outcome") or "").strip():
+        return False
     signed = {
         "eventId": event_id,
         "market": probe.get("market"),
@@ -4358,6 +4368,13 @@ def fresh_census_from_result(result, applied=None, now=None,
                 "market gone", "kickoff", "buffer",
                 "no lawful home", "kicked off"))
         exception = fixture.get("exception") or final.get("exception")
+        if exception is not None and not _d37_exception_valid(
+                exception, applied_row, final):
+            # Forged fixture or final exception input faults by
+            # name; only a recomputed D37 exception excuses.
+            mismatched = True
+            exception = {"exception_code": "unknown_exception",
+                         "event_id": event_id}
         # Peter D37: the builder named exception rides the
         # population census. Pass a valid closed exception into
         # this row and clear synthetic_only for it, so the fresh
@@ -4417,6 +4434,9 @@ def fresh_census_from_result(result, applied=None, now=None,
                 result["run_dir"], early=early)
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
+            else:
+                generation_sources.append(
+                    "missing_generation_manifest")
         except Exception:  # noqa: BLE001 - named below
             generation_sources.append("unreadable_generation_manifest")
     generation_values = sorted(set(generation_sources))
@@ -4442,7 +4462,10 @@ def fresh_census_from_result(result, applied=None, now=None,
     if generation_mismatch:
         reasons = list(reasons) + [
             "generation_mismatch:%s" % ",".join(generation_values)]
+    if not generation_values:
+        reasons = list(reasons) + ["generation_missing"]
     census["withholding_reasons"] = reasons
+    census["census_hash"] = acr.census_hash(census)
     if reasons:
         # Recompute the booleans after withholding reasons so
         # the census cannot claim booking or promotion beside
@@ -4450,6 +4473,7 @@ def fresh_census_from_result(result, applied=None, now=None,
         census["booking_allowed"] = False
         census["canonical_promoted"] = False
         census["withheld"] = True
+        census["census_hash"] = acr.census_hash(census)
     census["skipped_no_bet_finals"] = skipped_no_bet
     census["skipped_buffer_finals"] = skipped_buffer
     census["row_source"] = "arbiter_producer.build"
