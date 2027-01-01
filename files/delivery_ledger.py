@@ -551,6 +551,7 @@ def _canonical_label(channel):
     """Channel label identity: case and separator spelling do
     not make a distinct surface."""
     text = _fold_identity(channel).strip().lower()
+    text = re.sub(r"-(?=\d)", ":neg", text)
     label = re.sub(r"[^a-z0-9]+", ":", text).strip(":")
     for joined, kind in (("whats:app", "whatsapp"),
                          ("dash:board", "dashboard"),
@@ -570,6 +571,12 @@ def _validate_channel_label(channel):
             r"(?i)^telegram\s*[:/_-]\s*$", text):
         if not text:
             raise ValueError("channel label is required")
+        if re.search(r"[\s:/_.-]", text) and not re.match(
+                r"(?i)^tele[\s_.-]*gram[\s:/_.-]", text) \
+                and not re.fullmatch(r"-?\d+", text):
+            raise ValueError(
+                "channel %r must name its kind as the first "
+                "token" % (channel,))
         return text
     match = re.match(
         r"(?i)^(dashboard|whats[\s_.-]*app|main|telegram)"
