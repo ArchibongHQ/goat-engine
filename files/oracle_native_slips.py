@@ -33,6 +33,7 @@ those names. Nothing here books, sends or ships a board.
 """
 import math
 import os
+from datetime import datetime, timedelta, timezone
 import re
 import sys
 
@@ -46,6 +47,7 @@ from tools import hfpts_slips_v6 as _v6  # noqa: E402
 from tools.hfpts_stats_story import (  # noqa: E402
     DEFAULT_BAND, DEFAULT_STATS, STORIES, in_band)
 from market_register import is_simulated_fixture  # noqa: E402
+import booking_links  # noqa: E402
 
 # The one exact native chance provenance stamp. Producer legs
 # carry it, and native labelling below accepts this string only.
@@ -110,6 +112,31 @@ FAMILY12_ROWS = {
 # 51 law. Other story families keep the imported band.
 STATS_BEST_STEP_FLOOR = 1.19
 
+# Native row and board position for families 3 to 5. Board
+# position is Featured 12 plus the native row number. The emit
+# owner places these rows in the 63; plumbing stamps identity so
+# no row can go missing or move silently.
+NATIVE_ROW = {
+    "STATS_CORNERS": 10, "STATS_CARDS": 11, "STATS_SHOTS": 12,
+    "STATS_FOULS": 13, "STATS_OFFSIDES": 14,
+    "STATS_PLAYER_SHOTS": 15, "LADDER_OVER15": 16,
+    "LADDER_OVER25": 17, "LADDER_WEH": 18, "STATS_TOP20": 19,
+    "STATS_ODDS100": 20, "STATS_ODDS1000": 21,
+    "MORNING_KO": 22, "EVENING_KO": 23, "NONSENIOR": 24,
+}
+FAMILY345 = tuple(
+    kind for kind in DISPLAY if kind in NATIVE_ROW
+    and kind != "STATS_TOP20")
+# Peter, 1 Jan 2027: cards, fouls and offsides book only where
+# the pricing basis is proven first, per side, in numbers.
+BASIS_STORIES = ("CARDS", "FOULS", "OFFSIDES")
+PLAYER_EXCEPTION_REASON = (
+    "census-only named exception: no player model, no per-player "
+    "minutes, role, starting status or rate data with provenance; "
+    "model built after board proof, never padded")
+CLEAN_EV_FLOOR = -0.218
+WAT = timezone(timedelta(hours=1))
+
 _FAMILY_TO_STORY = {
     "totals": "GOALS", "goals": "GOALS", "over_under": "GOALS",
     "goal_bounds": "GOALS",  # v6 THEMES GOALS_ONLY membership
@@ -123,7 +150,7 @@ _FAMILY_TO_STORY = {
     "halves": "HALVES", "half": "HALVES",
     "correct_score": "CORRECT_SCORE", "multiscores": "CORRECT_SCORE", "corners": "CORNERS",
     "cards": "CARDS", "shots": "SHOTS",
-    "shots_on_target": "SHOTS", "fouls": "FOULS",
+    "fouls": "FOULS",
     "offsides": "OFFSIDES", "player_shots": "PLAYER_SHOTS",
 }
 
@@ -179,7 +206,14 @@ def banned_direction(market, outcome, specifier=""):
             "x 5" in market_n and "1.5" in spec_n.split())
         if line_15:
             return "yes" in outcome_set
-        return "yes" in outcome_set
+        # No is allowed only at 1.5. An explicit other line is
+        # an Under proposition and stays banned in both
+        # outcomes. The template market with no line stated
+        # keeps the named exception, its specifier carries 1.5
+        # in production shape.
+        explicit = re.search(r"\b\d+\.\d+\b",
+                             market_n + " " + spec_n)
+        return bool(explicit) or "yes" in outcome_set
     if "under" in outcome_set or "under" in spec_n.split():
         return True
     market_tokens = set(market_n.split())
@@ -423,6 +457,8 @@ def chosen_from_arbiter_finals(verdicts):
                                  "selection_desc": outcome},
             "chance_provenance": "arbiter_final_confidence_mapped, "
                                  "not native stats story chance",
+            "lower_bound_ev": _num(v.get("lower_bound_ev")),
+            "lb_ev": _num(v.get("lb_ev")),
         })
     return chosen, excluded
 
@@ -497,16 +533,35 @@ def _pool_exclusions(senior, cfg, band):
 
 
 def _identity(legs):
-    def one(leg):
+    out = []
+    for leg in legs:
+        if not isinstance(leg, dict):
+            continue
         book = leg.get("book_as")
-        if isinstance(book, dict) and book.get("market_name"):
-            triple = (str(book.get("market_name")),
-                      str(book.get("specifier") or ""),
-                      str(book.get("selection_desc") or ""))
-        else:
-            triple = (str(leg.get("key") or ""), "", "")
-        return (str(leg.get("eventId") or ""), triple)
-    return frozenset(one(leg) for leg in legs)
+        book = book if isinstance(book, dict) else {}
+        market = book.get("market_name") or leg.get("market") \
+            or leg.get("_market") or ""
+        outcome = book.get("selection_desc") or leg.get("outcome") \
+            or leg.get("_outcome") or ""
+        specifier = book.get("specifier")
+        if specifier is None:
+            specifier = leg.get("specifier") or ""
+        if (not market or not outcome) \
+                and type(leg.get("key")) is str:
+            parts = leg["key"].split("|")
+            if len(parts) == 3:
+                market = market or parts[0]
+                specifier = specifier or parts[1]
+                outcome = outcome or parts[2]
+        try:
+            market = booking_links.canonical_market_name(
+                str(market), specifier=str(specifier),
+                home=leg.get("home"), away=leg.get("away"))
+        except Exception:
+            market = str(market)
+        out.append((str(leg.get("eventId")), str(market),
+                    str(specifier), str(outcome)))
+    return tuple(sorted(out))
 
 
 # Canonical SportyBet market classes. A family leg books on
@@ -919,19 +974,200 @@ def _suppress_identical(entry, other):
     """Identical leg set under a second name ships once (A9)."""
     if entry["legs"] and other["legs"] and \
             _identity(entry["legs"]) == _identity(other["legs"]):
-        entry["alias_of"] = other["category"]
-        entry["qualified_count"] = len(entry["legs"])
         entry["empty_reason"] = (
-            "%d qualified leg(s) but 0 shipped: identical leg "
-            "set to %s, not booked separately"
-            % (len(entry["legs"]), other["category"]))
-        entry["legs"] = []
-        entry["combined_odds"] = None
+            "identical leg set to %s; alias row shares one "
+            "code with zero extra booking calls"
+            % other["category"])
         entry["booked_surface"] = False
-        if "achieved_odds" in entry:
-            entry["achieved_odds"] = None
+        entry["alias_of"] = other["category"]
+        entry["primary_state"] = "alias"
         return True
     return False
+
+
+
+def _parse_ko(value):
+    """Kickoff as an aware datetime, or None. Naive wall time is
+    Nigerian time and is stamped +01:00 before any comparison,
+    never read as UTC."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(
+                value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=WAT)
+    try:
+        return parsed.astimezone(WAT)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _leg_ev(leg):
+    """Lower-bound expected value from recorded stamps only.
+    Every stamped alias honoured, most conservative wins. No
+    push correction, no point substitution, missing fails
+    closed."""
+    if not isinstance(leg, dict):
+        return None
+    values = []
+    for key in ("lower_bound_ev", "lb_ev", "ev_lower_bound",
+                "ev_lb"):
+        value = _num(leg.get(key))
+        if value is not None:
+            values.append(value)
+    return min(values) if values else None
+
+
+def _clean_leg(leg):
+    ev = _leg_ev(leg)
+    return ev is not None and ev >= CLEAN_EV_FLOOR
+
+
+def _basis_ok(leg, story):
+    """Proven per-side pricing basis, in numbers, or no booking.
+    Averages with no proven sample are not a basis and no price
+    is borrowed from another family."""
+    basis = leg.get("pricing_basis")
+    if not isinstance(basis, dict) or basis.get("proven") is not True:
+        return False
+    for key in ("sample_home", "sample_away"):
+        sample = basis.get(key)
+        if isinstance(sample, bool) or not isinstance(sample, int) \
+                or not 1 <= sample <= 10000:
+            return False
+    for key in ("rate_home", "rate_away"):
+        rate = _num(basis.get(key))
+        if rate is None or not 0.0 < rate <= 1000.0:
+            return False
+    if basis.get("opponent_adjusted") is not True:
+        return False
+    if basis.get("story") != story:
+        return False
+    if basis.get("eventId") != leg.get("eventId"):
+        return False
+    for key in ("provenance_home", "provenance_away"):
+        text = basis.get(key)
+        if type(text) is not str or not 10 <= len(text.strip()) <= 200 \
+                or not text.isprintable():
+            return False
+    if story == "CARDS":
+        referee = basis.get("referee_basis")
+        if not ((type(referee) is str
+                 and 10 <= len(referee.strip()) <= 200
+                 and referee.isprintable())
+                or basis.get("referee_not_used") is True):
+            return False
+    return True
+
+
+def _honesty(entry, qualified_pool=None, cap=None):
+    """Honesty figures from the legs shown, regenerated here so
+    every surface prints the same numbers."""
+    legs = entry.get("legs") or []
+    joint = 1.0
+    for leg in legs:
+        chance = _num(leg.get("p_stats_win")) \
+            if isinstance(leg, dict) else None
+        if chance is None or not 0.0 <= chance <= 1.0:
+            chance = 0.0
+        joint *= chance
+    combined = entry.get("combined_odds")
+    entry["leg_count"] = len(legs)
+    entry["joint_probability"] = round(joint, 6) if legs else None
+    entry["one_in_n"] = (
+        round(1.0 / joint, 2) if legs and joint > 0 else None)
+    entry["implied_probability"] = (
+        round(1.0 / combined, 6) if combined else None)
+    entry["expected_value"] = (
+        round(joint * combined - 1.0, 6)
+        if legs and combined else None)
+    if qualified_pool is not None:
+        entry["qualified_pool"] = qualified_pool
+    if cap is not None:
+        entry["leg_cap"] = cap
+    return entry
+
+
+def _kickoff_split(senior, cfg, band, populate):
+    """Peter median: row-eligible legs only, even midpoint.
+
+    Eligible means the same guards the window rows apply, one
+    leg per fixture, parseable kickoff. Returns split datetime,
+    eligible legs with kickoffs normalised to Nigerian time,
+    refused records and tie count."""
+    eligible, refused = [], []
+    candidates = [
+        c for c in senior
+        if c.get("story") in populate and not c.get("lean")
+        and _stats.usable(c, band) and _stats.ranked_ok(c, cfg)]
+    for leg in _stats._one_per_fixture(candidates):
+        parsed = _parse_ko(leg.get("ko"))
+        if parsed is None:
+            refused.append({
+                "eventId": leg.get("eventId"),
+                "fixture": leg.get("fixture"),
+                "reason": "missing or unparseable kickoff %r; "
+                          "refused by name, enters neither "
+                          "window row" % (leg.get("ko"),)})
+            continue
+        eligible.append(dict(leg, ko=parsed.isoformat()))
+    times = sorted(_parse_ko(c["ko"]) for c in eligible)
+    if not times:
+        return None, eligible, refused, 0
+    middle = len(times) // 2
+    if len(times) % 2:
+        split = times[middle]
+    else:
+        split = times[middle - 1] + (
+            times[middle] - times[middle - 1]) / 2
+    ties = sum(1 for value in times if value == split)
+    return split, eligible, refused, ties
+
+
+def _bookable_leg(leg):
+    """Bookable pool gate judged on story and market identity
+    together, so relabelling one field never bypasses it."""
+    if not isinstance(leg, dict) or not leg.get("eventId"):
+        return False
+    story = str(leg.get("story") or "").strip().upper()
+    book = leg.get("book_as")
+    book = book if isinstance(book, dict) else {}
+    market = str(book.get("market_name") or leg.get("market")
+                 or leg.get("_market") or "")
+    if not market and type(leg.get("key")) is str:
+        market = leg["key"].split("|")[0]
+    lowered = market.lower()
+    if story == "PLAYER_SHOTS" or "player" in lowered:
+        return False
+    market_story = None
+    for name in BASIS_STORIES:
+        if name.lower().rstrip("s") in lowered:
+            market_story = name
+    if "booking" in lowered:
+        market_story = "CARDS"
+    basis_story = story if story in BASIS_STORIES else market_story
+    if basis_story and not _basis_ok(leg, basis_story):
+        return False
+    if banned_direction(
+            market,
+            book.get("selection_desc") or leg.get("outcome")
+            or leg.get("_outcome") or "",
+            book.get("specifier") or leg.get("specifier") or ""):
+        return False
+    return not is_simulated_fixture(leg)
+
+
+def _cap(value, default):
+    """Lawful leg cap: plain integer 0 to 50, else default."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(0, min(50, value))
 
 
 def build_native_categories(chosen, live_stories=None, cfg=None,
@@ -972,8 +1208,30 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     # Ruling and live inputs are accepted for caller shape
     # only and grant nothing (shape-authority disable).
     populate = list(STORIES)
-    cfg = dict(cfg or {})
-    cfg_override_keys = sorted(cfg)
+    cfg = dict(cfg) if isinstance(cfg, dict) else {}
+    cfg_override_keys = sorted(str(k) for k in cfg)
+    # Every leg cap validated 0 to 50 before any builder sees
+    # cfg. Hostile shapes fall back to the named default and
+    # never crash the board build or build a fifty-first leg.
+    if "ladder_max" in cfg:
+        cfg["ladder_max"] = _cap(cfg.get("ladder_max"), 20)
+    if "max_legs" in cfg:
+        cfg["max_legs"] = _cap(cfg.get("max_legs"), 40)
+    if "nonsenior_max" in cfg:
+        cfg["nonsenior_max"] = _cap(cfg.get("nonsenior_max"), 50)
+    standing = cfg.get("standing")
+    standing = dict(standing) if isinstance(standing, dict) else {}
+    if "odds_max_legs" in standing:
+        standing["odds_max_legs"] = _cap(
+            standing.get("odds_max_legs"), 40)
+    if "top_max" in standing:
+        standing["top_max"] = min(20, _cap(standing.get("top_max"), 20))
+    cfg["standing"] = standing
+    if not isinstance(cfg.get("band"), dict):
+        cfg.pop("band", None)
+    if isinstance(cfg.get("min_played"), bool) or not isinstance(
+            cfg.get("min_played"), (int, float)):
+        cfg.pop("min_played", None)
     ruling_source = ("redacted: ruling input supplied, "
                      "grants nothing" if ruling else None)
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
@@ -998,19 +1256,39 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         leg["p_stats"] = _num(leg.get("p_stats"))
         leg["p_stats_win"] = _num(leg.get("p_stats_win"))
         return leg
-    chosen = [_record(c) for c in (chosen or [])
-              if isinstance(c, dict)]
+
+    def _sound(c):
+        return isinstance(c, dict) and c.get("eventId") \
+            and _num(c.get("odds")) is not None \
+            and _num(c.get("p_stats")) is not None \
+            and _num(c.get("p_stats_win")) is not None
+
+    # Census reads the raw supplied population first, then records
+    # are normalised, then the sound filter runs for the builders.
+    raw_chosen = list(chosen or [])
+    chosen = [_record(c) for c in raw_chosen if isinstance(c, dict)]
+    chosen = [c for c in chosen if _sound(c)]
     if legs_all is not None:
         legs_all = [_record(l) for l in legs_all
                     if isinstance(l, dict)]
+    # Census selected counts the uncapped supplied population
+    # per story, including legs refused for missing chance.
+    census_selected = {}
+    for leg in raw_chosen:
+        if isinstance(leg, dict) and leg.get("senior") \
+                and not leg.get("thin"):
+            story = str(leg.get("story") or "").strip().upper()
+            census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
-    senior = [c for c in senior_all if not c.get("thin")]
+    senior = [c for c in senior_all
+              if not c.get("thin") and _bookable_leg(c)]
     if nonsenior_chosen is None:
         nonsenior_all = [c for c in chosen if not c.get("senior")]
     else:
         nonsenior_all = [_record(c) for c in nonsenior_chosen
-                         if isinstance(c, dict)]
-    nonsenior = [c for c in nonsenior_all if not c.get("thin")]
+                         if isinstance(c, dict) and c.get("eventId")]
+    nonsenior = [c for c in nonsenior_all
+                 if not c.get("thin") and _bookable_leg(c)]
     exclusion_records = _pool_exclusion_records(
         senior_all, cfg, band)
     exclusions = [r["line"] for r in exclusion_records]
@@ -1071,8 +1349,53 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         legs, reason = _stats.build_story(
             senior, story, cfg=cfg,
             band=ruled_band if story in family1_stories else band)
+        selected = census_selected.get(story, 0)
+        if story == "PLAYER_SHOTS":
+            # Peter, 1 Jan 2027: census-only named exception.
+            # The row emits printed in the 63 with no code and
+            # no link; selected player legs stay in census.
+            entry = _entry("STATS_PLAYER_SHOTS", [],
+                           PLAYER_EXCEPTION_REASON, booked=False)
+            entry["census"] = {
+                "selected": selected, "bookable": 0,
+                "state": "census-only named exception"}
+            entries.append(entry)
+            continue
+        if story in BASIS_STORIES:
+            # Basis filter ran on the population before ranking
+            # and cap, in _bookable_leg. Refused counts the
+            # uncapped selected legs held out by that gate.
+            refused = selected - sum(
+                1 for c in senior if c.get("story") == story)
+            if not legs:
+                reason = (
+                    "pricing basis not proven first for %s: "
+                    "per-side sample, opponent adjustment and "
+                    "provenance in numbers are required before "
+                    "booking; %d selected leg(s) counted in "
+                    "census, Not publicly available at weight "
+                    "zero, never borrowed from another family"
+                    % (story.lower(), selected))
+            elif refused:
+                reason = (
+                    "%s; %d leg(s) held out, pricing basis not "
+                    "proven" % (reason, refused))
+        if story == "CORNERS":
+            if cfg.get("corners_enabled") is False:
+                legs, reason = [], (
+                    "corners explicit off value stops the row "
+                    "by name; unset and explicit on price corners")
         entry = _entry("STATS_" + story, legs, reason,
                        booked=False)
+        entry["census"] = {"selected": selected,
+                           "bookable": len(legs)}
+        if story == "CORNERS":
+            # Failed proof bar governs the promoted label only
+            # and never blocks booking.
+            entry["proof_label"] = "not_promoted"
+            entry["proof_tracked_not_gating"] = True
+        if story in ("SHOTS",) + BASIS_STORIES:
+            entry["proof_tracked_not_gating"] = True
         entry["booking_proof_reason"] = (
             "prints unbooked: journal and reload evidence has "
             "not been resolved for the family; shape-only "
@@ -1080,52 +1403,137 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         entries.append(entry)
     for kind in _stats.GOALS_LADDER_KINDS:
         if legs_all is None:
-            entries.append(_entry(
+            entry = _entry(
                 kind, [],
                 "analysed-leg population not supplied (legs_all "
                 "absent); ladder not populated from Arbiter "
-                "finals", booked=False))
+                "finals", booked=False)
+            entries.append(_honesty(entry, qualified_pool=0, cap=20))
         else:
+            clean = [
+                dict(leg, book_as=leg.get("book_as")
+                     if isinstance(leg.get("book_as"), dict)
+                     else {})
+                for leg in legs_all
+                if isinstance(leg, dict) and _clean_leg(leg)
+                and leg.get("senior") and not leg.get("thin")
+                and _num(leg.get("odds")) is not None
+                and _num(leg.get("p_stats")) is not None
+                and _bookable_leg(leg)]
+            qualified = sum(
+                1 for leg in clean
+                if _stats.is_ladder_market(leg, kind)
+                and _stats.usable(leg, band)
+                and _stats.ranked_ok(leg, cfg))
             legs, reason = _stats.build_market_ladder(
-                legs_all, kind, cfg=cfg, band=band)
-            entries.append(_entry(kind, legs, reason, booked=False))
-    pool = _stats.standing_pool(
+                clean, kind, cfg=cfg, band=band)
+            entry = _entry(kind, legs, reason, booked=False)
+            entries.append(_honesty(
+                entry, qualified_pool=qualified,
+                cap=int(cfg.get("ladder_max")
+                        or _stats.LADDER_MAX)))
+    pool = [leg for leg in _stats.standing_pool(
         senior, cfg=cfg, band=band, live=populate)
-    # Top 20 truncates the same Stats Best ranked pool.
+        if _clean_leg(leg)]
+    # Top 20 truncates the same Stats Best ranked pool with the
+    # clean filter applied; never a below-floor leg.
     best_standing = _stats.standing_pool(
         best_pool, cfg=cfg, band=best_band, live=populate)
+    best_standing = [leg for leg in best_standing
+                     if _clean_leg(leg)]
     legs, reason = _stats.build_top20(best_standing, cfg=cfg)
     top20 = _entry("STATS_TOP20", legs, reason, booked=False)
     _suppress_identical(top20, best_entry)
     entries.append(top20)
+    # Clean target rows never take a below-floor leg; below
+    # minus 21.8 percent belongs to Lottery only, labelled.
+    target_pool = pool
     target_entries = {}
     for kind, target in (("STATS_ODDS100", 100),
                          ("STATS_ODDS1000", 1000)):
-        legs, reason = _stats.build_target_odds(pool, kind, cfg=cfg)
+        legs, reason = _stats.build_target_odds(
+            target_pool, kind, cfg=cfg)
+        alias_top20 = False
+        if not legs and top20["legs"] and reason and \
+                "same" in reason and "STATS_TOP20" in reason \
+                and all(_clean_leg(leg) for leg in top20["legs"]):
+            # Imported builder empties an identical set; plumbing
+            # restores it as alias of the earliest row, sourced
+            # from imported Top 20 output, never recomputed.
+            legs = list(top20["legs"])
+            alias_top20 = True
         entry = _entry(kind, legs, reason, booked=False)
+        if alias_top20:
+            entry["alias_of"] = "STATS_TOP20"
+            entry["primary_state"] = "alias"
         entry["target_odds"] = target
         entry["achieved_odds"] = entry["combined_odds"]
-        entry["target_odds_explanation"] = (
-            "Target %d odds is the slip name. Achieved odds %s "
-            "are what the legs shown combine to. Neither number "
-            "is a promise." % (target, entry["achieved_odds"]))
+        achieved = entry["achieved_odds"]
+        if achieved is not None and achieved < target:
+            # Coordinator naming default under Peter delegation:
+            # achieved band printed beside target, shortfall
+            # named, never padded to the number.
+            entry["name"] = (
+                "%.2f odds achieved (target %d, shortfall %.2f)"
+                % (achieved, target, target - achieved))
+            entry["shortfall_reason"] = reason or (
+                "qualified pool ran out below target")
+        if entry["legs"]:
+            entry["target_odds_explanation"] = (
+                "Target %d odds is the slip name. Achieved odds "
+                "%s are what the legs shown combine to. Neither "
+                "number is a promise, not low-variance and not "
+                "safe." % (target, achieved))
+        else:
+            entry["target_odds_explanation"] = (
+                "Target %d odds not reached: no qualified legs, "
+                "row ships lawful empty, never padded. Not "
+                "low-variance and not safe." % target)
+        _honesty(entry, qualified_pool=len(target_pool),
+                 cap=int(_stats._standing(cfg)["odds_max_legs"]))
         target_entries[kind] = entry
         entries.append(entry)
     _suppress_identical(target_entries["STATS_ODDS1000"],
                         target_entries["STATS_ODDS100"])
     if not target_entries["STATS_ODDS1000"]["legs"]:
         entry = target_entries["STATS_ODDS1000"]
-        entry["target_odds_explanation"] = (
-            "Target 1000 odds is the slip name. Achieved odds "
-            "are none because the leg set is identical to the "
-            "100 odds target and ships once. Neither number is "
-            "a promise.")
-    kickoffs = sorted(c["ko"] for c in senior if c.get("ko"))
-    median = kickoffs[len(kickoffs) // 2] if kickoffs else None
+        if entry.get("alias_of"):
+            entry["target_odds_explanation"] = (
+                "Target 1000 odds is the slip name. Achieved "
+                "odds are none because the leg set is identical "
+                "to the 100 odds target and ships once. Neither "
+                "number is a promise.")
+        _honesty(entry, qualified_pool=len(target_pool),
+                 cap=int(_stats._standing(cfg)["odds_max_legs"]))
+    split, eligible, ko_refused, tie_count = _kickoff_split(
+        senior, cfg, band, populate)
     for kind in ("MORNING_KO", "EVENING_KO"):
-        legs, reason = _stats.build_ko(
-            senior, kind, median, populate, cfg=cfg, band=band)
-        entries.append(_entry(kind, legs, reason, booked=False))
+        if split is None:
+            if not senior_all:
+                reason = "no fixtures analysed; no median split"
+            elif not senior:
+                reason = ("all senior legs thin; no row-eligible "
+                          "leg moves a split")
+            else:
+                reason = ("missing or unparseable kickoff on "
+                          "every row-eligible leg; refused by "
+                          "name, neither window row populated")
+            legs = []
+        else:
+            legs, reason = _stats.build_ko(
+                eligible, kind, split.isoformat(), populate,
+                cfg=cfg, band=band)
+        entry = _entry(kind, legs, reason, booked=False)
+        entry["split_point_wat"] = (
+            split.strftime("%Y-%m-%d %H:%M Nigerian time")
+            if split else None)
+        entry["median_population"] = len(eligible)
+        entry["row_eligible_count"] = len(eligible)
+        entry["tie_count"] = tie_count
+        entry["kickoff_refused"] = ko_refused
+        entries.append(_honesty(
+            entry, qualified_pool=len(eligible),
+            cap=int(cfg.get("max_legs") or _stats.DEFAULT_MAX)))
     # Peter, 1 Jan 2027: nonsenior books with exact reload
     # through the booking caller, superseding decision A5.
     legs, reason = _stats.build_nonsenior(
@@ -1138,7 +1546,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         ns_entry["empty_reason"] = (
             "%s; nonsenior final(s) named: %s"
             % (reason or "no usable nonsenior pick", names))
-    entries.append(ns_entry)
+    entries.append(_honesty(
+        ns_entry, qualified_pool=len(nonsenior), cap=50))
     price_legs = [dict(c, p_win=c["p_stats_win"],
                        p_hat=c["p_stats"])
                   for c in senior if not c.get("thin")
@@ -1186,6 +1595,43 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             "%d fixture(s) in this category repeat across native "
             "categories; repetition is printed, never hidden"
             % len(repeated) if repeated else None)
+    # One primary state per family 3 to 5 row, stamped in
+    # plumbing so the 63 emit can place every row built with
+    # no missing row and no padding. Identical non-empty sets
+    # alias the earliest row; empty rows never alias.
+    seen_identity = {}
+    for entry in entries:
+        kind = entry["category"]
+        if kind in NATIVE_ROW:
+            entry["native_row"] = NATIVE_ROW[kind]
+            entry["board_position"] = 12 + NATIVE_ROW[kind]
+        identity = _identity(entry["legs"]) if entry["legs"] else None
+        if entry.get("legs"):
+            ident = _identity(entry["legs"])
+            earliest = seen_identity.get(ident)
+            if earliest and earliest != kind:
+                entry["alias_of"] = earliest
+        if True:
+            if kind == "STATS_PLAYER_SHOTS":
+                entry["primary_state"] = "named_exception"
+            elif entry.get("alias_of"):
+                entry["primary_state"] = "alias"
+            elif identity is not None and identity in seen_identity:
+                entry["alias_of"] = seen_identity[identity]
+                entry["primary_state"] = "alias"
+            elif entry["legs"]:
+                entry["primary_state"] = "bookable"
+            else:
+                entry["primary_state"] = "lawful_empty"
+            if entry.get("primary_state") == "alias" \
+                    and isinstance(entry.get("census"), dict):
+                entry["census"] = dict(
+                    entry["census"], bookable=0,
+                    alias_of=entry.get("alias_of"))
+            if "leg_count" not in entry:
+                _honesty(entry)
+        if identity is not None and identity not in seen_identity:
+            seen_identity[identity] = kind
     # Native labelling needs the exact producer stamp and the
     # same stamp on every population leg. A truthy string, or
     # the exact string beside mapped legs, stays mapped.

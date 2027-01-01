@@ -175,11 +175,13 @@ class DefaultsFailClosedTest(unittest.TestCase):
         by = {e["category"]: e for e in entries}
         self.assertEqual(len(by["STATS_BEST"]["legs"]), 3)
         for kind in ("STATS_BEST_TOP5", "STATS_BEST_TOP10"):
-            self.assertEqual(by[kind]["legs"], [])
+            self.assertEqual(len(by[kind]["legs"]), 3, kind)
+            self.assertEqual(by[kind]["primary_state"], "alias", kind)
             self.assertIn("identical leg set",
                           by[kind]["empty_reason"])
             self.assertIn("sliced", by[kind]["population"])
-            self.assertIsNone(by[kind]["repetition_warning"])
+            self.assertIn("repeat across native categories",
+                          by[kind]["repetition_warning"])
 
     def test_ladder_requires_analysed_population(self):
         entries, _ = self.entries([verdict(1)], ruling=ruling())
