@@ -101,7 +101,7 @@ def _rows(run_dir, generation_id):
         _refuse("codes emit row identity duplicated; "
                 "freeze refused")
     folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
-        "NFKD", json.dumps(rows).lower()).encode(
+        "NFKD", json.dumps(rows, ensure_ascii=False).lower()).encode(
             "ascii", "ignore").decode())
     if "feelinglucky" in folded:
         _refuse("Feeling Lucky is never a board row; "
@@ -167,7 +167,7 @@ def _early_carried(run_dir, generation_id, rows):
         _refuse("early carried record malformed; freeze refused")
     for slip in slips:
         folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
-            "NFKD", json.dumps(slip).lower()).encode(
+            "NFKD", json.dumps(slip, ensure_ascii=False).lower()).encode(
                 "ascii", "ignore").decode())
         if "feelinglucky" in folded:
             _refuse("Feeling Lucky is never carried; "
