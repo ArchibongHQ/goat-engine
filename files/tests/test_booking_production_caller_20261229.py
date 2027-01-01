@@ -364,9 +364,9 @@ class ProductionCallerCheckTest(unittest.TestCase):
         self.assertIn("booking_production_caller.py", core)
         self.assertEqual(len(core), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(closure), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(set(core + closure)), 916)
+        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 917 unique.
+        self.assertEqual(len(closure), 853)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(set(core + closure)), 917)
         self.assertTrue(any(
             "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))

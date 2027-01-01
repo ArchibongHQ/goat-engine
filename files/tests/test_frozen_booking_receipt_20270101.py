@@ -241,8 +241,11 @@ class FrozenReceiptTest(unittest.TestCase):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             build(self.dir, rows=rows)
         # Odds drift alone records, never blocks exact identity.
+        # Drift records carry the production identity shape only.
         rows = rows63()
-        rows[12] = dict(rows[12], reload_drift=[{"leg": 0}])
+        rows[12] = dict(rows[12], reload_drift=[{
+            "eventId": "sr:match:1", "analysed_odds": 1.8,
+            "reload_odds": 1.75}])
         self.assertEqual(build(self.dir, rows=rows)["unique_codes"],
                          ["ABC123"])
 
