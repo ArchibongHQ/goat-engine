@@ -272,6 +272,14 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
         self.assertTrue(second["deduplicated"])
         self.assertEqual(second["key"], first["key"])
 
+    def test_separator_run_and_concatenated_artifact(self):
+        self.assertEqual(dl.channel_kind("whats--app:1"), "whatsapp")
+        self.assertEqual(dl.artifact_family("allfixtures.html"),
+                         "all_fixtures")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "allfixtures.html", "123")
+
 
 if __name__ == "__main__":
     unittest.main()

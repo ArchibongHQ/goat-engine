@@ -494,7 +494,7 @@ def _validate_channel_label(channel):
             raise ValueError("channel label is required")
         return text
     match = re.match(
-        r"(?i)^(dashboard|whats[\s_.-]?app|main|telegram)"
+        r"(?i)^(dashboard|whats[\s_.-]*app|main|telegram)"
         r"[\s:/_.-]+(.+)$", text)
     if not match or not match.group(2).strip():
         raise ValueError(
@@ -721,6 +721,7 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
     generation = _canonical_generation(generation)
     kind = channel_kind(chat_id)
     family = artifact_family(artifact)
+    first_match = (None, None)
     for key, entry in ledger.get("entries", {}).items():
         if not isinstance(entry, dict):
             continue
@@ -745,13 +746,19 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if entry.get("status") not in statuses:
             continue
         entry_hash = _canonical_hash(entry.get("content_sha256"))
-        if payload_hash and entry_hash == payload_hash:
-            return key, entry
-        if entry_hash is None and family is not None \
-                and artifact_family(entry_artifact) == family \
-                and not _later_settled_attempt(ledger, key):
-            return key, entry
-    return None, None
+        matched = (
+            (payload_hash and entry_hash == payload_hash)
+            or (entry_hash is None and family is not None
+                and artifact_family(entry_artifact) == family
+                and not _later_settled_attempt(ledger, key)))
+        if matched:
+            # An unresolved claim anywhere outranks a SENT claim:
+            # first-match order must not mask it.
+            if entry.get("status") in (INTENDED, AMBIGUOUS):
+                return key, entry
+            if first_match[0] is None:
+                first_match = (key, entry)
+    return first_match
 
 def _withheld_page_hash_entry(ledger, run_date, artifact,
                               chat_id, page_hash):
@@ -1942,7 +1949,7 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = str(channel or "").strip().lower()
     match = re.match(
-        r"^(dashboard|whats[\s_.-]?app|main|telegram)"
+        r"^(dashboard|whats[\s_.-]*app|main|telegram)"
         r"(?:[\s:/_.-]+.*)?$", name)
     if match:
         kind = match.group(1)
@@ -1958,7 +1965,8 @@ def artifact_family(artifact):
     for sends outside the board set (corrections, late-added, agent
     replies, withheld notices)."""
     name = _canonical_artifact(artifact)
-    if "feeling_lucky" in name:
+    joined = name.replace("_", "")
+    if "feelinglucky" in joined:
         return "feeling_lucky"
     if name.startswith("whatsapp_board") or name == "board" \
             or name.startswith("board_"):
@@ -1967,7 +1975,7 @@ def artifact_family(artifact):
             or (name.startswith("main_chat_")
                 and name.endswith("_delivery.txt")):
         return "codes"
-    if "all_fixtures" in name:
+    if "allfixtures" in joined:
         return "all_fixtures"
     if "punter_report" in name or name.startswith("report"):
         return "report"
