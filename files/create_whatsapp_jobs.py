@@ -310,7 +310,14 @@ def slip_lines(run_dir, date_str):
                                "subentry_id": sub.get("subentry_id"),
                                "display_name": parent.get("display_name") or name,
                                "combined_odds": sub.get("combined_odds")})
-        queue = nested if nested else list(entries) if name == "singles_basket" and entries else [entries[0] if entries else {}]
+        if name == "singles_basket":
+            queue = nested if nested else [
+                e for e in entries if not e.get("subentries")]
+            if not queue:
+                queue = [{"category": name, "state": "named_exception",
+                          "empty_reason": "Singles Basket subentries gated or over cap. No code."}]
+        else:
+            queue = [entries[0] if entries else {}]
         for entry in queue:
             code = entry.get("code") if entry.get("state") in (None, "bookable", "alias") else ""
             code = code or ("" if name == "singles_basket"

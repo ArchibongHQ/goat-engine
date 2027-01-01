@@ -573,7 +573,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
 export function cleanFeelingLucky(row) {
   if (!row || typeof row !== 'object') return null;
   const rawCode = readField(row, 'code');
-  const isBasketRow = (category ?? safeCategory(readField(row, 'category'))) === 'singles_basket';
+  const isBasketRow = safeCategory(readField(row, 'category')) === 'singles_basket';
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {
