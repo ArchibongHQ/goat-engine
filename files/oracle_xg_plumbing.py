@@ -162,7 +162,7 @@ def oracle_python():
     candidates = []
     configured = str(os.environ.get(ORACLE_PYTHON_ENV) or "").strip()
     if configured and Path(configured).is_absolute():
-        candidates.append(str(Path(configured).resolve()))
+        candidates.append(configured)
     candidates.append(sys.executable)
     home = Path.home()
     candidates.append(str(home / "workspace" / "tools"
@@ -216,11 +216,17 @@ def _understat_fetch_main(argv):
     seasons = [int(s) for s in argv[argv.index("--seasons") + 1:]]
     sys.path.insert(0, str(tools))
     import fetch_xg
+    # Oracle advanced fetch uses the clock season, not the argv
+    # seasons, so prime the union of both or priming can miss.
+    import datetime as _dt
+    _now = _dt.datetime.now()
+    _clock = _now.year if _now.month >= 8 else _now.year - 1
+    prime_seasons = sorted(set(seasons) | {_clock - 1, _clock})
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(jar))
     for slug in fetch_xg.UNDERSTAT_ADVANCED_LEAGUES:
-        for season in seasons:
+        for season in prime_seasons:
             page = "https://understat.com/league/%s/%s" % (slug, season)
             req = urllib.request.Request(page, headers={
                 "User-Agent": fetch_xg._UA})

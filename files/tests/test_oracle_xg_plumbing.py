@@ -1024,10 +1024,13 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
                     os.environ["ORACLE_XG_PYTHON"] = old
 
     def test_chain_browser_steps_use_resolved_interpreter(self):
+        from unittest import mock
         seen = []
 
         def runner(cmd, **kwargs):
-            seen.append((cmd[0], pathlib.Path(cmd[1]).name))
+            name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                    else pathlib.Path(cmd[1]).name)
+            seen.append((cmd[0], name))
             return FakeProc(0, stdout="0/0 teams matched")
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1040,27 +1043,35 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
                 json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
                                          "src": "understat"}}),
                 encoding="utf-8")
-            o.run_oracle_chain(run_dir, runner=runner, retries=0,
-                               retry_delay=0)
+            with mock.patch.object(o, "oracle_python",
+                                   return_value="/sentinel/python"):
+                o.run_oracle_chain(run_dir, runner=runner, retries=0,
+                                   retry_delay=0)
         browser_steps = {"fetch_xg.py", "fetch_fotmob_xg.py",
                          "fetch_sofascore.py", "fetch_xg_fallback.py"}
+        checked = {name for _, name in seen if name in browser_steps}
+        self.assertEqual(checked, browser_steps)
         for interpreter, name in seen:
             if name in browser_steps:
-                self.assertEqual(interpreter, o.oracle_python(), name)
+                self.assertEqual(interpreter, "/sentinel/python", name)
 
     def test_child_env_defaults_browsers_path(self):
+        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            cache = home / ".cache" / "ms-playwright"
+            cache.mkdir(parents=True)
             staging = pathlib.Path(tmp)
             old = os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
             try:
-                env = o._child_env(staging)
+                with mock.patch.object(pathlib.Path, "home",
+                                       return_value=home):
+                    env = o._child_env(staging)
             finally:
                 if old is not None:
                     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = old
-            cache = pathlib.Path.home() / ".cache" / "ms-playwright"
-            if cache.is_dir():
-                self.assertEqual(env.get("PLAYWRIGHT_BROWSERS_PATH"),
-                                 str(cache))
+            self.assertEqual(env.get("PLAYWRIGHT_BROWSERS_PATH"),
+                             str(cache))
 
     def test_understat_step_names_current_seasons(self):
         seen = []
@@ -1129,6 +1140,25 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
         with mock.patch.dict(os.environ,
                              {o.ORACLE_PYTHON_ENV: "relative/python"}):
             self.assertNotEqual(o.oracle_python(), "relative/python")
+
+    def test_env_venv_symlink_judged_at_venv_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            python = self._fake_venv(str(root), with_playwright=True)
+            link = root / "venv" / "bin" / "python-link"
+            try:
+                os.symlink(python, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks not supported here")
+            old = os.environ.get("ORACLE_XG_PYTHON")
+            try:
+                os.environ["ORACLE_XG_PYTHON"] = str(link)
+                self.assertEqual(o.oracle_python(), str(link))
+            finally:
+                if old is None:
+                    os.environ.pop("ORACLE_XG_PYTHON", None)
+                else:
+                    os.environ["ORACLE_XG_PYTHON"] = old
 
     def test_zero_matched_tiers_name_gaps(self):
         def runner(cmd, **kwargs):
