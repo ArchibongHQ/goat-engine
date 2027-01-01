@@ -462,7 +462,7 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
         result["status"] = "denominator_failed"
     dropped, dropped_hash = _dropped_record(result)
     journal[manifest_hash] = {
-        "status": "booked",
+        "status": result.get("status") if result.get("status") == "denominator_failed" else "booked",
         "signing_record_hash": record["signing_record_hash"],
         "codes": result["codes"],
         "dropped": dropped, "dropped_hash": dropped_hash,

@@ -512,7 +512,8 @@ function dedupeSubentries(subentries) {
   const ids = subentries.map((x) => x.subentryId);
   const indexes = subentries.map((x) => x.subentryIndex);
   const codes = subentries.map((x) => x.code).filter(Boolean);
-  const dup = new Set(ids).size !== ids.length
+  const invalid = indexes.some((x) => !Number.isInteger(x) || x < 1 || x > 10);
+  const dup = invalid || new Set(ids).size !== ids.length
     || new Set(indexes).size !== indexes.length
     || new Set(codes).size !== codes.length;
   return dup ? subentries.map((x) => ({ ...x, state: 'named_exception',
@@ -525,7 +526,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
     .map((f) => String(readField(row, f) ?? '')).join(' ');
   const isBasketRow = category === 'singles_basket'
-    || /singles[^a-z0-9]*basket/i.test(basketLabel);
+    || basketLabel.toLowerCase().replace(/[^a-z0-9]/g,'').includes('singlesbasket');
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
@@ -591,7 +592,7 @@ export function cleanFeelingLucky(row) {
   const basketLabel = ['category', 'key', 'slip_key', 'slipKey', 'row_id',
     'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
     .map((f) => String(readField(row, f) ?? '')).join(' ');
-  const isBasketRow = /singles[^a-z0-9]*basket/i.test(basketLabel);
+  const isBasketRow = basketLabel.toLowerCase().replace(/[^a-z0-9]/g,'').includes('singlesbasket');
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {

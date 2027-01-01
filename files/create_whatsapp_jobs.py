@@ -295,7 +295,17 @@ def slip_lines(run_dir, date_str):
             booking = {}
     lines = []
     seen_basket = False
-    for raw_name in board_order(config, slips, codes):
+    order = board_order(config, slips, codes)
+    if any("singlesbasket" in re.sub(r"[^a-z0-9]", "", " ".join(
+            str(e.get(f) or "") for f in
+            ("category", "key", "name", "display_name", "displayName",
+             "slip_key", "slipKey", "row_id", "rowId", "subentry_id",
+             "subentryId")).lower())
+           for rows in by_category.values() for e in rows):
+        order = ["singles_basket"] + [n for n in order
+                                      if "singlesbasket" not in re.sub(
+                                          r"[^a-z0-9]", "", str(n).lower())]
+    for raw_name in order:
         norm_name = re.sub(r"[^a-z0-9]", "", str(raw_name).lower())
         name = "singles_basket" if "singlesbasket" in norm_name else raw_name
         if name == "singles_basket":
