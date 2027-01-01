@@ -97,8 +97,8 @@ function featured12Cards(featured){
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  return head+slips.map(s=>{
   // feeling_lucky_whatsapp and slot12 hard refusal fence
-  const ident=(()=>{try{return JSON.stringify(s).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'')}catch{return 'feeling'}})();
-  if(/slot12|feeling|whats.?app|named_exception/i.test(ident))return '<div class="card featured-slip"><b>Featured Slot 12</b> <small>Named exception. Category not named yet, never padded. No code.</small></div>';
+  const ident=(()=>{try{return JSON.stringify(s).normalize('NFKC').toLowerCase().replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'')}catch{return 'feeling'}})();
+  if(/slot.?12|feeling|whats\s*-?\s*app|named.?exception|external.?dispatch/i.test(ident))return '<div class="card featured-slip"><b>Featured Slot 12</b> <small>Named exception. Category not named yet, never padded. No code.</small></div>';
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
   const legs=(validCode&&Array.isArray(s.legs)?s.legs:[]).map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
   const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
