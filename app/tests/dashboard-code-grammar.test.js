@@ -150,10 +150,44 @@ const basket = (subs, extra = {}) => ({
   status: 'booked', state: 'bookable', legs: subs.length,
   subentries: subs, ...extra,
 });
-const featuredBasket = (subs, extra = {}) => ({
-  name: 'Featured Singles Basket', key: 'featured12_singles_basket',
-  status: 'BOOKED', state: 'bookable', subentries: subs, ...extra,
-});
+// Producer shape after the dashboard union: canonical Featured
+// identity, parent code is the first live subentry code, legs
+// carry identity, and reload proof records ride beside the row.
+const featuredLeg = (i) => ({ fixture: 'Arsenal v Chelsea ' + i,
+  market: 'Over', outcome: 'Yes', specifier: '1.5',
+  odds: 1.8, bookie_odds: 1.8, event_id: 'sr:match:' + i });
+const featuredBasket = (subs, extra = {}) => {
+  const live = subs.filter((x) => x.code && !x.codeExpired);
+  return {
+    name: 'Singles Basket', key: 'singles_basket',
+    row_id: 'featured12_singles_basket', section: 'featured12',
+    slot: 2, source_key: 'singles_basket',
+    type: 'individual_codes', status: 'BOOKED',
+    primary_state: 'bookable', booking_reload_exact: true,
+    code: live[0]?.code ?? null,
+    bookingCodes: live.map((x) => x.code),
+    legs: subs.map((x, i) => featuredLeg(i + 1)),
+    subentries: subs.map((x) => ({ ...x,
+      booking_reload_exact: Boolean(x.code && !x.codeExpired),
+      reload_code: x.code && !x.codeExpired ? x.code : null })),
+    ...extra,
+  };
+};
+const featuredBoard = (subs, extra = {}) => {
+  const row = featuredBasket(subs, extra);
+  const live = subs.filter((x) => x.code && !x.codeExpired);
+  return { generation_id: 'g1', slips: [row],
+    reload_records: [
+      { category: 'featured12_singles_basket', code: row.code,
+        generation_id: 'g1', booking_reload_exact: true,
+        legs: [row.legs[0]] },
+      ...subs.map((x, i) => ({ category:
+        'featured12_singles_basket#' + i, code: x.code,
+        generation_id: 'g1', booking_reload_exact: true,
+        legs: [row.legs[i]] })).filter((r) => live
+          .some((x) => x.code === r.code)),
+    ] };
+};
 
 test('daily text lists basket codes and counts rendered units', () => {
   const { dailyBoardSummary } = clientRender();
@@ -184,10 +218,8 @@ test('duplicate plain against basket subentry prints code once', () => {
 test('duplicate Featured against adopted prints code once', () => {
   const { featured12Cards, slipCards, boardRenderContext } =
     clientRender();
-  const featured = { slips: [
-    featuredBasket([
-      sub('featured12_singles_basket:01', 1, 'TEST01')]),
-  ] };
+  const featured = featuredBoard([
+      sub('featured12_singles_basket:01', 1, 'TEST01')]);
   const adopted = [basket([
     sub('singles_basket:01', 1, 'TEST01', {
       state: 'alias',
@@ -235,14 +267,16 @@ test('alias absent codeless and non-earliest targets refuse', () => {
 
 test('mixed live expired Featured basket header counts live only', () => {
   const { featured12Cards } = clientRender();
-  const html = featured12Cards({ slips: [
-    featuredBasket([
+  const html = featured12Cards(featuredBoard([
       sub('featured12_singles_basket:01', 1, 'TEST01'),
       sub('featured12_singles_basket:02', 2, 'TEST02', {
         codeExpired: true,
       }),
-    ]),
-  ] });
+      sub('featured12_singles_basket:03', 3, null, {
+        state: 'named_exception',
+        reason: 'No code. Empty today, never padded.',
+      }),
+    ]));
   assert.match(html, /- 1 legs/);
   assert.equal(html.split('data-copy=').length - 1, 1);
   assert.doesNotMatch(html, /TEST02/);
@@ -354,7 +388,9 @@ test('empty plain slip renders no code on cards', () => {
 });
 
 test('empty and placeholder plain codes never serve', () => {
-  for (const legs of [0, undefined, null, 51, [null], [{}], ['x']]) {
+  // Absent legs is unknown under main serving law; every
+  // explicit empty or invalid leg claim refuses the code.
+  for (const legs of [0, 51, [null], [{}], ['x']]) {
     const row = dashboard51Surface(
       { slips: [{ category: 'steady_5', code: 'TEST01', legs }] })
       .find((r) => r.category === 'steady_5');
@@ -409,9 +445,9 @@ test('cleanSlip keeps codeExpired into board51 and client parent expiry', () => 
     { codeExpired: true })];
   assert.doesNotMatch(slipCards(expiredParent), /data-copy=|shareCode=TEST01/);
   assert.equal(dailyBoardSummary({ slips: expiredParent }).ready, 0);
-  const expiredFeatured = { slips: [featuredBasket(
+  const expiredFeatured = featuredBoard(
     [sub('featured12_singles_basket:01', 1, 'TEST01')],
-    { codeExpired: true })] };
+    { codeExpired: true });
   assert.doesNotMatch(featured12Cards(expiredFeatured),
     /data-copy=|shareCode=TEST01/);
 });
@@ -420,10 +456,15 @@ test('Featured shortfall reason uses code-shaped label bound', () => {
   for (const reason of ['ABC123', 'Use ABC123 today', 'AB CD EF',
     'shareCode=ABC123']) {
     const featured = cleanFeatured12({ slips: [
-      { key: 'single_pick', status: 'EMPTY', legs: [],
-        shortfall_reason: reason },
-      { key: 'singles_basket', status: 'EMPTY', subentries: [],
-        shortfall_reason: reason },
+      { key: 'single_pick', name: 'Single Pick (Anchor)',
+        row_id: 'featured12_single_pick', section: 'featured12',
+        slot: 1, source_key: 'single_pick', type: 'single',
+        status: 'EMPTY', legs: [], shortfall_reason: reason },
+      { key: 'singles_basket', name: 'Singles Basket',
+        row_id: 'featured12_singles_basket', section: 'featured12',
+        slot: 2, source_key: 'singles_basket',
+        type: 'individual_codes', status: 'EMPTY', legs: [],
+        subentries: [], shortfall_reason: reason },
     ] });
     for (const key of ['single_pick', 'singles_basket']) {
       const row = featured.slips.find((r) => r.key === key);
@@ -432,7 +473,10 @@ test('Featured shortfall reason uses code-shaped label bound', () => {
     }
   }
   const honest = cleanFeatured12({ slips: [
-    { key: 'single_pick', status: 'EMPTY', legs: [],
+    { key: 'single_pick', name: 'Single Pick (Anchor)',
+      row_id: 'featured12_single_pick', section: 'featured12',
+      slot: 1, source_key: 'single_pick', type: 'single',
+      status: 'EMPTY', legs: [],
       shortfall_reason: 'Only 3 strict legs' }] });
   assert.equal(honest.slips.find((r) => r.key === 'single_pick')
     .shortfallReason, 'Only 3 strict legs');

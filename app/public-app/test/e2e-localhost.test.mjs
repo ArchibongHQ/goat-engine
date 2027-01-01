@@ -71,7 +71,14 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
     assert.equal((await call('/api/payments/entitlement', { token })).body.entitlement.tier, 'odogwu');
 
     const paid = await call('/api/dashboard', { token });
-    assert.equal(paid.body.slips[0].code, 'TEST06', 'paid tier sees the real board code');
+    // All 63 emitted rows serve paid in contract order; steady_2
+    // displays as Double Pick and is found by category, not index.
+    assert.equal(paid.body.board51.length, 51);
+    assert.equal(paid.body.board63.length, 63);
+    const doublePick = paid.body.slips.find((s) => s.category === 'steady_2');
+    assert.equal(doublePick.name, 'Double Pick');
+    assert.equal(doublePick.code, 'TEST06', 'paid tier sees the real board code');
+    assert.equal(paid.body.feelingLucky.code, null, 'Feeling Lucky code never served in app');
 
     // Chat: entitled, but no Gemini key in env, so honest not-vendor state.
     // Test-change-reason: the shared chat queue returns a labelled

@@ -158,8 +158,12 @@ class BasketContractTest(unittest.TestCase):
 
     def test_featured_booking_one_link_per_subentry_partial(self):
         slip = {"key": "singles_basket", "name": "Singles Basket",
+                "row_id": "featured12_singles_basket",
+                "source_key": "singles_basket", "section": "featured12",
                 "type": "individual_codes", "status": "BOOKED",
-                "booking_eligible": True, "legs": [leg(1), leg(2), leg(3)],
+                "booking_eligible": True,
+                "legs": [{**leg(i), "data_tier": 1, "league": "L%d" % i,
+                          "family": "f%d" % i} for i in (1, 2, 3)],
                 "legs_count": 3, "target_legs": 6,
                 "sportybet_link": "https://stale.example/old"}
         board = {"slips": [slip]}
