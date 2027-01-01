@@ -94,7 +94,8 @@ def freeze_test_receipt(run_dir):
                           "no judge claim"},
         enrichment={"generation_id": GEN, "queried": 0,
                     "answered": 0, "consumed": 0, "pending": 0,
-                    "unavailable": 0})
+                    "unavailable": 0},
+        run_dir=run_dir)
     return frozen_booking_receipt.freeze_receipt(run_dir, doc)
 
 

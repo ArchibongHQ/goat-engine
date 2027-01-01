@@ -102,6 +102,23 @@ def _drift_problems(drift):
     return []
 
 
+def _run_folder_unsafe(run_dir):
+    """True when any run folder path component is a symlink.
+
+    The plain islink check misses a trailing slash spelling and
+    a symlinked parent component, so the path as given is
+    compared with its real path instead.
+    """
+    given = os.path.normpath(os.path.abspath(str(run_dir)))
+    return given != os.path.realpath(given)
+
+
+def _count_ok(value):
+    """Strict non negative authority count, capped."""
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and 0 <= value <= 1000000
+
+
 def _hash_file(path):
     """Raw-byte hash of one regular file, FIFO and size safe."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK
@@ -221,6 +238,7 @@ def _validate_rows(rows, reload_calls):
             odds = row.get("combined_odds")
             if not isinstance(odds, (int, float)) \
                     or isinstance(odds, bool) or odds <= 0 \
+                    or odds > 1000000 \
                     or odds != odds or odds == float("inf"):
                 _refuse("coded row combined odds malformed")
             if _drift_problems(row.get("reload_drift") or []):
@@ -315,8 +333,11 @@ def build_receipt(*, board_date, generation_id, settled_head,
     """Pure builder: verified rows and final bytes in, receipt out.
 
     Refuses by name on any contract break. Never mints, reloads,
-    sends or invents a category, code or sharp record.
+    sends or invents a category, code or sharp record. The run
+    folder binding is required, never optional.
     """
+    if run_dir is None or _run_folder_unsafe(run_dir):
+        _refuse("receipt builder is not bound to a run folder")
     receipt_path(".", board_date)
     if not isinstance(generation_id, str) or not generation_id.strip():
         _refuse("governing generation is absent")
@@ -361,9 +382,13 @@ def build_receipt(*, board_date, generation_id, settled_head,
                     "generation")
         if entry.get("reload_verified") is not True:
             _refuse("early carried code without reload proof")
+        try:
+            carried_code = booking_links.validate_share_code(
+                entry.get("code"))
+        except ValueError:
+            _refuse("early carried code malformed")
         carried.append({
-            "code": booking_links.validate_share_code(
-                entry.get("code")),
+            "code": carried_code,
             "source_generation": entry["source_generation"],
             "reason": entry.get("reason"),
             "reload_verified": True})
@@ -413,6 +438,8 @@ def _load_existing(path):
         with os.fdopen(fd, encoding="utf-8") as fh:
             fd = None
             return booking_journal.strict_json_load(fh)
+    except RecursionError:
+        _refuse("frozen receipt is malformed: nesting too deep")
     except ValueError as exc:
         _refuse("frozen receipt is malformed: %s" % exc)
     except OSError:
@@ -437,7 +464,7 @@ def freeze_receipt(run_dir, doc):
         _refuse("receipt document refused: %s" % "; ".join(problems))
     if len(json.dumps(doc).encode()) > MAX_RECEIPT_BYTES:
         _refuse("receipt document oversized; freeze refused")
-    if os.path.islink(str(run_dir)):
+    if _run_folder_unsafe(run_dir):
         _refuse("run folder is a symlink; freeze refused")
     path = receipt_path(run_dir, doc.get("board_date"))
     folder = os.path.realpath(str(run_dir))
@@ -451,7 +478,11 @@ def freeze_receipt(run_dir, doc):
     if os.path.islink(lock_path):
         _refuse("frozen receipt lock path is a symlink; refused")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR
+                 | os.O_NONBLOCK
                  | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        _refuse("frozen receipt lock path is not a file; refused")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         existing = _load_existing(path)
@@ -471,7 +502,7 @@ def delivery_receipt_problems(run_dir, *, board_date,
                               generation_id, settled_head=None,
                               live_head=None):
     """Named reasons delivery must wait; empty means gate passes."""
-    if os.path.islink(str(run_dir)):
+    if _run_folder_unsafe(run_dir):
         return ["run folder is a symlink; delivery refused"]
     try:
         path = receipt_path(run_dir, board_date)
@@ -632,8 +663,17 @@ def validate_receipt_doc(doc):
         problems.append("frozen receipt board date is not a "
                         "real calendar date")
     if doc.get("schema") != SCHEMA \
+            or type(doc.get("schema_version")) is not int \
             or doc.get("schema_version") != SCHEMA_VERSION:
         problems.append("frozen receipt schema mismatch")
+    try:
+        created = datetime.datetime.fromisoformat(
+            doc.get("created_at") or "")
+        if created.tzinfo is None:
+            raise ValueError("no timezone")
+    except (ValueError, TypeError):
+        problems.append("frozen receipt created_at is not a "
+                        "real timestamp")
     if not isinstance(doc.get("board_date"), str) \
             or not _DATE_RE.fullmatch(doc.get("board_date") or ""):
         problems.append("frozen receipt board date malformed")
@@ -669,16 +709,23 @@ def validate_receipt_doc(doc):
         if row.get("section") != section or row.get("slot") != slot \
                 or isinstance(row.get("slot"), bool):
             problems.append("frozen receipt row order broken")
-        if set(row) - {"section", "slot", "source_key",
-                       "display_name", "state", "row_id", "reason",
-                       "code", "link", "requested_leg_count",
-                       "booked_leg_count", "leg_set_hash",
-                       "leg_identity_hash", "combined_odds",
-                       "reload_verified", "reload_leg_count",
-                       "reload_drift", "journal_entry_id",
-                       "canonical_row_id"}:
-            problems.append("frozen receipt row extra fields")
         state = row.get("state")
+        base_fields = {"section", "slot", "source_key",
+                       "display_name", "state", "row_id"}
+        coded_fields = base_fields | {
+            "code", "link", "requested_leg_count",
+            "booked_leg_count", "leg_set_hash",
+            "leg_identity_hash", "combined_odds",
+            "reload_verified", "reload_leg_count",
+            "reload_drift", "journal_entry_id"}
+        expected_fields = {
+            "lawful_empty": base_fields | {"reason"},
+            "named_exception": base_fields | {"reason"},
+            "booked": coded_fields,
+            "alias": coded_fields | {"canonical_row_id"},
+        }.get(state)
+        if expected_fields is None or set(row) != expected_fields:
+            problems.append("frozen receipt row extra fields")
         if state not in STATES:
             problems.append("frozen receipt row unknown state")
             continue
@@ -738,6 +785,7 @@ def validate_receipt_doc(doc):
             odds = row.get("combined_odds")
             if not isinstance(odds, (int, float)) \
                     or isinstance(odds, bool) or odds <= 0 \
+                    or odds > 1000000 \
                     or odds != odds or odds in (float("inf"),):
                 problems.append("coded row combined odds malformed")
             problems.extend(_drift_problems(
@@ -812,22 +860,29 @@ def validate_receipt_doc(doc):
                     or entry["bytes"] > MAX_ARTEFACT_BYTES:
                 problems.append("frozen artefact entry malformed")
     coverage = doc.get("signed_final_coverage")
-    problems.extend(_scalar_record_problems(
-        "signed-final coverage", coverage))
     coverage = coverage if isinstance(coverage, dict) else {}
-    if coverage.get("uncovered") != 0 \
-            or isinstance(coverage.get("uncovered"), bool) \
+    if set(coverage) != {"signed_finals", "exact_covered",
+                         "exact_exceptions", "uncovered",
+                         "recount_ok"} \
+            or not all(_count_ok(coverage.get(field)) for field in
+                       ("signed_finals", "exact_covered",
+                        "exact_exceptions", "uncovered")) \
+            or coverage.get("uncovered") != 0 \
             or coverage.get("recount_ok") is not True:
         problems.append("signed-final coverage not exact")
     arbiter = doc.get("arbiter")
-    problems.extend(_scalar_record_problems("Arbiter", arbiter))
     arbiter = arbiter if isinstance(arbiter, dict) else {}
-    if not isinstance(arbiter.get("degraded"), bool) \
-            or not isinstance(arbiter.get("decided"), int) \
-            or isinstance(arbiter.get("decided"), bool) \
-            or arbiter.get("decided", -1) < 0 \
+    if set(arbiter) != {"degraded", "decided", "routed",
+                        "degraded_count", "judge_claim_allowed",
+                        "label"} \
+            or not isinstance(arbiter.get("degraded"), bool) \
+            or not all(_count_ok(arbiter.get(field)) for field in
+                       ("decided", "routed", "degraded_count")) \
             or not isinstance(arbiter.get("judge_claim_allowed"),
-                              bool):
+                              bool) \
+            or not isinstance(arbiter.get("label"), str) \
+            or len(arbiter.get("label") or "") > 200 \
+            or _feeling_lucky(arbiter.get("label")):
         problems.append("Arbiter authority record absent")
     if arbiter.get("degraded") is True and (
             arbiter.get("judge_claim_allowed") is not False
@@ -835,10 +890,15 @@ def validate_receipt_doc(doc):
                 arbiter.get("label") or "")):
         problems.append("degraded Arbiter judge claim forged")
     enrichment = doc.get("enrichment")
-    problems.extend(_scalar_record_problems(
-        "enrichment census", enrichment))
     enrichment = enrichment if isinstance(enrichment, dict) else {}
-    if enrichment.get("generation_id") != doc.get("generation_id"):
+    if set(enrichment) != {"generation_id", "queried", "answered",
+                           "consumed", "pending", "unavailable"} \
+            or not all(_count_ok(enrichment.get(field))
+                       for field in ("queried", "answered",
+                                     "consumed", "pending",
+                                     "unavailable")) \
+            or enrichment.get("generation_id") != \
+            doc.get("generation_id"):
         problems.append("enrichment census generation mismatch")
     groups = doc.get("alias_groups")
     rebuilt = {}
@@ -860,6 +920,7 @@ def validate_receipt_doc(doc):
     if groups != expected_groups:
         problems.append("alias groups disagree with rows")
     carried = doc.get("early_carried")
+    carried_codes = set()
     if not isinstance(carried, list) or len(carried) > 63:
         problems.append("early carried record malformed")
     else:
@@ -875,21 +936,37 @@ def validate_receipt_doc(doc):
                     or _feeling_lucky(entry["source_generation"]) \
                     or entry["source_generation"] == \
                     doc.get("generation_id") \
-                    or (entry.get("reason") is not None and (
-                        not isinstance(entry["reason"], str)
-                        or len(entry["reason"]) > 500
-                        or _feeling_lucky(entry["reason"]))):
+                    or not isinstance(entry.get("reason"), str) \
+                    or not entry["reason"].strip() \
+                    or len(entry["reason"]) > 500 \
+                    or _feeling_lucky(entry["reason"]):
                 problems.append("early carried provenance broken")
                 break
             try:
-                booking_links.validate_share_code(entry.get("code"))
+                carried_code = booking_links.validate_share_code(
+                    entry.get("code"))
             except ValueError:
                 problems.append("early carried code malformed")
                 break
+            if carried_code in booked \
+                    or carried_code in carried_codes:
+                problems.append("early carried code duplicates a "
+                                "booked code")
+                break
+            carried_codes.add(carried_code)
     supersedes = doc.get("supersedes")
-    if supersedes is not None:
-        problems.extend(_scalar_record_problems(
-            "supersedes", supersedes))
+    if supersedes is not None and (
+            not isinstance(supersedes, dict) or not supersedes
+            or set(supersedes) - {"generation_id", "content_hash"}
+            or ("generation_id" in supersedes and (
+                not isinstance(supersedes["generation_id"], str)
+                or len(supersedes["generation_id"]) > 200
+                or _feeling_lucky(supersedes["generation_id"])))
+            or ("content_hash" in supersedes and (
+                not isinstance(supersedes["content_hash"], str)
+                or not _SHA_RE.fullmatch(
+                    supersedes["content_hash"])))):
+        problems.append("supersedes record malformed")
     return problems
 
 
@@ -928,7 +1005,9 @@ def expected_release(run_dir):
         fd = os.open(record, os.O_RDONLY | os.O_NONBLOCK
                      | getattr(os, "O_NOFOLLOW", 0))
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) \
+                    or info.st_size > MAX_RECEIPT_BYTES:
                 return None, None
             with os.fdopen(fd, encoding="utf-8") as fh:
                 fd = None
@@ -936,7 +1015,8 @@ def expected_release(run_dir):
         finally:
             if fd is not None:
                 os.close(fd)
-    except (ValueError, OSError, AttributeError):
+    except (ValueError, OSError, AttributeError,
+            RecursionError):
         return None, None
     if not isinstance(recorded, dict):
         return None, None
@@ -961,7 +1041,7 @@ def freeze_board_receipt(run_dir, *, board_date, generation_id,
     by reading back. The board owner calls this exactly once in
     packet order; it never mints, reloads or sends.
     """
-    if os.path.islink(str(run_dir)):
+    if _run_folder_unsafe(run_dir):
         _refuse("run folder is a symlink; freeze refused")
     head, digest = expected_release(run_dir)
     if not head or not digest:

@@ -103,6 +103,7 @@ def build(run_dir, **over):
                     "answered": 4, "consumed": 2, "pending": 6,
                     "unavailable": 4})
     kw.update(over)
+    kw.setdefault("run_dir", run_dir)
     return receipt_mod.build_receipt(**kw)
 
 
@@ -536,6 +537,108 @@ class FrozenReceiptTest(unittest.TestCase):
         problems = receipt_mod.delivery_receipt_problems(
             self.dir, board_date=DATE, generation_id=GEN)
         self.assertTrue(problems)
+
+    def test_31_state_inapplicable_row_fields_refuse(self):
+        big = "Feeling Lucky " + "x" * 5000
+        cases = [
+            lambda d: d["rows"][12].update(reason=big),
+            lambda d: d["rows"][12].update(canonical_row_id=big),
+            lambda d: d["rows"][0].update(
+                combined_odds=big, journal_entry_id=big,
+                reload_drift=[big], requested_leg_count=big,
+                leg_set_hash=big, canonical_row_id=[big]),
+            lambda d: d["rows"][13].pop("canonical_row_id"),
+            lambda d: d["rows"][0].pop("reason"),
+        ]
+        for mutate in cases:
+            self.assertTrue(self._forged_problems(mutate), mutate)
+
+    def test_32_authority_exact_fields_and_counts(self):
+        cases = [
+            lambda d: d["arbiter"].update(note="invented"),
+            lambda d: d["arbiter"].update(routed="seventy"),
+            lambda d: d["arbiter"].update(routed=-1),
+            lambda d: d["arbiter"].update(decided=10 ** 4000),
+            lambda d: d["signed_final_coverage"].update(
+                signed_finals="two"),
+            lambda d: d["signed_final_coverage"].update(
+                exact_covered=-1),
+            lambda d: d["signed_final_coverage"].update(
+                uncovered=0.0),
+            lambda d: d["enrichment"].update(queried="ten"),
+            lambda d: d["enrichment"].update(pending=-1),
+            lambda d: d["enrichment"].update(consumed=99999,
+                                              extra=1),
+            lambda d: d.update(supersedes={"note": "invented"}),
+            lambda d: d.update(schema_version=True),
+            lambda d: d.update(created_at="not-a-time"),
+            lambda d: d["rows"][12].update(
+                combined_odds=10 ** 4000),
+            lambda d: d.update(early_carried=[{
+                "code": "ABC123", "source_generation": "early",
+                "reason": "carried", "reload_verified": True}]),
+            lambda d: d.update(early_carried=[{
+                "code": "XYZ789", "source_generation": "early",
+                "reason": None, "reload_verified": True}]),
+        ]
+        for mutate in cases:
+            self.assertTrue(self._forged_problems(mutate), mutate)
+        doc = build(self.dir, supersedes={
+            "generation_id": "2027-01-01-early-000000-abcdef01",
+            "content_hash": "e" * 64})
+        self.assertEqual(doc["supersedes"]["generation_id"],
+                         "2027-01-01-early-000000-abcdef01")
+
+    def test_33_deep_nesting_refuses_by_name(self):
+        doc = build(self.dir)
+        receipt_mod.freeze_receipt(self.dir, doc)
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        nested = "[" * 60000 + "]" * 60000
+        with open(path, "w") as fh:
+            fh.write('{"schema": "%s", "extra": %s}'
+                     % (receipt_mod.SCHEMA, nested))
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems)
+        record = os.path.join(tempfile.mkdtemp(),
+                              "deep_release.json")
+        with open(record, "w") as fh:
+            fh.write('{"sha": %s}' % nested)
+        os.environ.pop("GOAT_RELEASE_SHA", None)
+        os.environ.pop("GOAT_RELEASE_DIGEST", None)
+        os.environ["GOAT_RELEASE_RECORD"] = record
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems)
+
+    def test_34_symlink_spellings_refuse(self):
+        doc = build(self.dir)
+        receipt_mod.freeze_receipt(self.dir, doc)
+        link = os.path.join(self.dir, "linkdir")
+        os.symlink(self.dir, link)
+        for spelling in (link, link + "/", os.path.join(link, ".")):
+            problems = receipt_mod.delivery_receipt_problems(
+                spelling, board_date=DATE, generation_id=GEN)
+            self.assertTrue(problems, spelling)
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                receipt_mod.freeze_receipt(spelling, doc)
+
+    def test_35_builder_bound_and_named_refusals(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, early_carried=[{
+                "code": "not a code!", "source_generation": "early",
+                "reason": "carried", "reload_verified": True}])
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, created_at="not-a-time")
+        paths = artefacts(self.dir)
+        other = tempfile.mkdtemp()
+        for name, path in list(paths.items()):
+            moved = os.path.join(other, os.path.basename(path))
+            with open(path, "rb") as src, open(moved, "wb") as dst:
+                dst.write(src.read())
+            paths[name] = moved
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, artefact_paths=paths)
 
 
 if __name__ == "__main__":
