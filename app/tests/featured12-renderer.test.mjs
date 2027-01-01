@@ -1,6 +1,6 @@
 // Featured 12 renderer tests. The served featured surface is
 // rebuilt from an allowlist: forged codes and links are stripped,
-// Feeling Lucky stays WhatsApp only with no code or legs, free
+// Feeling Lucky is never a row, slot 12 is a named exception, free
 // trial gets no featured codes or legs, and the subscriber files
 // render featured before adopted 51. No merge, deploy or payment.
 import { test } from 'node:test';
@@ -51,10 +51,18 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(double.status, 'EMPTY');
   assert.deepEqual(double.legs, []);
   assert.match(double.shortfallReason, /code was invalid/);
-  const lucky = featured.slips.at(-1);
-  assert.equal(lucky.status, 'whatsapp_only');
-  assert.equal(lucky.code, null);
-  assert.deepEqual(lucky.legs, []);
+  assert.equal(JSON.stringify(featured).includes('TEST01'), false);
+  assert.ok(featured.slips.every(
+    (x) => x.rowId === `featured12_${x.key}`
+      && x.section === 'featured12' && x.sourceKey === x.key));
+  const slot12 = featured.slips.at(-1);
+  assert.equal(slot12.key, 'slot12_pending_category');
+  assert.equal(slot12.rowId, 'featured12_slot12_pending_category');
+  assert.equal(slot12.slot, 12);
+  assert.equal(slot12.status, 'NAMED_EXCEPTION');
+  assert.equal(slot12.code, null);
+  assert.equal(slot12.loadUrl, null);
+  assert.deepEqual(slot12.legs, []);
 });
 
 test('paid tier serves featured, free trial serves none', () => {

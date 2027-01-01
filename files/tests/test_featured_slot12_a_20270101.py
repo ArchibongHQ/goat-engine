@@ -1,0 +1,78 @@
+# Test-change-reason: Peter slot 12 Option A, 1 Jan 2027. Feeling Lucky
+# leaves the bookable Featured registry, twelfth row is a named
+# exception until Peter names its category, hard refusal on board path.
+import os, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import featured12_builder as f
+
+NOW = "2027-01-01T01:30:00+01:00"
+
+class Slot12A(unittest.TestCase):
+    def test_registry_twelve_rows_no_feeling_lucky(self):
+        r = f.build_featured12([], NOW)
+        self.assertEqual(len(r["slips"]), 12)
+        keys = [s["key"] for s in r["slips"]]
+        self.assertNotIn("feeling_lucky_whatsapp", keys)
+        self.assertNotIn("feeling_lucky", keys)
+        self.assertEqual(keys[-1], "slot12_pending_category")
+        slot12 = r["slips"][-1]
+        self.assertEqual(slot12["name"], "Featured Slot 12")
+        self.assertEqual(slot12["status"], "NAMED_EXCEPTION")
+        self.assertFalse(slot12["booking_eligible"])
+        self.assertEqual(slot12["legs"], [])
+        self.assertIsNone(slot12["booking_code"])
+        self.assertIn("category not named", slot12["shortfall_reason"])
+
+    def test_namespace_identity_every_row(self):
+        r = f.build_featured12([], NOW)
+        row_ids = [s["row_id"] for s in r["slips"]]
+        self.assertEqual(len(set(row_ids)), 12)
+        self.assertTrue(all(x.startswith("featured12_") for x in row_ids))
+        self.assertEqual(r["presentation_order"], row_ids)
+        for i, s in enumerate(r["slips"], 1):
+            self.assertEqual(s["section"], "featured12")
+            self.assertEqual(s["slot"], i)
+            self.assertEqual(s["source_key"], s["key"])
+            self.assertEqual(s["row_id"], "featured12_" + s["key"])
+
+    def test_forged_feeling_lucky_never_mints_links_renders(self):
+        leg = {"event_id": "sr:match:1", "fixture": "A v B",
+               "market": "Over/Under", "outcome": "Over 1.5",
+               "specifier": "", "bookie_odds": 1.7, "model_prob": .7}
+        for key in ("feeling_lucky_whatsapp", "feeling_lucky",
+                    "featured12_feeling_lucky_whatsapp"):
+            board = {"slips": [{"key": key, "name": "Feeling Lucky",
+                     "type": "external_dispatch", "status": "BOOKED",
+                     "booking_eligible": True, "legs": [leg],
+                     "legs_count": 1, "target_legs": 1,
+                     "combined_odds": 1.7, "joint_hit_prob": .7,
+                     "slip_ev": .19, "booking_code": "ABC123",
+                     "sportybet_link": "https://sportybet.example/ABC123"}]}
+            calls = []
+            out = f.book_featured12(
+                board, lambda l: {"odds": 1.7},
+                lambda chunk: calls.append(chunk) or "XYZ789",
+                now=NOW, link_builder=lambda c: "https://x/" + c)
+            self.assertEqual(calls, [], key)
+            slip = out["slips"][0]
+            self.assertIsNone(slip["booking_code"], key)
+            self.assertEqual(slip["booking_codes"], [], key)
+            self.assertFalse(slip.get("sportybet_link"), key)
+            self.assertEqual(out["booking_codes"], [], key)
+            self.assertNotIn("ABC123", out["presentation_html"], key)
+            self.assertNotIn("XYZ789", out["presentation_html"], key)
+            self.assertNotIn("sportybet.example", out["presentation_html"], key)
+
+    def test_render_strips_forged_code_and_link(self):
+        board = {"slips": [{"key": "feeling_lucky_whatsapp",
+                 "name": "Feeling Lucky", "status": "BOOKED",
+                 "legs": [], "legs_count": 0, "target_legs": 5,
+                 "combined_odds": 10, "joint_hit_prob": .6,
+                 "slip_ev": .1, "booking_code": "ABC123",
+                 "sportybet_link": "https://sportybet.example/ABC123"}]}
+        html = f.render_featured12_html(board)
+        self.assertNotIn("ABC123", html)
+        self.assertNotIn("sportybet.example", html)
+
+if __name__ == "__main__":
+    unittest.main()

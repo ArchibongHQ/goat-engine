@@ -151,7 +151,7 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
       && sameFeatured(paid.featured12, paidFeatured)
       && featuredSlips(paid.featured12).length === 12
       && featuredSlips(paid.featured12).at(-1)?.key
-        === 'feeling_lucky_whatsapp'
+        === 'slot12_pending_category'
       && featuredSlips(paid.featured12).at(-1)?.code === null
       && noHostile(paid)
       && featuredEmpty(withheldFree.featured12) && noHostile(withheldFree)
@@ -273,7 +273,7 @@ export function observeDashboardSource(options = {}) {
     && freeFeatured.length === 12
     && freeFeatured.every((x) => x.code === null
       && Array.isArray(x.legs) && x.legs.length === 0)
-    && paidFeatured.at(-1)?.key === 'feeling_lucky_whatsapp'
+    && paidFeatured.at(-1)?.key === 'slot12_pending_category'
     && paidFeatured.at(-1)?.code === null;
   // Board-view fencing alone is not dashboard evidence: probe
   // createDashboard itself with a raw provider board.

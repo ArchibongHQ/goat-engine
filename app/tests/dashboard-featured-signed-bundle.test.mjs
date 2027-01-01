@@ -79,7 +79,8 @@ test('signed payload allowlist carries featured 12, hostile stripped', () => {
     assert.deepEqual(double.legs, [], place);
     assert.equal(double.combinedOdds, null, place);
     const lucky = featured.slips.at(-1);
-    assert.equal(lucky.status, 'whatsapp_only', place);
+    assert.equal(lucky.key, 'slot12_pending_category', place);
+    assert.equal(lucky.status, 'NAMED_EXCEPTION', place);
     assert.equal(lucky.code, null, place);
     assert.deepEqual(lucky.legs, [], place);
     const text = JSON.stringify(clean);

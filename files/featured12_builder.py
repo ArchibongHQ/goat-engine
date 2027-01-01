@@ -33,9 +33,39 @@ CATS = [
  ("xg_edge_6","xG Edge 6","accumulator",4,6,6,1.55,2.05,8.0,25.0,.03,.55,dict(league=2,family=.40,rank=("ev","prob"),xg_sample=5)),
  ("halves_tempo_6","Halves & Tempo 6","accumulator",4,6,6,1.45,1.85,8.0,22.0,.025,.60,dict(league=2,family=.50,rank=("ev","prob"),families=("1h over 0.5","2h over 0.5","2h over 1.5","both halves over 0.5 yes"))),
  ("lottery_ticket","Lottery Ticket (Priority)","accumulator",12,18,20,1.28,1.75,100.0,1000.0,.015,.60,dict(tier=1,league=3,family=.40,rank=("ev","prob"),supported=True,no_disagree=True)),
- ("feeling_lucky_whatsapp","Feeling Lucky (WhatsApp)","external_dispatch",3,5,5,1.55,2.00,8.0,20.0,.04,.62,dict(signed=True,league=1,family=.40,rank=("ev","prob"),buffer=10)),
+ ("slot12_pending_category","Featured Slot 12","named_exception",0,0,0,None,None,None,None,0.0,0.0,dict(named_exception="slot12_category_not_named",rank=("ev","prob"))),
 ]
 SPEC={c[0]:c for c in CATS}
+SLOT={c[0]:i for i,c in enumerate(CATS,1)}
+# Feeling Lucky is WhatsApp only and never a board row (Peter slot 12
+# Option A, 1 Jan 2027). Any of these identities reaching the board
+# path refuses mint, link and code rendering, namespaced or not.
+FEELING_LUCKY_KEYS={"feeling_lucky","feeling_lucky_whatsapp",
+ "featured12_feeling_lucky","featured12_feeling_lucky_whatsapp"}
+
+def row_identity(key):
+    """Namespaced Featured identity: row_id, section, slot, source_key.
+
+    Inputs: a registry source key. Outputs: identity dict, or None for
+    a key outside the registry. Never guesses a bare slug into a row.
+    """
+    if key not in SLOT: return None
+    return {"row_id":"featured12_"+key,"section":"featured12",
+            "slot":SLOT[key],"source_key":key}
+
+def _is_feeling_lucky(slip):
+    """True when a slip claims the WhatsApp-only product, any spelling."""
+    if not isinstance(slip,dict): return False
+    for field in ("key","source_key","row_id","category"):
+        v=slip.get(field)
+        if isinstance(v,str) and v.strip().lower() in FEELING_LUCKY_KEYS:
+            return True
+    return slip.get("type")=="external_dispatch"
+
+def _with_identity(row):
+    ident=row_identity(row.get("key"))
+    if ident: row.update(ident)
+    return row
 
 def _f(v):
     if isinstance(v,bool): return None
@@ -381,6 +411,15 @@ def _metrics(legs):
 
 def _compile(spec,pool,usage,rejected):
     key,name,typ,mn,target,mx,lo,hi,clo,chi,_,_,x=spec
+    if typ=="named_exception":
+        # Lawful twelfth row, named exception until Peter names its
+        # category definition. No selection rule is invented here.
+        return _with_identity({"key":key,"name":name,"type":typ,
+          "status":"NAMED_EXCEPTION","legs":[],"legs_count":0,
+          "target_legs":0,"combined_odds":0,"joint_hit_prob":0,
+          "slip_ev":None,"booking_code":None,"booking_codes":[],
+          "booking_eligible":False,
+          "shortfall_reason":"Featured slot 12 category not named yet; named exception row, never padded, Feeling Lucky stays WhatsApp only"})
     cand=[]
     for leg in pool:
         r=_cat_reject(leg,spec,usage)
@@ -431,19 +470,19 @@ def _compile(spec,pool,usage,rejected):
     elif chi is not None and comb>chi: reason="combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="joint probability below floor"
     if reason:
-        return {"key":key,"name":name,"type":typ,"status":"EMPTY","legs":[],"legs_count":0,
+        return _with_identity({"key":key,"name":name,"type":typ,"status":"EMPTY","legs":[],"legs_count":0,
           "target_legs":target,"combined_odds":0,"joint_hit_prob":0,"slip_ev":None,
-          "shortfall_reason":reason,"booking_code":None,"booking_eligible":False}
+          "shortfall_reason":reason,"booking_code":None,"booking_eligible":False})
     status="BOOKED" if len(selected)>=target else "SHORT_SHIPPED"
     if typ=="accumulator":
         for l in selected: usage[l["event_id"]]=usage.get(l["event_id"],0)+1
-    return {"key":key,"name":name,"type":typ,"status":status,"legs":selected,
+    return _with_identity({"key":key,"name":name,"type":typ,"status":status,"legs":selected,
       "legs_count":len(selected),"target_legs":target,"combined_odds":comb,
       "joint_hit_prob":joint,"slip_ev":sev,
       "shortfall_reason":None if status=="BOOKED" else "pool exhausted at %d lawful legs, never padded"%len(selected),
       "booking_code":None,"booking_eligible":True,
       "guidance":{"singles_stake_pct":[1,2],"accumulator_stake_pct":[.25,.5],
-                  "bonus_adjusted_ev":"verified bonus terms required, otherwise Not publicly available"}}
+                  "bonus_adjusted_ev":"verified bonus terms required, otherwise Not publicly available"}})
 
 def build_featured12(raw_legs,now=None):
     """Build featured12 only; caller keeps adopted51 unchanged."""
@@ -470,14 +509,21 @@ def build_featured12(raw_legs,now=None):
       "board_status":"ACTIVE" if booked>=4 else "PARTIAL",
       "pool_audit":{"total_evaluated":len(legs),"admitted_count":len(pool),"rejected_count":len(rejected)},
       "slips":slips,"rejected_audit_log":rejected,"overlap_usage":usage,
-      "presentation_order":[s["key"] for s in slips],
+      "presentation_order":[s["row_id"] for s in slips],
       "probability_label":"judgement, calibration proof pending"}
     board["presentation_html"]=render_featured12_html(board)
     return board
 
 def rebind_featured(slip,live,now=None):
     """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
-    now=_parse_dt(now) or datetime.now(timezone.utc); spec=SPEC.get((slip or {}).get("key"))
+    now=_parse_dt(now) or datetime.now(timezone.utc)
+    if _is_feeling_lucky(slip):
+        return {**slip,"status":"NAMED_EXCEPTION","legs":[],"legs_count":0,
+                "combined_odds":0,"joint_hit_prob":0,"slip_ev":None,
+                "booking_code":None,"booking_codes":[],
+                "sportybet_link":None,"booking_eligible":False,
+                "shortfall_reason":"Feeling Lucky is WhatsApp only and never a board row"}
+    spec=SPEC.get((slip or {}).get("key"))
     if spec is None:
         return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
@@ -521,6 +567,11 @@ def render_featured12_html(board):
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
     for slip in slips:
+        if _is_feeling_lucky(slip):
+            # Hard render refusal: no code, link or legs outside WhatsApp.
+            out.append('<article class="featured-slip"><h3>Feeling Lucky</h3>'
+              '<p>WhatsApp only. Never served on the board.</p></article>')
+            continue
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
             title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
@@ -549,13 +600,23 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
+        if _is_feeling_lucky(slip):
+            # Hard mint and link refusal, zero booking calls.
+            slip["status"]="NAMED_EXCEPTION"; slip["legs"]=[]
+            slip["legs_count"]=0; slip["booking_eligible"]=False
+            slip["booking_code"]=None; slip["booking_codes"]=[]
+            slip["sportybet_link"]=None
+            slip["shortfall_reason"]="Feeling Lucky is WhatsApp only and never a board row"
+            continue
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            slip["sportybet_link"]=None
             continue
         rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
         slip.update(rebound)
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
+            slip["sportybet_link"]=None
             continue
         chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
         slip_codes=[]

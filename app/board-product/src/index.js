@@ -707,8 +707,9 @@ const boundIds = (value) => Array.isArray(value)
 // carry the strict featured view beside adopted 51, rebuilt from
 // an allowlist so a hand-made board cannot smuggle codes, links,
 // audit logs or presentation HTML to subscribers or into a signed
-// payload. Feeling Lucky stays WhatsApp only: its row is named
-// with no code and no legs. Codes ride only when shape valid on
+// payload. Feeling Lucky is WhatsApp only and never a row
+// (Peter slot 12 Option A): slot 12 is a named exception row
+// until Peter names its category, with no code and no legs. Codes ride only when shape valid on
 // a booked or short-shipped slip, legs and combined odds ride
 // only with that code, and the SportyBet link is rebuilt from
 // the code, never trusted from the row.
@@ -724,10 +725,10 @@ export const FEATURED12_DEFS = Object.freeze([
   ['xg_edge_6', 'xG Edge 6'],
   ['halves_tempo_6', 'Halves & Tempo 6'],
   ['lottery_ticket', 'Lottery Ticket (Priority)'],
-  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+  ['slot12_pending_category', 'Featured Slot 12'],
 ].map((row) => Object.freeze(row)));
 const FEATURED_STATUSES = new Set(
-  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
@@ -757,10 +758,14 @@ export function cleanFeatured12(raw) {
   }
   const slips = FEATURED12_DEFS.map(([key, name]) => {
     const slip = byKey.get(key) || {};
-    if (key === 'feeling_lucky_whatsapp') {
-      return { key, name, status: 'whatsapp_only', code: null,
-        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
-        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+    const identity = { rowId: `featured12_${key}`,
+      section: 'featured12', slot: FEATURED12_DEFS.findIndex(
+        ([k]) => k === key) + 1, sourceKey: key };
+    if (key === 'slot12_pending_category') {
+      return { key, name, ...identity, status: 'NAMED_EXCEPTION',
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null,
+        shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
@@ -783,7 +788,7 @@ export function cleanFeatured12(raw) {
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
         ?? readField(slip, 'shortfallReason'), 240);
-    return { key, name, status, code,
+    return { key, name, ...identity, status, code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
@@ -812,8 +817,8 @@ export const emptyFeatured12 = (reason) => ({
   slips: cleanFeatured12(null).slips.map((x) => ({
     ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
     combinedOdds: null,
-    status: x.key === 'feeling_lucky_whatsapp'
-      ? 'whatsapp_only' : 'EMPTY' })),
+    status: x.key === 'slot12_pending_category'
+      ? 'NAMED_EXCEPTION' : 'EMPTY' })),
   note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
 // Lane 4877: own keys read with an early stop, never a full
 // Object.keys enumeration sliced after the fact. Excess keys

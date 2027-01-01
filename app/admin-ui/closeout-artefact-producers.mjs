@@ -172,14 +172,14 @@ export function produceMobileProofArtefact(capture, options = {}) {
 const EMPTY_ROW_STATUSES = new Set([
   'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
   'shadow-stripped', 'retired-stripped', 'unknown-stripped',
-  'not-live', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+  'not-live', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION', 'whatsapp_only',
 ]);
 // The explicit-empty subset: the only statuses an unnamed row may
 // carry and stay out, because an unnamed row has no category
 // identity and a non-empty status on it is a malformed board row,
 // not a placeholder. Named rows may stay out on the wider set.
 const EXPLICIT_EMPTY_STATUSES = new Set([
-  'empty', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+  'empty', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION', 'whatsapp_only',
 ]);
 function bookedPopulation(board) {
   const featured = board?.featured12;
