@@ -3304,7 +3304,7 @@ test('round57 builder suffix and long varied', () => {
   const prefix = 'Featured slot 12 category not named yet; '
     + 'named exception row, never padded';
   for (const suffix of [' ing cky lu', ' feeling lucky',
-      ' whatsapp', ' FORGE1']) {
+      ' whatsapp', ' forged1']) {
     const rows = [row({ narrative_summary: 'fe el' }),
       { ...slot12, shortfall_reason: prefix + suffix }];
     assert.equal(served(rows).includes('TEST09'), false, suffix);
