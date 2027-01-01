@@ -199,7 +199,7 @@ test('alias codes and featured rows join the booked population', () => {
     featured12: {
       slips: [
         { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
-        { key: 'goal_rush', status: 'EMPTY', code: null },
+        { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'EMPTY', code: null },
         {
           key: 'signed_final_4', row_id: 'featured12_signed_final_4',
           section: 'featured12', slot: 12,
@@ -216,7 +216,7 @@ test('alias codes and featured rows join the booked population', () => {
   const produced = produceBookingReceipts(aliased, [
     ...reload,
     {
-      category: 'featured12:value_six', code: 'ABC123',
+      category: 'featured12_value_six', code: 'ABC123',
       generation_id: 'g1', booking_reload_exact: true,
     },
   ]);
@@ -228,8 +228,8 @@ test('alias codes and featured rows join the booked population', () => {
       code: 'RETNXD', generation_id: 'g1', booking_reload_exact: true,
     },
     {
-      category: 'featured12:value_six',
-      categories: ['featured12:value_six'], code: 'ABC123',
+      category: 'featured12_value_six',
+      categories: ['featured12_value_six'], code: 'ABC123',
       generation_id: 'g1', booking_reload_exact: true,
     },
   ]);
@@ -388,7 +388,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
     { slips: [...board.slips,
       { status: 'empty', code: null, legs: [{ fixture: 'A vs B' }] }] },
     { featured12: { slips: [
-      { key: 'goal_rush', status: 'EMPTY', code: null,
+      { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'EMPTY', code: null,
         legs: [{ fixture: 'A vs B' }] }] } },
     { featured12: { slips: [
       { status: 'UNAVAILABLE', code: null, legs: 1 }] } },
@@ -424,7 +424,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
         legs: 0 },
       { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
     featured12: { slips: [
-      { key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
+      { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
       { key: 'signed_final_4', row_id: 'featured12_signed_final_4',
         section: 'featured12', slot: 12,
         source_key: 'signed_final_4', status: 'EMPTY',

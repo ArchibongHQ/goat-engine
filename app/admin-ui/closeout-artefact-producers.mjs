@@ -165,22 +165,35 @@ export function produceMobileProofArtefact(capture, options = {}) {
 // served slips and the adopted 51 surface print empty, short or
 // alias, locked, benchmark, print-only, shadow, retired,
 // unknown and not-live rows with no code by design, and the
-// featured surface prints EMPTY, UNAVAILABLE and the WhatsApp
-// only row. Anything outside this vocabulary with no code is
+// featured surface prints EMPTY, UNAVAILABLE and NAMED_EXCEPTION.
+// Feeling Lucky is WhatsApp only, never a board row, and refuses
+// by name in any container. Anything outside this vocabulary is
 // unrecognised and refuses, so a status this producer does not
 // understand can never be silently treated as an empty row.
 const EMPTY_ROW_STATUSES = new Set([
   'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
   'shadow-stripped', 'retired-stripped', 'unknown-stripped',
-  'not-live', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+  'not-live', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION',
 ]);
 // The explicit-empty subset: the only statuses an unnamed row may
 // carry and stay out, because an unnamed row has no category
 // identity and a non-empty status on it is a malformed board row,
 // not a placeholder. Named rows may stay out on the wider set.
 const EXPLICIT_EMPTY_STATUSES = new Set([
-  'empty', 'EMPTY', 'UNAVAILABLE', 'whatsapp_only',
+  'empty', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION',
 ]);
+const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
+  'steady_5', 'goal_rush', 'lottery_ticket', 'double_pick']);
+const normaliseIdentityText = (value) => typeof value === 'string'
+  ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/\s+/g, ' ') : '';
+const isFeelingLuckyClaim = (row) => [
+  'feeling lucky', 'feeling lucky whatsapp',
+  'featured12 feeling lucky',
+  'featured12 feeling lucky whatsapp',
+].some((form) => [row?.row_id, row?.source_key, row?.key,
+  row?.category, row?.name]
+  .some((value) => normaliseIdentityText(value) === form));
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
@@ -192,30 +205,48 @@ function bookedPopulation(board) {
   const rows = [
     ...containers[0].map((row) => {
       const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs,
+        isFeelingLuckyClaim(r), false, false];
     }),
     ...containers[1].map((row) => {
       const r = obj(row);
-      return [r?.category, r?.code, r?.status, r !== null, r?.legs];
+      return [r?.category, r?.code, r?.status, r !== null, r?.legs,
+        isFeelingLuckyClaim(r), false, false];
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
       const key = r?.source_key ?? r?.key ?? r?.category;
-      // Row identity wins when present; the prefixed source key is
-      // the legacy form. Feeling Lucky is WhatsApp only, never a
-      // board row, so a claimed row refuses by name below.
+      // One identity form everywhere: featured12_<source_key>.
+      // A bare colliding slug with no row identity refuses; it is
+      // never guessed into the Featured section.
       const identity = nonEmpty(r?.row_id) ? r.row_id
-        : nonEmpty(key) ? `featured12:${key}` : key;
+        : nonEmpty(key) ? `featured12_${key}` : key;
+      const mismatch = (nonEmpty(r?.row_id)
+          && r.row_id !== `featured12_${key}`)
+        || (r?.source_key != null && r.source_key !== key)
+        || (r?.key != null && r.key !== key)
+        || (r?.category != null && r.category !== key)
+        || (r?.section != null && r.section !== 'featured12')
+        || (!nonEmpty(r?.row_id) && r?.section !== 'featured12'
+          && FEATURED_COLLIDING.has(key));
       return [
         identity, r?.code, r?.status, r !== null, r?.legs,
-        key === 'feeling_lucky_whatsapp'
-          || r?.row_id === 'featured12_feeling_lucky_whatsapp',
+        isFeelingLuckyClaim(r), mismatch, true,
       ];
     }),
   ];
   const byCategory = new Map();
-  for (const [category, code, status, isRecord, legs, feeling] of rows) {
+  const seenCategories = new Set();
+  for (const [category, code, status, isRecord, legs, feeling,
+    mismatch, isFeatured] of rows) {
     if (feeling) return 'booking_receipts_feeling_lucky_board_refused';
+    if (mismatch) return 'booking_receipts_board_row_malformed';
+    if (isFeatured && nonEmpty(category)) {
+      if (seenCategories.has(category)) {
+        return 'booking_receipts_board_row_malformed';
+      }
+      seenCategories.add(category);
+    }
     const codeless = code === null || code === undefined || code === '';
     if (!isRecord) return 'booking_receipts_board_row_malformed';
     // Legs ride as a list on the featured surface and as a

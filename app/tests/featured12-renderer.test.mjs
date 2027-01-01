@@ -58,7 +58,7 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(slot12.section, 'featured12');
   assert.equal(slot12.slot, 12);
   assert.equal(slot12.source_key, 'signed_final_4');
-  assert.equal(slot12.status, 'EMPTY');
+  assert.equal(slot12.status, 'NAMED_EXCEPTION');
   assert.equal(slot12.code, null);
   assert.deepEqual(slot12.legs, []);
   assert.equal(JSON.stringify(featured).includes('TEST01'), false);
@@ -87,7 +87,7 @@ test('subscriber files render featured before adopted 51', () => {
     < html.indexOf('id="boardSlips"'));
   assert.match(js, /function featured12Cards/);
   assert.match(js, /featured12Cards\(b\.featured12\)/);
-  assert.match(js, /feeling_lucky_whatsapp/);
+  assert.match(js, /feeling lucky whatsapp/);
 });
 
 test('empty, unavailable and invalid-code rows serve no legs', () => {
@@ -503,3 +503,43 @@ test('paren field, comment terminator, keyword name leak nothing',
         true, code);
     }
   });
+
+test('primary state and alias survive the served allowlist', () => {
+  const featured = cleanFeatured12({ slips: [
+    { key: 'steady_5', row_id: 'featured12_steady_5',
+      section: 'featured12', slot: 5, source_key: 'steady_5',
+      name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123',
+      primary_state: 'alias', alias_of: 'featured12_double_pick',
+      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
+  ] });
+  const row = featured.slips[4];
+  assert.equal(row.primary_state, 'alias');
+  assert.equal(row.alias_of, 'featured12_double_pick');
+  assert.equal(featured.slips[0].primary_state, 'lawful_empty');
+});
+
+test('duplicate, wrong slot and mismatched identity refuse by name', () => {
+  const claim = { key: 'single_pick', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'ABC123',
+    legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] };
+  const dup = cleanFeatured12({ slips: [claim,
+    { ...claim, status: 'EMPTY', booking_code: null, legs: [] }] });
+  assert.equal(dup.slips[0].status, 'NAMED_EXCEPTION');
+  assert.equal(dup.slips[0].primary_state, 'named_exception');
+  assert.equal(dup.slips[0].shortfallReason,
+    'DUPLICATE_ROW_ID_REFUSED');
+  assert.equal(dup.slips[0].code, null);
+  const wrongSlot = cleanFeatured12({ slips: [{ ...claim, slot: 99 }] });
+  assert.equal(wrongSlot.slips[0].shortfallReason,
+    'ROW_IDENTITY_MISMATCH_REFUSED');
+  const wrongName = cleanFeatured12({ slips: [
+    { ...claim, name: 'Lottery Ticket (Priority)' }] });
+  assert.equal(wrongName.slips[0].code, null);
+  const bare = cleanFeatured12({ slips: [
+    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+      legs: claim.legs }] });
+  assert.equal(bare.slips[0].code, null);
+  assert.equal(bare.slips[0].primary_state, 'named_exception');
+});

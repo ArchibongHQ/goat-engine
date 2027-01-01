@@ -82,7 +82,7 @@ test('signed payload allowlist carries featured 12, hostile stripped', () => {
     assert.equal(slot12.key, 'signed_final_4', place);
     assert.equal(slot12.row_id, 'featured12_signed_final_4', place);
     assert.equal(slot12.slot, 12, place);
-    assert.equal(slot12.status, 'EMPTY', place);
+    assert.equal(slot12.status, 'NAMED_EXCEPTION', place);
     assert.equal(slot12.code, null, place);
     assert.deepEqual(slot12.legs, [], place);
     const text = JSON.stringify(clean);

@@ -304,3 +304,101 @@ class SignedFinal4(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewBlockers(unittest.TestCase):
+    """Fresh and security review blockers at head 7df7ab13."""
+
+    def test_key_name_category_mismatch_refuses(self):
+        board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
+        row = dict(slot12(board))
+        row.update(key="lottery_ticket", name="Lottery Ticket (Priority)")
+        identity, refusal = f._slip_identity(row)
+        self.assertEqual(refusal, "ROW_IDENTITY_MISMATCH_REFUSED")
+        row = dict(slot12(board), category="feeling_lucky_whatsapp")
+        identity, refusal = f._slip_identity(row)
+        self.assertEqual(refusal, "FEELING_LUCKY_BOARD_REFUSED")
+        row = dict(slot12(board), name="Feeling Lucky WhatsApp!")
+        identity, refusal = f._slip_identity(row)
+        self.assertEqual(refusal, "FEELING_LUCKY_BOARD_REFUSED")
+
+    def test_row_id_wrong_section_refuses(self):
+        identity, refusal = f.resolve_identity(
+            "featured12_steady_5", section="adopted51")
+        self.assertIsNone(identity)
+        self.assertEqual(refusal, "ROW_IDENTITY_MISMATCH_REFUSED")
+
+    def test_duplicate_row_id_books_once_refuses_second(self):
+        board = f.build_featured12(with_fillers(signed_legs(8)), NOW)
+        twin = dict(slot12(board))
+        board["slips"] = board["slips"] + [twin]
+        calls = []
+        booked = f.book_featured12(
+            board, lambda l: {"odds": l["bookie_odds"]},
+            lambda chunk: calls.append(chunk) or "C%05d" % len(calls), now=NOW)
+        rows = [s for s in booked["slips"]
+                if s.get("row_id") == "featured12_signed_final_4"]
+        self.assertEqual(rows[0]["primary_state"], "bookable")
+        self.assertEqual(rows[1]["primary_state"], "named_exception")
+        self.assertEqual(rows[1]["shortfall_reason"],
+                         "DUPLICATE_ROW_ID_REFUSED")
+        self.assertIsNone(rows[1]["booking_code"])
+
+    def test_render_drops_refused_and_escapes_count_rebuilds_link(self):
+        board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
+        row = slot12(board)
+        row.update(status="BOOKED", booking_code="ABC123",
+                   legs_count="<script>x</script>",
+                   sportybet_link="https://evil.example/ABC123")
+        forged = {"key": "feeling_lucky_whatsapp", "status": "BOOKED",
+                  "booking_code": "LUCKY1", "legs": row["legs"]}
+        html = f.render_featured12_html(
+            {"slips": [row, forged], "rejected_audit_log": []})
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("evil.example", html)
+        self.assertNotIn("LUCKY1", html)
+        self.assertEqual(html.count('class="featured-slip"'), 1)
+        self.assertIn("shareCode=ABC123", html)
+
+    def test_rebind_caps_max_drops_duplicate_event_bad_fields(self):
+        board = f.build_featured12(with_fillers(signed_legs(8)), NOW)
+        row = dict(slot12(board))
+        extra = [dict(l) for l in row["legs"]]
+        row["legs"] = row["legs"] + extra
+        live = {l["event_id"]: {"odds": l["bookie_odds"]}
+                for l in row["legs"]}
+        rebound = f.rebind_featured(row, live, NOW)
+        self.assertLessEqual(rebound["legs_count"], 4)
+        self.assertEqual(len({l["event_id"] for l in rebound["legs"]}),
+                         rebound["legs_count"])
+        bad = dict(slot12(board))
+        bad["legs"] = [dict(l, model_prob=1.5) for l in bad["legs"]]
+        self.assertEqual(f.rebind_featured(bad, live, NOW)["status"],
+                         "EMPTY")
+        bad2 = dict(slot12(board))
+        bad2["legs"] = [dict(l, is_signed_arbiter="false")
+                        for l in bad2["legs"]]
+        self.assertEqual(f.rebind_featured(bad2, live, NOW)["status"],
+                         "EMPTY")
+
+    def test_mint_reuse_and_failure_named_exception(self):
+        board = f.build_featured12(with_fillers(signed_legs(8)), NOW)
+        booked = f.book_featured12(
+            board, lambda l: {"odds": l["bookie_odds"]},
+            lambda chunk: "SAME01", now=NOW)
+        coded = [s for s in booked["slips"] if s.get("booking_code")]
+        self.assertEqual(len({s["booking_code"] for s in coded}), 1)
+        self.assertTrue(any(
+            s["primary_state"] == "named_exception"
+            and s["shortfall_reason"] == "MINT_CODE_REUSE_REFUSED"
+            for s in booked["slips"]))
+        board = f.build_featured12(with_fillers(signed_legs(8)), NOW)
+        booked = f.book_featured12(
+            board, lambda l: {"odds": l["bookie_odds"]},
+            lambda chunk: None, now=NOW)
+        self.assertFalse(any(s.get("booking_code")
+                             for s in booked["slips"]))
+        self.assertTrue(any(
+            s["primary_state"] == "named_exception"
+            and s["shortfall_reason"] == "MINT_FAILED_REFUSED"
+            for s in booked["slips"]))

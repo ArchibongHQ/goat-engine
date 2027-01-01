@@ -91,17 +91,18 @@ return slips.map(s=>{const meta=(s.code&&s.codeExpired?'<small>This code has exp
 // rebuilt from the code, never trusted from the served row.
 // Empty featured slips stay empty and named, never padded.
 // Feeling Lucky is WhatsApp only, never a board row: a claimed
-// Feeling Lucky slip renders as a refused row, no name, code or legs.
+// Feeling Lucky slip in any identity field or spelling renders
+// no card at all. At most twelve rows and fifty legs render.
 function featured12Cards(featured){
  const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- return head+slips.map(s=>{
-  if(s.key==='feeling_lucky_whatsapp'||s.source_key==='feeling_lucky_whatsapp'||s.row_id==='featured12_feeling_lucky_whatsapp')return '<div class="card featured-slip"><b>Refused board row</b> <small>FEELING_LUCKY_BOARD_REFUSED</small></div>';
+ const feeling=s=>['feeling lucky','feeling lucky whatsapp','featured12 feeling lucky','featured12 feeling lucky whatsapp'].includes(String(s&&s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' '));
+ return head+slips.slice(0,12).filter(s=>s&&typeof s==='object'&&![s.key,s.source_key,s.row_id,s.category,s.name].some(feeling)).map(s=>{
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
-  const legs=(validCode&&Array.isArray(s.legs)?s.legs:[]).map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
+  const legs=(validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[]).filter(l=>l&&typeof l==='object').map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
   const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
-  return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.status||'EMPTY'):'EMPTY')+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
+  return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.primary_state==='alias'?'Alias of '+(s.alias_of||'earlier row'):(s.status||'EMPTY')):(s.primary_state==='named_exception'?'Named exception':'EMPTY'))+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
  }).join('');
 }
 function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>'+sportyLink({code:b.dataset.lotteryAck});slot.hidden=false;b.remove();bindCopy(scope)})}

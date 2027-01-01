@@ -731,7 +731,18 @@ export const FEATURED12_DEFS = Object.freeze([
   ['signed_final_4', 'Signed Final 4'],
 ].map((row) => Object.freeze(row)));
 const FEATURED_STATUSES = new Set(
-  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+  ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE',
+    'NAMED_EXCEPTION']);
+const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
+  ([key, name], index) => [key, { name, slot: index + 1 }]));
+const normaliseIdentityText = (value) => typeof value === 'string'
+  ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/\s+/g, ' ') : '';
+const isFeelingLuckyClaim = (value) => [
+  'feeling lucky', 'feeling lucky whatsapp',
+  'featured12 feeling lucky',
+  'featured12 feeling lucky whatsapp',
+].includes(normaliseIdentityText(value));
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket']);
 const featuredIdentity = (key, slot) => ({
@@ -760,32 +771,78 @@ export function cleanFeatured12(raw) {
   const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? raw : {};
   const byKey = new Map();
+  const refused = new Map();
+  let feelingClaimed = false;
   for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
-    const rowId = readField(slip, 'row_id');
-    const sourceKey = readField(slip, 'source_key')
-      ?? readField(slip, 'key') ?? readField(slip, 'category');
-    const section = readField(slip, 'section');
-    let key = null;
-    if (typeof rowId === 'string'
-        && rowId.startsWith('featured12_')) {
-      const candidate = rowId.slice('featured12_'.length);
-      if (sourceKey == null || sourceKey === candidate) {
-        if (section == null || section === 'featured12') {
-          key = candidate;
-        }
-      }
-    } else if (typeof sourceKey === 'string') {
-      // Bare colliding slugs and bare double_pick refuse without
-      // their section; non-colliding source keys serve as before.
-      if (section === 'featured12'
-          || (!FEATURED_COLLIDING.has(sourceKey)
-            && sourceKey !== 'double_pick')) {
-        key = sourceKey;
-      }
+    const fields = {
+      row_id: readField(slip, 'row_id'),
+      source_key: readField(slip, 'source_key'),
+      key: readField(slip, 'key'),
+      category: readField(slip, 'category'),
+      name: readField(slip, 'name'),
+      section: readField(slip, 'section'),
+      slot: readField(slip, 'slot'),
+    };
+    if (Object.values(fields).some(isFeelingLuckyClaim)) {
+      feelingClaimed = true;
+      continue;
     }
-    if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
+    let key = null;
+    if (typeof fields.row_id === 'string'
+        && fields.row_id.startsWith('featured12_')) {
+      key = fields.row_id.slice('featured12_'.length);
+    } else {
+      key = fields.source_key ?? fields.key ?? fields.category;
+    }
+    if (typeof key !== 'string' || !FEATURED_BY_KEY.has(key)) {
+      continue;
+    }
+    const def = FEATURED_BY_KEY.get(key);
+    // Every identity field present must agree with the registry.
+    // A mismatch, a wrong slot or a bare colliding claim refuses
+    // the row by name; identity is never rewritten into place.
+    const mismatch = (fields.row_id != null
+        && fields.row_id !== 'featured12_' + key)
+      || (fields.source_key != null && fields.source_key !== key)
+      || (fields.key != null && fields.key !== key)
+      || (fields.category != null && fields.category !== key)
+      || (fields.name != null && fields.name !== def.name)
+      || (fields.section != null && fields.section !== 'featured12')
+      || (fields.slot != null && fields.slot !== def.slot)
+      || (fields.row_id == null && fields.section !== 'featured12'
+        && (FEATURED_COLLIDING.has(key) || key === 'double_pick'));
+    if (mismatch) {
+      refused.set(key, 'ROW_IDENTITY_MISMATCH_REFUSED');
+      byKey.delete(key);
+      continue;
+    }
+    if (byKey.has(key)) {
+      // A second claim for one row identity refuses the row,
+      // unless it is byte identical to the first claim.
+      if (JSON.stringify(byKey.get(key)) !== JSON.stringify(slip)) {
+        refused.set(key, 'DUPLICATE_ROW_ID_REFUSED');
+        byKey.delete(key);
+      }
+      continue;
+    }
+    if (!refused.has(key)) byKey.set(key, slip);
   }
   const slips = FEATURED12_DEFS.map(([key, name], index) => {
+    const identity = featuredIdentity(key, index + 1);
+    if (refused.has(key)) {
+      return { key, ...identity, name, status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null, shortfallReason: refused.get(key) };
+    }
+    if (key === 'signed_final_4' && feelingClaimed
+        && !byKey.has(key)) {
+      return { key, ...identity, name, status: 'NAMED_EXCEPTION',
+        primary_state: 'named_exception', alias_of: null,
+        code: null, loadUrl: null, legs: [], legsCount: 0,
+        combinedOdds: null,
+        shortfallReason: 'FEELING_LUCKY_BOARD_REFUSED' };
+    }
     const slip = byKey.get(key) || {};
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
@@ -798,8 +855,9 @@ export function cleanFeatured12(raw) {
     // serves no legs, so subscribers never see selections with no
     // code to load, and a refused code downgrades the status with
     // the same invalid-code label the adopted surface uses.
-    const status = code ? claimed : claimed === 'UNAVAILABLE'
-      ? 'UNAVAILABLE' : 'EMPTY';
+    const status = code ? claimed
+      : claimed === 'UNAVAILABLE' || claimed === 'NAMED_EXCEPTION'
+        ? claimed : 'EMPTY';
     const legs = code ? snapshotRows(readField(slip, 'legs'), 50)
       .map(cleanFeaturedLeg).filter(Boolean) : [];
     const shortfallReason = !code && rawCode
@@ -808,8 +866,20 @@ export function cleanFeatured12(raw) {
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
         ?? readField(slip, 'shortfallReason'), 240);
-    return { key, ...featuredIdentity(key, index + 1),
-      name, status, code,
+    // One primary state per row, carried through the allowlist.
+    // An alias pointer rides only with a code and only naming a
+    // different Featured row.
+    const aliasRaw = readField(slip, 'alias_of');
+    const aliasOf = code && typeof aliasRaw === 'string'
+      && aliasRaw.startsWith('featured12_')
+      && FEATURED_BY_KEY.has(aliasRaw.slice('featured12_'.length))
+      && aliasRaw !== identity.row_id ? aliasRaw : null;
+    const primaryState = code
+      ? (aliasOf ? 'alias' : 'bookable')
+      : status === 'EMPTY' ? 'lawful_empty' : 'named_exception';
+    return { key, ...identity,
+      name, status, primary_state: primaryState, alias_of: aliasOf,
+      code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
