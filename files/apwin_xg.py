@@ -172,11 +172,14 @@ def candidate_slugs(team, slug_index, aliases=None, limit=5, token_index=None):
 
 _CUP = re.compile(r"\b(cup|coupe|copa|pokal|trophy|champions league|europa league|conference league|libertadores|sudamericana|caf |afc champions)\b")
 _LEAGUE_ALIASES = [
-    {"liga leumit", "national league"},
-    {"super lig", "turkish super league", "turkiye super lig"},
-    {"liga 1", "super league", "romanian super league"},
-    {"la liga", "laliga", "primera division"},
-    {"premier league", "english premier league", "epl"},
+    ({"liga leumit", "national league"}, {"israel"}),
+    ({"super lig", "turkish super league", "turkiye super lig"},
+     {"turkiye", "turkey"}),
+    ({"liga 1", "super league", "romanian super league"},
+     {"romania"}),
+    ({"la liga", "laliga", "primera division"}, {"spain"}),
+    ({"premier league", "english premier league", "epl"},
+     {"england"}),
 ]
 def _league_key(x):
     x = re.sub(r"20\d\d(/\d\d)?", "", str(x or ""))
@@ -239,11 +242,10 @@ def _name_agrees(team, other_core):
     # Sheffield FC. A missing trailing word is allowed only as
     # a known place suffix, or when at least two distinctive
     # words remain shared (Casa Pia Lisbon, Leyton Orient London).
-    if missing <= {"enschede", "lisbon", "london"}:
-        return True
-    shared = other_core & team_core
-    return len([t for t in shared
-                if len(t) >= 3 and t not in _WEAK_TOKENS]) >= 2
+    # Only a known place suffix may be missing. Two shared words
+    # never prove the other club: Los Angeles Galaxy is not
+    # Los Angeles FC.
+    return missing <= {"enschede", "lisbon", "london"}
 
 _WEAK_TOKENS = {"hapoel", "maccabi", "beitar", "bnei", "ironi",
                 "real", "united", "city", "athletic", "sporting",
@@ -391,9 +393,11 @@ def league_ok(performance, league, category=None):
     if first in _country_prefix and cat \
             and cat not in _country_prefix[first]:
         return False
-    for group in _LEAGUE_ALIASES:
+    for group, cats in _LEAGUE_ALIASES:
         if pk in group and lk in group:
-            return True
+            # Alias groups bind category: Liga Leumit never
+            # matches an English National League fixture.
+            return not cat or cat in cats
     perf = re.sub(r"20\d\d(/\d\d)?", "", str(performance))
     at = {t for t in norm(perf).split()
           if t not in _LEAGUE_GENERIC and not t.isdigit()}
@@ -747,8 +751,17 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
     # Identity recheck before printing: a stale or wrong shadow
     # row refuses by name here even if it entered the shadow file
     # under older gates. Wrong-team shadow never stamps.
-    verdict_names = {v.get("eventId"): (v.get("home"), v.get("away"))
-                     for v in raw if v.get("eventId")}
+    verdict_names = {}
+    for v in raw:
+        if not v.get("eventId"):
+            continue
+        entry = (v.get("home"), v.get("away"))
+        prior = verdict_names.get(v.get("eventId"))
+        if prior is not None and prior != entry:
+            verdict_names[v.get("eventId")] = ("__conflict__",
+                                               "__conflict__")
+        else:
+            verdict_names[v.get("eventId")] = entry
     verdict_leagues = {}
     for v in raw:
         if not v.get("eventId"):

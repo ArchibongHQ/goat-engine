@@ -469,6 +469,49 @@ class WrongTeamRefusal(unittest.TestCase):
             "Premier League 2026/27", "Premier League",
             category="England"))
 
+    def test_two_shared_words_never_prove_other_club(self):
+        for team, slug, title in (
+                ("Los Angeles Galaxy", "los-angeles-fc",
+                 "Los Angeles FC Standings"),
+                ("New York Red Bulls", "new-york",
+                 "New York Standings"),
+                ("San Jose Earthquakes", "san-jose",
+                 "San Jose Standings")):
+            self.assertFalse(apwin_xg.identity_proof(
+                team, slug, title, aliases={})[0], team)
+        self.assertTrue(apwin_xg.identity_proof(
+            "Leyton Orient London", "leyton-orient-fc",
+            "Leyton Orient Standings", aliases={})[0])
+
+    def test_league_alias_groups_bind_category(self):
+        self.assertFalse(apwin_xg.league_ok(
+            "Liga Leumit 2026/27", "National League",
+            category="England"))
+        self.assertTrue(apwin_xg.league_ok(
+            "Liga Leumit 2026/27", "National League",
+            category="Israel"))
+        self.assertFalse(apwin_xg.league_ok(
+            "Super Lig 2026/27", "Turkish Super League",
+            category="Israel"))
+        self.assertFalse(apwin_xg.league_ok(
+            "La Liga 2026/27", "Primera Division",
+            category="Argentina"))
+
+    def test_stamp_duplicate_conflicting_names_refuse(self):
+        verdicts = [
+            {"eventId": "sr:match:9", "home": "Alpha", "away": "Beta",
+             "league": "National League"},
+            {"eventId": "sr:match:9", "home": "Hapoel Ra`anana FC",
+             "away": "Hapoel Afula FC", "league": "National League"}]
+        row = self._shadow_row(
+            "hapoel-raanana-afc", "hapoel-afula-fc",
+            "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
+        rec = apwin_xg.stamp_shadow_on_verdicts(
+            verdicts, {"fixtures": {"sr:match:9": row}})
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertNotIn("apwin_xg", verdicts[1])
+        self.assertTrue(rec["refused"], rec)
+
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling
         # variants the subset rule alone would refuse.

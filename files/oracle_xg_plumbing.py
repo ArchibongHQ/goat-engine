@@ -871,6 +871,7 @@ def seed_confirmed_fd_aliases(fd_dir):
                     or existing.get("fd_team") != alias["fd_team"] \
                     or existing.get("div") != alias["div"] \
                     or not isinstance(names, list) \
+                    or not all(isinstance(n, str) for n in names) \
                     or alias["sporty_names"][0] not in names:
                 raise ValueError(
                     "football_data_alias_conflict:" + alias["key"])
@@ -1162,6 +1163,8 @@ def apply_football_data(events, payload):
     # validation is named here, never a silent count gap.
     refused_ids = {r["eventId"] for r in counts["refused_fixtures"]}
     for eid in sorted(feats, key=str):
+        if eid in (None, "None"):
+            continue
         if eid not in matched_ids and eid not in refused_ids:
             ev = by_id.get(str(eid)) or {}
             counts["refused_fixtures"].append({
