@@ -7331,8 +7331,45 @@ def _profile_record(event, profile, fixture):
             "_side": _side_for_team(event, team) if event else None}
 
 
+def _xg_reader_proof(verdict, record, event):
+    """Same-generation google_ai reader proof for one xG record.
+
+    Inputs: verdict row, consumption record, analysis event.
+    Outputs: True only when record and verdict generations match
+    and are non-empty, the verdict stamps proxy kind, google_ai
+    side source and side weight in (0, 0.5]. Explicit consumed
+    stamps never prove expected goals. Failure is False.
+    """
+    if not isinstance(verdict, dict) or not isinstance(event, dict):
+        return False
+    rec_gen = str(record.get("generation_id")
+                  or record.get("generation") or "").strip()
+    ver_gen = str(verdict.get("generation_id")
+                  or verdict.get("generation") or "").strip()
+    if not rec_gen or rec_gen != ver_gen:
+        return False
+    side = _side_for_team(event, record.get("team")
+                          or record.get("unit_id"))
+    if side is None:
+        return False
+    if str(verdict.get("xg_kind") or "").lower() != "proxy":
+        return False
+    side_src = str(verdict.get("xg_%s_source" % side)
+                   or "").lower()
+    src = str(verdict.get("xg_src")
+              or verdict.get("xg_source") or "").lower()
+    if side_src != "google_ai" and not (
+            not side_src and src == "google_ai"):
+        return False
+    try:
+        weight = float(verdict.get("xg_w_" + side))
+    except (TypeError, ValueError):
+        return False
+    return weight == weight and 0 < weight <= 0.5
+
+
 def stamp_consumption_records(records, applied_events,
-                              verdicts=None):
+                              verdicts=None, generation_id=None):
     """Stamp joined separately from reader-proven consumed.
 
     Landed on the event analysis reads is joined, never consumed
@@ -7380,6 +7417,8 @@ def stamp_consumption_records(records, applied_events,
         return False
 
     for record in records or []:
+        if generation_id and not record.get("generation_id"):
+            record["generation_id"] = generation_id
         if not record.get("accepted"):
             continue
         event_id = str(record.get("eventId") or "")
@@ -7391,10 +7430,36 @@ def stamp_consumption_records(records, applied_events,
         if field == "expected_goals" and event:
             xg = event.get("xg") or {}
             side = _side_for_team(event, record.get("team"))
-            landed = bool(side and isinstance(xg.get(side), dict)
-                          and xg[side].get("xgf") is not None)
+            block = xg.get(side) if side else None
+            landed = bool(
+                isinstance(block, dict)
+                and isinstance(block.get("xgf"), (int, float))
+                and not isinstance(block.get("xgf"), bool)
+                and isinstance(block.get("xga"), (int, float))
+                and not isinstance(block.get("xga"), bool)
+                and (str(block.get("src") or block.get("source")
+                         or "").lower() != "google_ai"
+                     or (str(block.get("kind") or "").lower()
+                         == "proxy"
+                         and isinstance(block.get("weight"),
+                                        (int, float))
+                         and not isinstance(block.get("weight"),
+                                            bool)
+                         and 0 < block["weight"] <= 0.5
+                         and block.get("measured") is False))
+                and 0.05 <= block["xgf"] <= 4.5
+                and 0.05 <= block["xga"] <= 4.5
+                and str(block.get("src") or block.get("source")
+                        or "").lower() in (
+                    "google_ai", "backfill_xg", "gapfill",
+                    "backfill", "xg_gapfill", "football-data",
+                    "fd_xg_season"))
         record["joined_bucket"] = 1 if landed else 0
-        consumed = bool(landed and reader_stamp(verdict, field))
+        if field == "expected_goals":
+            consumed = bool(landed and _xg_reader_proof(
+                verdict, record, event))
+        else:
+            consumed = bool(landed and reader_stamp(verdict, field))
         record["consumed"] = 1 if consumed else 0
         record["consumed_verdict"] = 1 if consumed else 0
         record.pop("lawful_not_joined_reason", None)
@@ -8059,7 +8124,8 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
     """
     if not state or not state.get("claimed"):
         return state
-    from aimode_consumed_producer import FIELD_ALIASES, derive_consumed
+    from aimode_consumed_producer import (FIELD_ALIASES, derive_consumed,
+                                          load_joined_events)
     from aimode_owner_caller import ANSWERS_NAME, run_caller
     tasks = state["tasks"]
     matched = []
@@ -8095,7 +8161,9 @@ def _owner_reconcile(state, date, run_dir, agent, evidence,
         return wait
     answers.update(saved or {})
     try:
-        derived = derive_consumed(tasks, answers, matched)
+        derived = derive_consumed(
+            tasks, answers, matched,
+            joined_events=load_joined_events(str(run_dir)))
     except ValueError as exc:
         wait = _owner_wait(
             agent, state["pack"], tasks,
@@ -8276,7 +8344,8 @@ def run_backfill_stage(events, date: str, run_dir,
         list(evidence.get("records") or [])
         + collector_consumption_records(
             shared, stats, xg, applied["events"]),
-        applied["events"])
+        applied["events"],
+        generation_id=owner_generation or date)
     if owner_state is not None:
         owner_state = _owner_reconcile(
             owner_state, date, run_dir, owner_agent, owner_evidence,

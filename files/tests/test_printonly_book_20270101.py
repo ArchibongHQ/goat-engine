@@ -34,9 +34,11 @@ def entry(kind, legs):
 
 
 class PrintOnlyBookTests(unittest.TestCase):
-    def test_all_25_native_kinds_booking_eligible(self):
+    def test_24_native_kinds_booking_eligible_player_exception(self):
         self.assertEqual(len(native.DISPLAY), 25)
-        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 25)
+        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 24)
+        self.assertNotIn("STATS_PLAYER_SHOTS",
+                         native_booking.BOOKING_ELIGIBLE)
         self.assertIn("NONSENIOR", native_booking.BOOKING_ELIGIBLE)
         self.assertIn("TOP39_PRICE_ONLY",
                       native_booking.BOOKING_ELIGIBLE)

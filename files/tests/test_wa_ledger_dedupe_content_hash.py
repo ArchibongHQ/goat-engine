@@ -113,13 +113,16 @@ class DedupeContentHashTest(unittest.TestCase):
         self.assertEqual(len(entries), 3)
         self.assertEqual(entries[fl["key"]]["attempt_number"], 1)
 
-    def test_supplied_hash_against_hashless_entry_records_attempt(self):
-        dl.record_channel_delivery(
+    def test_supplied_hash_against_hashless_entry_deduplicates(self):
+        # A legacy hashless SENT entry cannot prove it carried
+        # different bytes, so the hashed claim deduplicates to it
+        # instead of recording a second send.
+        first = dl.record_channel_delivery(
             self.path, DATE, WA, "whatsapp_board", BOARD_EVIDENCE)
         self._write_report("<html>revised board</html>")
         out = self._record_board()
-        self.assertFalse(out["deduplicated"])
-        self.assertIn("attempt-2", out["key"])
+        self.assertTrue(out["deduplicated"])
+        self.assertEqual(out["key"], first["key"])
 
     def test_no_source_file_repeat_still_deduplicates(self):
         first = dl.record_channel_delivery(

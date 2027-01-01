@@ -1858,8 +1858,8 @@ def stamp_verdict(verdict, event):
     """Copy accepted bucket data onto the verdict analysis reads.
 
     Referee, injuries and the expected-goals split land on the
-    verdict. Confidence fields are never touched: accepted data is
-    used, not penalised.
+    verdict. A google_ai side stamps proxy kind at weight 0.5,
+    never measured real.
     """
     ref = _d(event.get("referee"))
     if ref.get("name") or ref.get("cards_per_match") is not None:
@@ -1878,13 +1878,20 @@ def stamp_verdict(verdict, event):
     if home.get("xgf") is not None and away.get("xgf") is not None:
         mu_h = ((_num(home["xgf"]) or 0) + (_num(away.get("xga")) or 0)) / 2
         mu_a = ((_num(away["xgf"]) or 0) + (_num(home.get("xga")) or 0)) / 2
+        _srcs = []
+        for _block in (home, away):
+            _src = str(_block.get("src") or _block.get("source")
+                       or "").lower()
+            _srcs.append(_src if _src in (
+                "google_ai", "football-data", "fd_xg_season")
+                else BACKFILL_XG_LABEL)
+        _proxy = "google_ai" in _srcs
         verdict["expected_goals_split"] = {
             "home": round(mu_h, 2), "away": round(mu_a, 2),
-            "total": round(mu_h + mu_a, 2), "kind": "xg",
-            "source": BACKFILL_XG_LABEL
-            if home.get("src") in (BACKFILL_XG_LABEL, "gapfill",
-                                   "backfill", "xg_gapfill")
-            else home.get("src") or BACKFILL_XG_LABEL,
+            "total": round(mu_h + mu_a, 2),
+            "kind": "proxy" if _proxy else "xg",
+            "weight": 0.5 if _proxy else 1.0,
+            "source": "+".join(dict.fromkeys(_srcs)),
             "reason": None}
         verdict["xg_present"] = True
     for field in ("corners_for_against", "shots_for_against",

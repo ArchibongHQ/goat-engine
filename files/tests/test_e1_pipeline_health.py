@@ -175,6 +175,7 @@ class TestHealthCheck(unittest.TestCase):
             # current artefact fingerprint; write the artefacts
             # and stamp their hashes.
             _data = {
+                "codes.json": b"codes",
                 "telegram_codes_message.txt": b"codes",
                 "main_chat_board_delivery.txt": b"codes",
                 "report.html": b"report",
@@ -194,7 +195,7 @@ class TestHealthCheck(unittest.TestCase):
                 "feeling_lucky":
                     hashlib.sha256(b"lucky").hexdigest(),
             }
-            # F-333: complete = all three channels in the ledger.
+            # Complete = dashboard, Telegram, WhatsApp and main.
             entries = {}
             for art, chat in [
                     ("codes_text", "999"), ("report.html", "999"),
@@ -203,7 +204,10 @@ class TestHealthCheck(unittest.TestCase):
                     ("all_fixtures", "whatsapp:1"),
                     ("feeling_lucky", "whatsapp:1"),
                     ("codes_text", "main:1"), ("report.html", "main:1"),
-                    ("all_fixtures", "main:1")]:
+                    ("all_fixtures", "main:1"),
+                    ("codes_text", "dashboard:primary"),
+                    ("report.html", "dashboard:primary"),
+                    ("all_fixtures", "dashboard:primary")]:
                 entries["2026-12-12|%s|%s|1" % (art, chat)] = {
                     "run_date": "2026-12-12", "artifact": art,
                     "chat_id": chat, "status": "SENT",

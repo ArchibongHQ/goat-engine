@@ -5,7 +5,7 @@
 // for premium users only. No pick, code or benefit is invented here;
 // a withheld or empty board yields an empty Team Special, named.
 import { getTierPolicy, freezeDecision } from '../backend/chat-tiers/index.js';
-import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, rowFeelingClaim } from '../board-product/src/index.js';
 
 const DAY_MS = 24 * 3600e3;
 // Board categories eligible for Team Special: booked clean categories
@@ -128,6 +128,7 @@ export function createPremiumBenefits({ db, now = () => Date.now() } = {}) {
         return { ok: true, status: 'empty', reason: 'no_published_board', picks: [] };
       const picks = board.slips
         .filter((s) => s?.code && s.status === 'booked' // rule-map: D34 effect=filter
+          && !rowFeelingClaim(s)
           && TEAM_SPECIAL_ALLOW.has(s.category))
         .map((s) => ({ category: s.category, name: s.name, code: s.code,
           legs: s.legs ?? null, combinedOdds: s.combinedOdds ?? null,

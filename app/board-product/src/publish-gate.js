@@ -8,7 +8,7 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
-  boardFromCodes, signBundle, createBundleConsumer, resolveDef,
+  boardFromCodes, signBundle, createBundleConsumer, parseCodesList, resolveDef,
 } from './index.js';
 
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
@@ -19,19 +19,30 @@ const legCount = (slip) => Array.isArray(slip?.legs) ? slip.legs.length
 // legs and an empty code into an honest empty row and hide the
 // fault. Slips classify through the builder resolver, so spelling
 // variants (steady2, STEADY_2, over-night) land on the same row
-// here as in the builder. Shadow and retired slips are stripped
-// by the builder, so they never block a publish here. The codes
-// map resolves the same way, key as category first, then as name.
+// here as in the builder. Retired slips are stripped by the
+// builder, so they never block a publish here. All 51 adopted
+// rows check, codeless states skip. Codes list or legacy map.
 function rawSlipProblems(codesJson) {
   const problems = [];
   const codeById = new Map();
-  for (const [key, code] of Object.entries(codesJson?.codes ?? {})) {
-    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (def && code && !codeById.has(def[0])) codeById.set(def[0], code);
+  if (Array.isArray(codesJson?.codes)) {
+    try {
+      for (const entry of parseCodesList(codesJson.codes).adopted) {
+        const def = resolveDef(entry);
+        if (def && entry.code) codeById.set(def[0], entry.code);
+      }
+    } catch (e) { problems.push(e.message); }
+  } else {
+    for (const [key, code] of Object.entries(codesJson?.codes ?? {})) {
+      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+      if (def && code && !codeById.has(def[0])) codeById.set(def[0], code);
+    }
   }
   for (const slip of codesJson?.slips ?? []) {
     const def = resolveDef(slip);
-    if (!def || (def[2] !== 'user' && def[2] !== 'early')) continue;
+    if (!def || def[2] === 'retired') continue;
+    if (['lawful-empty', 'named-exception', 'empty', 'locked']
+      .includes(String(slip?.status ?? '').replaceAll('_', '-'))) continue;
     const name = def[1];
     const legs = legCount(slip);
     // Builder precedence: a truthy slip code wins, so a whitespace

@@ -39,10 +39,10 @@ class CensusChainTest(unittest.TestCase):
     def test_full_chain_counts_and_denominators(self):
         records = [
             record("expected_goals", "Home FC", "sr:1", 1.62,
-                   denominator_type="teams",
+                   denominator_type="teams", generation_id="g1",
                    joined_bucket=True, consumed_verdict=True),
             record("expected_goals", "Away FC", "sr:1", 1.08,
-                   denominator_type="teams",
+                   denominator_type="teams", generation_id="g1",
                    joined_bucket=True, consumed_arbiter=True),
             record("referee", "sr:1", "sr:1", "A Referee",
                    denominator_type="fixtures",
@@ -54,7 +54,11 @@ class CensusChainTest(unittest.TestCase):
         ]
         verdicts = [
             {"eventId": "sr:1", "home": "Home FC",
-             "away": "Away FC", "verdict": "SELECTION"},
+             "away": "Away FC", "verdict": "SELECTION",
+             "generation_id": "g1", "xg_kind": "proxy",
+             "xg_src": "google_ai", "xg_home_source": "google_ai",
+             "xg_away_source": "google_ai",
+             "xg_w_home": 0.5, "xg_w_away": 0.5},
             {"eventId": "sr:2", "home": "Third FC",
              "away": "Fourth FC", "verdict": "NO_BET"},
         ]
@@ -100,14 +104,19 @@ class CensusChainTest(unittest.TestCase):
 
     def test_matching_bucket_and_verdict_values_prove_chain(self):
         records = [record("expected_goals", "Home FC", "sr:1",
-                          1.62, denominator_type="teams")]
+                          1.62, denominator_type="teams",
+                          generation_id="g1")]
         events = [{"eventId": "sr:1", "home": "Home FC",
                    "away": "Away FC",
                    "bucket": {"expected_goals": 1.62}}]
         verdicts = [{"eventId": "sr:1", "home": "Home FC",
                      "away": "Away FC",
+                     "generation_id": "g1", "xg_kind": "proxy",
+                     "xg_src": "google_ai",
+                     "xg_home_source": "google_ai",
+                     "xg_w_home": 0.5,
                      "expected_goals_split": {
-                         "kind": "measured", "total": 1.62}}]
+                         "kind": "proxy", "total": 1.62}}]
         slips = [{"category": "goal_rush",
                   "legs": [{"eventId": "sr:1"}]}]
         census = acc.build_aimode_consumption_census(
