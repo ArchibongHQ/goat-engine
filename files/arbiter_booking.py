@@ -91,9 +91,9 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
         return _refuse("board_stale_zero_codes")
 
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
-    for slip in bookable:
-        if slip.get("key") == "singles_basket" and len(slip["legs"]) > 10:
-            return _refuse("adopted_basket_cap_10_exceeded_zero_codes")
+    if sum(len(s["legs"]) for s in bookable
+           if s.get("key") == "singles_basket") > 10:
+        return _refuse("adopted_basket_cap_10_exceeded_zero_codes")
     for slip in bookable:
         for leg in slip["legs"]:
             if not _leg_bookable(slip, leg):
@@ -117,7 +117,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
     minted_by_identity = {}
     for slip in bookable:
         bound = []
-        for leg in slip["legs"]:
+        for leg_index, leg in enumerate(slip["legs"], 1):
             identity = leg_identity(leg)
             live = live_lookup(identity)
             if not live or leg_identity(live) != identity:
@@ -138,6 +138,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             # Drift magnitude never drops an open market; the
             # threshold below only sets drift_flagged.
             bound_leg = dict(leg)
+            bound_leg["_subentry_index"] = leg.get("subentry_index") or leg_index
             bound_leg["odds"] = bound_odds
             bound_leg["analysed_odds"] = analysed
             bound_leg["drift_fraction"] = drift
@@ -156,7 +157,8 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
         chunks = [[leg] for leg in bound] \
             if slip["key"] == "singles_basket" \
             else split_for_booking(bound, cfg)
-        for chunk_index, chunk in enumerate(chunks, 1):
+        for chunk_pos, chunk in enumerate(chunks, 1):
+            chunk_index = chunk[0].get("_subentry_index") or chunk_pos
             identity_set = tuple(sorted(leg_identity(l) for l in chunk))
             if identity_set in minted_by_identity:
                 prior = minted_by_identity[identity_set]
@@ -211,11 +213,14 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 "ships_short": len(bound) < len(slip["legs"]),
                 "load_only_no_stake": True,
             }
-            codes.append(record)
             if code:
+                codes.append(record)
                 minted_by_identity.setdefault(identity_set, record)
+            else:
+                slip_records.append(record)
     manifest["codes"] = codes
-    return {"status": "booked", "codes": codes, "minted": bool(codes),
+    return {"status": "booked" if codes else "empty", "codes": codes,
+            "minted": bool(codes),
             "dropped": dropped, "slip_records": slip_records,
             "manifest": manifest}
 
@@ -382,6 +387,8 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
             for item in result["codes"]:
                 item = dict(item)
                 if item.get("code") == code["code"]:
+                    item["failed_code"] = item["code"]
+                    item["code"] = None
                     item["sportybet_link"] = None
                     item["state"] = "named_exception"
                     item["reason"] = "exact_reload_mismatch"
@@ -392,7 +399,13 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                 "codes": safe_codes,
                 "failed_code": code["code"],
                 "dropped": dropped, "dropped_hash": dropped_hash,
-                "slip_records": result.get("slip_records") or [],
+                "slip_records": [
+                    {**item, "failed_code": item.get("code"),
+                     "code": None, "sportybet_link": None,
+                     "state": "named_exception",
+                     "reason": "exact_reload_mismatch"}
+                    if item.get("code") == code["code"] else item
+                    for item in result.get("slip_records") or []],
             }
             return {"status": "reload_failed", "codes": safe_codes,
                     "minted": True, "failed_code": code["code"],

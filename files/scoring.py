@@ -774,7 +774,7 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
         # to scoring numerator, denominator and profit. A repeated
         # code is the same shipped single, never a second score.
         if entry.get("state") in ("alias", "named_exception",
-                                  "reload_failed") \
+                                  "lawful_empty", "reload_failed") \
                 or entry.get("alias_target") or entry.get("alias_of"):
             continue
         if entry.get("code") in seen_codes:

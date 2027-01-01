@@ -542,6 +542,26 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ...(layer ? { layer } : {}),
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
     trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
+    ...(cat === 'singles_basket' ? { subentries: (() => {
+      const raw = snapshotRows(readField(row, 'subentries'), 32);
+      if (raw.length > 10 || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(status)) return [];
+      return raw.map((sub, i) => {
+        const subCode = validBookingCode(readField(sub, 'code'));
+        const state = readField(sub, 'state');
+        const served = subCode && ['bookable', 'alias'].includes(state) ? subCode : null;
+        const idx = Number(readField(sub, 'subentry_index')
+          ?? readField(sub, 'subentryIndex')) || i + 1;
+        return { subentryId: boundText(readField(sub, 'subentry_id')
+            ?? readField(sub, 'subentryId'), 80)
+            || `singles_basket:${String(idx).padStart(2, '0')}`,
+          subentryIndex: idx, state: served ? state : 'named_exception',
+          code: served, loadUrl: sportyBetLoadUrl(served),
+          aliasTarget: served ? boundText(readField(sub, 'alias_target')
+            ?? readField(sub, 'aliasTarget'), 120) : null,
+          reason: served ? null : boundLabel(readField(sub, 'reason'),
+            'No code. Empty today, never padded.') };
+      });
+    })() } : {}),
   };
 }
 // Feeling Lucky rebuilt one way everywhere: shape valid code
@@ -1274,18 +1294,28 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
     if (def.category === 'singles_basket') {
       const numbered = [...live.entries()]
         .filter(([cat]) => /^singles_basket_\d+$/.test(cat))
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => Number(a.split('_').pop()) - Number(b.split('_').pop()))
         .map(([, row]) => row);
       const sourceRow = live.get('singles_basket');
-      const rawSubs = snapshotRows(readField(sourceRow, 'subentries'), 10);
-      const rows = rawSubs.length ? rawSubs : numbered;
-      const subentries = rows.slice(0, 10).map((row, i) => {
+      const rawSubs = snapshotRows(readField(sourceRow, 'subentries'), 32);
+      const allRows = rawSubs.length ? rawSubs : numbered;
+      const parentStatus = readField(sourceRow, 'status');
+      const eligible = !sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus);
+      const rows = eligible && allRows.length <= 10 ? allRows : [];
+      const subentries = rows.map((row, i) => {
         const rawCode = readField(row, 'code');
-        const code = validBookingCode(rawCode);
+        const state = readField(row, 'state');
+        const code = !state || ['bookable', 'alias'].includes(state)
+          ? validBookingCode(rawCode) : null;
         const aliasTarget = boundText(readField(row, 'alias_target')
           ?? readField(row, 'aliasTarget'), 120);
-        return { subentryId: `singles_basket:${String(i + 1).padStart(2, '0')}`,
-          subentryIndex: i + 1,
+        const idx = Number(readField(row, 'subentry_index')
+          ?? readField(row, 'subentryIndex')
+          ?? String(readField(row, 'category') || '').split('_').pop()) || i + 1;
+        return { subentryId: boundText(readField(row, 'subentry_id')
+            ?? readField(row, 'subentryId'), 80)
+            || `singles_basket:${String(idx).padStart(2, '0')}`,
+          subentryIndex: idx,
           state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),
@@ -1296,7 +1326,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       return { ...base, status: anyCode ? 'booked' : 'empty',
         code: null, loadUrl: null, subentries,
         legs: subentries.filter((x) => x.code).length,
-        label: anyCode ? 'Booked.' : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
+        label: anyCode ? 'Booked.' : allRows.length > 10
+          ? 'Singles Basket cap 10 exceeded. No subentry code is served.'
+          : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
     }
     const source = def.category === 'three_odds'
       ? (tier === 'free-trial' ? freeTrialSlip : trialRow)

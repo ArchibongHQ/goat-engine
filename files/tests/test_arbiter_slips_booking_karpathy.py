@@ -193,7 +193,7 @@ def test_booking_final_only_and_idempotent_manifest():
     minted = []
     result = booking.book_final_slips(
         built, board(), live_from(picks),
-        lambda legs: minted.append(legs) or "CODE%d" % len(minted), now=NOW)
+        lambda legs: minted.append(legs) or "CODE%02d" % len(minted), now=NOW)
     assert result["status"] == "booked" and result["codes"]
     assert result["manifest"]["manifest_hash_kind"].endswith("not_signature")
     again = booking.book_final_slips(
@@ -228,7 +228,7 @@ def test_adverse_drift_kept_flagged_never_substitutes_loser():
         return dict(loser)
 
     result = booking.book_final_slips([slip], board(), lookup,
-                                      lambda legs: "X", now=NOW)
+                                      lambda legs: "CODE01", now=NOW)
     assert result["codes"][0]["bound_odds"] == [1.40]
     assert result["dropped"] == []
 
@@ -239,7 +239,7 @@ def test_exactly_25_percent_drift_passes_flagged():
             "display": "Single Pick", "bookable": True, "legs": [final]}
     result = booking.book_final_slips(
         [slip], board(), live_from([final], odds_scale=0.75),
-        lambda legs: "X", now=NOW)
+        lambda legs: "CODE01", now=NOW)
     assert result["codes"] and result["codes"][0]["bound_odds"] == [1.5]
 
 
@@ -262,7 +262,7 @@ def test_singles_basket_one_code_per_leg():
     built = slips_mod.build_slips(picks)
     basket = [s for s in built if s["key"] == "singles_basket"]
     result = booking.book_final_slips(basket, board(), live_from(picks),
-                                      lambda legs: "C", now=NOW)
+                                      lambda legs: "CODE01", now=NOW)
     assert len(result["codes"]) == len(basket[0]["legs"])
     assert all(len(c["legs"]) == 1 for c in result["codes"])
 

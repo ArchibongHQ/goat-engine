@@ -55,7 +55,8 @@ def subentries(row_id, legs, cap, state="bookable"):
 
 def denominators(featured_count, adopted_count, booked_claims=0,
                  verified_aliases=0, featured_aliases=0,
-                 adopted_aliases=0):
+                 adopted_aliases=0, featured_exceptions=0,
+                 adopted_exceptions=0):
     """Three denominators, never blended, caps enforced."""
     if featured_count > FEATURED_CAP:
         raise ValueError("featured basket cap 8 exceeded: %d"
@@ -64,9 +65,11 @@ def denominators(featured_count, adopted_count, booked_claims=0,
         raise ValueError("adopted basket cap 10 exceeded: %d"
                          % adopted_count)
     if min(featured_count, adopted_count, booked_claims,
-           verified_aliases, featured_aliases, adopted_aliases) < 0:
+           verified_aliases, featured_aliases, adopted_aliases,
+           featured_exceptions, adopted_exceptions) < 0:
         raise ValueError("basket denominator count below zero")
-    if featured_aliases > featured_count or adopted_aliases > adopted_count:
+    if featured_aliases + featured_exceptions > featured_count \
+            or adopted_aliases + adopted_exceptions > adopted_count:
         raise ValueError("basket alias count above subentry count")
     if booked_claims + verified_aliases > featured_count + adopted_count:
         raise ValueError("basket link eligible above subentry count")
@@ -77,8 +80,10 @@ def denominators(featured_count, adopted_count, booked_claims=0,
         "link_eligible_denominator": booked_claims + verified_aliases,
         "featured_subentries": featured_count,
         "adopted_subentries": adopted_count,
-        "scoring_denominator_featured": featured_count - featured_aliases,
-        "scoring_denominator_adopted": adopted_count - adopted_aliases,
+        "scoring_denominator_featured": featured_count
+        - featured_aliases - featured_exceptions,
+        "scoring_denominator_adopted": adopted_count
+        - adopted_aliases - adopted_exceptions,
     }
 
 

@@ -580,7 +580,8 @@ def render_featured12_html(board):
           _esc(slip.get("status")),slip.get("legs_count",0),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
-        subentries=slip.get("subentries") or []
+        subentries=slip.get("subentries") or [] \
+            if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []
         if subentries:
             for sub in subentries:
                 if sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
@@ -614,10 +615,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
     live lookup, mint seam. Output copied board with subentries.
     """
     result=deepcopy(board or {}); minted={}; codes=[]
-    for slip in result.get("slips") or []:
-        if slip.get("key")=="singles_basket" and slip.get("booking_eligible") \
-                and len(slip.get("legs") or [])>_basket.FEATURED_CAP:
-            raise ValueError("featured basket cap 8 exceeded: %d subentries"%len(slip["legs"]))
+    if sum(len(s.get("legs") or []) for s in result.get("slips") or []
+           if s.get("key")=="singles_basket" and s.get("booking_eligible"))>_basket.FEATURED_CAP:
+        raise ValueError("featured basket cap 8 exceeded: aggregate subentries")
     for slip in result.get("slips") or []:
         slip["sportybet_link"]=None
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
@@ -633,7 +633,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
         is_basket=slip["key"]=="singles_basket"
         chunks=[[l] for l in slip["legs"]] if is_basket else [slip["legs"]]
         slip_codes=[]; subentries=[]
-        for index,chunk in enumerate(chunks,1):
+        for pos,chunk in enumerate(chunks,1):
+            index=chunk[0].get("subentry_index") or pos
             identity=tuple(sorted(_basket.leg_identity(l) for l in chunk))
             prior=minted.get(identity); code=None; state="bookable"; alias_target=None; reason=None; failed_code=None
             if prior:
@@ -667,6 +668,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                     "failed_code":failed_code,"reason":reason})
             elif code:
                 slip["sportybet_link"]=link
+            elif not is_basket:
+                slip["status"]="EMPTY"; slip["booking_eligible"]=False
+                slip["shortfall_reason"]="mint_returned_no_valid_code"
         slip["booking_codes"]=slip_codes
         slip["booking_code"]=None if is_basket else next((c for c in slip_codes if c),None)
         if is_basket: slip["subentries"]=subentries

@@ -298,9 +298,16 @@ def slip_lines(run_dir, date_str):
         # Basket subentries each emit their own line and code.
         # Parent codes map fallback never resurrects a stale
         # combined basket code on a named exception subentry.
-        queue = list(entries) if name == "singles_basket" and entries else [entries[0] if entries else {}]
+        nested = []
+        for parent in entries:
+            for sub in parent.get("subentries") or []:
+                nested.append({**sub, "category": name,
+                               "display_name": parent.get("display_name") or name,
+                               "combined_odds": sub.get("combined_odds")})
+        queue = nested if nested else list(entries) if name == "singles_basket" and entries else [entries[0] if entries else {}]
         for entry in queue:
-            code = entry.get("code") or ("" if name == "singles_basket" else codes.get(name) or "")
+            code = entry.get("code") if entry.get("state") in (None, "bookable", "alias") else ""
+            code = code or ("" if name == "singles_basket" else codes.get(name) or "")
             if code:
                 _count = codes_leg_count(entry)
                 legs = _count if _count is not None else "?"
