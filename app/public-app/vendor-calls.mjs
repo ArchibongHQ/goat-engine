@@ -58,14 +58,15 @@ export function mergeVendorCall(prev, call, atIso) {
     && call.cost.amountMicro >= 0
     ? { currency: call.cost.currency, amountMicro: call.cost.amountMicro }
     : null;
-  const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? Math.min(v, Number.MAX_SAFE_INTEGER - 1) : 0);
+  const isoOrNull = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) ? v : null);
   const costTotalsMicro = {};
   for (const [currency, micro] of Object.entries(prev?.costTotalsMicro || {})) {
     if (CURRENCY.test(currency) && Number.isSafeInteger(micro) && micro >= 0)
-      costTotalsMicro[currency] = micro;
+      costTotalsMicro[currency] = Math.min(micro, Number.MAX_SAFE_INTEGER - 1);
   }
-  if (cost) costTotalsMicro[cost.currency] =
-    (costTotalsMicro[cost.currency] || 0) + cost.amountMicro;
+  if (cost) costTotalsMicro[cost.currency] = Math.min(Number.MAX_SAFE_INTEGER,
+    (costTotalsMicro[cost.currency] || 0) + cost.amountMicro);
   const success = call.outcome === 'success';
   return {
     vendor: call.vendor,
@@ -75,9 +76,9 @@ export function mergeVendorCall(prev, call, atIso) {
     lastLatencyMs: latencyMs,
     lastHttpStatus: httpStatus,
     lastSuccessfulCall: success ? atIso
-      : (typeof prev?.lastSuccessfulCall === 'string' ? prev.lastSuccessfulCall : null),
+      : isoOrNull(prev?.lastSuccessfulCall),
     lastFailureAt: success
-      ? (typeof prev?.lastFailureAt === 'string' ? prev.lastFailureAt : null)
+      ? isoOrNull(prev?.lastFailureAt)
       : atIso,
     lastFailureClass: success
       ? (VENDOR_FAILURE_CLASSES.includes(prev?.lastFailureClass)

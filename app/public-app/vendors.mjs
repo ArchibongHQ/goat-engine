@@ -156,8 +156,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         { httpStatus: res.status });
       throw new Error(`vendor_http_${res.status}`);
     }
-    if (record) recordCall(record.vendor, record.operation, started, 'success',
-      { httpStatus: res.status });
+    if (record) recordCall(record.vendor, record.operation, started,
+      !record.validate || record.validate(data) ? 'success' : 'failure',
+      { httpStatus: res.status, ...(record.validate && !record.validate(data) ? { failureClass: 'invalid_reply' } : {}) });
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
@@ -213,7 +214,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return attempt('auth', { verified: false }, async () => {
           const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
-            record: { vendor: 'Clerk', operation: 'session_verify' },
+            record: { vendor: 'Clerk', operation: 'session_verify', validate: (d) => d?.status === 'active' },
           });
           return { ok: true, mode: 'vendor', session: data };
         });
@@ -247,7 +248,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         return attempt('payments', { reference }, async () => {
           const data = await call('https://api.paystack.co/transaction/initialize', {
-            record: { vendor: 'Paystack', operation: 'initialize' },
+            record: { vendor: 'Paystack', operation: 'initialize', validate: (d) => Boolean(d?.data?.authorization_url) },
             headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
             body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
           });
@@ -261,7 +262,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           const started = Date.now();
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
           recordCall('Paystack', 'verify', started,
-            data.status === 200 ? 'success' : 'failure',
+            data.status === 200 && data.data_status === 'success' ? 'success' : 'failure',
             { httpStatus: data.status ?? null,
               ...(data.status ? {} : { failureClass: 'unavailable' }) });
           return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference,
@@ -271,7 +272,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return attempt('payments', { reference, verified: false }, async () => {
           const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
             method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
-            record: { vendor: 'Paystack', operation: 'verify' },
+            record: { vendor: 'Paystack', operation: 'verify', validate: (d) => d?.data?.status === 'success' },
           });
           return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
             amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference,
@@ -292,7 +293,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
         return attempt('bachs', { reference }, async () => {
           const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
-            record: { vendor: 'Bachs', operation: 'checkout' },
+            record: { vendor: 'Bachs', operation: 'checkout', validate: (d) => Boolean(d?.checkout_url || d?.url) },
             headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
             body: { email, amount_minor: amountMinor, reference },
           });
@@ -311,7 +312,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         return attempt('email', { queued: false }, async () => {
           const data = await call('https://api.resend.com/emails', {
-            record: { vendor: 'Resend', operation: 'send' },
+            record: { vendor: 'Resend', operation: 'send', validate: (d) => Boolean(d?.id) },
             headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
               ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
             body: { from, to, subject, text },
@@ -348,7 +349,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'rate_limit' }, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'rate_limit', validate: (d) => Number.isFinite(Number(d?.[0]?.result)) && Number(d[0].result) >= 1 }, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < 1) throw new Error('upstash_bad_reply');
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
@@ -371,7 +372,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'charge_quota' },
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', record: { vendor: 'Upstash', operation: 'charge_quota', validate: (d) => Number.isFinite(Number(d?.[0]?.result)) && Number(d[0].result) >= amount },
             body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < amount) throw new Error('upstash_bad_reply');
