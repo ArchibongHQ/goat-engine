@@ -231,6 +231,7 @@ try:
     import featured12_builder as _featured12
 except Exception:  # featured view never takes down adopted 51
     _featured12 = None
+import board_emit63 as _emit63
 import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
@@ -11840,6 +11841,26 @@ def _featured12_safe(verdicts, regen_time=None):
         return {"slips": [], "status": "UNAVAILABLE", "error": type(exc).__name__}
 
 
+def emit63_board(featured_board, adopted_slips, board_date=None,
+                 generation_id=None, settled_head=None, hashes=None,
+                 booking=None, native_slips=None):
+    """Exactly 63 ordered rows for every board build.
+
+    Peter, 1 Jan 2027: all slips emit as built when the board
+    goes out. Featured slips come from the Featured builder,
+    adopted slips from build_slips, native slips from their
+    family wiring when present. A missing row emits as a named
+    exception with its reason, never a silent absence.
+    """
+    featured = (featured_board or {}).get("slips") \
+        if isinstance(featured_board, dict) else featured_board
+    return _emit63.emit_board(
+        featured_slips=featured, native_slips=native_slips,
+        adopted_slips=adopted_slips, booking=booking,
+        board_date=board_date, generation_id=generation_id,
+        settled_head=settled_head, hashes=hashes)
+
+
 def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 consensus=None, events=None, enrichment=None,
                 league_table=None, stakes_labels=None,
@@ -11909,9 +11930,13 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         flags = (info.get("honesty") or {}).get("flags") or []
         if flags:
             flagged_slips[name] = list(flags)
+    featured_board = _featured12_safe(verdicts, regen_time)
     return {
         # Featured 12 view first; adopted slips remain unchanged below.
-        "featured12": _featured12_safe(verdicts, regen_time),
+        "featured12": featured_board,
+        # Exactly 63 ordered rows, one primary state each. A
+        # missing row is a named exception, never an absence.
+        "emit63": emit63_board(featured_board, slips),
         # D3 (19 Dec 2026): config hash printed with the board
         # record, so the recorded orders are checkable.
         "config_hash": hashlib.sha256(json.dumps(

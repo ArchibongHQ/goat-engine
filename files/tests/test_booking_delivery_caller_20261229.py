@@ -34,11 +34,69 @@ import booking_delivery_caller as caller  # noqa: E402
 import booking_journal  # noqa: E402
 import booking_links  # noqa: E402
 import delivery_receipts  # noqa: E402
+import frozen_booking_receipt  # noqa: E402
 import oracle_native_booking as native_booking  # noqa: E402
 import oracle_native_slips as native  # noqa: E402
 
 GEN = "2026-12-29-main-000001-abcd1234"
 DATE = "2026-12-29"
+
+def freeze_test_receipt(run_dir):
+    """Frozen receipt fixture: board sends refuse without one."""
+    files = {"journal": "booking_%s_journal.json" % DATE,
+             "booking_file": "booking_%s.json" % DATE,
+             "codes": "codes.json", "slips": "slips.json",
+             "report": "report.html", "verdicts": "verdicts.json",
+             "enrichment_census": "aimode_enrichment_census.json",
+             "checklist": "checklist.json"}
+    paths = {}
+    for name, filename in files.items():
+        path = os.path.join(run_dir, filename)
+        if not os.path.exists(path):
+            with open(path, "w") as fh:
+                if filename in ("verdicts.json", "slips.json"):
+                    json.dump({"generation_id": GEN}, fh)
+                else:
+                    fh.write(filename + " bytes\n")
+        paths[name] = path
+    rows = []
+    for slot in range(1, 13):
+        rows.append({"section": "featured12", "slot": slot,
+                     "source_key": "featured12_%d" % slot,
+                     "display_name": "Featured %d" % slot,
+                     "state": "lawful_empty",
+                     "reason": "no lawful sharp source named"})
+    for order in range(1, 52):
+        rows.append({"section": "adopted", "slot": order,
+                     "source_key": "adopted_%d" % order,
+                     "display_name": "Adopted %d" % order,
+                     "state": "lawful_empty",
+                     "reason": "thin pool, ships short"})
+    head = "a" * 40
+    # Trusted release binding: environment pair only, never the
+    # run folder record beside the receipt.
+    os.environ["GOAT_RELEASE_SHA"] = head
+    os.environ["GOAT_RELEASE_DIGEST"] = "d" * 64
+    os.environ.pop("GOAT_RELEASE_RECORD", None)
+    doc = frozen_booking_receipt.build_receipt(
+        board_date=DATE, generation_id=GEN, settled_head=head,
+        live_head=head, manifest_digest="d" * 64,
+        owner_claim="test-board-owner",
+        created_at="2026-12-29T10:30:00+01:00", rows=rows,
+        artefact_paths=paths, reload_calls=0,
+        signed_final_coverage={"signed_finals": 0,
+                               "exact_covered": 0,
+                               "exact_exceptions": 0,
+                               "uncovered": 0, "recount_ok": True},
+        arbiter={"degraded": True, "decided": 0, "routed": 0,
+                 "degraded_count": 0, "judge_claim_allowed": False,
+                 "label": "degraded deterministic Arbiter, "
+                          "no judge claim"},
+        enrichment={"generation_id": GEN, "queried": 0,
+                    "answered": 0, "consumed": 0, "pending": 0,
+                    "unavailable": 0},
+        run_dir=run_dir)
+    return frozen_booking_receipt.freeze_receipt(run_dir, doc)
 
 
 def leg(i=1, market="Draw No Bet", spec="", outcome="Home",
@@ -477,12 +535,12 @@ class NativeCallerTest(TempDirCase):
 
     def test_specials_exact_book_once_alias_and_reload_proof(self):
         specials = [
-            leg(10, "Player Shots On Target", "player=42",
+            leg(10, "Shots On Target", "total=0.5",
                 "Over 0.5", 2.00),
             leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
         entries = [
-            entry("STATS_PLAYER_SHOTS", specials,
+            entry("STATS_SHOTS", specials,
                   "Stats: Player shots"),
             entry("STATS_BEST", specials, "Stats Best 40"),
         ]
@@ -498,33 +556,33 @@ class NativeCallerTest(TempDirCase):
             entries, path, mint=mint,
             reload=lambda code: share_read(list(reversed(specials))))
         self.assertEqual([c for c, _ in minted],
-                         ["STATS_PLAYER_SHOTS"])
+                         ["STATS_SHOTS"])
         handed = minted[0][1]
         self.assertEqual(handed[0]["market"],
-                         "Player Shots On Target")
-        self.assertEqual(handed[0]["specifier"], "player=42")
+                         "Shots On Target")
+        self.assertEqual(handed[0]["specifier"], "total=0.5")
         self.assertEqual(handed[0]["outcome"], "Over 0.5")
         self.assertEqual(handed[0]["odds"], 2.0)
         self.assertNotIn("chance_provenance", handed[0])
         self.assertNotIn("book_as", handed[0])
         by = {r["category"]: r for r in result["rows"]}
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["decision"],
+        self.assertEqual(by["STATS_SHOTS"]["decision"],
                          "booked")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["code"], "SPCL12")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["loadUrl"],
+        self.assertEqual(by["STATS_SHOTS"]["code"], "SPCL12")
+        self.assertEqual(by["STATS_SHOTS"]["loadUrl"],
                          booking_links.load_url("SPCL12"))
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["bookmaker"],
+        self.assertEqual(by["STATS_SHOTS"]["bookmaker"],
                          booking_links.BOOKMAKER)
         self.assertEqual(by["STATS_BEST"]["decision"], "alias")
         self.assertEqual(by["STATS_BEST"]["alias_of"],
-                         "STATS_PLAYER_SHOTS")
+                         "STATS_SHOTS")
         self.assertEqual(by["STATS_BEST"]["code"], "SPCL12")
         self.assertEqual(by["STATS_BEST"]["loadUrl"],
                          booking_links.load_url("SPCL12"))
         self.assertEqual(result["minted"], 1)
         self.assertEqual(result["verified"], 1)
         doc = booking_journal.load_journal_file(path)
-        rec = doc["slips"]["STATS_PLAYER_SHOTS"]
+        rec = doc["slips"]["STATS_SHOTS"]
         self.assertEqual(rec["code"], "SPCL12")
         self.assertTrue(rec["verified"])
         self.assertEqual(rec["booked"], 2)
@@ -631,21 +689,21 @@ class NativeCallerTest(TempDirCase):
             path)["slips"]["STATS_GOALS"]["verified"])
 
     def test_special_specifier_mismatch_is_named_reload_refusal(self):
-        item = leg(1, "Player Shots On Target", "player=42",
+        item = leg(1, "Shots On Target", "total=0.5",
                    "Over 0.5", 2.00)
         path = self.journal()
         result = caller.book_native_entries(
-            [entry("STATS_PLAYER_SHOTS", [item])], path,
+            [entry("STATS_SHOTS", [item])], path,
             mint=lambda legs, cat: {"code": "SPEC12",
                                     "loadUrl": None},
             reload=lambda code: {"legs": [reload_leg(
-                item, specifier="player=99")]})
+                item, specifier="total=1.5")]})
         row = result["rows"][0]
         self.assertEqual(row["decision"], "reload_failed")
         self.assertIsNone(row["code"])
         self.assertIn("reload", row["reason"])
         self.assertFalse(booking_journal.load_journal_file(
-            path)["slips"]["STATS_PLAYER_SHOTS"]["verified"])
+            path)["slips"]["STATS_SHOTS"]["verified"])
 
     def test_ambiguous_mint_held_and_rerun_blocks(self):
         item = leg(1)
@@ -860,12 +918,12 @@ class GoatAndBoardTest(TempDirCase):
         run_dir = self.ready_run()
         journal = os.path.join(run_dir, "journal.json")
         specials = [
-            leg(10, "Player Shots On Target", "player=42",
+            leg(10, "Shots On Target", "total=0.5",
                 "Over 0.5", 2.00),
             leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
         native_entries = [
-            entry("STATS_PLAYER_SHOTS", specials),
+            entry("STATS_SHOTS", specials),
             entry("STATS_BEST", specials),
             entry("STATS_GOALS", [leg(20, "Over 2.5", "total=2.5",
                                       "Over", 1.90)]),
@@ -883,7 +941,7 @@ class GoatAndBoardTest(TempDirCase):
             {"category": "steady_2", "name": "Steady 2",
              "legs": [leg(40, "Over 1.5", "total=1.5", "Over", 1.30)]},
         ]
-        native_codes = {"STATS_PLAYER_SHOTS": "NAT123",
+        native_codes = {"STATS_SHOTS": "NAT123",
                         "STATS_GOALS": "NAT456"}
         goat_codes = {"three_odds": "GOT123",
                       "steady_2": "GOT456"}
@@ -927,13 +985,13 @@ class GoatAndBoardTest(TempDirCase):
         self.assertTrue(result["ready"], result["reasons"])
         self.assertFalse(result["refused"])
         self.assertEqual([c for c, _ in native_mints],
-                         ["STATS_PLAYER_SHOTS", "STATS_GOALS"])
+                         ["STATS_SHOTS", "STATS_GOALS"])
         self.assertEqual([c for c, _ in goat_mints],
                          ["three_odds", "steady_2"])
         handed = native_mints[0][1]
         self.assertEqual(handed[0]["market"],
-                         "Player Shots On Target")
-        self.assertEqual(handed[0]["specifier"], "player=42")
+                         "Shots On Target")
+        self.assertEqual(handed[0]["specifier"], "total=0.5")
         self.assertEqual(handed[0]["outcome"], "Over 0.5")
         self.assertEqual(result["minted"], 4)
         self.assertEqual(result["verified"], 4)
@@ -941,14 +999,14 @@ class GoatAndBoardTest(TempDirCase):
         by = {}
         for row in rows:
             by.setdefault(row["category"], row)
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["decision"],
+        self.assertEqual(by["STATS_SHOTS"]["decision"],
                          "booked")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["code"], "NAT123")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["loadUrl"],
+        self.assertEqual(by["STATS_SHOTS"]["code"], "NAT123")
+        self.assertEqual(by["STATS_SHOTS"]["loadUrl"],
                          booking_links.load_url("NAT123"))
         self.assertEqual(by["STATS_BEST"]["decision"], "alias")
         self.assertEqual(by["STATS_BEST"]["alias_of"],
-                         "STATS_PLAYER_SHOTS")
+                         "STATS_SHOTS")
         self.assertEqual(by["STATS_BEST"]["code"], "NAT123")
         self.assertEqual(by["STATS_GOALS"]["decision"], "booked")
         self.assertEqual(by["three_odds"]["decision"], "booked")
@@ -961,14 +1019,14 @@ class GoatAndBoardTest(TempDirCase):
         self.assertEqual(by["value_picks"]["code"], "GOT123")
         self.assertEqual(by["banker_treble"]["decision"], "alias")
         self.assertEqual(by["banker_treble"]["alias_of"],
-                         "STATS_PLAYER_SHOTS")
+                         "STATS_SHOTS")
         self.assertEqual(by["banker_treble"]["code"], "NAT123")
         self.assertEqual(len(goat_mints), 2)
         self.assertEqual(len(native_mints), 2)
         self.assertEqual(sorted(reload_seen),
                          ["GOT123", "GOT456", "NAT123", "NAT456"])
         doc = booking_journal.load_journal_file(journal)
-        for name in ("STATS_PLAYER_SHOTS", "STATS_GOALS",
+        for name in ("STATS_SHOTS", "STATS_GOALS",
                      "three_odds", "steady_2"):
             self.assertTrue(doc["slips"][name]["verified"], name)
         self.assertEqual(doc["slips"]["three_odds"]["booked"], 2)
@@ -1094,14 +1152,14 @@ class GoatAndBoardTest(TempDirCase):
         journal = os.path.join(run_dir, "journal.json")
         verdict = {
             "eventId": "sr:match:10",
-            "market": "Player Shots On Target",
-            "specifier": "player=42",
+            "market": "Shots On Target",
+            "specifier": "total=0.5",
             "outcome": "Over 0.5",
             "arbiter_final": True,
             "verdict": "SELECTION",
             "source": "arbiter_final",
         }
-        exact = leg(10, "Player Shots On Target", "player=42",
+        exact = leg(10, "Shots On Target", "total=0.5",
                     "Over 0.5", 2.00)
         exact["eventId"] = "sr:match:10"
         exact["arbiter_final"] = True
@@ -1110,7 +1168,7 @@ class GoatAndBoardTest(TempDirCase):
         calls = []
         ok = caller.book_board(
             run_dir, board_date=DATE, generation_id=GEN,
-            native_entries=[entry("STATS_PLAYER_SHOTS", [exact])],
+            native_entries=[entry("STATS_SHOTS", [exact])],
             signed_finals=[verdict],
             journal_path=journal,
             mint=lambda legs, cat: calls.append(cat) or {
@@ -1118,19 +1176,19 @@ class GoatAndBoardTest(TempDirCase):
             reload=lambda code: share_read([exact]))
         self.assertTrue(ok["ready"], ok["reasons"])
         self.assertFalse(ok["refused"])
-        self.assertEqual(calls, ["STATS_PLAYER_SHOTS"])
+        self.assertEqual(calls, ["STATS_SHOTS"])
         self.assertEqual(ok["rows"][0]["code"], "SIGN12")
         bad_runs = [
             ("renamed_special",
-             [leg(10, "Player Shots On Target", "player=99",
+             [leg(10, "Shots On Target", "total=1.5",
                   "Over 0.5", 2.00)]),
             ("watchlisted",
-             [dict(leg(10, "Player Shots On Target", "player=42",
+             [dict(leg(10, "Shots On Target", "total=0.5",
                        "Over 0.5", 2.00), watchlisted=True)]),
             ("split",
-             [leg(10, "Player Shots On Target", "player=42",
+             [leg(10, "Shots On Target", "total=0.5",
                   "Over 0.5", 2.00),
-              leg(10, "Player Shots On Target", "player=42",
+              leg(10, "Shots On Target", "total=0.5",
                   "Over 0.5", 2.00)]),
             ("erased", []),
         ]
@@ -1139,7 +1197,7 @@ class GoatAndBoardTest(TempDirCase):
                 bad_dir = self.ready_run()
                 bad_journal = os.path.join(bad_dir, "journal.json")
                 bad_calls = []
-                entries = ([entry("STATS_PLAYER_SHOTS", legs)]
+                entries = ([entry("STATS_SHOTS", legs)]
                            if legs else
                            [entry("STATS_GOALS", [leg(1)])])
                 for row_item in legs:
@@ -1181,6 +1239,7 @@ class DeliveryCallerTest(TempDirCase):
 
     def test_send_board_once_records_once_and_never_resends(self):
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1223,6 +1282,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertEqual(len(delivery_receipts.load_delivery_receipts(
             run_dir)["receipts"]), 1)
         guarded_run = self.ready_run()
+        freeze_test_receipt(guarded_run)
         delivery_receipts.declare_correction(
             guarded_run, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1281,6 +1341,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertFalse(missing["sent"])
         self.assertTrue(missing["refused"])
         self.assertEqual(sent, [])
+        freeze_test_receipt(run_dir)
         good = caller.send_board_once(
             run_dir, sender=sender, supersedes_message_id=777,
             **base)
@@ -1499,14 +1560,14 @@ class ReviewFixesTest(TempDirCase):
     def test_signed_final_guard_is_per_entry(self):
         verdict = {
             "eventId": "sr:match:10",
-            "market": "Player Shots On Target",
-            "specifier": "player=42", "outcome": "Over 0.5",
+            "market": "Shots On Target",
+            "specifier": "total=0.5", "outcome": "Over 0.5",
             "arbiter_final": True, "source": "arbiter_final",
         }
-        exact = leg(10, "Player Shots On Target", "player=42",
+        exact = leg(10, "Shots On Target", "total=0.5",
                     "Over 0.5", 2.00)
         exact["eventId"] = "sr:match:10"
-        entries = [entry("STATS_PLAYER_SHOTS", [exact]),
+        entries = [entry("STATS_SHOTS", [exact]),
                    {"category": "three_odds",
                     "legs": [dict(exact)]}]
         report = caller.guard_signed_final(entries, [verdict])
@@ -1524,7 +1585,7 @@ class ReviewFixesTest(TempDirCase):
                 "code": "DUP123", "loadUrl": None},
             reload=lambda code: share_read([exact]))
         self.assertTrue(result["ready"], result["reasons"])
-        self.assertEqual(calls, ["STATS_PLAYER_SHOTS"])
+        self.assertEqual(calls, ["STATS_SHOTS"])
         self.assertEqual(result["rows"][1]["decision"], "alias")
 
     def test_goat_leg_checks_reuse_native_rules(self):
@@ -1593,6 +1654,7 @@ class ReviewFixesTest(TempDirCase):
         import threading
         import time
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1625,6 +1687,10 @@ class ReviewFixesTest(TempDirCase):
         for bad_id in (None, "", "  ", 0, True, {"id": "x"}, 1.5):
             with self.subTest(bad_id=repr(bad_id)):
                 bad_dir = self.ready_run()
+                # Test-change-reason: board sends refuse without a
+                # frozen receipt from 1 Jan 2027, so the bad-id
+                # sender path needs the receipt fixture first.
+                freeze_test_receipt(bad_dir)
                 delivery_receipts.declare_correction(
                     bad_dir, correction_id="board-2026-12-29",
                     generation_id=GEN)
@@ -1680,9 +1746,9 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertIn("booking_delivery_caller.py", joined)
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(manifest["import_closure"]), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 916)
+        # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)
+        self.assertEqual(len(names), 921)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

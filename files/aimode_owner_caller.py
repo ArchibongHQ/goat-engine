@@ -68,8 +68,13 @@ def _load_record(run_dir):
     path = os.path.join(run_dir, JOB_NAME)
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    if not os.path.isfile(path):
+        raise ValueError("job record not a regular file: %r" % path)
+    with open(path, "rb") as handle:
+        raw = handle.read(20000001)
+    if len(raw) > 20000000:
+        raise ValueError("job record oversized: %r" % path)
+    return json.loads(raw.decode("utf-8"))
 
 
 def _job_for(run_dir, board_date, generation_id, pack, batch_size,
@@ -175,10 +180,61 @@ def _check_pack_provenance(pack, board_date, generation_id, tasks):
             "total_queries zero is required before the gate opens")
 
 
+def _verify_reader_ids(reader_ids, verdicts, generation_id, tasks):
+    """Refuse reader milestones without same-generation proof.
+
+    Inputs: claimed task ids, verdict rows or document, caller
+    generation, job tasks. Outputs: True when every claimed
+    expected-goals task has a verdict for its event stamping
+    proxy kind, google_ai side source and weight in (0, 0.5]
+    at the caller generation. Failure raises naming the task,
+    so a supplied id list alone never stamps reader consumed.
+    """
+    rows = verdicts
+    if isinstance(rows, dict):
+        rows = rows.get("verdicts") or []
+    by_id = {}
+    for verdict in rows or []:
+        if isinstance(verdict, dict):
+            by_id.setdefault(
+                str(verdict.get("eventId")
+                    or verdict.get("event_id") or ""), verdict)
+    for task_id in reader_ids:
+        task = tasks.get(task_id) or {}
+        verdict = by_id.get(str(task.get("event_id") or ""))
+        side = task.get("side")
+        ok = bool(verdict) and side in ("home", "away") \
+            and task.get("field") in ("xg", "expected_goals")
+        if ok:
+            gen = str(verdict.get("generation_id")
+                      or verdict.get("generation") or "").strip()
+            side_src = str(
+                verdict.get("xg_%s_source" % side) or "").lower()
+            src = str(verdict.get("xg_src")
+                      or verdict.get("xg_source") or "").lower()
+            try:
+                weight = float(verdict.get("xg_w_" + side))
+            except (TypeError, ValueError):
+                weight = 0
+            ok = bool(gen and gen == str(generation_id)
+                      and str(verdict.get("xg_kind") or "").lower()
+                      == "proxy"
+                      and (side_src == "google_ai"
+                           or (not side_src and src == "google_ai"))
+                      and weight == weight and 0 < weight <= 0.5)
+        if not ok:
+            raise ValueError(
+                "reader_consumed record names task %r without "
+                "same-generation google_ai verdict proof"
+                % (task_id,))
+    return True
+
+
 def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                evidence, consumed_ids=None, now=None, batch_size=50,
                lease_seconds=300, accepted_ids=None, joined_ids=None,
-               affected_ids=None, unavailable_ids=None):
+               affected_ids=None, unavailable_ids=None,
+               reader_ids=None, verdicts=None):
     """Claim, ingest evidence verbatim, record consumption, persist.
 
     Evidence is already gathered by the shard-driving agent, so
@@ -285,6 +341,9 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
                 "refused_unknown_queries": refused,
                 "census": result["census"], "gate": result["gate"]}
     merged_answers.update(result["answers"])
+    if reader_ids:
+        _verify_reader_ids(reader_ids, verdicts, generation_id,
+                           job.tasks)
     try:
         # Funnel order: accepted and joined from validator and apply
         # records, then consumed, then affected after analysis.
@@ -295,6 +354,9 @@ def run_caller(run_dir, board_date, generation_id, pack, agent_id,
         if consumed_ids:
             _record_consumed(job, agent_id, consumed_ids, now,
                              accepted_ids, joined_ids)
+        if reader_ids:
+            _record_stage(job, agent_id, reader_ids,
+                          "reader_consumed", now)
         if affected_ids:
             _record_stage(job, agent_id, affected_ids, "affected", now)
         if unavailable_ids:
@@ -392,10 +454,17 @@ def _record_stage(job, agent_id, task_ids, stage, now):
         if task is None:
             raise ValueError(
                 "%s record names unknown task_id: %r" % (stage, task_id))
-        if stage == "affected" and task["state"] != "consumed":
+        if stage == "affected" and task.get("field") in (
+                "xg", "expected_goals") and "reader_consumed" \
+                not in (task.get("milestones") or []):
             raise ValueError(
-                "affected record names task %r in state %r, not consumed"
-                % (task_id, task["state"]))
+                "affected record names expected-goals task %r "
+                "without reader_consumed proof" % (task_id,))
+        if stage in ("affected", "reader_consumed") \
+                and task["state"] != "consumed":
+            raise ValueError(
+                "%s record names task %r in state %r, not consumed"
+                % (stage, task_id, task["state"]))
         if stage in ("accepted", "joined") and task["state"] in (
                 "pending", "claimed", "unavailable_named", "expired"):
             raise ValueError(
@@ -410,7 +479,8 @@ def _record_stage(job, agent_id, task_ids, stage, now):
         if stage in prior and task["state"] == prior[stage]:
             job.record(agent_id, task_id, stage, now)
         else:
-            job.note_milestone(agent_id, task_id, stage, now)
+            job.note_milestone(agent_id, task_id, stage, now,
+                               verified=(stage == "reader_consumed"))
 
 
 def gate_only(run_dir, now=None):
@@ -446,7 +516,8 @@ def _print_result(result):
         print("field %s funnel: %s" % (field, " ".join(
             "%s=%d" % (stage, funnel.get(stage, 0))
             for stage in ("answered", "accepted", "joined",
-                          "consumed", "affected"))))
+                          "consumed", "reader_consumed",
+                          "affected"))))
     efficiency = census.get("efficiency") or {}
     print("efficiency: queries_sent_total=%d consumed_tasks=%d "
           "queries_per_consumed_task=%r basis=%s" % (
@@ -516,6 +587,7 @@ def _rederive(consumed_path, sidecar, pack, lists):
     if not any(lists.values()):
         return
     from aimode_consumed_producer import derive_consumed
+    from aimode_consumed_producer import load_joined_events
     from aimode_consumed_producer import _records_from
     folder = os.path.dirname(os.path.abspath(consumed_path))
     if not sidecar.get("apply_sha256"):
@@ -542,8 +614,9 @@ def _rederive(consumed_path, sidecar, pack, lists):
         raise ValueError(
             "consumed record provenance apply_records count does "
             "not match the apply records file")
-    derived = derive_consumed(tasks_from_tiers(pack), evidence,
-                              records)
+    derived = derive_consumed(
+        tasks_from_tiers(pack), evidence, records,
+        joined_events=load_joined_events(folder))
     for stage in ("accepted", "joined", "consumed"):
         if derived[stage] != lists[stage]:
             raise ValueError(
@@ -683,6 +756,19 @@ def _bound_consumed_record(consumed_path, pack_raw, pack=None):
     return lists
 
 
+def _load_verdicts(path):
+    """Verdicts JSON with regular file and size cap, or None."""
+    if not path:
+        return None
+    if not os.path.isfile(path) or os.path.getsize(path) > 20000000:
+        raise ValueError("verdicts file refused by name: %r" % path)
+    with open(path, "rb") as handle:
+        raw = handle.read(20000001)
+    if len(raw) > 20000000:
+        raise ValueError("verdicts file oversized: %r" % path)
+    return json.loads(raw.decode("utf-8"))
+
+
 def main(argv=None):
     """Command line entry the cron owner step invokes."""
     parser = argparse.ArgumentParser(
@@ -697,6 +783,8 @@ def main(argv=None):
     parser.add_argument("--accepted")
     parser.add_argument("--joined")
     parser.add_argument("--affected")
+    parser.add_argument("--reader-consumed")
+    parser.add_argument("--verdicts")
     parser.add_argument("--now", type=float)
     parser.add_argument("--gate-only", action="store_true")
     args = parser.parse_args(argv)
@@ -748,7 +836,10 @@ def main(argv=None):
         now=args.now,
         accepted_ids=bound["accepted"],
         joined_ids=bound["joined"],
-        affected_ids=_ids(args.affected, "affected_task_ids"))
+        affected_ids=_ids(args.affected, "affected_task_ids"),
+        reader_ids=_ids(args.reader_consumed,
+                        "reader_consumed_task_ids"),
+        verdicts=_load_verdicts(args.verdicts))
     _print_result(result)
     if result["refused_unknown_queries"]:
         print("refused unknown evidence queries: %r"

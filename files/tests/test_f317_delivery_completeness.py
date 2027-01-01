@@ -130,7 +130,7 @@ class HealthWiringTest(unittest.TestCase):
         os.makedirs(os.path.join(runs, "2026-12-08"))
         with open(os.path.join(runs, "2026-12-08", "codes.json"),
                   "w") as f:
-            f.write("{}")
+            f.write("codes")
         for name, data in _ARTEFACTS.items():
             with open(os.path.join(runs, "2026-12-08", name),
                       "wb") as f:
@@ -161,7 +161,8 @@ class HealthWiringTest(unittest.TestCase):
         early = datetime(2026, 12, 8, 5, 0, tzinfo=WAT)
         self.assertFalse(health.evaluate_health(
             runs, "2026-12-08", now=early, ledger_path=path)["alert"])
-        # F-333: complete means all three channels, not Telegram only.
+        # Complete means dashboard, Telegram, WhatsApp and main,
+        # not Telegram only.
         runs, path = self._setup(_ledger(
             _entry("2026-12-08", "codes_text", "SENT"),
             _entry("2026-12-08", "report.html", "SENT"),
@@ -175,7 +176,13 @@ class HealthWiringTest(unittest.TestCase):
             _entry("2026-12-08", "codes_text", "SENT", chat="main:1"),
             _entry("2026-12-08", "report.html", "SENT", chat="main:1"),
             _entry("2026-12-08", "all_fixtures", "SENT",
-                   chat="main:1")))
+                   chat="main:1"),
+            _entry("2026-12-08", "codes_text", "SENT",
+                   chat="dashboard:primary"),
+            _entry("2026-12-08", "report.html", "SENT",
+                   chat="dashboard:primary"),
+            _entry("2026-12-08", "all_fixtures", "SENT",
+                   chat="dashboard:primary")))
         now = datetime(2026, 12, 8, 6, 5, tzinfo=WAT)
         self.assertFalse(health.evaluate_health(
             runs, "2026-12-08", now=now, ledger_path=path)["alert"])

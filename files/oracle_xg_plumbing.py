@@ -99,10 +99,152 @@ def _code_staging():
                 shutil.copyfile(src, dst)
                 if hashlib.sha256(dst.read_bytes()).digest() != hashlib.sha256(src.read_bytes()).digest():
                     raise ValueError("staged oracle_xg mismatch: %s" % dst)
+        # The Understat priming wrapper lives in this plumbing file;
+        # stage a hash-checked copy so the writable run folder copy
+        # is never the code that executes.
+        own = Path(__file__).resolve()
+        staged_own = staging / "oracle_xg_plumbing.py"
+        shutil.copyfile(own, staged_own)
+        if hashlib.sha256(staged_own.read_bytes()).digest() != \
+                hashlib.sha256(own.read_bytes()).digest():
+            raise ValueError("staged plumbing mismatch: %s" % staged_own)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return staging
+
+
+ORACLE_PYTHON_ENV = "ORACLE_XG_PYTHON"
+BROWSER_CHAIN_STEPS = {"fetch_xg.py", "fetch_fotmob_xg.py",
+                       "fetch_sofascore.py", "fetch_xg_fallback.py"}
+
+
+def _interpreter_has_playwright(python):
+    """True when the interpreter carries the playwright package.
+
+    Checked on disk, never by importing into this process: the
+    package beside the interpreter is what the subprocess sees.
+    """
+    exe = Path(str(python or ""))
+    if not exe.is_absolute() or not exe.is_file():
+        return False
+    if str(exe) == sys.executable:
+        # Judge the way the child sees it: user site and parent
+        # path entries are stripped there, so only the standard
+        # library site folders count.
+        import sysconfig
+        for key in ("purelib", "platlib"):
+            base = sysconfig.get_path(key)
+            if base and (Path(base) / "playwright"
+                         / "__init__.py").is_file():
+                return True
+        return False
+    root = exe.parent.parent
+    for pattern in ("lib/python*/site-packages/playwright/__init__.py",
+                    "lib/python*/dist-packages/playwright/__init__.py",
+                    "Lib/site-packages/playwright/__init__.py"):
+        if any(root.glob(pattern)):
+            return True
+    return False
+
+
+def oracle_python():
+    """Interpreter for verbatim Oracle subprocesses.
+
+    Browser tiers need Playwright. The chain once ran the system
+    Python without the package, so Understat, FotMob and
+    Sofascore all answered zero while a provisioned venv with a
+    matching Chromium sat unused. Prefer an explicit operator
+    choice, then this interpreter, then known provisioned venvs,
+    each only when it actually carries Playwright. Falls back to
+    this interpreter, and the chain then names the gap.
+    """
+    candidates = []
+    configured = str(os.environ.get(ORACLE_PYTHON_ENV) or "").strip()
+    if configured and Path(configured).is_absolute():
+        candidates.append(configured)
+    candidates.append(sys.executable)
+    home = Path.home()
+    candidates.append(str(home / "workspace" / "tools"
+                          / "google-ai-mode-venv" / "bin" / "python"))
+    candidates.append(str(TOOLS.parents[1] / ".venv" / "bin" / "python"))
+    candidates.append(str(home / ".venv" / "bin" / "python"))
+    for candidate in candidates:
+        if _interpreter_has_playwright(candidate):
+            return candidate
+    return sys.executable
+
+
+def _primed_urlopen(original, jar):
+    """Transport injection for the Understat advanced endpoint.
+
+    Oracle logic stays verbatim. The endpoint now answers the
+    plain call with a non-JSON body unless the request carries
+    the league page as Referer and a session cookie primed by
+    visiting that page, the way a normal browser arrives. This
+    wrapper adds only those two headers and delegates. A still
+    non-JSON answer stays Oracle fail-open, gap named, nothing
+    invented and no challenge solved or evaded.
+    """
+    def patched(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        match = re.search(
+            r"^https://understat\.com/getLeagueData/([^/]+)/(\d+)", url)
+        if match and hasattr(req, "add_header"):
+            req.add_header(
+                "Referer",
+                "https://understat.com/league/%s/%s" % match.groups())
+            jar.add_cookie_header(req)
+        if timeout is None:
+            return original(req)
+        return original(req, timeout=timeout)
+    return patched
+
+
+def _prime_seasons(seasons, clock_season):
+    """Board seasons plus the Oracle clock seasons, sorted."""
+    return sorted(set(seasons) | {clock_season - 1, clock_season})
+
+
+def _understat_fetch_main(argv):
+    """Run verbatim Oracle fetch_xg with a primed session.
+
+    Plumbing only: prime one league page visit per advanced
+    league and season so the cookie jar holds a session, patch
+    transport headers, then hand control to Oracle main with
+    explicit current seasons. Oracle trimming, caching, file
+    format and fail-open behaviour execute unchanged.
+    """
+    import http.cookiejar
+    import urllib.request
+    tools = Path(argv[0])
+    seasons = [int(s) for s in argv[argv.index("--seasons") + 1:]]
+    sys.path.insert(0, str(tools))
+    import fetch_xg
+    # Oracle advanced fetch uses its own UTC clock season, not
+    # the argv seasons, so prime the union of both or priming
+    # can miss the pages Oracle actually requests.
+    _clock = fetch_xg.current_understat_season()
+    prime_seasons = _prime_seasons(seasons, _clock)
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+    for slug in fetch_xg.UNDERSTAT_ADVANCED_LEAGUES:
+        for season in prime_seasons:
+            page = "https://understat.com/league/%s/%s" % (slug, season)
+            req = urllib.request.Request(page, headers={
+                "User-Agent": fetch_xg._UA})
+            try:
+                with opener.open(req, timeout=25) as resp:
+                    resp.read(4096)
+            except Exception as exc:
+                print("[xg] WARN prime %s/%s: %s" % (slug, season, exc),
+                      file=sys.stderr)
+    urllib.request.urlopen = _primed_urlopen(
+        urllib.request.urlopen, jar)
+    sys.argv = ["fetch_xg.py", "--seasons"] + [str(s) for s in seasons]
+    fetch_xg.main()
+    return 0
 
 
 def _child_env(staging):
@@ -115,6 +257,10 @@ def _child_env(staging):
     env[ACQUIRE_CAP_ENV] = str(_env_cap(ACQUIRE_CAP_ENV, ACQUIRE_CAP))
     env[GAPFILL_CAP_ENV] = str(_env_cap(GAPFILL_CAP_ENV, GAPFILL_CAP))
     env[AI_MODE_OWNER_ENV] = xg_ai_mode_owner()
+    if "PLAYWRIGHT_BROWSERS_PATH" not in env:
+        browsers = Path.home() / ".cache" / "ms-playwright"
+        if browsers.is_dir():
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
     env["PYTHONPATH"] = str(Path(staging) / "tools") + os.pathsep + str(staging)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONNOUSERSITE"] = "1"
@@ -262,6 +408,8 @@ def chain_status(results):
             residual_teams = item.get("residual_teams")
         rc = item.get("returncode")
         is_optional = bool(item.get("optional")) or name in OPTIONAL_CHAIN_STEPS
+        if item.get("gap") and item["gap"] not in gaps:
+            gaps.append(item["gap"])
         if item.get("skipped"):
             optional_gaps.append({"cmd": name, "gap": item.get("skipped")})
         elif item.get("ok") is False or rc != 0 or rc is None:
@@ -405,13 +553,27 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
             if name and _key(name) not in seen_names:
                 seen_names.add(_key(name))
                 team_names.append(name)
+        python = oracle_python()
+        # Explicit current seasons: the Oracle default season list
+        # ends at 2024, so a bare invocation would silently serve
+        # stale form as current. Season starts in August.
+        if board_date:
+            from datetime import date as _date
+            _bd = _date.fromisoformat(str(board_date))
+            _cur = _bd.year if _bd.month >= 8 else _bd.year - 1
+        else:
+            import datetime as _dt
+            _now = _dt.datetime.now()
+            _cur = _now.year if _now.month >= 8 else _now.year - 1
         cmds = [
-            [sys.executable, str(tools / "fetch_xg.py")],
-            [sys.executable, str(tools / "fetch_fotmob_xg.py"),
+            [python, str(staging / "oracle_xg_plumbing.py"),
+             "--understat-fetch", str(tools),
+             "--seasons", str(_cur - 1), str(_cur)],
+            [python, str(tools / "fetch_fotmob_xg.py"),
              "--teams-file", str(teams)]
             + (["--date", str(board_date)] if board_date else [])
             + ["--out", str(run_dir / ".tmp" / "xg" / "fotmob_xg.json")],
-            [sys.executable, str(tools / "fetch_sofascore.py"),
+            [python, str(tools / "fetch_sofascore.py"),
              "--xg-teams", ",".join(team_names),
              "--xg-out", str(run_dir / ".tmp" / "xg" / "sofascore_xg.json")],
             [sys.executable, str(tools / "fetch_fbref.py")],
@@ -419,7 +581,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
         ]
         if owner == ORACLE_AI_MODE_OWNER:
             cmds.extend([
-                [sys.executable, str(tools / "fetch_xg_fallback.py"),
+                [python, str(tools / "fetch_xg_fallback.py"),
                  "--teams-file", str(teams),
                  "--residual-from",
                  str(run_dir / ".tmp" / "xg" / "team_xg_table.json"),
@@ -444,7 +606,8 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
         try:
             snapshot = load_table(run_dir)
             for cmd in cmds:
-                name = Path(cmd[1]).name
+                name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                        else Path(cmd[1]).name)
                 if name == "fetch_fbref.py":
                     kaggle = run_dir / ".tmp" / "kaggle"
                     has_csv = any(
@@ -524,6 +687,33 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                         "attempts": attempts}
                     if name in OPTIONAL_CHAIN_STEPS:
                         last_result["optional"] = True
+                    # Named gaps, never silent zeros: the board
+                    # proceeds on remaining tiers, weight zero. A
+                    # tier that delivered data carries no gap.
+                    _m = re.search(r"(\d+)/(\d+) teams matched", stdout)
+                    _matched = int(_m.group(1)) if _m else None
+                    _asked = int(_m.group(2)) if _m else None
+                    if _matched is not None:
+                        last_result["matched"] = _matched
+                        last_result["asked"] = _asked
+                    _zero = (_matched == 0 and bool(_asked))
+                    if name == "fetch_xg.py" and (
+                            "WARN advanced" in stderr
+                            or "WARN advanced" in stdout):
+                        last_result["gap"] = \
+                            "understat_advanced_unavailable"
+                    elif name == "fetch_fotmob_xg.py" and _zero:
+                        last_result["gap"] = "fotmob_zero_matched"
+                    elif name == "fetch_sofascore.py" and _zero:
+                        last_result["gap"] = "sofascore_zero_matched"
+                    elif name in BROWSER_CHAIN_STEPS and (
+                            _zero or rc != 0) and (
+                            not _interpreter_has_playwright(python)
+                            or "Playwright not installed" in stderr
+                            or "Playwright not installed" in stdout
+                            or "No module named 'playwright'" in stderr
+                            or 'No module named "playwright"' in stderr):
+                        last_result["gap"] = "playwright_unavailable"
                     if (rc != 0 and _is_transient_result(r)
                             and attempts < max_attempts):
                         time.sleep(max(0.0, retry_delay))
@@ -1259,3 +1449,9 @@ def apply_football_data(events, payload):
                        else None),
         "reconciles": gap == 0}
     return counts
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--understat-fetch":
+        raise SystemExit(_understat_fetch_main(sys.argv[2:]))
+    raise SystemExit("oracle_xg_plumbing: no direct mode")

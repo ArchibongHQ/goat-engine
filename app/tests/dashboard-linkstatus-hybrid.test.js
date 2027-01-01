@@ -112,8 +112,18 @@ test('sanitize, tier slips, trial reveal and Feeling Lucky carry linkStatus', ()
     feelingLucky: { code: 'TEST08', loadUrl: 'javascript:alert(1)' },
   });
   assert.equal(clean.categories[0].linkStatus, 'rebuilt_mismatch');
-  assert.equal(clean.feelingLucky.linkStatus, 'rebuilt_mismatch');
+  // Feeling Lucky is WhatsApp only: code, link and legs strip, so
+  // linkStatus reads no_code and the forged link never echoes.
+  assert.equal(clean.feelingLucky.code, null);
+  assert.equal(clean.feelingLucky.loadUrl, null);
+  assert.equal(clean.feelingLucky.legs, 0);
+  assert.equal(clean.feelingLucky.status, 'whatsapp_only');
+  assert.equal(clean.feelingLucky.linkStatus, 'no_code');
+  assert.ok(!JSON.stringify(clean.feelingLucky).includes('TEST08'));
+  assert.ok(!JSON.stringify(clean.feelingLucky).includes('javascript:'));
   assert.equal(cleanFeelingLucky({ code: null }).linkStatus, 'no_code');
+  assert.equal(cleanFeelingLucky({ code: 'TEST08',
+    loadUrl: 'javascript:alert(1)', legs: 3 }).code, null);
   const rm = tierReadModel(clean, 'jjc', { now: '2026-12-28T08:00:00Z' });
   assert.equal(rm.slips[0].linkStatus, 'rebuilt_mismatch');
   assert.equal(rm.board51.find((r) => r.category === 'steady_5').linkStatus,

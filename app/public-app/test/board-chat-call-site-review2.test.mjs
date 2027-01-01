@@ -21,8 +21,8 @@ const selection = {
   pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals',
   rationale: 'Both sides score freely.', labels: [],
 };
-const makeBoard = (codes = fixture.codes) => boardFromCodes(
-  { ...fixture, codes },
+const makeBoard = (codes = fixture.codes, slips = fixture.slips) => boardFromCodes(
+  { ...fixture, codes, slips },
   { selections: [selection], feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' } },
 );
 const kp = generateKeyPairSync('ed25519');
@@ -178,11 +178,26 @@ test('synthetic label scrub: model echo of allowed and fenced codes stays fenced
   const providers = {
     gemini: async () => ({
       ok: true,
-      text: 'Arsenal Chelsea goal market odds 1.85. Codes TEST40 and TEST99, also test99 and test40.',
+      text: 'Arsenal Chelsea goal market odds 1.85. Codes TEST40 and TESTON, also teston and test40.',
     }),
   };
+  // Overnight is Odogwu only, so its code is genuinely fenced for
+  // JJC and must be scrubbed from a model echo. Feeling Lucky has
+  // no served code on any tier, so it cannot be the fenced example.
+  const overnightBoard = makeBoard(
+    { ...fixture.codes, Overnight: 'TESTON' },
+    [...fixture.slips,
+      { category: 'overnight', display_name: 'Overnight', code: 'TESTON', status: 'booked', legs: 3, combined_odds: 3.1 }],
+  );
   const app = createApp({
-    now: () => new Date(clockMs), env: envOn(path), boardChatDeps: deps({ providers }),
+    now: () => new Date(clockMs), env: envOn(path),
+    boardChatDeps: deps({
+      providers,
+      envelope: signBundle({
+        payload: overnightBoard, privateKeyPem: pem(kp.privateKey, 'pkcs8'), keyId: 'k1',
+        sequence: ++sequence, issuedAt: '2026-12-16T05:00:00Z', expiresAt: '2026-12-17T00:00:00Z',
+      }),
+    }),
   });
   const base = await serve(app);
   try {
@@ -193,14 +208,15 @@ test('synthetic label scrub: model echo of allowed and fenced codes stays fenced
     assert.equal(r.status, 200);
     assert.equal(r.body.route, 'model');
     const whole = JSON.stringify(r.body);
-    assert.ok(!/TEST99/i.test(whole), 'fenced code leaked through a model echo, any case');
+    assert.ok(!/TESTON/i.test(whole), 'fenced code leaked through a model echo, any case');
+    assert.ok(!/TEST99/i.test(whole), 'Feeling Lucky code leaked to chat');
     assert.match(whole, /TEST40/, 'entitled code survives');
     assert.match(whole, /Synthetic fixture codes.*Not real booking codes, not bookable/,
       'a synthetic code on any reply surface carries the label');
   } finally { await close(app); }
 });
 
-test('synthetic label: Feeling Lucky alone on an empty-slip board is still labelled', async () => {
+test('synthetic label: Feeling Lucky code withheld in chat, served slips still labelled', async () => {
   let clockMs = CLOCK;
   const emptyCodes = Object.fromEntries(Object.keys(fixture.codes).map((k) => [k, '']));
   const path = join(tmp(), 'sequence.json');
@@ -221,9 +237,14 @@ test('synthetic label: Feeling Lucky alone on an empty-slip board is still label
     clockMs += 11_000;
     const r = await post(base, '/api/board-chat', { message: 'show me today code' }, { token });
     assert.equal(r.status, 200);
-    assert.match(r.body.reply, /TEST99/);
+    // Feeling Lucky is WhatsApp only, no code in chat on any tier.
+    // The coded slips that do serve, NONSENIOR included, keep the
+    // synthetic label.
+    assert.ok(!/TEST99/i.test(JSON.stringify(r.body)), 'Feeling Lucky code leaked to chat');
+    assert.match(r.body.reply, /TEST40/);
+    assert.match(r.body.reply, /NONSENIOR: TEST01 \(1 legs\)/);
     assert.match(r.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/,
-      'lucky code shipped without the synthetic label');
+      'served synthetic codes shipped without the synthetic label');
   } finally { await close(app); }
 });
 
