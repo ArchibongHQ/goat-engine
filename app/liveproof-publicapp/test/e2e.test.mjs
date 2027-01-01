@@ -120,9 +120,16 @@ test('board feed wiring: paid entitlement sees codes, anonymous does not', async
   assert.equal(anon.body.access, 'summary');
   assert.deepEqual(anon.body.slips, []); // Free Trial has no slips
   assert.equal(anon.body.freeTrialPick, null); // Test-change-reason: Peter's correction of 20 Dec 2026.
+  assert.ok(!JSON.stringify(anon.body).includes('XYZ789'), 'anonymous board leaked a paid code');
   const paid = await call('/api/board', { auth: token });
   assert.equal(paid.body.access, 'full');
-  assert.equal(paid.body.slips[0].name, 'Steady 2');
-  assert.equal(paid.body.slips[0].code, 'XYZ789');
-  assert.ok(paid.body.slips[0].loadUrl.includes('XYZ789'));
+  // All 63 emitted rows serve paid: Featured 12 plus adopted 51.
+  // steady_2 now displays as Double Pick, in contract order, so
+  // find it by category instead of assuming it is the first row.
+  assert.equal(paid.body.board51.length, 51);
+  assert.equal(paid.body.board63.length, 63);
+  const doublePick = paid.body.slips.find((s) => s.category === 'steady_2');
+  assert.equal(doublePick.name, 'Double Pick');
+  assert.equal(doublePick.code, 'XYZ789');
+  assert.ok(doublePick.loadUrl.includes('XYZ789'));
 });

@@ -35,8 +35,9 @@ test('tier freshness label never carries markup date', () => {
   assert.ok(!JSON.stringify(rm).includes('<script>'));
 });
 
-test('array codes refused by name', () => {
-  assert.throws(() => board({ codes: ['ABC123'] }), /required/);
+test('array codes wrong length refused naming 63, shape alone accepted', () => {
+  assert.throws(() => board({ codes: ['ABC123'] }),
+    /codes list must carry exactly 63 entries, got 1/);
 });
 
 test('excess codes keys refuse by name, never silently shrink', () => {
