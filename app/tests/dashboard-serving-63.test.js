@@ -259,7 +259,8 @@ test('15 slot 12 and unlawful alias strip in sanitised codes list', () => {
   const doc = codes63();
   doc.codes[11] = { section: 'featured12',
     category: 'featured12_signed_final_4', slot: 12,
-    status: 'booked', code: 'TEST99', legs: 4 };
+    status: 'booked', code: 'TEST99', legs: 4
+  };
   doc.codes[12] = { ...doc.codes[12], status: 'lawful-empty', code: null, legs: 0 };
   doc.codes[13] = { ...doc.codes[13], status: 'alias',
     aliasOf: doc.codes[12].category, code: 'TEST98', legs: 3 };
@@ -369,13 +370,15 @@ test('22 slot 12 normalised and invalid booked code downgrades', () => {
   const doc = codes63();
   doc.codes[11] = { section: 'featured12',
     category: 'featured12_signed_final_4', slot: 12,
-    status: 'booked', code: 'TEST99', legs: 4 };
+    status: 'booked', code: 'TEST99', legs: 4,
+    booking_reload_exact: true };
   doc.codes[12] = { ...doc.codes[12], code: 'bad!', legs: 3 };
   doc.slips = [];
   const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
-  assert.equal(clean.codes.codes[11].category, 'feeling_lucky_whatsapp');
-  assert.equal(clean.codes.codes[11].status, 'named-exception');
-  assert.equal(clean.codes.codes[11].code, null);
+  // Slot 12 is Signed Final 4, never a Feeling Lucky row.
+  assert.equal(clean.codes.codes[11].category, 'signed_final_4');
+  assert.equal(clean.codes.codes[11].status, 'booked');
+  assert.equal(clean.codes.codes[11].code, 'TEST99');
   assert.notEqual(clean.codes.codes[12].status, 'booked');
   assert.equal(clean.codes.codes[12].code, null);
   assert.equal(clean.codes.codes[12].legs, 0);
@@ -2089,4 +2092,26 @@ test('129 interior isolated varied Armenian Greek identity', () => {
       league: 'Premier League', rationale: 'Chelsea form' }] },
   'jjc');
   assert.ok(!JSON.stringify(direct.dailyReport ?? {}).includes(greek));
+});
+
+test('130 loadBoard codes list serves all 63, slot 12 booked', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadBoard } = await import('../public-app/board-feed.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'dash63load-'));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify(codes63()));
+  writeFileSync(join(dir, 'verdicts.json'),
+    JSON.stringify({ date: '2027-01-01', generation_id: 'gen-1',
+      verdicts: [] }));
+  const board = loadBoard({ dir });
+  assert.equal(board.featured12.slips[11].key, 'signed_final_4');
+  assert.ok(board.featured12.slips[11].code);
+  const view = boardForTier(board, 'odogwu');
+  assert.equal(view.featured12.slips.filter((s) => s.code).length, 12);
+  const rows = dashboard63Surface(board, { tier: 'odogwu' });
+  assert.equal(rows.length, 63);
+  assert.equal(rows.filter((r) => r.code).length, 63);
+  assert.equal(rows[11].category, 'signed_final_4');
+  assert.ok(rows[11].code && rows[11].loadUrl);
 });

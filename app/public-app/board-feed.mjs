@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, attachReloadRecords, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, scrubServedPayload, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, FEATURED12_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, attachReloadRecords, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, scrubServedPayload, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { attachReloadRecords, cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -414,21 +414,42 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, booking
   if (Array.isArray(codes.codes)) {
     const parsed = parseCodesList(codes.codes);
     if (parsed.featured.length && !featuredRaw) {
-      featuredRaw = { slips: parsed.featured.map((entry, i) => ({
-        key: ['single_pick', 'singles_basket', '3_odds', 'double_pick',
-          'steady_5', 'consensus_8', 'value_six', 'goal_rush',
-          'xg_edge_6', 'halves_tempo_6', 'lottery_ticket',
-          'feeling_lucky_whatsapp'][i],
-        status: { booked: 'BOOKED', short: 'SHORT_SHIPPED',
-          alias: 'ALIAS', locked: 'LOCKED',
-          'named-exception': 'UNAVAILABLE' }[field(entry, 'status')] ?? 'EMPTY',
-        code: i === 11 ? null : field(entry, 'code'),
-        legs: field(entry, 'legs'),
-        legsCount: boundLegs(field(entry, 'legs')),
-        aliasOf: field(entry, 'aliasOf') ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget') ?? field(entry, 'alias_target'),
-        combinedOdds: field(entry, 'combinedOdds'),
-        reason: field(entry, 'reason') ?? field(entry, 'label'),
-      })) };
+      featuredRaw = {
+        generation_id: field(codes, 'generation_id')
+          ?? field(codes, 'generationId'),
+        reload_records: field(codes, 'reload_records'),
+        slips: parsed.featured.map((entry, i) => {
+          const key = FEATURED12_DEFS[i][0];
+          const aliasRaw = field(entry, 'aliasOf')
+            ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget')
+            ?? field(entry, 'alias_target');
+          return {
+            key, row_id: 'featured12_' + key, section: 'featured12',
+            slot: i + 1, source_key: key,
+            status: { booked: 'BOOKED', short: 'SHORT_SHIPPED',
+              alias: 'ALIAS', locked: 'LOCKED',
+              'named-exception': 'NAMED_EXCEPTION' }[
+              normaliseRowState(field(entry, 'status')
+                ?? field(entry, 'state'))] ?? 'EMPTY',
+            code: field(entry, 'code'),
+            booking_reload_exact:
+              field(entry, 'booking_reload_exact') === true,
+            booking_codes: field(entry, 'booking_codes')
+              ?? field(entry, 'bookingCodes'),
+            subentries: field(entry, 'subentries'),
+            legs: field(entry, 'legs'),
+            legsCount: boundLegs(field(entry, 'legs')),
+            alias_of: typeof aliasRaw === 'string'
+              && !aliasRaw.startsWith('featured12_')
+              ? 'featured12_' + aliasRaw : aliasRaw,
+            aliasOf: aliasRaw,
+            combinedOdds: field(entry, 'combinedOdds')
+              ?? field(entry, 'combined_odds'),
+            shortfall_reason: field(entry, 'reason')
+              ?? field(entry, 'label'),
+            reason: field(entry, 'reason') ?? field(entry, 'label'),
+          };
+        }) };
     }
     for (const entry of parsed.adopted) {
       const def = resolveDef(entry);
@@ -616,6 +637,13 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, booking
   })).map((f) => ({ ...f, explanation: explainPick(f) }));
   const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, linkStatus: 'no_code', totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
+  const canonicalFeatured = canonicalFeatured12(
+    Array.isArray(bookingReceipts) && featuredRaw
+      ? attachReloadRecords({ featured12: featuredRaw,
+          generation_id: generationId }, bookingReceipts).featured12
+      : featuredRaw,
+    field(codes, 'featured12'),
+    field(verdictsDoc, 'featured12'));
   return {
     status: 'published',
     date: verdictsDoc.date || codes.date || null,
@@ -635,13 +663,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, booking
     // a booked copy.
     booking_receipts: Array.isArray(bookingReceipts)
       ? bookingReceipts : null,
-    featured12: canonicalFeatured12(
-      Array.isArray(bookingReceipts) && featuredRaw
-        ? attachReloadRecords({ featured12: featuredRaw,
-            generation_id: generationId }, bookingReceipts).featured12
-        : featuredRaw,
-      field(codes, 'featured12'),
-      field(verdictsDoc, 'featured12')),
+    featured12: canonicalFeatured,
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
     // Internal full surface. boardForTier always recomputes it
     // per tier before serving, so no tier reads this copy.
@@ -649,8 +671,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, booking
       earlyOvernight, shadowStripped, retiredStripped,
       unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
     board63: dashboard63Surface({ categories: slips, freeTrialSlip,
-      earlyOvernight, featured12: canonicalFeatured12(featuredRaw,
-        field(codes, 'featured12'), field(verdictsDoc, 'featured12')),
+      earlyOvernight, featured12: canonicalFeatured,
       unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)

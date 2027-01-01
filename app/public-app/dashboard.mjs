@@ -234,20 +234,29 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       // Paid published copies still pass the final split scrub.
       const fenced = paidTier && !unknownTier
         && board?.status === 'published';
-      const safeSlips = fenced
-        ? (board.slips || []).filter((r) => r
-            && r.category !== 'feeling_lucky_whatsapp')
-            .map((r) => cleanServedRow(r)).filter(Boolean) : [];
       const safe51 = fenced
         ? dashboard51Surface(board, { tier })
         : dashboard51Surface({}, { tier: 'free-trial' });
+      // Slips derive from the fenced 51 surface only: resolver,
+      // tier gate, Feeling Lucky refusal and alias fence have
+      // already judged every row, so no raw provider slip can
+      // mint a code or link here.
+      const safeSlips = fenced
+        ? safe51.filter((r) => r.code) : [];
       const safe63 = fenced
         ? dashboard63Surface(board, { tier })
         : dashboard63Surface({}, { tier: 'free-trial' });
       const trialRaw = board?.freeTrialSlip;
       const safeTrial = (fenced || board?.access === 'summary')
+        && !unknownTier
         && board?.status === 'published'
         && trialRaw?.category === 'three_odds'
+        && !['alias', 'locked', 'lawful-empty', 'named-exception',
+          'empty'].includes(String(trialRaw?.status ?? '')
+          .trim().toLowerCase().replace(/[ _]+/g, '-'))
+        && !(trialRaw?.aliasOf ?? trialRaw?.alias_of
+          ?? trialRaw?.aliasTarget ?? trialRaw?.alias_target)
+        && !/feeling.?lucky/i.test(String(trialRaw?.name ?? ''))
         && validBookingCode(trialRaw?.code)
         ? cleanServedRow(trialRaw) : null;
       const safeFixtures = fenced ? (board.fixtures || []).map((f) => ({
@@ -321,7 +330,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         teamSpecial: (() => {
           if (!unifiedPremium(userId))
             return { ok: false, reason: 'team_special_premium_only', picks: [] };
-          const slips = board?.access === 'full' ? (board.slips || []) : [];
+          const slips = fenced && board?.access === 'full'
+            ? safeSlips : [];
           const picks = slips.filter((x) => x?.code && x.status === 'booked' // rule-map: D34 effect=filter
             && TEAM_SPECIAL_ALLOW.has(x.category))
             .map((x) => ({ category: x.category, name: x.name, code: x.code,

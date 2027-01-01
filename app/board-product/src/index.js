@@ -909,10 +909,18 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   let pairs = [];
   try { pairs = Object.entries(root); } catch { return out; }
   for (const [k, v] of pairs) {
-    if (['code', 'bookingCode', 'booking_code', 'shareCode'].includes(k)) {
+    if (['code', 'bookingCode', 'booking_code', 'shareCode',
+      'share_code', 'reload_code'].includes(k)) {
       const valid = validBookingCode(v);
       if (valid) out.add(valid);
-    } else if (k === 'loadUrl' && typeof v === 'string') {
+    } else if (['bookingCodes', 'booking_codes'].includes(k)
+        && Array.isArray(v)) {
+      for (const item of snapshotRows(v, 64)) {
+        const valid = validBookingCode(item);
+        if (valid) out.add(valid);
+      }
+    } else if (['loadUrl', 'load_url'].includes(k)
+        && typeof v === 'string') {
       const m = v.match(/shareCode=([A-Z0-9]{6})/);
       if (m) out.add(m[1]);
     } else if (v && typeof v === 'object') {
@@ -2291,19 +2299,21 @@ function cleanCodesDoc(doc) {
         'named-exception', 'empty'].includes(x))
         ?? (entryAlias ? 'alias' : rawState.find(Boolean) ?? null);
       const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
-        .includes(state) || readField(entry, 'category') === 'feeling_lucky_whatsapp'
-        || (rawCodes.length === 63 && i === 11);
-      const validCode = codeless ? null
+        .includes(state)
+        || readField(entry, 'category') === 'feeling_lucky_whatsapp';
+      const featuredUnproved = rawCodes.length === 63 && i < 12
+        && ['booked', 'short', 'alias'].includes(state)
+        && readField(entry, 'booking_reload_exact') !== true;
+      const validCode = codeless || featuredUnproved ? null
         : validBookingCode(readField(entry, 'code'));
       const downgraded = !codeless && !validCode;
       return {
         section: rawCodes.length === 63 && i < 12 ? 'featured12' : 'adopted51',
-        category: rawCodes.length === 63 && i === 11
-          ? 'feeling_lucky_whatsapp'
+        category: rawCodes.length === 63 && i < 12
+          ? FEATURED12_DEFS[i][0]
           : def?.category ?? readField(entry, 'category')
             ?? readField(entry, 'key'),
-        status: rawCodes.length === 63 && i === 11 ? 'named-exception'
-          : downgraded ? 'empty' : state,
+        status: downgraded ? 'empty' : state,
         code: validCode,
         legs: codeless || downgraded ? 0
           : boundLegs(readField(entry, 'legs')),
@@ -2927,7 +2937,9 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 // revealed 3 odds slip; Overnight Odogwu only.
 const SHADOW_IDS = new Set(SHADOW_DEFS.map(([id]) => id));
 export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null } = {}) {
-  const withheld = String(readField(board, 'status') ?? '').trim().toLowerCase() === 'withheld';
+  const rawStatus = readField(board, 'status');
+  const withheld = rawStatus != null && (typeof rawStatus !== 'string'
+    || rawStatus.trim().toLowerCase() === 'withheld');
   const knownTier = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
     && !withheld ? tier : 'free-trial';
   if (withheld || knownTier !== tier) freeTrialSlip = null;
@@ -3062,7 +3074,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export function dashboard63Surface(board,
   { tier = 'jjc', freeTrialSlip = null } = {}) {
   const known = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
-    && String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld';
+    && (readField(board, 'status') == null
+      || (typeof readField(board, 'status') === 'string'
+        && readField(board, 'status').trim().toLowerCase() !== 'withheld'));
   const featured = !known || tier === 'free-trial'
     ? emptyFeatured12('free_trial_summary')
     : cleanFeatured12(readField(board, 'featured12'));
@@ -3271,7 +3285,9 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           ?? readField(freeTrialSlip, 'aliasTarget') ?? readField(freeTrialSlip, 'alias_target'),
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
-    const revealed = String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld'
+    const revealed = (readField(board, 'status') == null
+      || (typeof readField(board, 'status') === 'string'
+        && readField(board, 'status').trim().toLowerCase() !== 'withheld'))
       && !trialSnap?.aliasOf
       && ![trialSnap?.status, trialSnap?.state].map(normaliseRowState)
         .some((x) => ['alias', 'locked', 'lawful-empty',
@@ -3334,7 +3350,9 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         ? `${boundLabel(c.label, 'Booked.')} Synthetic fixture code, not bookable.`
         : boundLabel(c.label, 'Booked.'),
     })),
-    selections: String(readField(board, 'status') ?? '').trim().toLowerCase() === 'withheld' ? []
+    selections: (readField(board, 'status') != null
+        && (typeof readField(board, 'status') !== 'string'
+          || readField(board, 'status').trim().toLowerCase() === 'withheld')) ? []
       : snapshotRows(readField(board, 'selections'), 2000)
         .map(publicSelection).filter(Boolean)
         .map((sel) => ({ ...sel,
