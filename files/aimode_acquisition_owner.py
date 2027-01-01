@@ -65,7 +65,8 @@ KEPT_ANSWERED_STATES = frozenset({"answered", "accepted", "joined"})
 # Census funnel stages in order. Affected is a milestone, not a state:
 # a consumed answer that changed a selection. It never gates analysis,
 # which must already have run for affected to be known.
-FUNNEL_STAGES = ("answered", "accepted", "joined", "consumed", "affected")
+FUNNEL_STAGES = ("answered", "accepted", "joined", "consumed",
+                 "reader_consumed", "affected")
 
 
 class AcquisitionJob:
@@ -302,24 +303,40 @@ class AcquisitionJob:
                 milestones.append(state)
         return dict(task)
 
-    def note_milestone(self, agent_id, task_id, stage, now):
+    def note_milestone(self, agent_id, task_id, stage, now,
+                       verified=False):
         """Record one funnel milestone from a validator or apply record.
 
         Accepted and joined may be backfilled after a task already
         moved past them, when the record proves they happened.
-        Affected requires consumed, because only an answer analysis
-        received can change a selection. Idempotent per stage.
+        Affected requires consumed, and expected-goals affected
+        also requires reader_consumed first. Reader consumed
+        requires verified same-generation verdict proof.
+        Idempotent per stage.
         """
         self._require_owner(agent_id, now)
-        if stage not in ("accepted", "joined", "affected"):
+        if stage not in ("accepted", "joined", "reader_consumed",
+                         "affected"):
             raise ValueError("unknown milestone stage: %r" % (stage,))
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError("unknown task_id: %r" % (task_id,))
-        if stage == "affected" and task["state"] != "consumed":
+        if stage == "reader_consumed" and not verified:
             raise ValueError(
-                "task %r in state %r cannot be affected, not consumed"
-                % (task_id, task["state"]))
+                "reader_consumed milestone for task %r needs "
+                "verified same-generation verdict proof"
+                % (task_id,))
+        if stage == "affected" and task.get("field") in (
+                "xg", "expected_goals") and "reader_consumed" \
+                not in (task.get("milestones") or []):
+            raise ValueError(
+                "affected milestone for expected-goals task %r "
+                "needs reader_consumed proof first" % (task_id,))
+        if stage in ("reader_consumed", "affected") \
+                and task["state"] != "consumed":
+            raise ValueError(
+                "task %r in state %r cannot be %s, not consumed"
+                % (task_id, task["state"], stage))
         if stage in ("accepted", "joined") and task["state"] in (
                 "pending", "claimed", "unavailable_named", "expired"):
             raise ValueError(

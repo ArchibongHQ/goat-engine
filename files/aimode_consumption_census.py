@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """AI Mode backfill consumption census (24 Dec 2026).
 
-Peter rule: accepted backfill data is used as data. It carries no
-source tag and no confidence penalty in analysis, slips or the
-board face. Provenance stays in the audit appendix only, so a value
-can still be traced to its query and cache record.
+Accepted backfill data is used as data with truthful provenance.
+Google AI Mode expected goals carry the google_ai proxy label at
+weight 0.5, measured false, and reader consumed counts only from
+a same-generation verdict carrying that label.
 
 This census proves the chain per field instead of counting blocks
 that were merely attached:
@@ -15,10 +15,9 @@ that were merely attached:
 
 Attachment never counts as joined or consumed. Joined needs an
 explicit joined stamp or a matching non-empty bucket value.
-Consumed needs an explicit consumption stamp, a matching verdict
-value, or Arbiter evidence naming the field. Affected selections
-need the consumed fixture to appear on a slip leg, or an explicit
-affected stamp.
+Expected-goals consumed needs joined readback or same-generation
+reader proof; explicit stamps alone never prove it. Affected
+selections need reader proof for expected goals.
 
 Input records are plain dicts, one per field unit. A unit is a
 fixture for referee and injuries, a team for expected goals and
@@ -1035,9 +1034,28 @@ def _summary_records(summary):
 
 
 def _verdict_rows(verdicts):
+    """Verdict rows from a list or document dict.
+
+    Inputs: verdict list or document dict. Outputs: row dicts.
+    Document generation is kept apart as _doc_generation and
+    counts only when it equals the record generation. Supplied
+    private keys are stripped, never trusted.
+    """
+    doc_gen = None
     if isinstance(verdicts, dict):
+        doc_gen = verdicts.get("generation_id") \
+            or verdicts.get("generation")
         verdicts = verdicts.get("verdicts") or []
-    return [v for v in (verdicts or []) if isinstance(v, dict)]
+    rows = []
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict):
+            verdict = {k: v for k, v in verdict.items()
+                       if not str(k).startswith("_")}
+            if doc_gen and not (verdict.get("generation_id")
+                                or verdict.get("generation")):
+                verdict = dict(verdict, _doc_generation=doc_gen)
+            rows.append(verdict)
+    return rows
 
 
 def _event_rows(events):
@@ -1093,19 +1111,17 @@ def _xg_reader_consumed(verdict, record, field):
     """Reader proof for one expected-goals team record.
 
     The story and Tier 1 readers stamp the side weight they
-    actually used on the verdict: xg_kind real, the backfill
-    source label, and xg_w_home or xg_w_away above zero for the
-    side this record names. That stamp is reader output, not
-    attachment. A side with weight zero was not consumed, and a
-    record whose team matches neither side proves nothing.
+    actually used on the verdict. A backfill side stamps xg_kind
+    real with the backfill source label. A Google AI Mode side
+    stamps xg_kind proxy, per-side source google_ai, and side
+    weight above zero and at most 0.5, and counts only when the
+    record and verdict carry the same non-empty generation, so
+    a stale generation verdict never stamps reader consumed for
+    this census. That stamp is reader output, not attachment.
+    A side with weight zero was not consumed, and a record whose
+    team matches neither side proves nothing.
     """
     if field != "expected_goals" or not isinstance(verdict, dict):
-        return False
-    if str(verdict.get("xg_kind") or "").lower() != "real":
-        return False
-    source = str(verdict.get("xg_src")
-                 or verdict.get("xg_source") or "").lower()
-    if source not in ("backfill_xg", "backfill", "gapfill"):
         return False
     team = str(record.get("team") or record.get("unit_id")
                or "").strip().lower()
@@ -1118,9 +1134,36 @@ def _xg_reader_consumed(verdict, record, field):
     if side is None:
         return False
     try:
-        return float(verdict.get("xg_w_" + side) or 0) > 0
+        weight = float(verdict.get("xg_w_" + side) or 0)
     except (TypeError, ValueError):
         return False
+    if not math.isfinite(weight) or weight <= 0:
+        return False
+    kind = str(verdict.get("xg_kind") or "").lower()
+    source = str(verdict.get("xg_src")
+                 or verdict.get("xg_source") or "").lower()
+    side_source = str(verdict.get("xg_%s_source" % side)
+                      or "").lower()
+    if side_source == "google_ai" or (
+            not side_source and source == "google_ai"):
+        record_generation = str(
+            record.get("generation_id")
+            or record.get("generation") or "").strip()
+        verdict_generation = str(
+            verdict.get("generation_id")
+            or verdict.get("generation") or "").strip()
+        if not verdict_generation and str(
+                verdict.get("_doc_generation") or "").strip() \
+                == record_generation and record_generation:
+            verdict_generation = record_generation
+        return bool(record_generation
+                    and record_generation == verdict_generation
+                    and kind == "proxy" and weight <= 0.5)
+    if kind != "real":
+        return False
+    if side_source:
+        return side_source in ("backfill_xg", "backfill", "gapfill")
+    return source in ("backfill_xg", "backfill", "gapfill")
 
 
 def _verdict_value(verdict, field):
@@ -1686,6 +1729,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     for record in unit_rows:
         field = _field_name(record.get("field")
                             or record.get("name"))
+        record.pop("_xg_reader_proof", None)
+        record.pop("_xg_claim_vetoed", None)
         unit = _unit_id(record, field)
         event_id = _event_id(record)
         if unit or event_id:
@@ -1716,10 +1761,14 @@ def build_aimode_consumption_census(records=None, verdicts=None,
 
     verdict_rows = _verdict_rows(verdicts)
     event_rows = _event_rows(events)
-    verdict_by_id = {_event_id(v): v for v in verdict_rows
-                     if _event_id(v)}
-    event_by_id = {_event_id(e): e for e in event_rows
-                   if _event_id(e)}
+    verdict_by_id = {}
+    for _v in verdict_rows:
+        if _event_id(_v) and _event_id(_v) not in verdict_by_id:
+            verdict_by_id[_event_id(_v)] = _v
+    event_by_id = {}
+    for _e in event_rows:
+        if _event_id(_e) and _event_id(_e) not in event_by_id:
+            event_by_id[_event_id(_e)] = _e
     slip_ids = _slip_event_ids(slips)
     fixture_total = len(verdict_rows) or len(event_rows)
 
@@ -1730,6 +1779,11 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         denominator = _denominator(record, field)
         key = (field, denominator)
         rec = fields.setdefault(key, _new_field(field, denominator))
+        record.pop("_xg_reader_proof", None)
+        _v0 = verdict_by_id.get(_event_id(record))
+        if field == "expected_goals" and _v0 is not None:
+            record["_xg_reader_proof"] = bool(
+                _xg_reader_consumed(_v0, record, field))
         if record.get("_summary_count") and field not in fields_with_units:
             rec["_aggregate_only"] = True
         if field in claim_by_field:
@@ -1745,20 +1799,80 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 value = record.get("affected_selection")
                 if value is None:
                     value = record.get("affected_selections")
+                if field == "expected_goals" and value and not \
+                        record.get("_xg_reader_proof"):
+                    value = 0
             elif stage == "consumed":
                 value = record.get("consumed")
                 if value is None and (record.get("consumed_verdict")
                                       or record.get(
                                           "consumed_arbiter")):
                     value = True
+                _claim = value or record.get("consumed_verdict") \
+                    or record.get("consumed_arbiter")
+                if field == "expected_goals" and _claim:
+                    # Writer claim alone never counts. Proof is a
+                    # same-generation reader verdict or readback
+                    # of the labelled side in the joined input.
+                    _eid = _event_id(record)
+                    _verdict = verdict_by_id.get(_eid)
+                    _event = event_by_id.get(_eid) or {}
+                    _pair = _event.get("xg") \
+                        if isinstance(_event.get("xg"), dict) else {}
+                    _team = str(record.get("team")
+                                or record.get("unit_id")
+                                or "").strip().lower()
+                    _side = None
+                    if _team and _team == str(
+                            _event.get("home") or "").strip().lower():
+                        _side = "home"
+                    elif _team and _team == str(
+                            _event.get("away") or "").strip().lower():
+                        _side = "away"
+                    _block = _pair.get(_side) if _side else None
+                    _src = str((_block or {}).get("src")
+                               or (_block or {}).get("source")
+                               or "").lower() \
+                        if isinstance(_block, dict) else ""
+                    _readback = isinstance(_block, dict) and all(
+                        isinstance(_block.get(k), (int, float))
+                        and not isinstance(_block.get(k), bool)
+                        and math.isfinite(_block[k])
+                        and 0.05 <= _block[k] <= 4.5
+                        for k in ("xgf", "xga")) and (
+                        _src in ("backfill_xg", "gapfill",
+                                 "backfill", "xg_gapfill")
+                        or (_src == "google_ai"
+                            and str(_block.get("kind") or "").lower()
+                            == "proxy"
+                            and isinstance(_block.get("weight"),
+                                           (int, float))
+                            and not isinstance(_block.get("weight"),
+                                               bool)
+                            and math.isfinite(_block["weight"])
+                            and 0 < _block["weight"] <= 0.5
+                            and _block.get("measured") is False))
+                    _reader = _verdict is not None and \
+                        _xg_reader_consumed(_verdict, record, field)
+                    record["_xg_reader_proof"] = bool(_reader)
+                    if record.get("_summary_count"):
+                        _readback = _reader = False
+                    if not (_readback or _reader):
+                        value = 0
+                        record["_xg_claim_vetoed"] = True
+                        rec["_conflicts"].add(
+                            "expected_goals_consumed_without_"
+                            "readback_or_reader:%s" % (_eid or unit))
             else:
                 value = record.get(stage)
             if value is not None:
                 rec[stage] += _count(value)
-        rec["consumed_verdict"] += _count(
-            record.get("consumed_verdict"))
-        rec["consumed_arbiter"] += _count(
-            record.get("consumed_arbiter"))
+        _proof_ok = not record.get("_xg_claim_vetoed")
+        if _proof_ok:
+            rec["consumed_verdict"] += _count(
+                record.get("consumed_verdict"))
+            rec["consumed_arbiter"] += _count(
+                record.get("consumed_arbiter"))
         for name in ("identity_present", "card_rate_consumed",
                      "availability_consumed", "evidence_only"):
             rec[name] += _count(record.get(name))
@@ -1897,13 +2011,21 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     not _present(record.get("value"))
                     or _same_value(bucket_value, record.get("value"))):
                 rec["joined_bucket"] += 1
-        consumed_here = bool(record.get("consumed")
-                             or record.get("consumed_verdict")
-                             or record.get("consumed_arbiter"))
+        if verdict is not None and field == "expected_goals":
+            record["_xg_reader_proof"] = bool(
+                record.get("_xg_reader_proof")
+                or _xg_reader_consumed(verdict, record, field))
+        consumed_here = bool(
+            (record.get("consumed")
+             or record.get("consumed_verdict")
+             or record.get("consumed_arbiter"))
+            and not record.get("_xg_claim_vetoed"))
         if verdict is not None and not consumed_here:
             verdict_value = _verdict_value(verdict, field)
-            if _xg_reader_consumed(verdict, record, field) or \
-                    _explicit_consumed(verdict, field) or (
+            if _xg_reader_consumed(verdict, record, field) or (
+                    field != "expected_goals"
+                    and _explicit_consumed(verdict, field)) or (
+                    field != "expected_goals" and
                     _present(verdict_value)
                     and _present(record.get("value"))
                     and _same_value(verdict_value,
@@ -1919,7 +2041,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     rec["_values"].append(verdict_value)
                 elif _present(record.get("value")):
                     rec["_values"].append(record.get("value"))
-        if consumed_here and record.get("affected_selection") is None \
+        if consumed_here and (
+                field != "expected_goals"
+                or record.get("_xg_reader_proof")) and \
+                record.get("affected_selection") is None \
                 and record.get("affected_selections") is None \
                 and event_id in slip_ids:
             rec["affected_selections"] += 1
@@ -2188,7 +2313,49 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                                    finding["message"]),
         })
 
+    _xg_reconcile = None
+    try:
+        from aimode_xg import reconcile_xg_counts
+        def _name(row):
+            return str(row.get("fixture") or row.get("name")
+                       or row.get("eventId")
+                       or row.get("event_id") or "")
+        def _fd_sources(row, keys):
+            out = set()
+            for key in keys:
+                for part in str(row.get(key) or "").lower(
+                        ).split("+"):
+                    if part in ("football-data", "football_data",
+                                "fd_xg_season", "backfill_xg"):
+                        out.add(part)
+            return out
+        _vnames = [_name(v) for v in verdict_rows
+                   if _fd_sources(v, ("xg_src", "xg_source",
+                                      "xg_home_source",
+                                      "xg_away_source"))]
+        def _oracle_fd(event):
+            pair = event.get("oracle_xg")
+            if not isinstance(pair, dict):
+                return False
+            sides = [pair.get("home"), pair.get("away")]
+            if not any(isinstance(x, dict) for x in sides):
+                return bool(_fd_sources(pair, ("src", "source")))
+            return any(isinstance(x, dict) and _fd_sources(
+                x, ("src", "source")) for x in sides)
+        _onames = [_name(e) for e in event_rows if _oracle_fd(e)]
+        _vnames = [n for n in _vnames if n]
+        _onames = [n for n in _onames if n]
+        if _vnames or _onames:
+            _xg_reconcile = reconcile_xg_counts(
+                _vnames, _onames,
+                [n for n in _vnames if n not in _onames])
+    except Exception as _err:
+        alarms.append({
+            "code": "xg_count_reconcile_failed",
+            "field": "expected_goals",
+            "message": str(_err)})
     return {
+        "xg_reconcile": _xg_reconcile,
         "fields": out_fields,
         "alarms": alarms,
         "warnings": warnings,

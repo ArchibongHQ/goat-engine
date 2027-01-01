@@ -44,6 +44,14 @@ class ConsumedProducerTest(unittest.TestCase):
         (self.run / "pack.json").write_text(json.dumps(PACK))
         (self.run / "aimode_owner_evidence.json").write_text(
             json.dumps(EVIDENCE))
+        # Joined analysis input carrying the google_ai side, so
+        # expected-goals consumed can prove readback.
+        (self.run / "events.json").write_text(json.dumps([
+            {"eventId": "e1", "home": "Home FC", "away": "Away FC",
+             "xg": {"home": {"xgf": 1.42, "xga": 1.10, "n": 9,
+                             "src": "google_ai", "kind": "proxy",
+                             "weight": 0.5, "measured": False,
+                             "low_confidence": True}}}]))
         self.tasks = {t["field"]: t["task_id"]
                       for t in tasks_from_tiers(PACK)}
 

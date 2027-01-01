@@ -13,7 +13,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import aimode_consumption_census as acc  # noqa: E402
-from test_lane1130_xg_breach_evaluator_20261226 import lawful  # noqa: E402
+from test_lane1130_xg_breach_evaluator_20261226 import (
+    PROOF_EVENTS, lawful)  # noqa: E402
 
 
 def alarm_codes(census):
@@ -58,7 +59,7 @@ class MalformedBuilderInputTest(unittest.TestCase):
     def test_lawful_shapes_still_build(self):
         census = acc.build_aimode_consumption_census(
             records=[lawful("Home FC", "sr:1", 1.62)],
-            verdicts=[], events=[], slips=[], summary={})
+            verdicts=[], events=PROOF_EVENTS, slips=[], summary={})
         self.assertEqual(census["fields"][0]["consumed"], 1)
         empty = acc.build_aimode_consumption_census()
         self.assertTrue(empty["passed"])

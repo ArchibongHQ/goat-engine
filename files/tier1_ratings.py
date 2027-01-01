@@ -327,25 +327,35 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             n, avg_xg, league_mean_total)
         # Backfill expected goals rate attack and defence before
         # enrichment goals and before football-data goals fallback.
-        # Football-data measured xG above still wins. Full weight,
-        # sample shrinkage by matches covered, canonical label.
+        # Football-data measured xG above still wins. Sample
+        # shrinkage by matches covered. A google_ai side keeps its
+        # google_ai label here, never relabelled backfill or real.
         _ai = (event.get("xg") or {}).get(side) or {}
+        _raw_src = str(_ai.get("src") or _ai.get("source")
+                       or "").lower()
+        _ai_src = _raw_src if _raw_src in (
+            "google_ai", "football-data", "fd_xg_season") \
+            else BACKFILL_XG_LABEL
         _ai_n = _f(_ai.get("n")) or ENRICHMENT_ASSUMED_N
         if a_src != "xg" and _f(_ai.get("xgf")) is not None \
                 and league_mean_total:
             attack, a_q = shrink_rating(
                 _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
-            a_src = BACKFILL_XG_LABEL
-            fb.append("attack: backfill xgf %.2f over %s matches"
+            if _ai_src == "google_ai":
+                attack = 1.0 + (attack - 1.0) * 0.5
+            a_src = _ai_src
+            fb.append("attack: " + _ai_src + " xgf %.2f over %s matches"
                       % (_f(_ai.get("xgf")), _ai.get("n")))
         if d_src != "xg" and _f(_ai.get("xga")) is not None \
                 and league_mean_total:
             defence, d_q = shrink_rating(
                 _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
-            d_src = BACKFILL_XG_LABEL
-            fb.append("defence: backfill xga %.2f over %s matches"
+            if _ai_src == "google_ai":
+                defence = 1.0 + (defence - 1.0) * 0.5
+            d_src = _ai_src
+            fb.append("defence: " + _ai_src + " xga %.2f over %s matches"
                       % (_f(_ai.get("xga")), _ai.get("n")))
-        if n is None and BACKFILL_XG_LABEL in (a_src, d_src):
+        if n is None and _ai_src in (a_src, d_src):
             n = int(_ai_n)
         _recent = _recent_goals(event, side)
         if a_src == "league_mean":
@@ -418,7 +428,7 @@ def expected_goals_split(event, enrichment):
     it actually is, never as measured xG when it is goals data:
       1. football-data xg block -> kind "xg", source "fd_xg_season"
       1b. neutral backfilled event xg both teams -> kind "xg",
-         source "backfill_xg", used with no penalty
+         source per side, google_ai sides named google_ai
       2. football-data goals_for -> kind "goals_estimate",
          source "fd_goals_season"
       3. enrichment attacking goals_scored + defensive
@@ -437,19 +447,31 @@ def expected_goals_split(event, enrichment):
                 "total": round(h_xg + a_xg, 2), "kind": "xg",
                 "source": "fd_xg_season", "reason": None}
     # Accepted backfill expected-goals pair: structured football-data
-    # xG above still wins. Used as data at full weight, with no
-    # downstream acquisition tag or confidence penalty. Oracle central
-    # formula on per-match rates.
+    # xG above still wins. Per-side source labels travel with the
+    # split, so a google_ai side is named google_ai, never upgraded
+    # to backfill or measured real. Oracle central formula on rates.
     pair = event.get("xg") or {}
     ph, pa = pair.get("home") or {}, pair.get("away") or {}
     vals = [_f(ph.get("xgf")), _f(ph.get("xga")),
             _f(pa.get("xgf")), _f(pa.get("xga"))]
-    if None not in vals:
+    if None not in vals and all(0.05 <= v <= 4.5 for v in vals):
         mu_h = (vals[0] + vals[3]) / 2.0
         mu_a = (vals[2] + vals[1]) / 2.0
+        _sources = []
+        for _block in (ph, pa):
+            _src = str(_block.get("src") or _block.get("source")
+                       or "").lower()
+            _sources.append(
+                _src if _src in ("google_ai", "football-data",
+                                 "fd_xg_season")
+                else BACKFILL_XG_LABEL)
+        _proxy = "google_ai" in _sources
         return {"home": round(mu_h, 2), "away": round(mu_a, 2),
-                "total": round(mu_h + mu_a, 2), "kind": "xg",
-                "source": BACKFILL_XG_LABEL, "reason": None,
+                "total": round(mu_h + mu_a, 2),
+                "kind": "proxy" if _proxy else "xg",
+                "weight": 0.5 if _proxy else 1.0,
+                "source": "+".join(dict.fromkeys(_sources)),
+                "reason": None,
                 "sample_home": ph.get("n"), "sample_away": pa.get("n")}
     teams = fd.get("teams") or {}
     h = _fd_team_rates(teams.get("home"), "home", "home")
@@ -549,6 +571,9 @@ def combined_xg(event, enrichment, league_mean_total):
             split = expected_goals_split(event, enrichment)
             if split["kind"] != "none":
                 val, src = split["total"], split["source"]
+                if split["kind"] == "proxy" and league_mean_total:
+                    val = league_mean_total + (
+                        val - league_mean_total) * 0.5
             else:
                 val, src = league_mean_total, "league_prior"
     band = "strong" if val >= XG_STRONG else ("acceptable" if val >= XG_ACCEPT else "reject")
