@@ -1111,6 +1111,56 @@ class StructuredFunnelInterpreterTests(unittest.TestCase):
             "https://understat.com/league/EPL/2026")
         self.assertIn("session=abc", captured["cookie"] or "")
 
+    def test_empty_playwright_package_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "bin" / "python"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("", encoding="utf-8")
+            pkg = (root / "lib" / "python3.12" / "site-packages"
+                   / "playwright")
+            pkg.mkdir(parents=True)
+            self.assertFalse(o._interpreter_has_playwright(str(exe)))
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            self.assertTrue(o._interpreter_has_playwright(str(exe)))
+
+    def test_relative_env_interpreter_rejected(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ,
+                             {o.ORACLE_PYTHON_ENV: "relative/python"}):
+            self.assertNotEqual(o.oracle_python(), "relative/python")
+
+    def test_zero_matched_tiers_name_gaps(self):
+        def runner(cmd, **kwargs):
+            name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                    else pathlib.Path(cmd[1]).name)
+            if name == "fetch_xg.py":
+                return FakeProc(
+                    0, stderr="[xg] WARN advanced EPL/2026: bad json")
+            if name in ("fetch_fotmob_xg.py", "fetch_sofascore.py"):
+                return FakeProc(0, stdout="0/1 teams matched")
+            if name == "build_xg_table.py":
+                return FakeProc(0, stdout="1 teams")
+            return FakeProc(0, stdout="1/1 teams matched")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = pathlib.Path(tmp)
+            xgdir = run_dir / ".tmp" / "xg"
+            xgdir.mkdir(parents=True)
+            (xgdir / "teams_today.txt").write_text(
+                "Arsenal\tPremier League\n", encoding="utf-8")
+            (xgdir / "team_xg_table.json").write_text(
+                json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
+                                         "src": "understat"}}),
+                encoding="utf-8")
+            results = o.run_oracle_chain(
+                run_dir, runner=runner, board_date="2027-01-01",
+                retries=0, retry_delay=0)
+        gaps = o.chain_status(results)["gaps"]
+        self.assertIn("understat_advanced_unavailable", gaps)
+        self.assertIn("fotmob_zero_matched", gaps)
+        self.assertIn("sofascore_zero_matched", gaps)
+
     def test_chain_status_names_playwright_gap(self):
         results = [
             {"cmd": "fetch_fotmob_xg.py", "returncode": 0, "ok": True,

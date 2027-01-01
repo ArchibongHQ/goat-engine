@@ -126,18 +126,23 @@ def _interpreter_has_playwright(python):
     package beside the interpreter is what the subprocess sees.
     """
     exe = Path(str(python or ""))
-    if not exe.is_file():
+    if not exe.is_absolute() or not exe.is_file():
         return False
     if str(exe) == sys.executable:
-        import importlib.util
-        try:
-            return importlib.util.find_spec("playwright") is not None
-        except Exception:
-            return False
+        # Judge the way the child sees it: user site and parent
+        # path entries are stripped there, so only the standard
+        # library site folders count.
+        import sysconfig
+        for key in ("purelib", "platlib"):
+            base = sysconfig.get_path(key)
+            if base and (Path(base) / "playwright"
+                         / "__init__.py").is_file():
+                return True
+        return False
     root = exe.parent.parent
-    for pattern in ("lib/python*/site-packages/playwright",
-                    "lib/python*/dist-packages/playwright",
-                    "Lib/site-packages/playwright"):
+    for pattern in ("lib/python*/site-packages/playwright/__init__.py",
+                    "lib/python*/dist-packages/playwright/__init__.py",
+                    "Lib/site-packages/playwright/__init__.py"):
         if any(root.glob(pattern)):
             return True
     return False
@@ -156,8 +161,8 @@ def oracle_python():
     """
     candidates = []
     configured = str(os.environ.get(ORACLE_PYTHON_ENV) or "").strip()
-    if configured:
-        candidates.append(configured)
+    if configured and Path(configured).is_absolute():
+        candidates.append(str(Path(configured).resolve()))
     candidates.append(sys.executable)
     home = Path.home()
     candidates.append(str(home / "workspace" / "tools"
@@ -183,7 +188,8 @@ def _primed_urlopen(original, jar):
     """
     def patched(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
-        match = re.search(r"/getLeagueData/([^/]+)/(\d+)", url)
+        match = re.search(
+            r"^https://understat\.com/getLeagueData/([^/]+)/(\d+)", url)
         if match and hasattr(req, "add_header"):
             req.add_header(
                 "Referer",
@@ -216,8 +222,10 @@ def _understat_fetch_main(argv):
     for slug in fetch_xg.UNDERSTAT_ADVANCED_LEAGUES:
         for season in seasons:
             page = "https://understat.com/league/%s/%s" % (slug, season)
+            req = urllib.request.Request(page, headers={
+                "User-Agent": fetch_xg._UA})
             try:
-                with opener.open(page, timeout=25) as resp:
+                with opener.open(req, timeout=25) as resp:
                     resp.read(4096)
             except Exception as exc:
                 print("[xg] WARN prime %s/%s: %s" % (slug, season, exc),
@@ -669,12 +677,32 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                         "attempts": attempts}
                     if name in OPTIONAL_CHAIN_STEPS:
                         last_result["optional"] = True
-                    if name in BROWSER_CHAIN_STEPS and (
+                    # Named gaps, never silent zeros: the board
+                    # proceeds on remaining tiers, weight zero. A
+                    # tier that delivered data carries no gap.
+                    _m = re.search(r"(\d+)/(\d+) teams matched", stdout)
+                    _matched = int(_m.group(1)) if _m else None
+                    _asked = int(_m.group(2)) if _m else None
+                    if _matched is not None:
+                        last_result["matched"] = _matched
+                        last_result["asked"] = _asked
+                    _zero = (_matched == 0 and bool(_asked))
+                    if name == "fetch_xg.py" and (
+                            "WARN advanced" in stderr
+                            or "WARN advanced" in stdout):
+                        last_result["gap"] = \
+                            "understat_advanced_unavailable"
+                    elif name == "fetch_fotmob_xg.py" and _zero:
+                        last_result["gap"] = "fotmob_zero_matched"
+                    elif name == "fetch_sofascore.py" and _zero:
+                        last_result["gap"] = "sofascore_zero_matched"
+                    elif name in BROWSER_CHAIN_STEPS and (
+                            _zero or rc != 0) and (
                             not _interpreter_has_playwright(python)
                             or "Playwright not installed" in stderr
-                            or "Playwright not installed" in stdout):
-                        # Named gap, never a silent zero: the board
-                        # proceeds on remaining tiers, weight zero.
+                            or "Playwright not installed" in stdout
+                            or "No module named 'playwright'" in stderr
+                            or 'No module named "playwright"' in stderr):
                         last_result["gap"] = "playwright_unavailable"
                     if (rc != 0 and _is_transient_result(r)
                             and attempts < max_attempts):
