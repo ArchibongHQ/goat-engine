@@ -134,7 +134,10 @@ def _index(slips):
                  for s in (slips or []) if isinstance(s, dict))
     for key, slip in items:
         if key and isinstance(slip, dict):
-            out.setdefault(str(key), slip)
+            prior = out.get(str(key))
+            if prior is None or (not prior.get("legs")
+                                 and slip.get("legs")):
+                out[str(key)] = slip
     return out
 
 
@@ -212,16 +215,10 @@ def _subentries(reg, slip, booking, claims):
                 claims[key] = sub_id
                 _apply_booking(entry, sub_id, booking, identities)
         out.append(entry)
-    # Alias sub-entries share the target code and link exactly.
-    by_id = {e["subentry_id"]: e for e in out}
-    for entry in out:
-        if entry["state"] == "alias":
-            target = _find_claim(entry["alias_of"], by_id, booking)
-            if target:
-                entry["code"] = target.get("code")
-                entry["link"] = target.get("link")
-                entry["booking_outcome"] = target.get(
-                    "booking_outcome")
+    # Alias sub-entry codes resolve after the full emit, only
+    # from the claim entry itself, never from a raw booking
+    # record. That keeps the bound exact reload check the only
+    # door a code can enter through.
     return out
 
 
@@ -323,6 +320,14 @@ def emit_board(featured_slips=None, native_slips=None,
         row["leg_count"] = len(legs)
         row["leg_identity_set"] = sorted(
             list(item) for item in identities)
+        prior_claim = claims.get(tuple(sorted(identities)))
+        if (reg["source_key"] == "singles_basket" and legs
+                and not slip.get("singles")
+                and not slip.get("subentries")):
+            # The Featured basket builder emits legs only and
+            # mints one code per leg, so each leg is a sub-entry.
+            slip = dict(slip, singles=[{"legs": [leg]}
+                                       for leg in legs])
         row["subentries"] = _subentries(reg, slip, booking, claims) \
             if legs else []
         if not legs:
@@ -333,7 +338,11 @@ def emit_board(featured_slips=None, native_slips=None,
             key = tuple(sorted(identities))
             # Basket rows book per sub-entry, so the row set
             # itself never claims or aliases a single code.
-            if row["subentries"]:
+            if row["subentries"] and prior_claim:
+                row["state"] = "alias"
+                row["alias_of"] = prior_claim
+                row["booking_outcome"] = "alias_basket_aggregate"
+            elif row["subentries"]:
                 row["state"] = "claim"
                 row["booking_outcome"] = "basket_subentries"
                 claims.setdefault(key, reg["row_id"])
@@ -355,11 +364,13 @@ def emit_board(featured_slips=None, native_slips=None,
             row["code"] = target.get("code")
             row["link"] = target.get("link")
             row["booking_outcome"] = target.get("booking_outcome")
-            if target.get("subentries"):
+            if target.get("subentries") and not row.get(
+                    "subentries"):
                 row["booking_outcome"] = "alias_basket_aggregate"
         for sub in row["subentries"]:
-            if sub["state"] == "alias" and sub["code"] is None:
-                target = by_id.get(sub["alias_of"]) or {}
+            if sub["state"] == "alias":
+                target = by_id.get(sub["alias_of"]) \
+                    or sub_by_id.get(sub["alias_of"]) or {}
                 sub["code"] = target.get("code")
                 sub["link"] = target.get("link")
                 sub["booking_outcome"] = target.get(
@@ -477,6 +488,22 @@ def validate_emit(out):
                         "emit63_identical_set_two_claims:%s"
                         % sub.get("subentry_id"))
                 seen_claims[sub_key] = sub["subentry_id"]
+            if sub.get("state") == "alias":
+                target = entries.get(sub.get("alias_of"))
+                if target is None or sub.get("code") != target.get(
+                        "code") or sub.get("link") != target.get(
+                        "link"):
+                    raise ValueError(
+                        "emit63_subentry_alias_disagree:%s"
+                        % sub.get("subentry_id"))
+            aggregate = {tuple(x) for x in
+                         row.get("leg_identity_set") or []}
+            sub_legs = {leg_identity(leg) for leg in
+                        sub.get("legs") or []}
+            if sub_legs and not sub_legs <= aggregate:
+                raise ValueError(
+                    "emit63_subentry_outside_row:%s"
+                    % sub.get("subentry_id"))
             entries[sub["subentry_id"]] = sub
         if state in ("lawful_empty", "named_exception"):
             if row.get("code") or row.get("link"):

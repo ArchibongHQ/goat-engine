@@ -4396,7 +4396,8 @@ def repository_slips(result, applied, now, run_dir=None,
             enrichment=enrichment, run_dir=run_dir,
             board_type=declared_board_type)
         emit63_doc = slip_builder.emit63_board(
-            slip_builder._featured12_safe(finals, now), built)
+            slip_builder._featured12_safe(finals, now), built,
+            board_date=str(now)[:10])
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -4464,7 +4465,7 @@ def repository_slips(result, applied, now, run_dir=None,
                     "categories": categories,
                     # Same 63 rows as the canonical document, so
                     # slips_arbiter.json never shows 26 alone.
-                    "emit63": emit63_doc}
+                    "emit63": copy.deepcopy(emit63_doc)}
     if held:
         # Builder entry needs no held flag: build_slips
         # writes nothing and mints nothing, so held stamps

@@ -145,11 +145,12 @@ class Emit63Test(unittest.TestCase):
             emit.validate_emit(broken)
 
     def test_basket_subentries_keep_identity(self):
-        featured = [{"key": "singles_basket", "legs": [leg(1)],
+        featured = [{"key": "singles_basket",
+                     "legs": [leg(1), leg(2)],
                      "singles": [{"legs": [leg(1)]},
                                  {"legs": [leg(2)]}]}]
         adopted = {"singles_basket": {
-            "legs": [leg(3)],
+            "legs": [leg(1), leg(3)],
             "singles": [{"legs": [leg(1)]}]}}
         booking = {"featured12_singles_basket#0": {
             "code": "B1", "link": "https://example.test/B1",
@@ -234,6 +235,46 @@ class SecurityBlockerTest(unittest.TestCase):
         self.assertEqual(core["alias_of"],
                          "featured12_singles_basket#0")
         self.assertEqual(core["code"], "B1")
+        emit.validate_emit(out)
+
+
+class FreshBlockerTest(unittest.TestCase):
+    def test_identical_baskets_alias_without_crash(self):
+        basket = {"legs": [leg(1), leg(2)],
+                  "singles": [{"legs": [leg(1)]},
+                              {"legs": [leg(2)]}]}
+        out = emit.emit_board(
+            featured_slips=[dict(basket, key="singles_basket")],
+            adopted_slips={"singles_basket": dict(basket)})
+        core = out["rows"][49]
+        self.assertEqual(core["state"], "alias")
+        self.assertEqual(core["alias_of"],
+                         "featured12_singles_basket")
+        self.assertEqual([s["state"] for s in core["subentries"]],
+                         ["alias", "alias"])
+        emit.validate_emit(out)
+
+    def test_alias_subentry_never_bypasses_bound_reload(self):
+        featured = [{"key": "single_pick", "legs": [leg(1)]}]
+        adopted = {"singles_basket": {
+            "legs": [leg(1)], "singles": [{"legs": [leg(1)]}]}}
+        booking = {"featured12_single_pick": {
+            "code": "BAD CODE!", "link": "javascript:alert(1)",
+            "reload_exact": True, "legs": [leg(99)]}}
+        out = emit.emit_board(featured_slips=featured,
+                              adopted_slips=adopted, booking=booking)
+        sub = out["rows"][49]["subentries"][0]
+        self.assertEqual(sub["state"], "alias")
+        self.assertIsNone(sub["code"])
+        self.assertIsNone(sub["link"])
+
+    def test_featured_basket_legs_become_subentries(self):
+        featured = [{"key": "singles_basket",
+                     "legs": [leg(1), leg(2), leg(3)]}]
+        out = emit.emit_board(featured_slips=featured)
+        row = out["rows"][1]
+        self.assertEqual(len(row["subentries"]), 3)
+        self.assertEqual(out["census"]["planned_booking_calls"], 3)
         emit.validate_emit(out)
 
 
