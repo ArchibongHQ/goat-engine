@@ -219,7 +219,8 @@ def _record_transport_call(counter, endpoint, status, event_id, fixture_id):
 
 
 def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
-                     event_id=None, fixture_id=None):
+                     event_id=None, fixture_id=None,
+                     double_spend_acceptance=None):
     """Production fetch for OddsPapi URLs: shell out to the vaulted helper
     CLI, return the parsed JSON doc, or None on any failure. The key is
     never a value here and never appears in the diagnostic.
@@ -269,7 +270,8 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
         counter.check_before_quota_call(
             "oddspapi", endpoint,
             event_id=_recordable_event_id(event_id),
-            fixture_id=_recordable_fixture_id(fixture_id))
+            fixture_id=_recordable_fixture_id(fixture_id),
+            double_spend_acceptance=double_spend_acceptance)
     except (QuotaExceededError, QuotaBaselineUnknownError,
             QuotaFrozenError, UnknownSpendReplacementError) as exc:
         print("sharp_closing: fetch_via_helper: quota refuses %s "
@@ -315,7 +317,8 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
 
 
 def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
-                           event_id=None, fixture_id=None):
+                           event_id=None, fixture_id=None,
+                           double_spend_acceptance=None):
     """Stream a history pull to a temp file; return an open binary handle.
     The key is never a value here (the helper supplies the credential).
 
@@ -353,7 +356,8 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
         counter.check_before_quota_call(
             "oddspapi", endpoint,
             event_id=_recordable_event_id(event_id),
-            fixture_id=_recordable_fixture_id(fixture_id))
+            fixture_id=_recordable_fixture_id(fixture_id),
+            double_spend_acceptance=double_spend_acceptance)
     except (QuotaExceededError, QuotaBaselineUnknownError,
             QuotaFrozenError, UnknownSpendReplacementError) as exc:
         print("sharp_closing: open_stream_via_helper: quota refuses %s "

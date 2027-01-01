@@ -53,7 +53,7 @@ def released_budget(**freeze_kw):
                          "evidence_pointer": "producer:y"}},
                  governing_daily_allowance=6,
                  released_by="coordinator",
-                 released_at="2027-01-20T09:00:00+01:00")
+                 released_at="2027-01-01T09:00:00+01:00")
     doc["quota_freeze"].update(freeze_kw)
     return doc
 
@@ -64,8 +64,13 @@ class FreezeCase(unittest.TestCase):
         with os.fdopen(fd, "w") as fh:
             json.dump(doc, fh)
         self.addCleanup(os.unlink, path)
-        return cc.CallCounter(run_date, month_to_date=month_to_date,
-                              quota_budget_path=path)
+        # Tests substitute the module constant. The production
+        # constructor takes no budget path, so no caller can point
+        # the guard at a fake released budget.
+        old = cc.DEFAULT_QUOTA_BUDGET_PATH
+        cc.DEFAULT_QUOTA_BUDGET_PATH = path
+        self.addCleanup(setattr, cc, "DEFAULT_QUOTA_BUDGET_PATH", old)
+        return cc.CallCounter(run_date, month_to_date=month_to_date)
 
     def refusal_name(self, counter, endpoint, **kw):
         with self.assertRaises(cc.QuotaFrozenError) as ctx:
@@ -124,11 +129,19 @@ class TestFrozenRefuses(FreezeCase):
         name, _ = self.refusal_name(counter, "/v4/fixtures")
         self.assertEqual(name, "oddspapi_quota_freeze_record_missing")
 
-    def test_before_freeze_month_not_refused_by_freeze(self):
+    def test_backdated_run_inside_frozen_month_refuses(self):
+        # A December-dated run executed in January spends January
+        # quota, so the real current month is judged too.
+        allowed, name, _ = cc.validate_quota_freeze(
+            budget(), "2026-12", current_month="2027-01")
+        self.assertFalse(allowed)
+        self.assertEqual(name, "oddspapi_quota_frozen")
+        allowed, name, _ = cc.validate_quota_freeze(
+            budget(), "2026-12", current_month="2026-12")
+        self.assertTrue(allowed, name)
         counter = self.counter(budget(), run_date="2026-12-01")
-        self.assertEqual(
-            counter.check_before_quota_call("oddspapi", "/v4/fixtures"),
-            249)
+        with self.assertRaises(cc.QuotaFrozenError):
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures")
 
 
 class TestReleaseGates(FreezeCase):
@@ -166,8 +179,11 @@ class TestReleaseGates(FreezeCase):
         with os.fdopen(fd, "w") as fh:
             json.dump(released_budget(), fh)
         self.addCleanup(os.unlink, path)
+        old = cc.DEFAULT_QUOTA_BUDGET_PATH
+        cc.DEFAULT_QUOTA_BUDGET_PATH = path
+        self.addCleanup(setattr, cc, "DEFAULT_QUOTA_BUDGET_PATH", old)
         counter = cc.CallCounter(
-            "2027-01-01", quota_budget_path=path,
+            "2027-01-01",
             root_ledger_path="/nonexistent/cost_ledger.json")
         with self.assertRaises(cc.QuotaBaselineUnknownError):
             counter.check_before_quota_call("oddspapi", "/v4/fixtures")
@@ -207,6 +223,27 @@ class TestUnknownSpend(FreezeCase):
             double_spend_acceptance="coordinator accepted double spend "
                                     "for sr:match:1 on 2027-01-01"), 248)
         self.assertEqual(counter.unknown_spend_this_run(), 1)
+        self.assertEqual(len(counter.double_spend_acceptances), 1)
+        log = counter.build_call_log()
+        self.assertEqual(len(log["double_spend_acceptances"]), 1)
+
+    def test_replacement_without_identity_refuses(self):
+        counter = self.counter(released_budget())
+        counter.record("oddspapi", "/v4/fixtures", status="timeout")
+        with self.assertRaises(cc.UnknownSpendReplacementError):
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures")
+
+    def test_daily_allowance_governs_after_release(self):
+        counter = self.counter(
+            released_budget(governing_daily_allowance=2))
+        counter.record("oddspapi", "/v4/odds", status="ok",
+                       event_id="sr:match:1")
+        counter.record("oddspapi", "/v4/odds", status="ok",
+                       event_id="sr:match:2")
+        name, _ = self.refusal_name(counter, "/v4/odds",
+                                    event_id="sr:match:3")
+        self.assertEqual(
+            name, "oddspapi_quota_daily_allowance_exceeded")
 
 
 class TestRealBudgetFile(unittest.TestCase):
