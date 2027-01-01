@@ -81,7 +81,7 @@ def _booked_index(rows, booked_rows):
                     % (category,))
             row_id = [row["row_id"] for row in rows
                       if row["source_key"] == category][0]
-        if row_id not in by_id:
+        if not isinstance(row_id, str) or row_id not in by_id:
             _refuse("booked row %r is not a board row; "
                     "emit refused" % (row_id,))
         if row_id in index:
@@ -97,7 +97,7 @@ def _combined_odds(legs, row_id):
         odds = leg.get("odds") if isinstance(leg, dict) else None
         if not isinstance(odds, (int, float)) \
                 or isinstance(odds, bool) or odds <= 0 \
-                or not math.isfinite(odds):
+                or odds > 1000000 or not math.isfinite(odds):
             _refuse("row %s leg odds malformed; emit refused"
                     % row_id)
         total *= float(odds)
@@ -126,9 +126,12 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
         _refuse("emit document malformed; emit refused")
     try:
         board_emit63.validate_emit(emit_doc)
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError,
+            AttributeError) as exc:
         _refuse("emit document invalid: %s; emit refused" % exc)
     census = emit_doc.get("census") or {}
+    if not isinstance(census, dict):
+        _refuse("emit census malformed; emit refused")
     if census.get("generation_id") not in (None, generation_id):
         _refuse("emit generation mismatch; emit refused")
     if census.get("board_date") not in (None, board_date):
@@ -228,6 +231,8 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
         # generation beside clean 63 rows.
         doc = {}
         if "slips" in existing:
+            if not isinstance(existing["slips"], list):
+                _refuse("preserved slips malformed; emit refused")
             doc["slips"] = existing["slips"]
         if isinstance(existing.get("codes"), dict):
             doc["codes_map"] = existing["codes"]
