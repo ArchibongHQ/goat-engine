@@ -839,7 +839,7 @@ def seed_confirmed_fd_aliases(fd_dir):
     seed tree is never written.
     """
     fd_dir = Path(fd_dir)
-    if fd_dir.is_symlink():
+    if fd_dir.is_symlink() or fd_dir.parent.is_symlink():
         raise ValueError("football_data_team_map_dir_symlink_refused")
     path = fd_dir / "team_map.json"
     if path.is_symlink():
