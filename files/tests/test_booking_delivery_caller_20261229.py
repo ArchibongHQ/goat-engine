@@ -1748,8 +1748,8 @@ class ManifestWiringTest(unittest.TestCase):
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
         # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(manifest["import_closure"]), 855)  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 919)
+        self.assertEqual(len(manifest["import_closure"]), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(names), 920)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

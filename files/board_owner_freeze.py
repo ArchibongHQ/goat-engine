@@ -95,8 +95,12 @@ def _rows(run_dir, generation_id):
         _refuse("codes emit is not exactly 63 rows; freeze refused")
     if not all(isinstance(row, dict) for row in rows):
         _refuse("codes emit row malformed; freeze refused")
-    keys = [row.get("source_key") for row in rows]
-    if not all(isinstance(k, str) for k in keys) \
+    # Featured and core rows lawfully share source keys under
+    # distinct row identities, so identity is section, slot and
+    # source key together, never the source key alone.
+    keys = [(row.get("section"), row.get("slot"),
+             row.get("source_key")) for row in rows]
+    if not all(isinstance(k[2], str) for k in keys) \
             or len(set(keys)) != 63:
         _refuse("codes emit row identity duplicated; "
                 "freeze refused")
@@ -284,7 +288,7 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
                         or not isinstance(row.get("legs"), list):
                     _refuse("codes emit row malformed; "
                             "freeze refused")
-                emit[(row.get("source_key"), row.get("state"),
+                emit[(row.get("emit_row_id") or row.get("source_key"), row.get("state"),
                       row.get("code"), len(row["legs"]))] += 1
         booked = Counter()
         for row in booked_rows:
@@ -297,7 +301,7 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
                         or not isinstance(row.get("legs"), int) \
                         or isinstance(row.get("legs"), bool):
                     _refuse("booked row malformed; freeze refused")
-                booked[(row.get("category"),
+                booked[(row.get("row_id") or row.get("category"),
                         row.get("decision"),
                         row.get("code"), row.get("legs"))] += 1
         if emit != booked:

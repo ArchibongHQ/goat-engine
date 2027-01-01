@@ -1,0 +1,354 @@
+"""Production 63-row emit producer and delivery payload caller.
+
+Purpose: close the two dependencies the board owner freeze call
+named. First, produce codes.json in the generation plus rows
+shape the freeze reader takes: exactly 63 ordered rows, Featured
+12 first then adopted 51, one primary state each, a 63-entry
+codes list in board order, code and link only on exact reload.
+Second, the production delivery payload caller: the payload
+supplies the delivery owner claim, and the board owner sequence
+runs codes, final report and checklist proof, then freeze
+exactly once, then send exactly once, fail closed at every step.
+
+It never mints, reloads, stakes or invents a row, code or count.
+A claim row without a reload-verified booked row refuses by
+name. Basket sub-entries keep separate identity in the emit and
+refuse here until the frozen receipt carries sub-entry proof,
+because one aggregate basket code would be a false claim.
+"""
+import json
+import math
+import os
+
+import board_emit63
+import board_owner_freeze
+import booking_delivery_caller
+import booking_journal
+import booking_links
+import frozen_booking_receipt
+
+PAYLOAD_FIELDS = ("channel", "kind", "text", "recipient",
+                  "run_date", "artifact", "size_bytes", "sender",
+                  "owner_claim")
+
+
+class EmitRefused(ValueError):
+    """Emit or delivery refused by name; nothing sent."""
+
+
+def _refuse(message):
+    raise EmitRefused(message)
+
+
+def _freeze_id(row):
+    section = "featured12" if row["position"] <= 12 else "adopted"
+    slot = row["position"] if row["position"] <= 12 \
+        else row["position"] - 12
+    return section, slot, "%s:%d:%s" % (
+        section, slot, row["source_key"])
+
+
+def _booked_index(rows, booked_rows):
+    """Index booked rows by emit row identity or refuse.
+
+    A booked row names its emit row by row_id. Category alone is
+    accepted only when that source key occurs once in the 63,
+    because Featured and core rows lawfully share source keys
+    and a bare category cannot tell them apart.
+    """
+    if not isinstance(booked_rows, (list, tuple)):
+        _refuse("booked rows malformed; emit refused")
+    by_id = {row["row_id"]: row for row in rows}
+    key_count = {}
+    for row in rows:
+        key_count[row["source_key"]] = \
+            key_count.get(row["source_key"], 0) + 1
+    index = {}
+    for booked in booked_rows:
+        if not isinstance(booked, dict):
+            _refuse("booked row malformed; emit refused")
+        row_id = booked.get("row_id")
+        if row_id is None:
+            category = booked.get("category")
+            if not isinstance(category, str) \
+                    or key_count.get(category, 0) != 1:
+                _refuse(
+                    "booked row category %r is ambiguous across "
+                    "the 63 rows; row_id required, emit refused"
+                    % (category,))
+            row_id = [row["row_id"] for row in rows
+                      if row["source_key"] == category][0]
+        if row_id not in by_id:
+            _refuse("booked row %r is not a board row; "
+                    "emit refused" % (row_id,))
+        if row_id in index:
+            _refuse("duplicate booked row for %s; emit refused"
+                    % row_id)
+        index[row_id] = booked
+    return index
+
+
+def _combined_odds(legs, row_id):
+    total = 1.0
+    for leg in legs:
+        odds = leg.get("odds") if isinstance(leg, dict) else None
+        if not isinstance(odds, (int, float)) \
+                or isinstance(odds, bool) or odds <= 0 \
+                or not math.isfinite(odds):
+            _refuse("row %s leg odds malformed; emit refused"
+                    % row_id)
+        total *= float(odds)
+    if not math.isfinite(total) or total > 1000000:
+        _refuse("row %s combined odds malformed; emit refused"
+                % row_id)
+    return round(total, 4)
+
+
+def build_codes_document(*, board_date, generation_id, emit_doc,
+                         booked_rows, existing=None):
+    """Build the codes document from emit plus booked rows.
+
+    Inputs are the board date, governing generation, the
+    validated 63-row emit and the production caller booked rows.
+    Output is the codes document with generation, 63 freeze
+    rows and the 63-entry codes list. Any claim without exact
+    reload proof refuses by name and nothing is written.
+    """
+    if not isinstance(board_date, str) or len(board_date) != 10:
+        _refuse("board date malformed; emit refused")
+    if not isinstance(generation_id, str) \
+            or not generation_id.strip():
+        _refuse("generation absent; emit refused")
+    if not isinstance(emit_doc, dict):
+        _refuse("emit document malformed; emit refused")
+    try:
+        board_emit63.validate_emit(emit_doc)
+    except (ValueError, KeyError, TypeError) as exc:
+        _refuse("emit document invalid: %s; emit refused" % exc)
+    census = emit_doc.get("census") or {}
+    if census.get("generation_id") not in (None, generation_id):
+        _refuse("emit generation mismatch; emit refused")
+    if census.get("board_date") not in (None, board_date):
+        _refuse("emit board date mismatch; emit refused")
+    rows = emit_doc["rows"]
+    booked = _booked_index(rows, booked_rows)
+    freeze_id = {row["row_id"]: _freeze_id(row)[2]
+                 for row in rows}
+    out_rows, codes = [], []
+    for row in rows:
+        section, slot, identity = _freeze_id(row)
+        entry = {"section": section, "slot": slot,
+                 "source_key": row["source_key"],
+                 "display_name": row["display"],
+                 "row_id": identity,
+                 "emit_row_id": row["row_id"]}
+        record = booked.get(row["row_id"])
+        if row["state"] in ("lawful_empty", "named_exception"):
+            if record is not None and record.get("code"):
+                _refuse("codeless row %s carries a booked code; "
+                        "emit refused" % row["row_id"])
+            entry["state"] = row["state"]
+            entry["reason"] = row.get("reason") or \
+                "named exception, reason printed on the board"
+        else:
+            if row.get("subentries"):
+                _refuse(
+                    "basket row %s books per sub-entry and the "
+                    "frozen receipt carries no sub-entry proof "
+                    "yet; emit refused, never one aggregate code"
+                    % row["row_id"])
+            want = "booked" if row["state"] == "claim" else "alias"
+            if record is None \
+                    or record.get("decision") != want \
+                    or record.get("reload_verified") is not True:
+                _refuse(
+                    "row %s is %s without reload-verified %s "
+                    "booking proof; emit refused"
+                    % (row["row_id"], row["state"], want))
+            if record.get("legs") != row["leg_count"]:
+                _refuse("row %s booked leg count disagrees with "
+                        "the emit; emit refused" % row["row_id"])
+            try:
+                code = booking_links.validate_share_code(
+                    record.get("code"))
+            except ValueError:
+                _refuse("row %s booked code malformed; "
+                        "emit refused" % row["row_id"])
+            entry.update({
+                "state": want, "code": code,
+                "link": booking_links.load_url(code),
+                "legs": row["legs"],
+                "reload_verified": True,
+                "reload_leg_count": row["leg_count"],
+                "combined_odds": _combined_odds(
+                    row["legs"], row["row_id"]),
+                "reload_drift": record.get("reload_drift") or [],
+                "journal_entry_id": record.get("category")
+                or row["row_id"]})
+            if want == "alias":
+                target = row.get("alias_of")
+                if target not in freeze_id:
+                    _refuse("alias row %s names no canonical "
+                            "row; emit refused" % row["row_id"])
+                entry["canonical_row_id"] = freeze_id[target]
+        out_rows.append(entry)
+        codes.append({
+            "position": row["position"], "row_id": row["row_id"],
+            "section": section, "source_key": row["source_key"],
+            "display": row["display"], "state": entry["state"],
+            "alias_of": row.get("alias_of"),
+            "code": entry.get("code"), "link": entry.get("link"),
+            "reason": entry.get("reason"),
+            "leg_count": row["leg_count"]})
+    doc = {}
+    if isinstance(existing, dict):
+        if existing.get("generation_id") not in (
+                None, generation_id):
+            _refuse("existing codes generation mismatch; "
+                    "emit refused")
+        doc = {key: value for key, value in existing.items()
+               if key not in ("rows", "codes", "generation_id",
+                              "date")}
+        if isinstance(existing.get("codes"), dict):
+            doc["codes_map"] = existing["codes"]
+    doc.update({"date": board_date, "generation_id": generation_id,
+                "rows": out_rows, "codes": codes})
+    return doc
+
+
+def produce_codes(run_dir, *, board_date, generation_id, emit_doc,
+                  booked_rows):
+    """Write codes.json in generation plus rows shape, atomically.
+
+    An existing codes document from another generation refuses.
+    The legacy codes map and slips list survive beside the new
+    rows and 63-entry codes list. Returns the written document.
+    """
+    path = os.path.join(str(run_dir), "codes.json")
+    existing = None
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                existing = json.load(fh)
+        except (OSError, ValueError):
+            _refuse("existing codes unreadable; emit refused")
+        if not isinstance(existing, dict):
+            _refuse("existing codes malformed; emit refused")
+    doc = build_codes_document(
+        board_date=board_date, generation_id=generation_id,
+        emit_doc=emit_doc, booked_rows=booked_rows,
+        existing=existing)
+    booking_journal.atomic_write_json(path, doc)
+    return doc
+
+
+def _load_json(run_dir, name, label):
+    path = os.path.join(str(run_dir), name)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        _refuse("%s absent or unreadable; delivery refused"
+                % label)
+    if not isinstance(doc, dict):
+        _refuse("%s malformed; delivery refused" % label)
+    return doc
+
+
+def sequence_proof(run_dir, board_date, generation_id,
+                   require_codes=True):
+    """Codes, final report and checklist proof before freeze."""
+    codes = _load_json(run_dir, "codes.json", "codes") \
+        if require_codes else {}
+    if require_codes and (
+            codes.get("generation_id") != generation_id \
+            or codes.get("date") != board_date \
+            or not isinstance(codes.get("rows"), list) \
+            or len(codes["rows"]) != 63 \
+            or not isinstance(codes.get("codes"), list) \
+            or len(codes["codes"]) != 63):
+        _refuse("codes emit is not the 63-row generation shape; "
+                "delivery refused")
+    report = os.path.join(str(run_dir), "report.html")
+    if not os.path.isfile(report) \
+            or os.path.getsize(report) == 0:
+        _refuse("final report absent; delivery refused")
+    checklist = _load_json(run_dir, "checklist.json", "checklist")
+    if checklist.get("generation_id") != generation_id:
+        _refuse("checklist generation mismatch; "
+                "delivery refused")
+    gate = checklist.get("final_gate")
+    # Real writer shape: final true, pass word final, blocked
+    # false. A boolean pass never occurs in production.
+    if not isinstance(gate, dict) \
+            or gate.get("final") is not True \
+            or gate.get("pass") != "final" \
+            or gate.get("blocked") is not False:
+        _refuse("checklist final gate not passed; "
+                "delivery refused")
+    items = checklist.get("items")
+    # rep-deliver and wa-deliver stay PENDING by design until
+    # delivery and the final gate exempts exactly those two.
+    if not isinstance(items, list) or not items or any(
+            isinstance(item, dict) and item.get("blocking")
+            and (item.get("status") == "FAIL"
+                 or (item.get("status") == "PENDING"
+                     and item.get("id") not in (
+                         "rep-deliver", "wa-deliver")))
+            for item in items):
+        _refuse("checklist blocking item open; "
+                "delivery refused")
+
+
+def deliver_board(run_dir, *, board_date, generation_id, payload,
+                  booked_rows, freeze=None, send=None):
+    """Board owner delivery sequence, exactly once, fail closed.
+
+    The production payload supplies channel, kind, text,
+    recipient, run date, artefact, size, sender and the delivery
+    owner claim. Sequence: payload proof, codes plus report plus
+    checklist proof, freeze the receipt once with the payload
+    owner claim, verify the frozen receipt, then send once
+    through send_board_once. Any refusal sends nothing.
+    """
+    if not isinstance(payload, dict):
+        _refuse("delivery payload absent; delivery refused")
+    missing = [field for field in PAYLOAD_FIELDS
+               if payload.get(field) in (None, "")]
+    if missing:
+        _refuse("delivery payload missing %s; delivery refused"
+                % ", ".join(missing))
+    if not callable(payload["sender"]):
+        _refuse("delivery sender not callable; delivery refused")
+    owner_claim = payload["owner_claim"]
+    if not isinstance(owner_claim, str) \
+            or owner_claim != owner_claim.strip() \
+            or not owner_claim:
+        _refuse("delivery owner claim malformed; "
+                "delivery refused")
+    if payload.get("board_date") not in (None, board_date) \
+            or payload.get("generation_id") not in (
+                None, generation_id) \
+            or payload["run_date"] != board_date:
+        _refuse("delivery payload date or generation mismatch; "
+                "delivery refused")
+    sequence_proof(run_dir, board_date, generation_id)
+    freeze = freeze or board_owner_freeze.freeze_from_run_folder
+    try:
+        freeze(str(run_dir), board_date=board_date,
+               generation_id=generation_id,
+               owner_claim=owner_claim, booked_rows=booked_rows)
+    except frozen_booking_receipt.ReceiptRefused as exc:
+        _refuse(str(exc))
+    problems = frozen_booking_receipt.delivery_receipt_problems(
+        str(run_dir), board_date=board_date,
+        generation_id=generation_id)
+    if problems:
+        _refuse("; ".join(problems))
+    send = send or booking_delivery_caller.send_board_once
+    kwargs = {key: value for key, value in payload.items()
+              if key not in ("owner_claim", "board_date",
+                             "generation_id")}
+    kwargs.update({"board_date": board_date,
+                   "generation_id": generation_id})
+    return send(str(run_dir), **kwargs)

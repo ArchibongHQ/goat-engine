@@ -365,8 +365,8 @@ class ProductionCallerCheckTest(unittest.TestCase):
         self.assertEqual(len(core), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(closure), 855)  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(set(core + closure)), 919)
+        self.assertEqual(len(closure), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(set(core + closure)), 920)
         self.assertTrue(any(
             "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))
@@ -552,12 +552,14 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
     def test_delivery_refuses_without_frozen_receipt(self):
         # Frozen receipt law, 1 Jan 2027: reload-verified rows
         # alone never deliver. This same-call route runs before
-        # codes and final report freeze, so it refuses by name
-        # and the sender is never invoked. Ledger reconciliation
-        # coverage lives at send_board_once with a frozen receipt.
+        # codes, final report and checklist sequence proof and
+        # the payload carries no owner claim, so it refuses by
+        # name and the sender is never invoked. Test-change-
+        # reason: board emit delivery caller sequence replaced
+        # the inline freeze route 1 Jan 2027.
         out = self._run_delivery()
         self.assertTrue(out["delivery"]["refused"], out["delivery"])
-        self.assertTrue(any("frozen booking receipt absent" in p
+        self.assertTrue(any("delivery refused" in p
                             for p in out["reasons"]), out["reasons"])
 
 
