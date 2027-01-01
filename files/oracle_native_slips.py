@@ -529,6 +529,14 @@ def _banned_text(text):
     if re.search(r"correctscore(?:0+|nil|zero)"
                  r"(?:0+|nil|zero)(?![0-9])", compact):
         return True
+    # Joined Under spellings judge as spaced ones. The lawful
+    # Both Halves Under 1.5 No exception stays lawful, and a
+    # club name merely containing the letters is not a market.
+    if "bothhalvesunder" in compact:
+        return not compact.endswith("no")
+    if any(re.fullmatch(r"under[0-9]+", token)
+           for token in tokens):
+        return True
     if ({"both", "teams", "score"} <= token_set
             or "btts" in token_set
             or "gg" in token_set

@@ -456,7 +456,8 @@ class ReviewRepairNineTest(unittest.TestCase):
         for text in ("GG No", "BTTSNo", "GGNG",
                      "BothTeamsToScore No", "WinEitherHalf No",
                      "EitherHalf No", "Correct Score 0 to 0",
-                     "Correct Score 000-000", "CorrectScore0-0"):
+                     "Correct Score 000-000", "CorrectScore0-0",
+                     "Under25", "BothHalvesUnder15Yes"):
             bad = leg("e1", "GOALS", 1.80)
             bad["selection"] = text
             entries = by_kind(build([bad]))
@@ -465,7 +466,8 @@ class ReviewRepairNineTest(unittest.TestCase):
 
     def test_lawful_joined_neighbours_ship(self):
         for text in ("BTTS Yes", "GG Yes", "Correct Score 00-10",
-                     "Correct Score 10-00"):
+                     "Correct Score 10-00", "Sunderland",
+                     "BothHalvesUnder15No"):
             good = leg("e1", "GOALS", 1.80)
             good["selection"] = text
             entries = by_kind(build([good]))
