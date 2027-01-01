@@ -336,7 +336,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
             && ['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40'].includes(upper)) {
           return true;
         }
-        if (['market', 'outcome', 'selection', 'note', 'reason'].includes(key)
+        if (['market', 'outcome', 'selection', 'pick', 'family', 'note', 'reason'].includes(key)
             && /^(over|under)[0-9]+$/i.test(token)) {
           return true;
         }
@@ -352,7 +352,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         for (let j = i; j < groups.length && token.length < 6; j += 1) {
           token += groups[j];
           const slice = groups.slice(i, j + 1);
-          const lineWindow = ['market', 'outcome', 'selection'].includes(key)
+          const lineWindow = ['market', 'outcome', 'selection', 'pick', 'family'].includes(key)
             && /^(over|under)[0-9]+$/i.test(token);
           if ((j > i || groups[i].length === 6) && token.length === 6
               && !lineWindow
