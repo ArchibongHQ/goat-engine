@@ -64,6 +64,7 @@ def result_with(census, fixtures=None, **over):
         "summary": {"producer_faults": 0,
                     "judge_present_class_census": census},
         "judge_contract": {"judge_present_class_census": census},
+        "generation_id": "fixture-board-gen-20261225-1",
         "arbiter_fresh_census": fresh_census_doc(),
         "board_verification": {"ok": True, "booking_allowed": True,
                                "withheld": False, "failures": []},

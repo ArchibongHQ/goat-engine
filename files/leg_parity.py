@@ -1325,6 +1325,295 @@ def clean_floor_penalty_pts(leg):
     return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
 
 
+def exact_final_leg(verdict):
+    """The signed final as itself, with its own probability.
+
+    Lane 1820, 26 Dec 2026: Ramtha SC against Al Wehdat, Oracle
+    Multiscores 1:0, 2:0 or 3:0 at 4.57, interim chance 17.4
+    percent, still carried the GOAT clean sheet raw_prob_unshrunk
+    64.2 on the frozen row. Coherence normalise derives from the
+    unshrunk claim, so 64.2 stood beside implied 16.6 and the
+    47.6 point gap quarantined the signed final in every
+    category. Exact coverage stopped at 26 of 27 and alternative
+    legs stood in its place. The Arbiter final record is the
+    authority for the signed probability: when its identity
+    matches this row and the row probability fields disagree
+    with it by more than one point, restamp from the final
+    record, clear the stale unshrunk and halves claims, and
+    renormalise. No fence is lowered and no probability is
+    invented. A row already coherent with its final record
+    probability still restamps its odds and odds-derived
+    claim fields from the signed final odds when its price
+    came from another priced line: the St Johnstone against
+    Hearts leg at 2.88 beside the signed final at 2.94
+    withheld the board on 30 December 2026 although its
+    probability was coherent. At the signed odds already,
+    the row is returned unchanged, so restamping again
+    changes nothing.
+    """
+    leg = dict(verdict)
+    arbiter = verdict.get("arbiter") \
+        if isinstance(verdict.get("arbiter"), dict) else {}
+    final = arbiter.get("final_pick") \
+        if isinstance(arbiter.get("final_pick"), dict) else {}
+
+    def plain(value):
+        if isinstance(value, bool) \
+                or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        return number if math.isfinite(number) else None
+
+    final_event = final.get("event_id", final.get("eventId"))
+    row_event = verdict.get("eventId", verdict.get("event_id"))
+    if final_event is not None \
+            and str(final_event) != str(row_event or ""):
+        return leg
+    if str(final.get("market") or "") != str(verdict.get("market")
+                                             or "") \
+            or str(final.get("specifier") or "") != str(
+                verdict.get("specifier") or "") \
+            or str(final.get("outcome") or "") != str(
+                verdict.get("outcome") or ""):
+        return leg
+    probability = plain(final.get("probability"))
+    if probability is None or not 0 < probability < 1:
+        return leg
+    probability_pct = probability * 100.0
+    # A stored uniform 1X2 placeholder suppression never
+    # priced this signed market when the pick is neither
+    # 1X2 nor Double Chance: the placeholder triple sat in
+    # evaluated families for a not-offered 1X2 while the
+    # signed handicap carried its own implied chance, and
+    # the suppression fenced the final everywhere
+    # (31 Dec 2026, The New Saints). Clear only that named
+    # stale reason, restore eligibility it removed, and
+    # recompute the priced claim from the signed record.
+    _fam = str(leg.get("market_family") or "").strip().lower()
+    _mkt = str(leg.get("market") or "").strip().lower()
+    _cleared_suppression = bool(
+        leg.get("edge_suppressed")
+        and "uniform_implied_placeholder" in str(
+            leg.get("edge_suppressed_reason") or "")
+        and _fam not in ("1x2", "double_chance")
+        and _mkt not in ("1x2", "double chance"))
+    if _cleared_suppression:
+        leg["edge_suppressed"] = False
+        leg["edge_suppressed_reason"] = None
+        leg["exact_final_suppression_cleared"] = \
+            "uniform_implied_placeholder"
+        if str(leg.get("slip_ineligible_reason") or "").startswith(
+                "edge suppressed"):
+            leg["slip_eligible"] = True
+            leg["slip_ineligible_reason"] = None
+    # Lane 5996a: raw_prob and raw_prob_unshrunk are the
+    # unshrunk claim basis and lawfully differ from the signed
+    # confidence basis. Judging them against the signed
+    # probability restamped coherent cards and split the leg
+    # from the gated verdict. Confidence, c_hat and
+    # confidence_calibrated are one probability truth within
+    # one point, and lb_ev is the signed final lower bound:
+    # a hybrid row whose confidence already carries the
+    # signed probability while its calibrated fields or
+    # lower bound still describe the other engine leg is the
+    # same stale row (31 Dec 2026, twelve of fourteen
+    # uncovered or exception finals). The builder routed
+    # those finals on the stale lower bound and the board
+    # verifier recomputed exceptions on the signed lower
+    # bound, so the surfaces split and the board withheld.
+    _confidence = plain(verdict.get("confidence"))
+    stale = (_confidence is None
+             or abs(_confidence - probability_pct) > 1.0)
+    if not stale:
+        for _key in ("c_hat", "confidence_calibrated"):
+            _claim = plain(verdict.get(_key))
+            if _claim is not None \
+                    and abs(_claim - probability_pct) > 1.0:
+                stale = True
+                break
+    if not stale:
+        _final_lb_claim = plain(final.get("lower_bound_ev"))
+        if _final_lb_claim is None:
+            _final_lb_claim = plain(final.get("lb_ev"))
+        _row_lb = plain(verdict.get("lb_ev"))
+        if _row_lb is None:
+            _row_lb = plain(verdict.get("lower_bound_ev"))
+        if _final_lb_claim is not None and (
+                _row_lb is None
+                or abs(_row_lb - _final_lb_claim) > 0.001):
+            stale = True
+    if not stale:
+        if True:
+            restamp_signed_final_claims(leg, final)
+        if _cleared_suppression and leg.get("ev_value") is None:
+            _odds = plain(leg.get("odds"))
+            _implied = plain(leg.get("implied_prob"))
+            _push = plain(leg.get("p_push")) or 0.0
+            if True and not _push_frac(leg):
+                _push = 0.0
+            if _odds is not None and _odds > 1.0:
+                leg["ev_value"] = round(
+                    probability_pct * _odds + _push * 100.0
+                    - 100.0, 4)
+                leg["ev_printed_pts"] = round(leg["ev_value"], 1)
+                leg["negative_ev"] = bool(leg["ev_value"] < 0)
+                if _implied is not None:
+                    _implied_pct = (_implied * 100.0
+                                    if _implied <= 1.0 else _implied)
+                    leg["value_edge"] = round(
+                        probability_pct + 0.5 * _push * 100.0
+                        - _implied_pct, 4)
+                    leg["raw_edge"] = round(
+                        probability_pct - _implied_pct, 4)
+                    leg["claimed_raw_edge_pts"] = leg["raw_edge"]
+        return leg
+    for key in ("raw_prob_unshrunk", "halves_shrunk_prob",
+                "both_halves_shrunk_prob", "lb_chance", "lb_ev",
+                "lb_sd", "lb_shrink_weight", "lb_basis",
+                "lb_rank_score", "claimed_raw_edge_pts",
+                "raw_edge", "value_edge", "ev_value",
+                "ev_printed_pts", "p_push", "p_push_pct",
+                "p_draw", "lower_bound_ev"):
+        leg.pop(key, None)
+    # The signed final carries its own lower bound ev. Restamp
+    # it instead of leaving the leg missing: under the 29 Dec
+    # 2026 clean floor a missing value refuses every clean
+    # home, so an exact signed final could never ship.
+    _final_lb = plain(final.get("lower_bound_ev"))
+    if _final_lb is None:
+        _final_lb = plain(final.get("lb_ev"))
+    if _final_lb is not None:
+        leg["lb_ev"] = _final_lb
+        leg["lower_bound_ev"] = _final_lb
+        # Basis and push travel atomically with the exact
+        # final value, never from the stale verdict row.
+        for _key in ("lb_basis", "p_push", "p_push_pct",
+                     "p_draw"):
+            if final.get(_key) is not None:
+                leg[_key] = final[_key]
+    final_odds = plain(final.get("odds"))
+    if final_odds is None or final_odds <= 1.0:
+        final_odds = plain(verdict.get("odds"))
+    if final_odds is not None and final_odds > 1.0:
+        # The signed odds themselves, never the row price
+        # from another priced line, price the restamped leg
+        # through coherence normalise below.
+        leg["odds"] = final_odds
+        raw_implied = 100.0 / final_odds
+        implied = plain(verdict.get("implied_prob"))
+        implied_pct = None if implied is None else (
+            implied * 100.0 if implied <= 1.0 else implied)
+        if implied_pct is None or implied_pct <= 0 \
+                or implied_pct < 0.75 * raw_implied \
+                or implied_pct > raw_implied + 1.0:
+            leg["implied_prob"] = raw_implied
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    leg["raw_prob"] = probability_pct
+    leg["p_model_pct"] = probability_pct
+    leg_odds = plain(leg.get("odds"))
+    leg_implied = plain(leg.get("implied_prob"))
+    try:
+        import coherence_gate as _coherence_gate
+    except Exception:  # noqa: BLE001
+        _coherence_gate = None
+    if _coherence_gate is not None \
+            and leg_odds is not None and leg_odds > 1.0 \
+            and (leg.get("implied_prob") is None
+                 or (leg_implied is not None and leg_implied > 0)):
+        _coherence_gate.normalise(leg)
+    # Coherence normalise discounts raw_prob into c_hat.
+    # The signed probability is already the calibrated
+    # claim, so discounting it again split the leg from
+    # the signed record and from its own lower bound
+    # (31 Dec 2026 GG/NG: signed 39.7 became 34.7 beside
+    # lb_ev -0.4591 while the signed stamp said -0.1867
+    # on an impossible push). Restore the signed claim
+    # fields, zero a push this market cannot pay, and
+    # recompute ev and lb_ev on that one basis.
+    leg["confidence"] = probability_pct
+    leg["c_hat"] = probability_pct
+    leg["confidence_calibrated"] = probability_pct
+    leg["raw_prob"] = probability_pct
+    leg["p_model_pct"] = probability_pct
+    if True:
+        _push = _push_frac(leg) or 0.0
+        leg["p_push"] = _push
+        leg["p_push_pct"] = round(_push * 100.0, 4)
+        _odds = plain(leg.get("odds"))
+        if _odds is not None and _odds > 1.0 \
+                and not leg.get("edge_suppressed"):
+            leg["ev_value"] = round(
+                probability_pct * _odds + _push * 100.0
+                - 100.0, 4)
+            leg["ev_printed_pts"] = round(leg["ev_value"], 1)
+            leg["negative_ev"] = bool(leg["ev_value"] < 0)
+            _implied = plain(leg.get("implied_prob"))
+            if _implied is not None:
+                _implied_pct = (_implied * 100.0
+                                if _implied <= 1.0 else _implied)
+                leg["value_edge"] = round(
+                    probability_pct + 0.5 * _push * 100.0
+                    - _implied_pct, 4)
+                leg["raw_edge"] = round(
+                    probability_pct - _implied_pct, 4)
+                leg["claimed_raw_edge_pts"] = leg["raw_edge"]
+        if plain(leg.get("odds")) is not None:
+            _scored = compute_lb(leg)
+            if _scored:
+                leg.update(_scored)
+    # One leg, one lb number: both spellings agree after
+    # any coherence recompute, including a suppressed
+    # claim nulled by normalise. A surviving lower_bound_ev
+    # would resurrect the withdrawn claim downstream.
+    leg["lower_bound_ev"] = leg.get("lb_ev")
+    leg["exact_final_probability_restamped"] = {
+        "source": "arbiter_final_record",
+        "probability_pct": probability_pct,
+    }
+    return leg
+
+
+
+def final_stamp_disagrees(stamp, final):
+    """True when two copies of the signed final disagree.
+
+    Inputs: arbiter stamp and final record mappings. Output:
+    bool. Identity, probability, odds and lower bound must
+    agree where both copies carry them; disagreement faults
+    by name on every surface instead of each picking its own.
+    """
+    if not isinstance(stamp, dict) or not stamp \
+            or not isinstance(final, dict) or not final:
+        return False
+    for key in ("market", "specifier", "outcome"):
+        left = str(stamp.get(key) or "")
+        right = str(final.get(key) or "")
+        if left and right and left != right:
+            return True
+    for keys, tolerance in (
+            (("probability",), 1e-9),
+            (("odds",), 1e-9),
+            (("lower_bound_ev", "lb_ev"), 1e-9)):
+        values = []
+        for doc in (stamp, final):
+            value = None
+            for key in keys:
+                if isinstance(doc.get(key), (int, float)) \
+                        and not isinstance(doc.get(key), bool):
+                    value = float(doc[key])
+                    break
+            values.append(value)
+        if values[0] is not None and values[1] is not None \
+                and abs(values[0] - values[1]) > tolerance:
+            return True
+    return False
+
+
 def signed_final_lottery_only(leg, verdict=None):
     """True for an exact Arbiter signed final below the clean
     floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below

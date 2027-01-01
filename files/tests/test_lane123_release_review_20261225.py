@@ -138,7 +138,7 @@ def _governing_records(run):
         "board_verification": {
             "ok": True, "withheld": False,
             "booking_allowed": True, "failures": []}}
-    arbiter.update(passing_authority_fields())
+    arbiter.update(passing_authority_fields(GEN))
     _write(run, "arbiter_record.json", arbiter)
     completed = NOW - timedelta(minutes=12)
     # Lane 269: manifest.json is a governing record, fresh

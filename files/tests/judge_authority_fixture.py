@@ -52,19 +52,20 @@ def passing_fixtures(records=None):
     return [{"record": record} for record in records]
 
 
-def passing_authority_fields():
+def passing_authority_fields(generation_id="fixture-board-gen-20261225-1"):
     """Census, contract, exact fixture records and fresh census fields."""
     census = passing_judge_census()
     return {
+        "generation_id": generation_id,
         "summary": {"judge_present_class_census": census},
         "judge_contract": {"judge_present_class_census": census},
         "fixtures": passing_fixtures(),
-        "arbiter_fresh_census": fresh_census_doc(),
+        "arbiter_fresh_census": fresh_census_doc(generation_id=generation_id),
     }
 
 
 def fresh_census_doc(event_ids=("sr:match:1",),
-                     generation_id="fixture-generation-1",
+                     generation_id="fixture-board-gen-20261225-1",
                      hashes=None):
     rows = [{
         "event_id": event_id,

@@ -164,7 +164,7 @@ class ProducerOrderFixture(unittest.TestCase):
             "board_verification": {
                 "ok": True, "withheld": False,
                 "booking_allowed": True, "failures": []}}
-        arbiter.update(passing_authority_fields())
+        arbiter.update(passing_authority_fields(generation))
         _write(self.run, "arbiter_record.json", arbiter)
         _write(self.run, "release_gate.json", {
             "passed": True, "withheld": False,
@@ -301,7 +301,7 @@ class EarlyRecordSet(unittest.TestCase):
             "board_verification": {
                 "ok": True, "withheld": False,
                 "booking_allowed": True, "failures": []}}
-        early_arbiter.update(passing_authority_fields())
+        early_arbiter.update(passing_authority_fields(self.generation))
         _write(self.run, "early_arbiter_record.json", early_arbiter)
         _checklist(self.run, self.generation, self.fingerprint,
                    early=True)

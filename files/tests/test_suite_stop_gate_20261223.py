@@ -321,7 +321,7 @@ class TestBookingPath(SuiteGateCase):
                 "ok": True, "withheld": False,
                 "booking_allowed": True,
                 "failures": []}}
-        arbiter.update(passing_authority_fields())
+        arbiter.update(passing_authority_fields(generation))
         with open(os.path.join(
                 self.run, "early_arbiter_record.json"),
                 "w", encoding="utf-8") as f:

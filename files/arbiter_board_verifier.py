@@ -448,9 +448,13 @@ def _valid_lottery_fence_exception(record, final, row):
         return False
     reasons = record.get("reasons") or []
     # rule-map: D37 effect=exclusion
-    if not reasons or not set(reasons) <= _LOTTERY_FENCE_REASONS:
+    if not isinstance(reasons, list) or not reasons \
+            or not all(isinstance(r, str) for r in reasons) \
+            or not set(reasons) <= _LOTTERY_FENCE_REASONS:
         return False
-    ident = record.get("exact_identity") or {}
+    ident = record.get("exact_identity")
+    if not isinstance(ident, dict):
+        return False
     final_key = _leg_key(final)
     rec_key = (str(ident.get("event_id") or ident.get("eventId") or ""),
                str(ident.get("market") or ""),
@@ -458,20 +462,34 @@ def _valid_lottery_fence_exception(record, final, row):
                str(ident.get("outcome") or ""))
     if rec_key != final_key:
         return False
-    # Recompute from the signed final row where fields exist.
-    probe = {}
-    for src in (row, final):
-        if isinstance(src, dict):
-            probe.update(src)
-    probe["eventId"] = final_key[0]
-    probe["market"] = final_key[1]
-    probe["specifier"] = final_key[2]
-    probe["outcome"] = final_key[3]
-    probe["arbiter_final"] = True
+    # Recompute from the canonical builder leg, the same probe
+    # builder, population and fresh census use.
+    verdict = dict(row) if isinstance(row, dict) else {}
+    verdict["eventId"] = final_key[0]
+    verdict["market"] = final_key[1]
+    verdict["specifier"] = final_key[2]
+    verdict["outcome"] = final_key[3]
+    verdict["arbiter_final"] = True
+    arbiter = verdict.get("arbiter") \
+        if isinstance(verdict.get("arbiter"), dict) else {}
+    if isinstance(final, dict) and final.get("probability") is not None:
+        stamp = arbiter.get("final_pick") \
+            if isinstance(arbiter.get("final_pick"), dict) else {}
+        try:
+            import leg_parity as _lp
+            if _lp.final_stamp_disagrees(stamp, final):
+                return False
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        if not stamp:
+            verdict["arbiter"] = dict(
+                arbiter, final_pick=dict(final))
     try:
         import leg_parity as _parity
+        leg = _parity.exact_final_leg(verdict)
         # rule-map: D37 effect=exclusion
-        exc = _parity.signed_final_lottery_fence_exception(probe)
+        exc = _parity.signed_final_lottery_fence_exception(
+            leg, verdict)
     except Exception:  # noqa: BLE001 - fail closed
         return False
     return bool(exc and set(exc.get("reasons") or []) == set(reasons))
