@@ -777,7 +777,7 @@ const subGateInvalid = (obj) => {
   if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
   const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
   if (ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB) return true;
-  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId', 'subentry_id', 'subentryId']) {
+  for (const f of ['category', 'key', 'slip_key', 'slipKey', 'row_id', 'rowId', 'name', 'display_name', 'displayName', 'id', 'slip_id', 'slipId', ]) {
     const v = readField(obj, f);
     if (typeof v !== 'string') continue;
     const norm = v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');

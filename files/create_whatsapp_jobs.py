@@ -402,7 +402,7 @@ def slip_lines(run_dir, date_str):
                 break
             for sub in subs:
                 _nums = set()
-                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId", "subentry_id", "subentryId"):
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
                     _v = sub.get(_f)
                     if isinstance(_v, str):
                         _m2 = re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?", re.sub(r"[^a-z0-9]+", "_", _v.strip().lower()))
@@ -456,7 +456,7 @@ def slip_lines(run_dir, date_str):
                 _nums = set()
                 if _catidx is not None:
                     _nums.add(_catidx)
-                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId", "subentry_id", "subentryId"):
+                for _f in ("category", "key", "slip_key", "slipKey", "row_id", "rowId", "name", "display_name", "displayName", "id", "slip_id", "slipId"):
                     _v = e.get(_f)
                     if isinstance(_v, str):
                         _norm = re.sub(r"[^a-z0-9]+", "_", _v.strip().lower())
