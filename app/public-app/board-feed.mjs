@@ -889,14 +889,14 @@ function cleanFixture(f) {
       coverageLabel: coverageLabelShape(field(explanation, 'coverageLabel')),
     } : null,
   };
-  if (codePhrasing([out.home, out.away, out.league, out.pick,
+  if (codePhrasing([out.eventId, out.home, out.away, out.league, out.pick,
     out.kickoffWat, out.rationale, out.runnerUp, out.explanation?.story,
     out.explanation?.alternative, out.explanation?.note,
     ...(out.explanation?.missing ?? []),
     ...Object.values(out.xgProvenance ?? {}),
     ...(out.labels ?? [])].filter(Boolean).join(' '))) {
-    for (const f of ['home', 'away', 'league', 'pick', 'kickoffWat',
-      'rationale', 'runnerUp']) out[f] = null;
+    for (const f of ['eventId', 'home', 'away', 'league', 'pick',
+      'kickoffWat', 'rationale', 'runnerUp']) out[f] = null;
     out.labels = [];
     out.xgProvenance = null;
     out.xgLabel = null;
@@ -940,11 +940,11 @@ function cleanCoverage(coverage, fixtures) {
       ?? 'Coverage is stated from the board audit, never estimated.',
   };
   if (codePhrasing([out.note,
-    ...out.problems.map((problem) => problem.issue)]
+    ...out.problems.flatMap((problem) => [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
     out.note = 'Coverage is stated from the board audit, never estimated.';
     out.problems = out.problems.map((problem) => (
-      { ...problem, issue: null }));
+      { eventId: null, issue: null }));
   }
   return out;
 }
@@ -1109,11 +1109,22 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleKeyId: scrubFeedText(boundText(field(safe, 'bundleKeyId'), null)),
     featured12: cleanFeatured12(field(safe, 'featured12')),
   };
-  if (codePhrasing([view.source, view.note, view.bundleKeyId]
+  const suppliedNote = view.note
+    === 'Clean slips ship short or empty, never padded.' ? null : view.note;
+  if (codePhrasing([view.source, suppliedNote, view.bundleKeyId,
+    view.coverage?.note,
+    ...(view.coverage?.problems ?? []).flatMap((problem) =>
+      [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
     view.source = null;
     view.bundleKeyId = null;
     view.note = 'Clean slips ship short or empty, never padded.';
+    if (view.coverage) {
+      view.coverage.note =
+        'Coverage is stated from the board audit, never estimated.';
+      view.coverage.problems = (view.coverage.problems ?? [])
+        .map(() => ({ eventId: null, issue: null }));
+    }
   }
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
   const userSlips = fenceAliases(boardSlips.filter(

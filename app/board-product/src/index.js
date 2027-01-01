@@ -281,7 +281,7 @@ function safeCategory(v) {
 function safeName(v) {
   if (typeof v !== 'string' || v.length > 256) return null;
   const t = v.trim();
-  if (!t || t.length > 80 || codeShaped(t)) return null;
+  if (!t || t.length > 80 || codeShaped(t) || codePhrasing(t)) return null;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : null;
 }
 const upperDigitCount = (v) => (v?.match(/[A-Z0-9]/g) ?? []).length;
@@ -580,7 +580,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
       ? claimed : 'empty');
   const aliasRaw = readField(row, 'aliasOf') ?? readField(row, 'alias_of') ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target')
     ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target');
-  return {
+  const out = {
     category: cat, name: boundedName, display_name: boundedName,
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
     legs: code ? legsCount : 0,
@@ -603,6 +603,18 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ...(readField(row, 'synthetic') === true ? { synthetic: true } : {}),
     trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
   };
+  const trimmerText = out.trimmer ? [out.trimmer.note, out.trimmer.warning,
+    ...(out.trimmer.weakestLegs ?? []).flatMap((l) =>
+      [l.game, l.market, l.selection])] : [];
+  if (codePhrasing([out.name, out.label, out.shortfall, ...trimmerText]
+    .filter(Boolean).join(' '))) {
+    out.name = def51?.name ?? name ?? 'Slip';
+    out.display_name = out.name;
+    out.label = code ? 'Booked.' : 'Empty today: no clean legs qualified. Ships empty, never padded.';
+    out.shortfall = null;
+    out.trimmer = null;
+  }
+  return out;
 }
 // Alias fence: alias carries the earliest identical row code and
 // link, names its target, zero extra booking calls. Alias chain,
@@ -872,7 +884,7 @@ function cleanFeaturedLeg(leg) {
   if (!fixture || !market || !(odds > 1)) return null;
   const specifier = readField(leg, 'specifier');
   if (codePhrasing([fixture, market, outcome,
-    typeof specifier === 'string' ? specifier : '']
+    specifier == null ? '' : String(specifier)]
     .filter(Boolean).join(' '))) return null;
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
@@ -931,15 +943,19 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'shortfallReason')
         ?? readField(slip, 'reason') ?? readField(slip, 'label'), 240);
     const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target');
+    const slipJoin = codePhrasing([shortfallReason,
+      ...legs.flatMap((l) => [l.fixture, l.market, l.outcome,
+        l.specifier])].filter(Boolean).join(' '));
     return { key, name, status, code,
       ...(status === 'ALIAS'
         ? { aliasOf: safeCategory(aliasRaw) ?? boundId(aliasRaw) } : {}),
-      loadUrl: sportyBetLoadUrl(code), legs, legsCount,
+      loadUrl: sportyBetLoadUrl(code), legs: slipJoin ? [] : legs,
+      legsCount: slipJoin ? 0 : legsCount,
       linkStatus: linkStatusFor(code, recordedLinks(slip),
         readField(slip, 'linkStatus')),
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
         ?? readField(slip, 'combinedOdds')) : null,
-      shortfallReason };
+      shortfallReason: slipJoin ? null : shortfallReason };
   });
   const fenced = slips.map((slip, i) => {
     if (slip.status !== 'ALIAS') return slip;
@@ -1028,12 +1044,14 @@ export function cleanSelection(selection) {
       && readField(selection, 'rationale').trim()
       ? 'Rationale withheld: code shaped text refused.' : ''));
   put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)));
-  if (codePhrasing([out.home, out.away, out.fixture, out.market,
+  if (codePhrasing([out.fixtureId, out.id, out.home, out.away,
+    out.fixture, out.market,
     out.pick, out.story, out.rationale, ...(out.labels ?? [])]
     .filter(Boolean).join(' '))) {
     out.rationale = 'Rationale withheld: code shaped text refused.';
     out.labels = [];
-    for (const f of ['home', 'away', 'fixture', 'market', 'pick', 'story']) {
+    for (const f of ['fixtureId', 'id', 'home', 'away', 'fixture',
+      'market', 'pick', 'story']) {
       if (f in out) out[f] = null;
     }
   }
@@ -1064,8 +1082,10 @@ function cleanLegTuples(legs) {
           ? value : null;
       })(),
     };
-    if (codePhrasing([tuple.market, tuple.specifier, tuple.outcome]
-      .filter((x) => typeof x === 'string').join(' '))) {
+    if (codePhrasing([tuple.eventId, tuple.market,
+      tuple.specifier == null ? '' : String(tuple.specifier), tuple.outcome]
+      .filter(Boolean).join(' '))) {
+      tuple.eventId = null;
       tuple.market = null; tuple.specifier = null; tuple.outcome = null;
     }
     return tuple;
@@ -1195,7 +1215,16 @@ function cleanCodesDoc(doc) {
     if (booked) row.booked_at_utc = booked;
     const tuples = cleanLegTuples(readField(slip, 'legs'))
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
-    slips.push(tuples && row.code ? { ...row, legs: tuples } : row);
+    const slipRow = tuples && row.code ? { ...row, legs: tuples } : row;
+    if (tuples && codePhrasing([slipRow.label, slipRow.name,
+      ...tuples.flatMap((t) => [t.eventId, t.market,
+        t.specifier == null ? '' : String(t.specifier), t.outcome])]
+      .filter(Boolean).join(' '))) {
+      slipRow.label = 'Booked.';
+      slipRow.legs = tuples.map((t) => ({ ...t, eventId: null,
+        market: null, specifier: null, outcome: null }));
+    }
+    slips.push(slipRow);
   }
   const out = { date: boundDate(readField(doc, 'date')), codes,
     slips: fenceAliases(slips) };
@@ -1232,11 +1261,11 @@ function cleanVerdictsDoc(doc) {
     no_bet_reason: scrubbedText(readField(v, 'no_bet_reason')),
     story_runner_up: scrubbedText(readField(v, 'story_runner_up')),
   })).map((row) => {
-    if (codePhrasing([row.home, row.away, row.league, row.kickoff_wat,
+    if (codePhrasing([row.eventId, row.home, row.away, row.league, row.kickoff_wat,
       row.verdict, row.market, row.outcome, row.rationale,
       row.no_bet_reason, row.story_runner_up,
       ...(row.gate_labels ?? [])].filter(Boolean).join(' '))) {
-      for (const f of ['home', 'away', 'league', 'kickoff_wat', 'verdict',
+      for (const f of ['eventId', 'home', 'away', 'league', 'kickoff_wat', 'verdict',
         'market', 'outcome', 'rationale', 'no_bet_reason',
         'story_runner_up']) row[f] = null;
       row.gate_labels = [];
@@ -1313,6 +1342,12 @@ export function sanitizeBoardPayload(payload) {
   }
   if (hasField(payload, 'earlyReport')) {
     out.earlyReport = cleanEarlyReport(readField(payload, 'earlyReport'));
+  }
+  if (codePhrasing([out.codeLabel, out.categoryVersion,
+    out.earlyReport?.note].filter(Boolean).join(' '))) {
+    out.codeLabel = null;
+    delete out.categoryVersion;
+    if (out.earlyReport) out.earlyReport.note = null;
   }
   if (hasField(payload, 'codes')) out.codes = cleanCodesDoc(readField(payload, 'codes'));
   if (hasField(payload, 'verdicts')) {
@@ -1642,6 +1677,14 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           ?? readField(source, 'combined_odds');
         const claimed = (readField(source, 'aliasOf') ?? readField(source, 'alias_of')
           ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target')) ? 'alias' : claimedState;
+        const surfaceTrimmer = cleanTrimmer(readField(source, 'trimmer'));
+        const surfaceLabel = boundLabel(readField(source, 'label'),
+          def.category === 'lottery_ticket'
+            ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.');
+        const surfaceJoin = codePhrasing([surfaceLabel,
+          surfaceTrimmer?.note, surfaceTrimmer?.warning,
+          ...(surfaceTrimmer?.weakestLegs ?? []).flatMap((l) =>
+            [l.game, l.market, l.selection])].filter(Boolean).join(' '));
         return { ...base,
           status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
           ...(claimed === 'alias'
@@ -1654,10 +1697,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
           combinedOdds: boundOdds(odds),
-          trimmer: cleanTrimmer(readField(source, 'trimmer')),
-          label: boundLabel(readField(source, 'label'),
-            def.category === 'lottery_ticket'
-              ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.') };
+          trimmer: surfaceJoin ? null : surfaceTrimmer,
+          label: surfaceJoin ? 'Booked.' : surfaceLabel };
       }
       const status = readField(source, 'status');
       return { ...base,

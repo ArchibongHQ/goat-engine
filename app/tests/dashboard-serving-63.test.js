@@ -1080,3 +1080,54 @@ test('71 cross field coverage verdicts legs board text', () => {
           outcome: 'Over' }] }] } });
   assert.ok(!/teston/i.test(JSON.stringify(clean)));
 });
+
+test('72 row unknown featured slip tuple cross field', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [
+      { category: 'STATS_BEST', name: 'code teston', status: 'booked',
+        code: 'ABC123', legs: 1, label: 'code', shortfall: 'teston',
+        trimmer: { note: 'code', warning: 'teston' } },
+      { category: 'mystery_row', name: 'code teston' }],
+    featured12: { slips: [{ key: 'single_pick', status: 'BOOKED',
+      code: 'ABC123', shortfallReason: 'code',
+      legs: [{ fixture: 'teston', market: 'A', outcome: 'B', odds: 2 },
+        { fixture: 'code', market: 'A', outcome: 'B', specifier: 123456,
+          odds: 2 }] }] },
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'ABC123',
+        label: 'code', legs: [
+          { eventId: 'code', market: 'teston', specifier: 'A',
+            outcome: 'B' },
+          { market: 'code', specifier: 123456, outcome: 'B' }] }] } });
+  assert.ok(!/teston|123456/i.test(JSON.stringify(clean)));
+});
+
+test('73 id beside text board coverage top level provenance', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    source: 'signed-bundle', bundleKeyId: 'prod-2027',
+    slips: [], fixtures: [{ eventId: 'code', home: 'teston' }],
+    counts: {}, coverage: { problems: [{ eventId: 'code',
+      issue: 'teston' }], note: 'plain' } }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+  assert.equal(view.source, 'signed-bundle');
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    codeLabel: 'code', categoryVersion: 'teston',
+    earlyReport: { date: '2027-01-01', note: 'teston' },
+    selections: [{ fixtureId: 'code', home: 'teston', away: 'B',
+      market: 'Over', pick: 'Over', rationale: 'plain', labels: [] }],
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'code',
+      home: 'teston' }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('74 dashboard51 label trimmer revealed name cross field', () => {
+  const rows = dashboard51Surface({ status: 'published', categories: [
+    { category: 'steady_5', status: 'booked', code: 'ABC123', legs: 3,
+      label: 'code', trimmer: { note: 'teston' } }] }, { tier: 'jjc' });
+  assert.ok(!/teston/i.test(JSON.stringify(rows)));
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: [] }, 'free-trial',
+  { freeTrialSlip: { category: 'three_odds', status: 'booked',
+    name: 'code teston', code: 'ABC123', legs: 3 } });
+  assert.ok(!/teston/i.test(JSON.stringify(rm)));
+});
