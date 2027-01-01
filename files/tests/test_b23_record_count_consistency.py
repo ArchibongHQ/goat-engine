@@ -26,6 +26,7 @@ import xg_join
 
 def _verdict(eid, **kw):
     v = {"eventId": eid, "home": "Alpha", "away": "Beta",
+         "league": "Test League",
          "verdict": "SELECTION", "previews_found": 0,
          "preview_status": "searched"}
     v.update(kw)

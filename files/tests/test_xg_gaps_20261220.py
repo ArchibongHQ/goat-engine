@@ -101,6 +101,7 @@ class ApwinIdentity(unittest.TestCase):
 
     def test_shadow_stamp_logs_lambda_diff(self):
         verdicts = [{"eventId": "sr:match:1", "home": "Alpha",
+                     "league": "Test League",
                      "away": "Beta", "lambda_home": 1.4,
                      "lambda_away": 1.1}]
         shadow = {"fixtures": {"sr:match:1": {

@@ -290,6 +290,40 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(rec["gap_count"], 2)
         self.assertIn("covered_excess", rec["gap_reason"])
 
+    def test_seed_sporty_names_shape_strict_and_ancestor_link(self):
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            for names in ("Peterborough United",
+                          {"Peterborough United": True}, None):
+                entry = {"div": "E2", "fd_team": "Peterboro"}
+                if names is not None:
+                    entry["sporty_names"] = names
+                (fd / "team_map.json").write_text(json.dumps({
+                    "teams": {"E2|lg:24|peterborough united": entry},
+                    "leagues": {}, "names": {}}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    o.seed_confirmed_fd_aliases(fd)
+            real = fd / "real" / "football_data_uk"
+            real.mkdir(parents=True)
+            (real / "team_map.json").write_text(json.dumps(
+                {"teams": {}, "leagues": {}, "names": {}}),
+                encoding="utf-8")
+            link = fd / "link"
+            link.symlink_to(fd / "real", target_is_directory=True)
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(
+                    link / "football_data_uk")
+
+    def test_apply_unnamed_event_never_matches_none_feature(self):
+        events = [{"home": "Alpha", "away": "Beta"},
+                  {"home": "Gamma", "away": "Delta"}]
+        payload = {"matched": 1, "covered": 1, "features": {
+            None: {"fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                   "fd_away": {"xg_for": 1.2, "xg_against": 1.4}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 0)
+        self.assertEqual(len(counts["refused_fixtures"]), 2)
+
     def test_apply_counts_reconcile_by_fixture_name(self):
         events = [
             {"eventId": "sr:match:1", "home": "AFC Wimbledon",

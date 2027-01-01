@@ -22,6 +22,7 @@ FETCHED = "2026-12-19T23:10:00+00:00"
 
 def verdict(event_id="sr:match:1", home="Arsenal", away="Chelsea"):
     return {"eventId": event_id, "home": home, "away": away,
+            "league": "Premier League",
             "verdict": "SELECTION", "combined_score": 55.0,
             "lambda_home": 1.4, "lambda_away": 1.1}
 

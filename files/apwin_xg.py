@@ -172,6 +172,7 @@ def candidate_slugs(team, slug_index, aliases=None, limit=5, token_index=None):
 
 _CUP = re.compile(r"\b(cup|coupe|copa|pokal|trophy|champions league|europa league|conference league|libertadores|sudamericana|caf |afc champions)\b")
 _LEAGUE_ALIASES = [
+    {"liga leumit", "national league"},
     {"super lig", "turkish super league", "turkiye super lig"},
     {"liga 1", "super league", "romanian super league"},
     {"la liga", "laliga", "primera division"},
@@ -231,7 +232,18 @@ def _name_agrees(team, other_core):
     ordered = _ordered_core(team)
     trailing = set(ordered[len(ordered) - len(missing):]) \
         if missing else set()
-    return missing <= trailing
+    if not missing <= trailing:
+        return False
+    # Trailing distinguishing words are not place words: Paris
+    # Saint Germain is not Paris FC, Sheffield Wednesday is not
+    # Sheffield FC. A missing trailing word is allowed only as
+    # a known place suffix, or when at least two distinctive
+    # words remain shared (Casa Pia Lisbon, Leyton Orient London).
+    if missing <= {"enschede", "lisbon", "london"}:
+        return True
+    shared = other_core & team_core
+    return len([t for t in shared
+                if len(t) >= 3 and t not in _WEAK_TOKENS]) >= 2
 
 _WEAK_TOKENS = {"hapoel", "maccabi", "beitar", "bnei", "ironi",
                 "real", "united", "city", "athletic", "sporting",
@@ -291,6 +303,12 @@ def identity_proof(team, slug, title, aliases=None):
         missing_suffix = (team_core & _DISTINCT_SUFFIX) \
             - (slug_core | title_core)
         if missing_suffix:
+            return False, "identity_wrong_team"
+        missing_words = {t for t in team_core
+                         if len(t) > 3
+                         and t not in slug_core | title_core}
+        if missing_words and not _name_agrees(
+                team, (slug_core | title_core) & team_core):
             return False, "identity_wrong_team"
         return True, "verified_alias"
     if not _name_agrees(team, slug_core):
@@ -355,6 +373,16 @@ def league_ok(performance, league, category=None):
     if _CUP.search(norm(league)):
         return True  # cup/continental: performance league is domestic league; title+seniority gate identity
     pk, lk = _league_key(performance), _league_key(league)
+    _country_prefix = {
+        "english": {"england"}, "israeli": {"israel"},
+        "scottish": {"scotland"}, "turkish": {"turkiye", "turkey"},
+        "romanian": {"romania"}, "greek": {"greece"},
+        "swiss": {"switzerland"}, "spanish": {"spain"},
+        "nigerian": {"nigeria"}}
+    first = pk.split()[0] if pk.split() else ""
+    if first in _country_prefix and cat \
+            and cat not in _country_prefix[first]:
+        return False
     for group in _LEAGUE_ALIASES:
         if pk in group and lk in group:
             return True
@@ -404,6 +432,8 @@ def freshness_ok(row, run_date):
         d = datetime.date.today()
     if "/" in season:
         start = int(season[:4])
+        if int(season[5:7]) != (start + 1) % 100:
+            return False, "stale_malformed_season"
         cur_start = d.year if d.month >= 7 else d.year - 1
         if start != cur_start:
             return False, f"stale_season {season} expected {cur_start}/{str(cur_start+1)[2:]}"
@@ -711,10 +741,17 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
     # under older gates. Wrong-team shadow never stamps.
     verdict_names = {v.get("eventId"): (v.get("home"), v.get("away"))
                      for v in raw if v.get("eventId")}
-    verdict_leagues = {
-        v.get("eventId"): (v.get("league"),
-                           v.get("category_name") or v.get("category"))
-        for v in raw if v.get("eventId")}
+    verdict_leagues = {}
+    for v in raw:
+        if not v.get("eventId"):
+            continue
+        entry = (v.get("league"),
+                 v.get("category_name") or v.get("category"))
+        prior = verdict_leagues.get(v.get("eventId"))
+        if prior is not None and prior != entry:
+            verdict_leagues[v.get("eventId")] = ("__conflict__", None)
+        else:
+            verdict_leagues[v.get("eventId")] = entry
     aliases = load_aliases()
     refused, full_both = [], set()
     for eid in sorted(shadow_both, key=str):
@@ -748,14 +785,22 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
                     block, datetime.date.today().isoformat())
                 v_league, v_category = verdict_leagues.get(
                     eid, (None, None))
-                league = v_league or row.get("league")
-                category = v_category or row.get("category_name")
+                # Rows outside the verdict population count for
+                # coverage only and never stamp; their row league
+                # may judge coverage. A verdict row stamps only
+                # on verdict league evidence.
+                if eid in verdict_leagues:
+                    league, category = v_league, v_category
+                else:
+                    league = row.get("league")
+                    category = row.get("category_name")
                 if not fresh_ok:
                     ok, reason = False, "stale_shadow_" + fresh_reason
-                elif not block.get("performance") or not league:
+                elif not block.get("performance") or not league \
+                        or league == "__conflict__":
                     ok, reason = False, "identity_provenance_incomplete"
-                elif v_league and row.get("league") and \
-                        norm(v_league) != norm(row.get("league")):
+                elif row.get("league") and \
+                        norm(league) != norm(row.get("league")):
                     ok, reason = False, "identity_league_mismatch"
                 elif not league_ok(block.get("performance"), league,
                                    category=category):

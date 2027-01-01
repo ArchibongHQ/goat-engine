@@ -839,7 +839,8 @@ def seed_confirmed_fd_aliases(fd_dir):
     seed tree is never written.
     """
     fd_dir = Path(fd_dir)
-    if fd_dir.is_symlink() or fd_dir.parent.is_symlink():
+    if any(part.is_symlink()
+           for part in [fd_dir] + list(fd_dir.parents)):
         raise ValueError("football_data_team_map_dir_symlink_refused")
     path = fd_dir / "team_map.json"
     if path.is_symlink():
@@ -869,8 +870,8 @@ def seed_confirmed_fd_aliases(fd_dir):
             if not isinstance(existing, dict) \
                     or existing.get("fd_team") != alias["fd_team"] \
                     or existing.get("div") != alias["div"] \
-                    or (names is not None and alias["sporty_names"][0]
-                        not in names):
+                    or not isinstance(names, list) \
+                    or alias["sporty_names"][0] not in names:
                 raise ValueError(
                     "football_data_alias_conflict:" + alias["key"])
             continue
@@ -1078,6 +1079,14 @@ def apply_football_data(events, payload):
     for ev in events or []:
         if not isinstance(ev, dict):
             counts["malformed"] += 1; continue
+        if not ev.get("eventId") and not ev.get("id"):
+            counts["malformed"] += 1
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"),
+                                        ev.get("away")),
+                "eventId": None,
+                "reason": "event_identity_missing"})
+            continue
         block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
         if not isinstance(block, dict):
             if block is not None: counts["malformed"] += 1

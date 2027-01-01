@@ -286,7 +286,8 @@ class WrongTeamRefusal(unittest.TestCase):
     def test_stamp_accepts_verified_row_and_keeps_provenance(self):
         verdicts = [{"eventId": "sr:match:9",
                      "home": "Hapoel Ra`anana FC",
-                     "away": "Hapoel Afula FC"}]
+                     "away": "Hapoel Afula FC",
+                     "league": "National League"}]
         row = self._shadow_row(
             "hapoel-raanana-afc", "hapoel-afula-fc",
             "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
@@ -402,6 +403,55 @@ class WrongTeamRefusal(unittest.TestCase):
         self.assertFalse(apwin_xg.league_ok(
             "National League 2026/27", "Israeli National League",
             category="Israel"))
+
+    def test_trailing_distinguishing_words_never_missing(self):
+        for team, slug, title in (
+                ("Paris Saint Germain", "paris-fc", "Paris FC Standings"),
+                ("Sheffield Wednesday", "sheffield-fc",
+                 "Sheffield FC Standings"),
+                ("Nottingham Forest", "nottingham",
+                 "Nottingham Standings"),
+                ("Aston Villa", "aston", "Aston Standings"),
+                ("Crystal Palace", "crystal", "Crystal Standings")):
+            self.assertFalse(apwin_xg.identity_proof(
+                team, slug, title, aliases={})[0], team)
+            self.assertFalse(apwin_xg.identity_proof(
+                team, slug, title,
+                aliases={apwin_xg.norm(team): slug})[0], team)
+        self.assertTrue(apwin_xg.identity_proof(
+            "Casa Pia Lisbon", "casa-pia-ac", "Casa Pia Standings",
+            aliases={})[0])
+
+    def test_stamp_league_never_from_shadow_row(self):
+        row = self._shadow_row(
+            "hapoel-raanana-afc", "hapoel-afula-fc",
+            "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
+        for verdicts in (
+                [{"eventId": "sr:match:9",
+                  "home": "Hapoel Ra`anana FC",
+                  "away": "Hapoel Afula FC"}],
+                [{"eventId": "sr:match:9",
+                  "home": "Hapoel Ra`anana FC",
+                  "away": "Hapoel Afula FC",
+                  "league": "Premier League"}]):
+            rec = apwin_xg.stamp_shadow_on_verdicts(
+                verdicts, {"fixtures": {"sr:match:9": row}})
+            self.assertNotIn("apwin_xg", verdicts[0])
+            self.assertTrue(rec["refused"], rec)
+
+    def test_season_suffix_must_be_next_year(self):
+        ok, why = apwin_xg.freshness_ok(
+            {"season": "2026/99", "matches_played": 5}, "2027-01-01")
+        self.assertFalse(ok)
+        self.assertIn("malformed", why)
+
+    def test_league_alias_group_respects_category_country(self):
+        self.assertFalse(apwin_xg.league_ok(
+            "English Premier League 2026/27", "Premier League",
+            category="Israel"))
+        self.assertTrue(apwin_xg.league_ok(
+            "English Premier League 2026/27", "Premier League",
+            category="England"))
 
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling
