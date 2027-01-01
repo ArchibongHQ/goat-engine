@@ -19,22 +19,22 @@ Run from the pipeline files dir:
   python3 -m unittest tests.test_verifier_f4_corners -v
 """
 
-import json
 import math
 import os
 import sys
 import unittest
-from ci_skip import require_fixture_or_skip
+from ci_skip import load_json_file, require_path_or_skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # pipeline files dir
 
 from engine import goal_verifier_evidence as gve  # noqa: E402
 
-require_fixture_or_skip("runs_2026_12_03")
+ENRICH_PATH = ("~/workspace/daily-runs/2026-12-03/regen_phase1_v2/"
+               "enrichment_v2.json")
+require_path_or_skip(ENRICH_PATH)
 
-ENRICH = json.load(open(os.path.expanduser(
-    "~/workspace/daily-runs/2026-12-03/regen_phase1_v2/enrichment_v2.json")))
+ENRICH = load_json_file(ENRICH_PATH)
 
 SHIFT = 0.475  # CORNER_HOME_ADVANTAGE (0.95) / 2, per corner_venue_adjust
 
