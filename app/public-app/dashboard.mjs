@@ -6,11 +6,11 @@
 import { createHash } from 'node:crypto';
 import { getTierPolicy, normalizeTier } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
-import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
+import { loadBoard, boardForTier, attachReloadRecords, cleanFeatured12, emptyFeatured12 } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
-import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, cleanServedRow, collectBoardCodes, dashboard51Surface, dashboard63Surface, rowFeelingClaim, scrubServedPayload, validBookingCode } from '../board-product/src/index.js';
 const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
@@ -219,7 +219,89 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           ? emptyFeatured12('unknown_tier')
           : !paidTier
             ? emptyFeatured12('free_trial_summary')
-            : cleanFeatured12(board.featured12);
+            : cleanFeatured12(
+              (Array.isArray(board.booking_receipts ?? board.receipts)
+                ? attachReloadRecords(board,
+                  board.booking_receipts ?? board.receipts)
+                : board).featured12,
+              (Array.isArray(board.booking_receipts ?? board.receipts)
+                ? attachReloadRecords(board,
+                  board.booking_receipts ?? board.receipts)
+                : board).booking_reload_records
+                ?? board.booking_reload_records ?? board.reload_records);
+      // Service fence beyond featured: a raw provider board is
+      // never copied to a non-paid, unknown or unpublished view.
+      // Paid published copies still pass the final split scrub.
+      const fenced = paidTier && !unknownTier
+        && board?.status === 'published';
+      const safe51 = fenced
+        ? dashboard51Surface(board, { tier })
+        : dashboard51Surface({}, { tier: 'free-trial' });
+      // Slips derive from the fenced 51 surface only: resolver,
+      // tier gate, Feeling Lucky refusal and alias fence have
+      // already judged every row, so no raw provider slip can
+      // mint a code or link here.
+      const safeSlips = fenced
+        ? safe51.filter((r) => r.code) : [];
+      const safe63 = fenced
+        ? dashboard63Surface(board, { tier })
+        : dashboard63Surface({}, { tier: 'free-trial' });
+      const trialRaw = board?.freeTrialSlip;
+      const safeTrial = (fenced || board?.access === 'summary')
+        && !unknownTier
+        && board?.status === 'published'
+        && trialRaw?.category === 'three_odds'
+        && ![trialRaw?.status, trialRaw?.state]
+          .some((v) => v != null && (typeof v !== 'string'
+            || ['alias', 'locked', 'lawful-empty',
+              'named-exception', 'empty']
+              .includes(v.trim().toLowerCase()
+                .replace(/[ _]+/g, '-'))))
+        && !(trialRaw?.aliasOf ?? trialRaw?.alias_of
+          ?? trialRaw?.aliasTarget ?? trialRaw?.alias_target)
+        && !rowFeelingClaim(trialRaw)
+        && validBookingCode(trialRaw?.code)
+        ? cleanServedRow(trialRaw) : null;
+      const safeFixtures = fenced ? (board.fixtures || []).map((f) => ({
+        eventId: f?.eventId ?? null, home: f?.home ?? null,
+        away: f?.away ?? null, league: f?.league ?? null,
+        kickoffWat: f?.kickoffWat ?? null, pick: f?.pick ?? null,
+        market: f?.market ?? null, outcome: f?.outcome ?? null,
+        odds: f?.odds ?? null, rationale: f?.rationale ?? null,
+        labels: Array.isArray(f?.labels) ? f.labels : [],
+        explanation: f?.explanation ? {
+          story: f.explanation.story ?? null,
+          alternative: f.explanation.alternative ?? null,
+          note: f.explanation.note ?? null,
+          missing: Array.isArray(f.explanation.missing)
+            ? f.explanation.missing : [] } : null })) : [];
+      const safeDaily = fenced ? { tier, date: board.date,
+        access: board.access, categories: safe51,
+        board51: safe51, board63: safe63, featured12,
+        note: 'Daily report for your plan. Empty categories ship empty, never padded.' }
+        : null;
+      const served = scrubServedPayload({
+        reports: board ? { status: board.status, date: board.date,
+          access: board.access,
+          counts: { fixtures: board.counts?.fixtures ?? 0,
+            selections: board.counts?.selections ?? 0,
+            noBets: board.counts?.noBets ?? 0,
+            bookedSlips: board.counts?.bookedSlips ?? 0 },
+          fixtures: safeFixtures,
+          freeTrialPick: null,
+          freeTrialSlip: safeTrial,
+          freeTrialRevealState: board.freeTrialRevealState || null,
+          freeTrialNote: fenced || board?.access === 'summary'
+            ? (board.freeTrialNote || null) : null,
+          dailyReport: safeDaily,
+          board51: safe51, board63: safe63, featured12,
+          note: board.note }
+          : { status: 'empty', date: null, access: 'none',
+            counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
+            fixtures: [], board51: safe51, board63: safe63,
+            featured12, note: 'No board published yet. Empty is honest, never padded.' },
+        slips: safeSlips, board51: safe51, board63: safe63,
+        featured12 }, collectBoardCodes(board));
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -238,28 +320,21 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           },
           researchBalance: strategyBuilder.balance(userId),
         },
-        reports: board ? { status: board.status, date: board.date, access: board.access, counts: board.counts,
-          fixtures: board.fixtures || [], freeTrialPick: board.freeTrialPick || null,
-          freeTrialSlip: board.freeTrialSlip || null,
-          freeTrialRevealState: board.freeTrialRevealState || null,
-          freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          board51: board.board51 || [],
-          featured12,
-          note: board.note }
-          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
-        slips: board?.slips || [],
-        board51: board?.board51 || [],
+        reports: served.reports,
+        slips: served.slips,
+        board51: served.board51, board63: served.board63,
         // Featured first on the dashboard too, from the same
         // tier-fenced board view the board section judges. Free
         // trial and no-board states carry the empty named surface.
-        featured12,
+        featured12: served.featured12,
         ads: unifiedPremium(userId)
           ? { serveAds: false, reason: 'premium_ads_removed' }
           : { serveAds: true, reason: 'ads_served' },
         teamSpecial: (() => {
           if (!unifiedPremium(userId))
             return { ok: false, reason: 'team_special_premium_only', picks: [] };
-          const slips = board?.access === 'full' ? (board.slips || []) : [];
+          const slips = fenced && board?.access === 'full'
+            ? safeSlips : [];
           const picks = slips.filter((x) => x?.code && x.status === 'booked' // rule-map: D34 effect=filter
             && TEAM_SPECIAL_ALLOW.has(x.category))
             .map((x) => ({ category: x.category, name: x.name, code: x.code,

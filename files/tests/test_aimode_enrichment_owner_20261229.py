@@ -416,6 +416,12 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(score_notes)
         self.assertIn("852 import closure", score_notes[-1])
         self.assertIn("916 unique names", score_notes[-1])
+        basket_notes = [note for note in manifest["notes"]
+                        if note.startswith("Basket link contract")]
+        self.assertTrue(basket_notes)
+        self.assertIn("853 import closure", basket_notes[-1])
+        self.assertIn("917 unique names", basket_notes[-1])
+        self.assertEqual(manifest["notes"][-1], basket_notes[-1])
         # Test-change-reason: frozen booking receipt note is the
         # latest manifest note from 1 Jan 2027 PR 1309.
         frozen_notes = [note for note in manifest["notes"]
@@ -440,6 +446,14 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("856 import closure", emit_notes[-1])
         self.assertIn("920 unique names", emit_notes[-1])
         self.assertEqual(manifest["notes"][-1], emit_notes[-1])
+        # Test-change-reason: emit freeze restack recount note is
+        # the latest manifest note from 1 Jan 2027 PR 1325.
+        restack_notes = [note for note in manifest["notes"]
+                         if note.startswith("Emit freeze restack recount")]
+        self.assertTrue(restack_notes)
+        self.assertIn("857 import closure", restack_notes[-1])
+        self.assertIn("921 unique names", restack_notes[-1])
+        self.assertEqual(manifest["notes"][-1], restack_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -448,8 +462,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(manifest["import_closure"]), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ import build_report  # noqa: E402
 NOW = "2026-12-29T12:00:00+01:00"
 CARD_RE = re.compile(r"<article class='slip reveal'.*?</article>", re.S)
 FEATURED_CARD_RE = re.compile(
-    r"<article class=\"featured-slip\">.*?</article>", re.S)
+    r"<article class=\"featured-slip\" data-row-id=\"featured12_[a-z0-9_]+\">.*?</article>", re.S)
 HEADING_RE = re.compile(r"<h3>(.*?)</h3>", re.S)
 
 
@@ -201,7 +201,8 @@ class Featured12RenderedFirstTest(unittest.TestCase):
         out = build_report.codes_section_html(
             [], {}, display={}, verdicts=verdicts, regen_time=NOW)
         self.assertNotIn("<script>alert(1)</script>", out)
-        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", out)
+        # No code on the row, so legs do not render at all.
+        self.assertNotIn("alert(1)", out)
         self.assertEqual(len(_cards(out)), 51)
 
     def test_unavailable_featured_fails_closed_keeps_51(self):

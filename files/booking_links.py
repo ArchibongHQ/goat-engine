@@ -180,23 +180,28 @@ def validate_share_code(code):
 
 
 def load_url(code, recorded=None):
-    """Verified SportyBet Nigeria load URL for one booked code.
+    """Canonical SportyBet Nigeria load URL for one booked code.
 
-    A recorded URL is used only when it is exactly the canonical
-    shape for this code: https, the SportyBet host with no
-    credentials or port, the Nigeria path, one shareCode query
-    value and nothing else. Anything else is rebuilt locally."""
+    Purpose: byte identical link in Python, dashboard and public
+    app. A recorded value is used only when byte exact canonical.
+    Anything else rebuilds from the validated code.
+    """
     code = validate_share_code(code)
-    if isinstance(recorded, str) and recorded:
-        parsed = urlparse(recorded)
-        if (parsed.scheme == "https"
-                and parsed.netloc == "www.sportybet.com"
-                and not parsed.username and not parsed.password
-                and parsed.path == "/ng/"
-                and not parsed.fragment
-                and parse_qs(parsed.query) == {"shareCode": [code]}):
-            return recorded
-    return "https://www.sportybet.com/ng/?shareCode=" + quote(code, safe="")
+    canonical = "https://www.sportybet.com/ng/?shareCode=" + code
+    return recorded if recorded == canonical else canonical
+
+
+def link_status(code, recorded=None):
+    """Link status name matching dashboard linkStatusFor rules."""
+    if not code:
+        return "no_code"
+    try:
+        canonical = load_url(code)
+    except ValueError:
+        return "code_refused"
+    if recorded is None or recorded == canonical:
+        return "canonical"
+    return "rebuilt_mismatch"
 
 
 def validated_code_info(data):

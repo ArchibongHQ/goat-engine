@@ -75,9 +75,16 @@ test('dashboard serves real bundle: reports, slips copy data, feeling lucky, his
     assert.equal(d.reports.status, 'published');
     assert.equal(d.reports.date, '2026-12-16');
     assert.equal(d.reports.counts.fixtures, 1);
-    assert.equal(d.slips[0].code, 'ABC123');
-    assert.match(d.slips[0].loadUrl, /shareCode=ABC123/);
+    // All 63 emitted rows serve paid in contract order; steady_2
+    // displays as Double Pick and is found by category, not index.
+    assert.equal(d.board51.length, 51);
+    assert.equal(d.board63.length, 63);
+    const doublePick = d.slips.find((s) => s.category === 'steady_2');
+    assert.equal(doublePick.name, 'Double Pick');
+    assert.equal(doublePick.code, 'ABC123');
+    assert.match(doublePick.loadUrl, /shareCode=ABC123/);
     assert.equal(d.feelingLucky.status, 'whatsapp_only'); assert.equal(d.feelingLucky.code, null);
+    assert.ok(!JSON.stringify(d).includes('TESTFL'), 'Feeling Lucky code leaked to dashboard');
     assert.equal(d.profile.telegram.linked, false);
     assert.equal(d.profile.emailConfirmed, false);
     assert.equal(d.subscription.meters.queries.used, 1);
@@ -128,7 +135,10 @@ test('telegram parity: link, same plan quota history, wrong user rejected, unlin
     assert.equal(parity.status, 200, JSON.stringify(parity.body));
     assert.equal(parity.body.subscription.tier, 'odogwu');
     assert.equal(parity.body.subscription.meters.queries.used, 1);
-    assert.equal(parity.body.slips[0].code, 'ABC123');
+    const parityDoublePick = parity.body.slips.find((s) => s.category === 'steady_2');
+    assert.equal(parityDoublePick.name, 'Double Pick');
+    assert.equal(parityDoublePick.code, 'ABC123');
+    assert.ok(!JSON.stringify(parity.body).includes('TESTFL'), 'Feeling Lucky code leaked to telegram parity');
     assert.equal(parity.body.history.checkouts.length, 1);
     const wrong = await get(base, '/api/telegram/parity?telegramId=9999', null, { 'x-telegram-parity-secret': 'local-placeholder-parity-secret' });
     assert.equal(wrong.status, 404);
