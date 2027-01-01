@@ -4193,11 +4193,13 @@ def stamp_board_provenance(rows, now=None, early=False):
                    _d(r.get("odds_binding")).get(
                        "odds_snapshot_id")):
             if _v:
-                _existing.add(str(_v))
+                _existing.add(_v if isinstance(_v, str)
+                              else "__malformed__")
     if selections and len(retrieved) == len(selections) \
             and not any(r.get("needs_odds_refresh")
                         for r in selections) \
             and len(_existing) <= 1 \
+            and "__malformed__" not in _existing \
             and (max(retrieved) - min(retrieved)).total_seconds() <= 600 \
             and max(retrieved) <= _now_utc \
             and (_now_utc - min(retrieved)).total_seconds() \
@@ -4237,7 +4239,7 @@ def stamp_board_provenance(rows, now=None, early=False):
             if isinstance(_arb, dict):
                 for _holder, _key in (
                         (_arb.get("arbiter_odds_refresh"),
-                         "snapshot_id")):
+                         "snapshot_id"),):
                     if isinstance(_holder, dict):
                         _holder[_key] = snapshot_id
     elif selections:
