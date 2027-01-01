@@ -70,6 +70,7 @@ import json
 import os
 import re
 import sys
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
@@ -4944,7 +4945,11 @@ def main(argv=None):
             args.run_dir, now=now,
             future_only=not args.all_fixtures,
             checker=arbiter_judge.default_judge_checker(
-                environ=judge_environ),
+                environ=judge_environ,
+                # Bounded pacing budget for this board run: judge
+                # pacing stops at this deadline and the board
+                # proceeds labelled degraded rather than late.
+                board_deadline=time.monotonic() + 180.0),
             early=args.early, board_type=args.board_type)
     except NeedsOddsRefresh as exc:
         print(json.dumps({

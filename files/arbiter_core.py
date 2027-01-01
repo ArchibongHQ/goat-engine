@@ -8277,6 +8277,59 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
     producer_faults = sum(1 for r in records if r["producer_fault"])
     census = judge_census(records)
     present_class = present_class_census(records)
+    # Pacing census rides beside routed and decided counts. It is
+    # supply waiting only: it never counts degraded fallback as
+    # decided and never creates a judge claim. A checker without
+    # pacing, or a malformed census, prints None, never invented
+    # zeros that would hide waiting.
+    pacing_census = None
+    _pacing_reader = getattr(checker, "judge_pacing_census", None)
+    if callable(_pacing_reader):
+        try:
+            _raw_pacing = _pacing_reader()
+        except Exception:
+            _raw_pacing = None
+        if isinstance(_raw_pacing, dict):
+            _clean_pacing = {}
+            for _key in ("cooldown_waits", "pacing_seconds",
+                         "retry_after_seconds",
+                         "total_supply_wait_seconds",
+                         "half_open_trials", "half_open_successes",
+                         "half_open_failures",
+                         "circuit_open_after_budget",
+                         "spacing_waits", "spacing_seconds",
+                         "max_cooldown_waits"):
+                _value = _raw_pacing.get(_key)
+                if isinstance(_value, bool) or not isinstance(
+                        _value, (int, float)) \
+                        or _num(_value) is None or _value < 0:
+                    _clean_pacing = None
+                    break
+                _clean_pacing[_key] = _value
+            if _clean_pacing is not None:
+                _counts = ("cooldown_waits", "half_open_trials",
+                           "half_open_successes",
+                           "half_open_failures",
+                           "circuit_open_after_budget",
+                           "spacing_waits", "max_cooldown_waits")
+                if any(_clean_pacing[_key] != int(
+                        _clean_pacing[_key]) for _key in _counts) \
+                        or _clean_pacing["cooldown_waits"] \
+                        > _clean_pacing["max_cooldown_waits"] \
+                        or _clean_pacing["max_cooldown_waits"] > 2 \
+                        or _clean_pacing["half_open_successes"] \
+                        + _clean_pacing["half_open_failures"] \
+                        > _clean_pacing["half_open_trials"] \
+                        or _clean_pacing["spacing_seconds"] \
+                        > _clean_pacing["pacing_seconds"] + 1e-9 \
+                        or _clean_pacing["pacing_seconds"] > 150.0 \
+                        or abs(_clean_pacing[
+                            "total_supply_wait_seconds"]
+                            - _clean_pacing["pacing_seconds"]
+                            - _clean_pacing["retry_after_seconds"]) \
+                        > 1e-6:
+                    _clean_pacing = None
+            pacing_census = _clean_pacing
     return {"mode": "live",
             "booking_allowed": producer_faults == 0,
             "withheld": producer_faults > 0,
@@ -8285,6 +8338,7 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
             "records": records,
             "judge_census": census,
             "judge_present_class_census": present_class,
+            "judge_pacing_census": pacing_census,
             "factcheck_needed": census["triggered"],
             "factcheck_ran": sum(1 for r in records
                                  if (r.get("factcheck") or {})

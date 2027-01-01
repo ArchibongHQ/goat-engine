@@ -657,7 +657,14 @@ class _CircuitBreaker:
     def __init__(self, failure_threshold=3, cooldown_s=60.0,
                  clock=time.monotonic):
         self.failure_threshold = max(1, int(failure_threshold))
-        self.cooldown_s = max(0.0, float(cooldown_s))
+        try:
+            cooldown = float(cooldown_s)
+        except (TypeError, ValueError, OverflowError):
+            cooldown = 60.0
+        if isinstance(cooldown_s, bool) or not math.isfinite(cooldown) \
+                or cooldown < 0:
+            cooldown = 60.0
+        self.cooldown_s = cooldown
         self.clock = clock
         self.failures = 0
         self.open_until = None
@@ -678,25 +685,31 @@ class _CircuitBreaker:
             self.half_open_owner = self._next_owner
             return (self.generation, self.half_open_owner)
 
+    def snapshot(self):
+        """Open-until time and half-open ownership, for pacing."""
+        with self.lock:
+            return (self.open_until, self.half_open_owner)
+
     def success(self, token=None):
         with self.lock:
             generation, owner = token or (self.generation, None)
             if generation != self.generation:
-                return
+                return False
             if owner is not None and owner != self.half_open_owner:
-                return
+                return False
             self.failures = 0
             self.open_until = None
             self.half_open_owner = None
             self.generation += 1
+            return True
 
     def failure(self, count_toward_circuit=True, token=None):
         with self.lock:
             generation, owner = token or (self.generation, None)
             if generation != self.generation:
-                return
+                return False
             if owner is not None and owner != self.half_open_owner:
-                return
+                return False
             was_half_open = owner is not None
             if was_half_open:
                 self.half_open_owner = None
@@ -710,11 +723,12 @@ class _CircuitBreaker:
                 if was_half_open:
                     self.open_until = self.clock() + self.cooldown_s
                     self.generation += 1
-                return
+                return True
             self.failures += 1
             if was_half_open or self.failures >= self.failure_threshold:
                 self.open_until = self.clock() + self.cooldown_s
                 self.generation += 1
+            return True
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -1245,9 +1259,150 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     max_transport_attempts=2, retry_backoff_s=0.25,
                     circuit_failure_threshold=3,
                     circuit_cooldown_s=60.0, clock=time.monotonic,
-                    sleep=time.sleep):
+                    sleep=time.sleep, pacing_max_cooldown_waits=2,
+                    pacing_spacing_s=1.0, board_deadline=None):
+    """Checker with bounded judge pacing at the admission boundary.
+
+    When the circuit is open and routed work remains, admission may
+    wait out the cooldown and admit exactly one half-open trial,
+    at most pacing_max_cooldown_waits times per checker (one board
+    run) and never past board_deadline, a time in the clock domain.
+    After the budget or deadline, callers degrade at once with
+    circuit_open named, exactly as before pacing. Latched causes
+    never wait. Pacing never counts degraded fallback as decided
+    and never creates a judge claim.
+    """
     breaker = _CircuitBreaker(
         circuit_failure_threshold, circuit_cooldown_s, clock=clock)
+    try:
+        if isinstance(pacing_max_cooldown_waits, bool):
+            raise ValueError("boolean wait budget")
+        max_waits = max(0, min(2, int(pacing_max_cooldown_waits)))
+    except (TypeError, ValueError, OverflowError):
+        max_waits = 0
+    try:
+        if isinstance(pacing_spacing_s, bool):
+            raise ValueError("boolean spacing")
+        spacing_s = float(pacing_spacing_s)
+    except (TypeError, ValueError, OverflowError):
+        spacing_s = 0.0
+    if not math.isfinite(spacing_s) or spacing_s < 0:
+        spacing_s = 0.0
+    spacing_s = min(spacing_s, 30.0)
+    try:
+        deadline = (None if board_deadline is None
+                    else float(board_deadline))
+        if isinstance(board_deadline, bool):
+            raise ValueError("boolean deadline")
+    except (TypeError, ValueError, OverflowError):
+        # A malformed deadline guard disables pacing outright.
+        # It never becomes an unbounded wait.
+        deadline = None
+        max_waits = 0
+        spacing_s = 0.0
+    if deadline is not None and not math.isfinite(deadline):
+        deadline = None
+        max_waits = 0
+        spacing_s = 0.0
+    pacing = {"cooldown_waits": 0, "pacing_seconds": 0.0,
+              "retry_after_seconds": 0.0, "half_open_trials": 0,
+              "half_open_successes": 0, "half_open_failures": 0,
+              "circuit_open_after_budget": 0, "spacing_waits": 0,
+              "spacing_seconds": 0.0, "next_allowed": None,
+              "paced": False}
+    pacing_lock = threading.Lock()
+
+    def pacing_census():
+        with pacing_lock:
+            census = {key: pacing[key] for key in (
+                "cooldown_waits", "pacing_seconds",
+                "retry_after_seconds", "half_open_trials",
+                "half_open_successes", "half_open_failures",
+                "circuit_open_after_budget", "spacing_waits",
+                "spacing_seconds")}
+        census["max_cooldown_waits"] = max_waits
+        census["board_deadline"] = deadline
+        census["total_supply_wait_seconds"] = (
+            census["pacing_seconds"]
+            + census["retry_after_seconds"])
+        return census
+
+    def admit():
+        # The pacing lock is held across any wait so concurrent
+        # callers cannot stampede: one waiter sleeps, the rest then
+        # see the half-open owner and refuse, or take spacing.
+        with pacing_lock:
+            while True:
+                with latch_lock:
+                    latched = latch["kind"]
+                if latched:
+                    raise JudgeUnavailable(
+                        latched, latency_ms=None,
+                        transport_attempts=0, attempted=False)
+                open_until, owner = breaker.snapshot()
+                now = clock()
+                if open_until is None:
+                    next_allowed = pacing["next_allowed"]
+                    if next_allowed is not None and now < next_allowed:
+                        wait = next_allowed - now
+                        if pacing["spacing_seconds"] + wait > 30.0 \
+                                or pacing["pacing_seconds"] + wait \
+                                > 150.0:
+                            # Aggregate spacing budget spent: proceed
+                            # unspaced rather than degrade a lawful
+                            # call or wait without bound.
+                            pacing["next_allowed"] = None
+                            return breaker.before_call()
+                        if deadline is not None \
+                                and now + wait > deadline:
+                            pacing["circuit_open_after_budget"] += 1
+                            raise JudgeUnavailable(
+                                "circuit_open", latency_ms=None,
+                                transport_attempts=0, attempted=False)
+                        sleep(wait)
+                        pacing["spacing_waits"] += 1
+                        pacing["spacing_seconds"] += wait
+                        pacing["pacing_seconds"] += wait
+                        # Reserve the next slot so a concurrent
+                        # burst stays serially paced too.
+                        pacing["next_allowed"] = (
+                            clock() + spacing_s if spacing_s
+                            else None)
+                    return breaker.before_call()
+                if owner is not None:
+                    raise JudgeUnavailable(
+                        "circuit_open", latency_ms=None,
+                        transport_attempts=0, attempted=False)
+                if now >= open_until:
+                    token = breaker.before_call()
+                    pacing["half_open_trials"] += 1
+                    return token
+                wait = open_until - now + 0.001
+                if pacing["cooldown_waits"] >= max_waits or (
+                        pacing["pacing_seconds"] + wait > 150.0) or (
+                        deadline is not None
+                        and now + wait > deadline):
+                    pacing["circuit_open_after_budget"] += 1
+                    raise JudgeUnavailable(
+                        "circuit_open", latency_ms=None,
+                        transport_attempts=0, attempted=False)
+                sleep(wait)
+                pacing["cooldown_waits"] += 1
+                pacing["pacing_seconds"] += wait
+
+    def note_outcome(token, succeeded):
+        with pacing_lock:
+            if token and token[1] is not None:
+                if succeeded:
+                    pacing["half_open_successes"] += 1
+                    pacing["paced"] = True
+                else:
+                    pacing["half_open_failures"] += 1
+            if succeeded and pacing["paced"] and spacing_s:
+                # Remaining routed fixtures stay serially paced
+                # after a recovering half-open trial, not burst.
+                pacing["next_allowed"] = clock() + spacing_s
+
     latch = {"kind": None}
     latch_lock = threading.Lock()
     latch_kinds = {
@@ -1268,7 +1423,7 @@ def _sender_checker(sender, provider, route_name, intended_model,
             intended_model=intended_model)
         alias_to_original = {alias: original for original, alias
                              in evidence_aliases.items()}
-        circuit_token = breaker.before_call()
+        circuit_token = admit()
         started = time.perf_counter()
         attempts = 0
         while True:
@@ -1369,15 +1524,20 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     delay = error.retry_after_s
                     if delay is None or not math.isfinite(delay):
                         delay = retry_backoff_s * attempts
-                    sleep(min(30.0, max(0.0, delay)))
+                    waited = min(30.0, max(0.0, delay))
+                    sleep(waited)
+                    with pacing_lock:
+                        pacing["retry_after_seconds"] += waited
                     continue
                 if error.kind in latch_kinds:
                     with latch_lock:
                         latch["kind"] = error.kind
-                breaker.failure(token=circuit_token,
+                _accepted = breaker.failure(token=circuit_token,
                                 count_toward_circuit=error.kind in (
                     "rate_limited", "provider_unavailable", "timeout",
                     "network_unavailable", "unavailable", "out_of_token"))
+                if _accepted:
+                    note_outcome(circuit_token, False)
                 if error.kind in LOCAL_GATE_KINDS:
                     error.latency_ms = None
                     error.transport_attempts = 0
@@ -1393,19 +1553,22 @@ def _sender_checker(sender, provider, route_name, intended_model,
                 # completed and spent quota, so it is not retried.
                 error = JudgeUnavailable(
                     "timeout", retryable=False, attempted=True)
-                breaker.failure(token=circuit_token)
+                if breaker.failure(token=circuit_token):
+                    note_outcome(circuit_token, False)
                 error.latency_ms = round(
                     (time.perf_counter() - started) * 1000.0, 3)
                 error.transport_attempts = attempts
                 raise error
             except Exception:
-                breaker.failure(token=circuit_token)
+                if breaker.failure(token=circuit_token):
+                    note_outcome(circuit_token, False)
                 raise JudgeUnavailable(
                     "unavailable", attempted=True,
                     latency_ms=round(
                         (time.perf_counter() - started) * 1000.0, 3),
                     transport_attempts=attempts)
-        breaker.success(token=circuit_token)
+        if breaker.success(token=circuit_token):
+            note_outcome(circuit_token, True)
         meta = {}
         if isinstance(reply, dict):
             supplied = reply.get("_meta") or {}
@@ -1473,6 +1636,7 @@ def _sender_checker(sender, provider, route_name, intended_model,
         output["_meta"] = meta
         return output
 
+    checker.judge_pacing_census = pacing_census
     checker.judge_route = route_name
     checker.judge_provider = provider
     # Checker attribute: the configured route model this
@@ -1573,7 +1737,8 @@ def make_judge_checker(transport=None, router=None, sender=None,
                        retry_backoff_s=0.25,
                        circuit_failure_threshold=3,
                        circuit_cooldown_s=60.0, clock=time.monotonic,
-                       sleep=time.sleep):
+                       sleep=time.sleep, pacing_max_cooldown_waits=2,
+                       pacing_spacing_s=1.0, board_deadline=None):
     """Return a checker callable for arbiter_core.run_factcheck."""
     if sender is not None:
         _provider = provider or getattr(
@@ -1633,7 +1798,10 @@ def make_judge_checker(transport=None, router=None, sender=None,
             retry_backoff_s=retry_backoff_s,
             circuit_failure_threshold=circuit_failure_threshold,
             circuit_cooldown_s=circuit_cooldown_s,
-            clock=clock, sleep=sleep)
+            clock=clock, sleep=sleep,
+            pacing_max_cooldown_waits=pacing_max_cooldown_waits,
+            pacing_spacing_s=pacing_spacing_s,
+            board_deadline=board_deadline)
     return _trinity_checker(transport=transport, router=router)
 
 
@@ -2198,7 +2366,7 @@ def _stamp_production_metadata(checker, source=None,
     return checker
 
 
-def default_judge_checker(environ=None):
+def default_judge_checker(environ=None, board_deadline=None):
     """The checker the live producer entrypoint always injects.
 
     Environment names carry route configuration only, never secrets:
@@ -2338,7 +2506,8 @@ def default_judge_checker(environ=None):
                 booking_allowed=False)
         return _stamp_production_metadata(make_judge_checker(
             sender=sender, provider="gemini_testing",
-            route_name="gemini_testing", intended_model=model))
+            route_name="gemini_testing", intended_model=model,
+            board_deadline=board_deadline))
     return _sender_checker(
         _unavailable_sender("judge_route_misconfigured"),
         "judge_route_misconfigured", "judge_route_misconfigured",
