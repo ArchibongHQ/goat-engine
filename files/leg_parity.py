@@ -1579,6 +1579,41 @@ def exact_final_leg(verdict):
 
 
 
+def final_stamp_disagrees(stamp, final):
+    """True when two copies of the signed final disagree.
+
+    Inputs: arbiter stamp and final record mappings. Output:
+    bool. Identity, probability, odds and lower bound must
+    agree where both copies carry them; disagreement faults
+    by name on every surface instead of each picking its own.
+    """
+    if not isinstance(stamp, dict) or not stamp \
+            or not isinstance(final, dict) or not final:
+        return False
+    for key in ("market", "specifier", "outcome"):
+        left = str(stamp.get(key) or "")
+        right = str(final.get(key) or "")
+        if left and right and left != right:
+            return True
+    for keys, tolerance in (
+            (("probability",), 1e-9),
+            (("odds",), 1e-9),
+            (("lower_bound_ev", "lb_ev"), 1e-9)):
+        values = []
+        for doc in (stamp, final):
+            value = None
+            for key in keys:
+                if isinstance(doc.get(key), (int, float)) \
+                        and not isinstance(doc.get(key), bool):
+                    value = float(doc[key])
+                    break
+            values.append(value)
+        if values[0] is not None and values[1] is not None \
+                and abs(values[0] - values[1]) > tolerance:
+            return True
+    return False
+
+
 def signed_final_lottery_only(leg, verdict=None):
     """True for an exact Arbiter signed final below the clean
     floor. Peter, 30 Dec 2026 10:15 WAT: "Signed final below

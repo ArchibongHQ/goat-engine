@@ -525,5 +525,35 @@ class D37SyntheticOnlyTests(unittest.TestCase):
         self.assertFalse(census["booking_allowed"])
 
 
+    def test_stamp_final_disagreement_faults(self):
+        import arbiter_producer as producer
+        verdict = {
+            "eventId": self.EVENT, "market": "Multiscores",
+            "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+            "confidence": 60.0, "odds": 1.8, "lb_ev": -0.30,
+            "arbiter_final": True,
+            "arbiter": {"final_pick": {
+                "event_id": self.EVENT, "market": "Multiscores",
+                "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                "probability": 0.60, "odds": 1.8,
+                "lower_bound_ev": -0.30}}}
+        final = {"event_id": self.EVENT, "market": "Multiscores",
+                 "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                 "probability": 0.174, "odds": 4.57,
+                 "lower_bound_ev": -0.6166}
+        self.assertFalse(producer._d37_exception_valid(
+            copy.deepcopy(self.EXCEPTION), verdict, final))
+
+    def test_verifier_malformed_identity_fails_closed(self):
+        import arbiter_board_verifier as verifier
+        record = copy.deepcopy(self.EXCEPTION)
+        record["exact_identity"] = ["not", "a", "dict"]
+        final = {"event_id": self.EVENT, "market": "Multiscores",
+                 "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                 "probability": 0.174, "odds": 4.57}
+        self.assertFalse(verifier._valid_lottery_fence_exception(
+            record, final, {"eventId": self.EVENT}))
+
+
 if __name__ == "__main__":
     unittest.main()

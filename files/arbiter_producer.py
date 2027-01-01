@@ -275,7 +275,14 @@ def _d37_exception_valid(row, *probe_sources):
     stamp = arbiter.get("final_pick") \
         if isinstance(arbiter.get("final_pick"), dict) else {}
     if final.get("probability") is not None:
-        stamp = dict(final)
+        try:
+            import leg_parity as _lp
+            if _lp.final_stamp_disagrees(stamp, final):
+                return False
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        if not stamp:
+            stamp = dict(final)
     if not stamp:
         confidence = verdict.get("confidence")
         stamp = {

@@ -452,7 +452,9 @@ def _valid_lottery_fence_exception(record, final, row):
             or not all(isinstance(r, str) for r in reasons) \
             or not set(reasons) <= _LOTTERY_FENCE_REASONS:
         return False
-    ident = record.get("exact_identity") or {}
+    ident = record.get("exact_identity")
+    if not isinstance(ident, dict):
+        return False
     final_key = _leg_key(final)
     rec_key = (str(ident.get("event_id") or ident.get("eventId") or ""),
                str(ident.get("market") or ""),
@@ -471,7 +473,17 @@ def _valid_lottery_fence_exception(record, final, row):
     arbiter = verdict.get("arbiter") \
         if isinstance(verdict.get("arbiter"), dict) else {}
     if isinstance(final, dict) and final.get("probability") is not None:
-        verdict["arbiter"] = dict(arbiter, final_pick=dict(final))
+        stamp = arbiter.get("final_pick") \
+            if isinstance(arbiter.get("final_pick"), dict) else {}
+        try:
+            import leg_parity as _lp
+            if _lp.final_stamp_disagrees(stamp, final):
+                return False
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        if not stamp:
+            verdict["arbiter"] = dict(
+                arbiter, final_pick=dict(final))
     try:
         import leg_parity as _parity
         leg = _parity.exact_final_leg(verdict)
