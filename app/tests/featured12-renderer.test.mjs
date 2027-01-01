@@ -2032,8 +2032,8 @@ test('round30 separator pair generation shape', () => {
         .includes('TEST09'), false, field + ' ' + value);
     }
   }
-  for (const value of ['gXYZ123', 'g1XYZ123', 'gen-XYZ123',
-      'g1-XYZ123', 'Abc-Home', 'XYZ123']) {
+  for (const value of ['gTEST123', 'g1TEST123', 'gen-TEST123',
+      'g1-TEST123', 'Abc-Home', 'TEST123']) {
     assert.equal(served(row({ generation_id: value })), null, value);
     assert.equal(client({ generation_id: value }).includes('TEST09'),
       false, value);

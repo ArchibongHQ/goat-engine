@@ -1830,7 +1830,7 @@ export function cleanFeatured12(raw) {
             return d && d.value && typeof d.value === 'object'
               && Object.keys(d.value).length > 50; })())) {
         slip = { key: readField(rawSlip, 'key')
-          ?? readField(rawSlip, 'category'), note: 'XYZ789' };
+          ?? readField(rawSlip, 'category'), note: 'TEST99' };
       } else slip = JSON.parse(JSON.stringify(rawSlip));
     }
     catch {

@@ -1366,8 +1366,8 @@ class ReviewRound12(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     self.assertNotIn("TEST09", render(
                         row(legs=[leg(**{field: value})])))
-        for value in ("gXYZ123", "g1XYZ123", "gen-XYZ123",
-                      "g1-XYZ123", "Abc-Home", "XYZ123"):
+        for value in ("gTEST123", "g1TEST123", "gen-TEST123",
+                      "g1-TEST123", "Abc-Home", "TEST123"):
             with self.subTest(value=value):
                 self.assertNotIn("TEST09", render(
                     row(generation_id=value)))

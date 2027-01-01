@@ -1414,8 +1414,8 @@ test('round30 admin separator pair generation shape', () => {
         field + ' ' + value);
     }
   }
-  for (const value of ['gXYZ123', 'g1XYZ123', 'gen-XYZ123',
-      'g1-XYZ123', 'Abc-Home', 'XYZ123']) {
+  for (const value of ['gTEST123', 'g1TEST123', 'gen-TEST123',
+      'g1-TEST123', 'Abc-Home', 'TEST123']) {
     assert.equal(ok(row({ generation_id: value })), false, value);
     assert.equal(ok(row({ generationId: value })), false, value);
   }

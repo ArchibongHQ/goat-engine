@@ -936,7 +936,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
   if(wholeCodeIn(safeToks,null,false,!reason)||splitCodeIn(safeToks,null,false,!reason))return null;
   return v.trim()||null;
  };
- let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'XYZ789'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'TEST99'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'TEST99'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
