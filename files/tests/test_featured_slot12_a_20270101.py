@@ -992,3 +992,53 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 self.assertIn("TEST09", render(
                     row(legs=[leg(**{field: value})])))
+
+    def test_round23_padded_outside_home_leg_free_suffix(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("provider", "bookmaker", "fixture", "market",
+                      "outcome", "selection", "league", "home", "away"):
+            for value in ("ABC-DEFG", "abc defg", "Abc-Defg", "ABC-DEFGH"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for field in ("narrative_summary", "level"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(row(**{field: "ABC-DEFG"})))
+        for value in ("ABC-code", "ABC-link", "ABC-empty", "ABC-today",
+                      "code-ABCD", "link-ABCD", "ABC-proof", "XYZ-terms",
+                      "ABC-race", "ABC-title", "ABC-sharp", "ABC-not"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(
+                    legs=[leg(narrative_summary=value)])))
+        for value in ("https://x.example/ABC-code",
+                      "https://x.example/code-ABC",
+                      "https://x.example/ABC-link",
+                      "https://x.example/ABC-slip",
+                      "https://x.example/share-ABC"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(link=value)))
+        for fixture in ("West Ham v Man City",
+                        "Aston Villa v Leeds United", "AS Roma v RC Lens",
+                        "OG Nice v FC Koln", "Al Ahli v Al Nassr",
+                        "PSV Eindhoven v AFC Ajax",
+                        "KAA Gent v RSC Anderlecht"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(legs=[leg(fixture=fixture)])))

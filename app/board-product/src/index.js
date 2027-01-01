@@ -950,20 +950,22 @@ const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', '
   'event', 'mismatch', 'specifier', 'target', 'partition',
   'incomplete', 'undeclared', 'inactive', 'timestamp', 'kickoff',
   'after', 'stale', 'bookmaker', 'historical', 'repetition', 'relegation', 'battle', 'champions',
-  'league', 'race', 'record', 'approved', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
+  'league', 'race', 'record', 'approved', 'qualified', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
   'required', 'otherwise', 'publicly', 'available', 'motivation',
   'combined', 'expected', 'judgement', 'calibration', 'pending']);
 const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
     'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
-  'yes', 'btts', 'not', 'race', 'title', 'sharp', 'event', 'after', 'proof', 'bonus', 'terms', 'empty', 'today',
-  'shown', 'ships', 'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
+  'yes', 'btts', 'not', 'race', 'title', 'sharp', 'event', 'after',
+  'proof', 'bonus', 'terms', 'empty', 'today', 'shown', 'ships',
+  'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert', 'and']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
+const HONEST_PADDED_JOINS = new Set(['goalsnot', 'bonusterms', 'bonusnot', 'termsnot', 'emptytoday', 'emptycode', 'emptyshown', 'emptyships', 'emptyempty', 'emptynever', 'todaycode', 'todayshown', 'todayships', 'todayempty', 'todaynever', 'recordedcode', 'codeshown', 'codeships', 'codeempty', 'codenever', 'invalidshown', 'invalidships', 'invalidempty', 'invalidnever', 'shownships', 'shownempty', 'shownnever', 'shipsempty', 'shipsnever', 'belowlegs', 'belownever', 'legsnever', '80race', '80title', 'titlerace', 'sharpevent', 'sharpafter', 'sharpstale', 'sharpnot', 'westham', 'westman', 'westcity', 'hamman', 'hamcity', 'mancity', 'astonvilla', 'astonleeds', 'villaleeds', 'romarc', 'romalens', 'asrc', 'aslens', 'nicefc', 'nicekoln', 'ogfc', 'ogkoln', 'alal', 'ahlinassr', 'alnassr', 'psvafc', 'psvajax', 'afcajax', 'cskafk', 'cskarostov', 'fkrostov', 'rbvfl', 'kaagent', 'kaarsc', 'gentrsc', 'drawbet', 'nobet', 'overunder', 'bothteams', 'bothscore', 'teamsscore', 'cleansheet', 'firsthalf', 'totalgoals', 'seriea', 'laliga', 'ligue1', 'novalue', 'notoday', 'valuetoday', 'emptyno', 'emptyclean', 'emptylegs', 'emptyships', 'todayno', 'todayclean', 'todaylegs', 'todayships', 'noclean', 'nolegs', 'noships', 'noempty', 'nonever', 'cleanlegs', 'cleanships', 'cleanempty', 'cleannever', 'legsships', 'legsempty', 'legsnever', 'shipsnever', 'bragaporto', 'intermilan', 'goals80', '80not', 'pfcpfc', 'pfccska', 'pfcsofia', 'cskasofia', 'fczenit', 'fcpfc', 'fccska', 'zenitpfc', 'zenitcska', 'pfcmoscow', 'legialech', 'goalsrace', 'goalstitle', '80goals', 'notrace', 'nottitle', 'emptythe', 'todaythe', 'thecode', 'codewas', 'wasso', 'sono', 'nocode', 'codeor', 'orlink', 'linkis', 'isshown', 'thetoday', 'thewas', 'theso', 'theno', 'theor', 'thelink', 'theis', 'theshown', 'theships', 'theempty', 'thenever', 'wasno', 'wascode', 'wasor', 'waslink', 'wasis', 'wasshown', 'wasships', 'wasempty', 'wasnever', 'socode', 'soor', 'solink', 'sois', 'soshown', 'soships', 'soempty', 'sonever', 'noor', 'nolink', 'nois', 'noshown', 'oris', 'orshown', 'orships', 'orempty', 'ornever', 'linkships', 'linkempty', 'linknever', 'isships', 'isempty', 'isnever', 'goalsgoals', 'notgoals', 'racegoals', 'titlegoals', '280not', '580not', 'emptywas', 'todaywas', 'thewas', '25race', '25title', 'emptyso', 'todayso', '2title', '5title', '2race', '5race', 'emptyor', 'todayor', 'codeso', 'linkso', 'shownso', 'shipsso', 'emptyis', 'todayis', '0goals', '2goals', '3goals', '5goals', 'codecode', 'codeis', 'codelink', 'codeno', 'goals0', 'goals2', 'goals3', 'goals5', 'linkshown', 'notnot', 'proofnot', 'bonusproof', 'termsproof', 'goalsproof', 'finalproof', 'weakproof', 'bproof', 'already', 'proofb', 'bbonus', 'bterms', 'homeform', 'onlylegs', 'legs12', '12never', 'below12', 'legs0', '0never']);
 const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
 const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/)
   .filter(Boolean);
@@ -974,11 +976,11 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
     && !(titleExempt && /^\d$/.test(t)));
   const row = String(rowCode || '').toUpperCase();
   for (let i = 0; i < toks.length; i++) {
-    const stack = [[i, '', 0, false, 0, 0]];
+    const stack = [[i, '', 0, false, 0, 0, false]];
     while (stack.length) {
-      const [j, joined, count, exempt, abbrev, letterDigit] = stack.pop();
+      const [j, joined, count, exempt, abbrev, letterDigit, paddedExempt] = stack.pop();
       if (j >= toks.length || j > i + 7) continue;
-      stack.push([j + 1, joined, count, exempt, abbrev, letterDigit]);
+      stack.push([j + 1, joined, count, exempt, abbrev, letterDigit, paddedExempt]);
       const frag = toks[j];
       if (frag.length > 5 || joined.length + frag.length > (padded ? 12 : 6)) {
         continue;
@@ -988,19 +990,33 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
         + (CLUB_ABBREV.has(frag.toLowerCase()) ? 1 : 0);
       const nextLetterDigit = letterDigit
         + (/^([A-Za-z][0-9]{1,2}|[0-9]{2,4})$/.test(frag) ? 1 : 0);
+      const paddedNextExempt = paddedExempt || /^\d$/.test(frag) || (titleExempt && isTitleWord(frag)
+          && (FRAGMENT_WORDS.has(frag.toLowerCase())
+            || HONEST_LONG.has(frag.toLowerCase())
+            || CLUB_ABBREV.has(frag.toLowerCase())
+            || ['west', 'ham', 'man', 'city', 'aston', 'villa', 'leeds',
+              'inter', 'milan', 'porto', 'braga', 'gent', 'genk', 'lens',
+              'roma', 'nice', 'koln', 'ahli', 'nassr', 'mainz', 'ajax', 'legia', 'lech', 'poznan',
+              'zenit', 'sofia', 'hove']
+              .includes(frag.toLowerCase())));
       const nextExempt = exempt || (!unknown
         && ((titleExempt && frag.length >= 4 && isTitleWord(frag))
-          || FRAGMENT_WORDS.has(frag.toLowerCase())));
-      if ((next.length === 6 || (padded && next.length >= 7)) && count >= 1
+          || (FRAGMENT_WORDS.has(frag.toLowerCase())
+            && !(padded && ['not', 'race', 'title', 'sharp', 'event',
+              'after', 'proof', 'bonus', 'terms', 'empty', 'today',
+              'shown', 'ships', 'code', 'link', 'invalid', 'recorded']
+              .includes(frag.toLowerCase())))));
+      if ((next.length === 6 || (padded && next.length >= 7 && count === 1)) && count >= 1
         && (!pairOnly || count === 1)
         && !HONEST_SIX.has(next.toLowerCase())
         && !HONEST_JOINS.has(next.toLowerCase())
-        && !nextExempt && nextAbbrev !== count + 1
+        && !HONEST_PADDED_JOINS.has(next.toLowerCase())
+        && !(next.length === 6 ? nextExempt : paddedNextExempt) && nextAbbrev !== count + 1
         && !(titleExempt && !unknown
           && nextAbbrev + nextLetterDigit === count + 1)) return true;
       if (next.length < (padded ? 12 : 6)) {
         stack.push([j + 1, next, count + 1, nextExempt, nextAbbrev,
-          nextLetterDigit]);
+          nextLetterDigit, paddedNextExempt]);
       }
     }
   }
@@ -1033,10 +1049,14 @@ const TOP_KNOWN = new Set(['key', 'category', 'name', 'status',
   'share_code', 'share_url', 'booking_url', 'booking_eligible',
   'guidance', 'shortfall_reason', 'shortfallReason', 'shortfall',
   'id', 'slug', 'source', 'channel', 'product', 'origin', 'title',
-  'kind', 'delivery', 'label', 'presentation_html']);
+  'kind', 'delivery', 'label', 'presentation_html', 'family', 'source', 'channel', 'audit_status', 'audit_verdict',
+  'evidence_verdict', 'provider', 'bookmaker', 'xg_source',
+  'sharp_source', 'level', 'arbiter_winner', 'arbiter_reason',
+  'narrative_summary', 'probability_label', 'motivation_signal',
+  'devig_method', 'literal_tier', 'sharp_reason']);
 const LEG_KNOWN = new Set(['event_id', 'eventId', 'fixture', 'home',
   'away', 'league', 'kickoff_iso', 'kickoff_wat', 'kickoff', 'level',
-  'family', 'channel', 'market_family', 'market', 'outcome', 'selection',
+  'family', 'channel', 'provider', 'bookmaker', 'market_family', 'market', 'outcome', 'selection',
   'specifier', 'bookie_odds', 'odds', 'model_prob', 'confidence',
   'confidence_calibrated', 'c_hat', 'raw_prob', 'p_model',
   'p_model_pct', 'p_win', 'data_tier', 'thin_data', 'thin_flag',
@@ -1167,7 +1187,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     const toks = codeTokens(entry.text);
     if (toks.length > 200) return true;
     if (wholeCodeIn(toks, rowCode, false, entry.leg)
-      || splitCodeIn(toks, rowCode, false, entry.leg, false, !entry.leg)) return true;
+      || splitCodeIn(toks, rowCode, false, entry.leg, false, true)) return true;
     if (entry.leg) legToks.push(...toks);
   }
   return splitCodeIn([...unknownToks, ...legToks,
@@ -1409,8 +1429,7 @@ const forbiddenIdentity = (slip) => {
         }
         if (splitCodeIn(codeTokens(v).filter((t) => !['https', 'www',
             'com', 'ng', 'sportybet', 'sharecode', 'example', 'evil',
-            'dashboard', 'featured', 'booking', 'slip', 'load', 'code',
-            'share', 'link', 'href', 'url'].includes(t.toLowerCase())),
+            'dashboard', 'featured', 'booking', 'load', 'href', 'url'].includes(t.toLowerCase())),
           rowCode, false, false, false, true)) return true;
       }
     }

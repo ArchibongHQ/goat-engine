@@ -1146,3 +1146,31 @@ test('round22 admin split exact link honest narrative', () => {
       field + ' ' + value);
   }
 });
+
+test('round23 admin padded outside home leg free suffix', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const field of ['provider', 'bookmaker', 'fixture', 'market',
+      'outcome', 'selection', 'league', 'home', 'away']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ [field]: 'ABC-DEFG' })] })]), reloadRow).ok, false,
+      field);
+  }
+  for (const field of ['narrative_summary', 'level']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      [field]: 'ABC-DEFG' })]), reloadRow).ok, false, field);
+  }
+  for (const value of ['ABC-code', 'ABC-link', 'ABC-proof', 'XYZ-terms']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ narrative_summary: value })] })]), reloadRow).ok,
+      false, value);
+  }
+  assert.equal(produceBookingReceipts(mk([row({
+    link: 'https://x.example/ABC-code' })]), reloadRow).ok, false);
+});

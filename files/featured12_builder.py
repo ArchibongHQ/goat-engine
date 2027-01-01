@@ -165,14 +165,15 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "signal","method","reason","source","channel","family","level",
  "provider","bookmaker","winner","verdict","evidence","audit",
  "status","sharp","bonus","adjusted","shortfall","goals","proof",
- "support","promotion","survival","battles","repetitions",
+ "support","qualified","promotion","survival","battles","repetitions",
  "title","event","mismatch","specifier","target","partition",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible"}
-_FRAGMENT_HONEST={"not","race","title","sharp","event","after","proof","bonus","terms","empty","today",
- "shown","ships","code","link","invalid","recorded","pool","at","and","live","left","legs","only","three",
+_FRAGMENT_HONEST={"not","race","title","sharp","event","after",
+ "proof","bonus","terms","empty","today","shown","ships","code",
+ "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
  "market","single","double","chance","steady","basket","filled",
@@ -320,6 +321,7 @@ _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
+_HONEST_PADDED_JOINS={"goalsnot","bonusterms","bonusnot","termsnot","emptytoday","emptycode","emptyshown","emptyships","emptyempty","emptynever","todaycode","todayshown","todayships","todayempty","todaynever","recordedcode","codeshown","codeships","codeempty","codenever","invalidshown","invalidships","invalidempty","invalidnever","shownships","shownempty","shownnever","shipsempty","shipsnever","belowlegs","belownever","legsnever","80race","80title","titlerace","sharpevent","sharpafter","sharpstale","sharpnot","westham","westman","westcity","hamman","hamcity","mancity","astonvilla","astonleeds","villaleeds","romarc","romalens","asrc","aslens","nicefc","nicekoln","ogfc","ogkoln","alal","ahlinassr","alnassr","psvafc","psvajax","afcajax","cskafk","cskarostov","fkrostov","rbvfl","kaagent","kaarsc","gentrsc","drawbet","nobet","overunder","bothteams","bothscore","teamsscore","cleansheet","firsthalf","totalgoals","seriea","laliga","ligue1","novalue","notoday","valuetoday","emptyno","emptyclean","emptylegs","emptyships","todayno","todayclean","todaylegs","todayships","noclean","nolegs","noships","noempty","nonever","cleanlegs","cleanships","cleanempty","cleannever","legsships","legsempty","legsnever","shipsnever","bragaporto","intermilan","goals80","80not","pfcpfc","pfccska","pfcsofia","cskasofia","fczenit","fcpfc","fccska","zenitpfc","zenitcska","pfcmoscow","legialech","goalsrace","goalstitle","80goals","notrace","nottitle","emptythe","todaythe","thecode","codewas","wasso","sono","nocode","codeor","orlink","linkis","isshown","thetoday","thewas","theso","theno","theor","thelink","theis","theshown","theships","theempty","thenever","wasno","wascode","wasor","waslink","wasis","wasshown","wasships","wasempty","wasnever","socode","soor","solink","sois","soshown","soships","soempty","sonever","noor","nolink","nois","noshown","oris","orshown","orships","orempty","ornever","linkships","linkempty","linknever","isships","isempty","isnever","goalsgoals","notgoals","racegoals","titlegoals","280not","580not","emptywas","todaywas","thewas","25race","25title","emptyso","todayso","2title","5title","2race","5race","emptyor","todayor","codeso","linkso","shownso","shipsso","emptyis","todayis","0goals","2goals","3goals","5goals","codecode","codeis","codelink","codeno","goals0","goals2","goals3","goals5","linkshown","notnot","proofnot","bonusproof","termsproof","goalsproof","finalproof","weakproof","bproof","already","proofb","bbonus","bterms","homeform","onlylegs","legs12","12never","below12","legs0","0never"}
 def _is_title_word(w):
     return bool(re.fullmatch(r"[A-Z][a-z]+",w))
 def _code_tokens(text):
@@ -331,30 +333,45 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
           and t.lower() not in ("v","vs")
           and not (title_exempt and len(t)==1 and t.isdigit())]
     for i in range(len(toks)):
-        stack=[(i,"",0,False,0,0)]
+        stack=[(i,"",0,False,0,0,False)]
         while stack:
-            j,joined,count,exempt,abbrev,letter_digit=stack.pop()
+            j,joined,count,exempt,abbrev,letter_digit,padded_exempt=stack.pop()
             if j>=len(toks) or j>i+7: continue
-            stack.append((j+1,joined,count,exempt,abbrev,letter_digit))
+            stack.append((j+1,joined,count,exempt,abbrev,letter_digit,padded_exempt))
             frag=toks[j]
             if len(frag)>5 or len(joined)+len(frag)>(12 if padded else 6): continue
             nxt=joined+frag
             nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
             nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]{1,2}|[0-9]{2,4}",frag) else 0)
+            padded_nxt_exempt=padded_exempt or (len(frag)==1 and frag.isdigit()) or (title_exempt
+                and _is_title_word(frag) and (
+                    frag.lower() in _FRAGMENT_WORDS
+                    or frag.lower() in _HONEST_LONG
+                    or frag.lower() in _CLUB_ABBREV
+                    or frag.lower() in ("west","ham","man","city","aston",
+                    "villa","leeds","inter","milan","porto","braga","gent",
+                    "genk","lens","roma","nice","koln","ahli","nassr",
+                    "mainz","ajax","legia","lech","poznan","zenit","sofia","hove")))
             nxt_exempt=exempt or (not unknown and (
                 (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
-                or frag.lower() in _FRAGMENT_WORDS))
-            if (len(nxt)==6 or (padded and len(nxt)>=7)) and count>=1 \
+                or (frag.lower() in _FRAGMENT_WORDS
+                    and not (padded and frag.lower() in (
+                    "not","race","title","sharp","event","after","proof",
+                    "bonus","terms","empty","today","shown","ships","code",
+                    "link","invalid","recorded")))))
+            if (len(nxt)==6 or (padded and len(nxt)>=7 and count==1)) and count>=1 \
                     and (not pair_only or count==1) \
                     and nxt.lower() not in _HONEST_SIX \
                     and nxt.lower() not in _HONEST_JOINS \
-                    and not nxt_exempt and nxt_abbrev!=count+1 \
+                    and nxt.lower() not in _HONEST_PADDED_JOINS \
+                    and not (nxt_exempt if len(nxt)==6 else padded_nxt_exempt) \
+                    and nxt_abbrev!=count+1 \
                     and not (title_exempt and not unknown
                              and nxt_abbrev+nxt_letter_digit==count+1):
                 return True
             if len(nxt)<(12 if padded else 6):
-                stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit))
+                stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit,padded_nxt_exempt))
     return False
 def _whole_code_in(toks,unknown,title_exempt):
     return any((len(tok)==6 or (len(tok)>6 and (
@@ -381,9 +398,14 @@ _TOP_KNOWN={"key","category","name","status","type","section",
  "booking_url","booking_eligible","guidance","shortfall_reason",
  "shortfallReason","shortfall","id","slug","source","channel",
  "product","origin","title","kind","delivery","label",
- "presentation_html"}
+ "presentation_html","family","audit_status","audit_verdict",
+ "evidence_verdict","provider","bookmaker","xg_source","sharp_source",
+ "level","arbiter_winner","arbiter_reason","narrative_summary",
+ "probability_label","motivation_signal","devig_method",
+ "literal_tier","sharp_reason"}
 _LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
  "kickoff_iso","kickoff_wat","kickoff","level","family","channel",
+ "provider","bookmaker",
  "market_family","market","outcome","selection","specifier",
  "bookie_odds","odds","model_prob","confidence",
  "confidence_calibrated","c_hat","raw_prob","p_model",
@@ -509,7 +531,7 @@ def _classify_code_refuse(slip):
         toks=_code_tokens(text)
         if len(toks)>200: return True
         if _whole_code_in(toks,False,is_leg) \
-                or _split_code_in(toks,False,is_leg,False,not is_leg):
+                or _split_code_in(toks,False,is_leg,False,True):
             return True
         if is_leg: leg_toks.extend(toks)
     return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
@@ -764,8 +786,7 @@ def _forbidden_identity(slip,kind="feeling"):
             if _split_code_in([t for t in _code_tokens(v)
                     if t.lower() not in ("https","www","com","ng",
                     "sportybet","sharecode","example","evil","dashboard",
-                    "featured","booking","slip","load","code","share",
-                    "link","href","url")],False,False,False,True):
+                    "featured","booking","load","href","url")],False,False,False,True):
                 return True
     keys=[]; budget=[80000,0]; sequence=[]
     values=_identity_region_strings(slip,budget=budget,keys=keys,

@@ -1676,3 +1676,62 @@ test('round22 split exact link refused honest narrative serve', () => {
       .includes('TEST09'), true, field + ' ' + value);
   }
 });
+
+test('round23 padded outside home leg free honest suffix refused', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const field of ['provider', 'bookmaker']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ [field]: 'ABC-DEFG' })] })] }).slips[0].code, null,
+      field);
+    assert.equal(client({ legs: [leg({ [field]: 'ABC-DEFG' })] })
+      .includes('TEST09'), false, field);
+  }
+  for (const field of ['narrative_summary', 'level']) {
+    assert.equal(cleanFeatured12({ slips: [row({ [field]: 'ABC-DEFG' })] })
+      .slips[0].code, null, field);
+    assert.equal(client({ [field]: 'ABC-DEFG' }).includes('TEST09'),
+      false, field);
+  }
+  for (const field of ['fixture', 'market', 'outcome', 'selection',
+      'league', 'home', 'away']) {
+    for (const value of ['ABC-DEFG', 'abc defg', 'Abc-Defg', 'ABC-DEFGH']) {
+      assert.equal(cleanFeatured12({ slips: [row({
+        legs: [leg({ [field]: value })] })] }).slips[0].code, null,
+        field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  for (const value of ['ABC-code', 'ABC-link', 'ABC-empty', 'ABC-today',
+      'code-ABCD', 'link-ABCD', 'ABC-proof', 'XYZ-terms', 'ABC-race',
+      'ABC-title', 'ABC-sharp', 'ABC-not']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ narrative_summary: value })] })] }).slips[0].code,
+      null, value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), false, value);
+  }
+  for (const value of ['https://x.example/ABC-code',
+      'https://x.example/code-ABC', 'https://x.example/ABC-link',
+      'https://x.example/ABC-slip', 'https://x.example/share-ABC']) {
+    assert.equal(cleanFeatured12({ slips: [row({ link: value })] })
+      .slips[0].code, null, value);
+    assert.equal(client({ link: value }).includes('TEST09'), false, value);
+  }
+  for (const fixture of ['West Ham v Man City',
+      'Aston Villa v Leeds United', 'AS Roma v RC Lens',
+      'OG Nice v FC Koln', 'Al Ahli v Al Nassr',
+      'PSV Eindhoven v AFC Ajax', 'KAA Gent v RSC Anderlecht']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ fixture })] })] }).slips[0].code, 'TEST09', fixture);
+    assert.equal(client({ legs: [leg({ fixture })] }).includes('TEST09'),
+      true, fixture);
+  }
+});
