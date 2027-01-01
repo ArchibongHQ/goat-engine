@@ -18,6 +18,10 @@ function liveSurfaces() {
     if (JSON.stringify(found) !== JSON.stringify([...keys].sort())) {
       throw new Error(`unexpected keys on ${where}: ${found.join(',')}`);
     }
+    const proto = Object.getPrototypeOf(obj);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error(`unexpected prototype on ${where}`);
+    }
   };
   expectKeys(CHAT_TIERS, ['free-trial', 'jjc', 'obong-owo', 'odogwu'], 'chat tiers container');
   expectKeys(PAYMENT_PLANS, ['jjc_1d', 'obong_owo_7d', 'obong_owo_30d', 'odogwu_1d', 'odogwu_7d', 'odogwu_30d'], 'payments container');
@@ -163,4 +167,14 @@ test('surface mutant killed: billing probe returning null', () => {
   const surfaces = liveSurfaces();
   surfaces.billingProbe = () => null;
   assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length > 0);
+});
+
+test('surface mutant killed: inherited payments plan row at source', () => {
+  const proto = Object.getPrototypeOf(PAYMENT_PLANS);
+  try {
+    Object.setPrototypeOf(PAYMENT_PLANS, { feeling_lucky_1d: { tier: 'feeling_lucky', days: 1, priceNgn: 1 } });
+    assert.throws(() => liveSurfaces(), /unexpected prototype/);
+  } finally {
+    Object.setPrototypeOf(PAYMENT_PLANS, proto);
+  }
 });
