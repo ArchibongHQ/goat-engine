@@ -303,6 +303,15 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
                 self.path, "2027-01-01", "withheld20270101.html",
                 "123")
 
+    def test_unicode_identity_variants(self):
+        self.assertEqual(dl.channel_kind("whats\u0430pp:primary"),
+                         "whatsapp")
+        self.assertEqual(dl.artifact_family("c\u00f3des_text"),
+                         "codes")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "with\u0456eld.html", "123")
+
 
 if __name__ == "__main__":
     unittest.main()

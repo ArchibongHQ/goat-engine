@@ -438,10 +438,30 @@ def _normalise_content(content, source_file=None):
     return out
 
 
+_CONFUSABLES = {
+    "\u0430": "a", "\u0435": "e", "\u043e": "o",
+    "\u0440": "p", "\u0441": "c", "\u0445": "x",
+    "\u0456": "i", "\u0458": "j", "\u04bb": "h",
+    "\u043c": "m", "\u0442": "t", "\u0432": "b",
+    "\u043a": "k", "\u043d": "h",
+}
+
+
+def _fold_identity(text):
+    """Unicode-fold an identity label: compatibility forms and
+    common confusables collapse to their ASCII reading."""
+    import unicodedata
+    folded = unicodedata.normalize("NFKC", str(text or ""))
+    folded = "".join(_CONFUSABLES.get(c, c) for c in folded)
+    folded = unicodedata.normalize("NFKD", folded)
+    return "".join(c for c in folded
+                   if not unicodedata.combining(c))
+
+
 def _canonical_artifact(artifact):
     """Artifact label with spelling variants collapsed, so a
     padded or re-separated board name keeps its family."""
-    name = str(artifact or "").strip().lower()
+    name = _fold_identity(artifact).strip().lower()
     name = re.sub(r"[^a-z0-9]+", "_", name).strip("_")
     return name
 
@@ -493,7 +513,7 @@ def _require_bound_claim(artifact, content, channel=None):
 def _canonical_label(channel):
     """Channel label identity: case and separator spelling do
     not make a distinct surface."""
-    text = str(channel or "").strip().lower()
+    text = _fold_identity(channel).strip().lower()
     return re.sub(r"[^a-z0-9]+", ":", text).strip(":")
 
 
@@ -719,7 +739,7 @@ def _later_settled_attempt(ledger, entry_key):
 def _payload_claim_entry(ledger, run_date, artifact, chat_id,
                          payload_hash, generation=None,
                          statuses=(SENT, INTENDED, AMBIGUOUS),
-                         require_artifact=False):
+                         require_artifact=False, prefer_label=None):
     """Existing claim for this payload on this channel kind.
 
     Identity is run date, generation, channel kind and payload hash.
@@ -737,6 +757,7 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
     kind = channel_kind(chat_id)
     family = artifact_family(artifact)
     first_match = (None, None)
+    same_surface = (None, None)
     for key, entry in ledger.get("entries", {}).items():
         if not isinstance(entry, dict):
             continue
@@ -773,7 +794,12 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
                 return key, entry
             if first_match[0] is None:
                 first_match = (key, entry)
-    return first_match
+            if prefer_label is not None and same_surface[0] is None:
+                label = entry.get("channel") or entry.get("chat_id")
+                if _canonical_label(label) == _canonical_label(
+                        prefer_label):
+                    same_surface = (key, entry)
+    return same_surface if same_surface[0] is not None else first_match
 
 def _withheld_page_hash_entry(ledger, run_date, artifact,
                               chat_id, page_hash):
@@ -1828,8 +1854,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         ledger, run_date, artifact, channel, new_hash,
         generation=generation,
         statuses=(SENT, INTENDED, AMBIGUOUS, FAILED_TERMINAL)
-        if artifact == NOTICE_ARTIFACT else (SENT, INTENDED, AMBIGUOUS),
-        require_artifact=artifact == NOTICE_ARTIFACT)
+        if _is_withheld_artifact(artifact)
+        else (SENT, INTENDED, AMBIGUOUS),
+        require_artifact=_is_withheld_artifact(artifact),
+        prefer_label=channel)
     if page_entry is not None and page_entry.get("status") in (
             INTENDED, AMBIGUOUS):
         raise UnresolvedAttemptError(
@@ -1962,7 +1990,7 @@ def channel_kind(channel):
     their kind, with separator and spacing variants canonicalised
     so a label spelling cannot change kind. Bare ids are legacy
     Telegram chat ids, apart from bare kind names."""
-    name = str(channel or "").strip().lower()
+    name = _fold_identity(channel).strip().lower()
     match = re.match(
         r"^(dash[^a-z0-9]*board|what[^a-z0-9]*s[^a-z0-9]*app|main|"
         r"tele[^a-z0-9]*gram)(?:.*)?$", name)
@@ -2206,7 +2234,9 @@ def delivery_completeness(ledger_or_path, run_date,
         if channel_kind(label) in ("dashboard", "main")
         and set(expected_families(label)).issubset(satisfied)}
     missing = [m for m in missing
-               if channel_kind(m["channel"]) not in whole_kinds]
+               if channel_kind(m["channel"]) not in whole_kinds
+               or m["status"] in ATTEMPTED_STATUSES
+               or m["status"].startswith("FINGERPRINT_")]
     for kind in expected_channel_kinds or ():
         if kind not in CHANNEL_EXPECTED_FAMILIES:
             raise ValueError("unknown expected channel kind %r" % (kind,))
