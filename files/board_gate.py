@@ -101,6 +101,22 @@ def _num(x):
         return None
 
 
+def _canonical_family(market, outcome):
+    """Family the shipped market itself proves, or None.
+
+    Oracle market registry discipline: family is a function of
+    market identity, never a leftover stamp from a different pick.
+    Reuse the one GOAT inference the Arbiter already trusts. A
+    market with no canonical family returns None and no family is
+    invented for it.
+    """
+    try:
+        import goat_merge
+        return goat_merge._infer_family(market, outcome)
+    except Exception:
+        return None
+
+
 def is_reserve_team(name):
     """True for reserve-side team names: trailing 2/3/II/III/B/Reserves."""
     return bool(name) and bool(_RESERVE_RE.search(str(name).strip()))
@@ -487,7 +503,13 @@ def _cand_fields(c):
     return {
         "market": c.get("market") or c.get("market_name"),
         "outcome": c.get("outcome"),
-        "family": c.get("family") or c.get("market_family"),
+        # A candidate record may carry no family field at all, as
+        # the early 1X2 Home candidate did on 2 January 2027. Its
+        # family is then what its own market proves, never None
+        # for a later stale selected flag to fill.
+        "family": c.get("family") or c.get("market_family")
+        or _canonical_family(c.get("market") or c.get("market_name"),
+                             c.get("outcome")),
         "odds": _num(c.get("odds")),
         "specifier": c.get("specifier") or "",
         "confidence": _conf,
@@ -735,7 +757,8 @@ def _strip_pick(v):
             k: v.get(k) for k in ("market", "outcome", "odds",
                                   "confidence", "value_edge", "raw_edge",
                                   "market_family", "bookAs")}
-    for k in ("market", "market_family", "market_id", "outcome", "odds",
+    for k in ("market", "market_family", "family", "market_id",
+              "outcome", "odds",
               "confidence", "value_edge", "raw_edge", "implied_prob",
               "combined_score", "bookAs", "p_fair_live",
               "edge_live_pts", "devig_method_live"):
@@ -765,6 +788,19 @@ def reconcile_reasons(v):
     if not isinstance(fams, dict):
         return
     shipped = v.get("verdict") == "SELECTION"
+    if shipped:
+        # Market identity wins over any stamp. On 2 January 2027 a
+        # swapped 1X2 Home pick inherited the gated clean sheet
+        # selected flag as its family stamp, and grading preflight
+        # rule R34 correctly refused that shape. Correct a stale
+        # stamp to the family the shipped market proves, and keep
+        # the plain family field in step. The market, specifier
+        # and outcome never change here.
+        _proved = _canonical_family(v.get("market"),
+                                    v.get("outcome"))
+        if _proved and _proved in fams:
+            v["market_family"] = _proved
+            v["family"] = _proved
     if shipped and not v.get("market_family"):
         # 17 Dec 2026 early board: the driver shipped
         # market_family=None with the selected flag only in
@@ -1028,6 +1064,9 @@ def _swap_to(v, c, violations, reason=None):
                              v.get("confidence"))
     v["market"], v["outcome"] = c["market"], c["outcome"]
     v["market_family"], v["odds"] = c["family"], c["odds"]
+    # The plain family field moves with the swap too, or the gated
+    # pick family survives beside the rescue market.
+    v["family"] = c["family"]
     v["specifier"] = c["specifier"]
     v["confidence"] = c["confidence"]
     # The score belongs to the candidate market, not the fixture:
