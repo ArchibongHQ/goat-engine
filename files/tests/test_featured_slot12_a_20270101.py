@@ -2345,3 +2345,74 @@ class ReviewRound12(unittest.TestCase):
             row(legs=[leg(league="W H A T S")]), other]})
         self.assertNotIn("TEST09", html)
         self.assertNotIn("TEST66", html)
+
+    def test_round47_many_piece_splits_and_de_names(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        def pieces(*words):
+            return {"legs": [leg(fixture=w + " v Chelsea")
+                             for w in words]}
+
+        filler = " ".join(["value"] * 11)
+        six = " ".join(x + " " + filler
+                       for x in ("fe", "el", "in", "gl", "uc")).strip() \
+            + " ky"
+        for patch in (
+                pieces("Fe", "El", "I", "Nglucky"),
+                pieces("Fee", "L", "I", "Nglucky"),
+                pieces("Na", "Med", "Ex", "Ception"),
+                pieces("Sl", "Ott", "We", "Lve"),
+                pieces("Fe", "El", "In", "Gl", "Uc", "Ky"),
+                pieces("Wh", "At", "Sa", "Pp"),
+                pieces("Ex", "Te", "Rn", "Al", "Di", "Sp", "At", "Ch"),
+                {"generation_id": six}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        # Cross-row four-way split refuses every row.
+        rows = []
+        for key, name, slot, code, word in (
+                ("single_pick", "Single Pick (Anchor)", 1,
+                 "TEST09", "Fe"),
+                ("double_pick", "Double Pick", 4, "TEST66", "El"),
+                ("steady_5", "Steady 5", 5, "TEST55", "I"),
+                ("value_six", "Value Six (EV+)", 7, "TEST77",
+                 "Nglucky")):
+            rows.append(row(
+                key=key, name=name, row_id="featured12_" + key,
+                slot=slot, source_key=key,
+                type="single" if key == "single_pick"
+                else "accumulator", booking_code=code,
+                legs=[leg(fixture=word + " v Chelsea")]))
+        html = f.render_featured12_html({"slips": rows})
+        for code in ("TEST09", "TEST66", "TEST55", "TEST77"):
+            self.assertNotIn(code, html)
+        for patch in (
+                {"legs": [leg(fixture="Arsenal de Madrid v Chelsea")]},
+                {"legs": [leg(fixture="Real de Madrid v Chelsea")]},
+                {"legs": [leg(
+                    fixture="Deportivo de La Coruna v Chelsea")]},
+                {"legs": [leg(market="Copa de Rey")]},
+                {"legs": [leg(fixture="Elche v El Paso",
+                              league="ENG Premier League",
+                              market="Shots on Target")]}):
+            with self.subTest(patch=patch):
+                self.assertIn("TEST09", render(row(**patch)))

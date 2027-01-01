@@ -816,7 +816,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
-  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'gg', 'division', 'group', 'round', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'de', 'da', 'do', 'dos', 'das', 'di', 'du', 'des', 'le', 'les', 'la', 'las', 'los', 'el', 'bin', 'ibn', 'van', 'von', 'der', 'den', 'ter', 'ten', 'het', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'gg', 'division', 'group', 'round', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'county', 'albion', 'wanderers', 'athletic', 'rovers', 'county',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint', 'gent', 'koln', 'ajax', 'ahli', 'mainz', 'genk', 'sofia', 'ahly', 'lech', 'nassr', 'zenit', 'legia']);
 const fragmentPair = (text) => {
@@ -2000,12 +2000,19 @@ const isIdentityFragment = (word) => {
       (word.length >= 2 && target.includes(word))
       || (collapsed.length >= 2
         && IDENTITY_TARGETS_COLLAPSED[i].includes(collapsed))
-      || (word.length === 1 && (target.startsWith(word)
-        || target.endsWith(word))));
+      || (word.length === 1 && target.includes(word)));
 };
 const fragmentPairClaim = (a, b) => {
   const ca = collapseRepeats(a);
   const cb = collapseRepeats(b);
+  // A single letter piece must join exactly: x beside a
+  // whole whatsapp target is an honest initial, not a
+  // split claim, while f beside eelinglucky joins
+  // exactly and refuses.
+  if (Math.min(ca.length, cb.length) === 1) {
+    return IDENTITY_TARGETS_COLLAPSED.includes(ca + cb)
+      || IDENTITY_TARGETS_COLLAPSED.includes(cb + ca);
+  }
   return IDENTITY_FRAGMENT_PAIRS.some(
     ([p1, p2]) => (fragmentMatches(a, p1)
         && fragmentMatches(b, p2))
@@ -2024,14 +2031,84 @@ const fragmentPairClaim = (a, b) => {
         Math.abs(joined.length - target.length) <= 1
         && editWithin(joined, target, 1)));
 };
-// Three fragments joining to a target, in collected order,
-// repeat-collapsed, within one edit: fe, eling, lucky.
-const fragmentTripleClaim = (a, b, c) => {
-  const joined = collapseRepeats(a) + collapseRepeats(b)
-    + collapseRepeats(c);
-  return IDENTITY_TARGETS_COLLAPSED.some((target) =>
-    Math.abs(joined.length - target.length) <= 1
-    && editWithin(joined, target, 1));
+// Any number of fragments, in collected order, joining to
+// a target repeat-collapsed within one edit. Bounded
+// dynamic programming over target position, edits used
+// and pieces used, so four-way, six-way and filler
+// separated splits refuse the same way pairs and triples
+// do, and a long fragment list cannot make it slow.
+const fragmentSequenceClaim = (fragments) => {
+  const collapsed = fragments.map(collapseRepeats);
+  return IDENTITY_TARGETS_COLLAPSED.some((target) => {
+    let states = new Set(['0,0,0']);
+    for (const frag of collapsed) {
+      const nxt = new Set(states);
+      for (const state of states) {
+        const [pos, edits, pieces] = state.split(',').map(Number);
+        for (const k of [frag.length - 1, frag.length,
+            frag.length + 1]) {
+          if (k < 0 || pos + k > target.length) continue;
+          const sub = target.slice(pos, pos + k);
+          let cost;
+          if (sub === frag) cost = 0;
+          else if (edits === 0 && frag.length >= 2
+              && editWithin(frag, sub, 1)) cost = 1;
+          else continue;
+          nxt.add([pos + k, edits + cost,
+            Math.min(2, pieces + 1)].join(','));
+        }
+      }
+      states = nxt;
+      for (const state of states) {
+        const [pos, edits, pieces] = state.split(',').map(Number);
+        if (pieces >= 2
+            && edits + (target.length - pos) <= 1) return true;
+      }
+    }
+    return false;
+  });
+};
+// Row keys whose fragments join to a target in order.
+// Same bounded programming, carrying the union of rows in
+// every witness reaching each state, so every row
+// carrying a piece of a cross-row split is marked.
+const fragmentSequenceRows = (fragments) => {
+  const marked = new Set();
+  for (const target of IDENTITY_TARGETS_COLLAPSED) {
+    let states = new Map([['0,0,0', new Set()]]);
+    for (const [word, , key] of fragments) {
+      const frag = collapseRepeats(word);
+      const nxt = new Map([...states].map(
+        ([state, rows]) => [state, new Set(rows)]));
+      for (const [state, rows] of states) {
+        const [pos, edits, pieces] = state.split(',').map(Number);
+        for (const k of [frag.length - 1, frag.length,
+            frag.length + 1]) {
+          if (k < 0 || pos + k > target.length) continue;
+          const sub = target.slice(pos, pos + k);
+          let cost;
+          if (sub === frag) cost = 0;
+          else if (edits === 0 && frag.length >= 2
+              && editWithin(frag, sub, 1)) cost = 1;
+          else continue;
+          const nextState = [pos + k, edits + cost,
+            Math.min(2, pieces + 1)].join(',');
+          if (!nxt.has(nextState)) nxt.set(nextState, new Set());
+          rows.forEach((r) => nxt.get(nextState).add(r));
+          nxt.get(nextState).add(key);
+        }
+      }
+      states = nxt;
+      for (const [state, rows] of states) {
+        const [pos, edits, pieces] = state.split(',').map(Number);
+        if (pieces >= 2
+            && edits + (target.length - pos) <= 1) {
+          rows.forEach((r) => marked.add(r));
+        }
+      }
+    }
+  }
+  return marked;
 };
 const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
@@ -2062,9 +2139,7 @@ const crossSegmentIdentity = (slip) => {
   collect(slip);
   return fragments.some((a, i) => fragments.slice(i + 1)
       .some((b) => fragmentPairClaim(a, b)))
-    || fragments.some((a, i) => fragments.slice(i + 1)
-      .some((b, j) => fragments.slice(i + 2 + j)
-        .some((c) => fragmentTripleClaim(a, b, c))));
+    || fragmentSequenceClaim(fragments);
 };
 
 const crossRowIdentityKeys = (rows) => {
@@ -2111,15 +2186,10 @@ const crossRowIdentityKeys = (rows) => {
         marked.add(ka); marked.add(kb);
       }
     });
-    fragments.slice(n + 1).forEach(([b], m) => {
-      fragments.slice(n + 2 + m).forEach(([c, , kc]) => {
-        if (fragmentTripleClaim(a, b, c)) {
-          marked.add(ka); marked.add(kc);
-          marked.add(fragments[n + 1 + m][2]);
-        }
-      });
-    });
+
   });
+  fragmentSequenceRows(fragments)
+    .forEach((k) => marked.add(k));
   return marked;
 };
 const forbiddenIdentity = (slip) => {

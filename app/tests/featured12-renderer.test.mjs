@@ -2768,3 +2768,37 @@ test('round46 country code leagues single letter hole', () => {
     assert.equal(client(patch), false, JSON.stringify(patch));
   }
 });
+
+test('round47 many piece splits and de names', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  const pieces = (...words) => ({ legs: words.map((w) =>
+    leg({ fixture: `${w} v Chelsea` })) });
+  const filler = Array(11).fill('value').join(' ');
+  const six = ['fe', 'el', 'in', 'gl', 'uc']
+    .map((x) => `${x} ${filler}`).join(' ') + ' ky';
+  for (const patch of [
+      pieces('Fe', 'El', 'I', 'Nglucky'),
+      pieces('Na', 'Med', 'Ex', 'Ception'),
+      pieces('Sl', 'Ott', 'We', 'Lve'),
+      pieces('Fe', 'El', 'In', 'Gl', 'Uc', 'Ky'),
+      pieces('Wh', 'At', 'Sa', 'Pp'),
+      { generation_id: six }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const patch of [
+      { legs: [leg({ fixture: 'Arsenal de Madrid v Chelsea' })] },
+      { legs: [leg({ fixture: 'Deportivo de La Coruna v Chelsea' })] },
+      { legs: [leg({ market: 'Copa de Rey' })] }]) {
+    assert.equal(served(row(patch)), 'TEST09', JSON.stringify(patch));
+    assert.equal(client(patch), true, JSON.stringify(patch));
+  }
+});

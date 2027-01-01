@@ -173,7 +173,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","division","group","round","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","de","da","do","dos","das","di","du","des","le","les","la","las","los","el","bin","ibn","van","von","der","den","ter","ten","het","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","division","group","round","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -1494,8 +1494,7 @@ def _is_identity_fragment(word):
         or any((len(word)>=2 and word in target)
                or (len(collapsed)>=2
                    and collapsed in collapsed_target)
-               or (len(word)==1 and (target.startswith(word)
-                   or target.endswith(word)))
+               or (len(word)==1 and word in target)
                for target,collapsed_target in zip(
                    _IDENTITY_TARGETS_JOINED,
                    _IDENTITY_TARGETS_COLLAPSED))
@@ -1511,6 +1510,12 @@ def _fragment_pair_claim(a,b):
         or (_fragment_matches(ca,p2) and _fragment_matches(cb,p1))
         for p1,p2 in _IDENTITY_PAIRS_COLLAPSED):
         return True
+    # A single letter piece must join exactly: x beside a whole
+    # whatsapp target is an honest initial, not a split claim,
+    # while f beside eelinglucky joins exactly and refuses.
+    if min(len(ca),len(cb))==1:
+        return ca+cb in _IDENTITY_TARGETS_COLLAPSED \
+            or cb+ca in _IDENTITY_TARGETS_COLLAPSED
     return any(abs(len(joined)-len(target))<=1
                and _edit_within(joined,target,1)
                for joined in (a+b,b+a)
@@ -1519,14 +1524,71 @@ def _fragment_pair_claim(a,b):
                and _edit_within(joined,target,1)
                for joined in (ca+cb,cb+ca)
                for target in _IDENTITY_TARGETS_COLLAPSED)
-def _fragment_triple_claim(a,b,c):
-    """Three fragments joining to a target, in collected order,
-    repeat-collapsed, within one edit: fe, eling, lucky."""
-    joined=_collapse_repeats(a)+_collapse_repeats(b) \
-        +_collapse_repeats(c)
-    return any(abs(len(joined)-len(target))<=1
-               and _edit_within(joined,target,1)
-               for target in _IDENTITY_TARGETS_COLLAPSED)
+def _fragment_sequence_claim(fragments):
+    """Any number of fragments, in collected order, joining to
+    a target repeat-collapsed within one edit.
+
+    Bounded dynamic programming over target position, edits
+    used and pieces used, so four-way, six-way and filler
+    separated splits refuse the same way pairs and triples do,
+    and a long fragment list cannot make the check slow.
+    """
+    collapsed=[_collapse_repeats(f) for f in fragments]
+    for target in _IDENTITY_TARGETS_COLLAPSED:
+        states={(0,0,0)}
+        for frag in collapsed:
+            nxt=set(states)
+            for pos,edits,pieces in states:
+                for k in (len(frag)-1,len(frag),len(frag)+1):
+                    if k<0 or pos+k>len(target):
+                        continue
+                    sub=target[pos:pos+k]
+                    if sub==frag:
+                        cost=0
+                    elif edits==0 and len(frag)>=2 \
+                            and _edit_within(frag,sub,1):
+                        cost=1
+                    else:
+                        continue
+                    nxt.add((pos+k,edits+cost,min(2,pieces+1)))
+            states=nxt
+            if any(pieces>=2 and edits+(len(target)-pos)<=1
+                   for pos,edits,pieces in states):
+                return True
+    return False
+def _fragment_sequence_rows(fragments):
+    """Row indexes whose fragments join to a target in order.
+
+    Same bounded programming as the within-row claim, carrying
+    the union of rows in every witness reaching each state, so
+    every row carrying a piece of a cross-row split is marked.
+    """
+    marked=set()
+    for target in _IDENTITY_TARGETS_COLLAPSED:
+        states={(0,0,0):set()}
+        for word,index in fragments:
+            frag=_collapse_repeats(word)
+            nxt={state:set(rows) for state,rows in states.items()}
+            for (pos,edits,pieces),rows in states.items():
+                for k in (len(frag)-1,len(frag),len(frag)+1):
+                    if k<0 or pos+k>len(target):
+                        continue
+                    sub=target[pos:pos+k]
+                    if sub==frag:
+                        cost=0
+                    elif edits==0 and len(frag)>=2 \
+                            and _edit_within(frag,sub,1):
+                        cost=1
+                    else:
+                        continue
+                    state=(pos+k,edits+cost,min(2,pieces+1))
+                    nxt.setdefault(state,set()).update(rows)
+                    nxt[state].add(index)
+            states=nxt
+            for (pos,edits,pieces),rows in states.items():
+                if pieces>=2 and edits+(len(target)-pos)<=1:
+                    marked.update(rows)
+    return marked
 
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
@@ -1659,11 +1721,7 @@ def _forbidden_identity(slip,kind="feeling"):
            for i in range(len(fragments))
            for j in range(i+1,len(fragments))):
         return True
-    if any(_fragment_triple_claim(fragments[i],fragments[j],
-                                  fragments[k])
-           for i in range(len(fragments))
-           for j in range(i+1,len(fragments))
-           for k in range(j+1,len(fragments))):
+    if _fragment_sequence_claim(fragments):
         return True
     return False
 
@@ -2415,14 +2473,7 @@ def _cross_row_fragment_indexes(slips):
             (a,i),(b,j)=fragments[n],fragments[m]
             if i!=j and _fragment_pair_claim(a,b):
                 marked.add(i); marked.add(j)
-    for n in range(len(fragments)):
-        for m in range(n+1,len(fragments)):
-            for q in range(m+1,len(fragments)):
-                if _fragment_triple_claim(fragments[n][0],
-                        fragments[m][0],fragments[q][0]):
-                    marked.update((fragments[n][1],
-                                   fragments[m][1],
-                                   fragments[q][1]))
+    marked.update(_fragment_sequence_rows(fragments))
     return marked
 
 def render_featured12_html(board):
