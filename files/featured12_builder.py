@@ -821,15 +821,14 @@ def _league_refuse(text):
     if _league_phrase_refuse(text,True):
         return True
     toks=_code_tokens(text)
-    # Adjacent named pairs refuse wherever they sit, so an
-    # inserted word or time cannot evade the fence.
-    words=[t for t in toks if not t.isdigit()]
-    if any(a.lower()=="bundesliga"
-           and b.lower() in ("united","rovers")
-           for a,b in zip(words,words[1:])):
+    # Bundesliga beside a club suffix refuses in any order or
+    # spacing, so inserted words cannot evade the fence. No
+    # honest Bundesliga league name carries United or Rovers.
+    words=[t.lower() for t in toks if not t.isdigit()]
+    if "bundesliga" in words and any(
+            w in ("united","rovers") for w in words):
         return True
-    if any(a.lower() in ("group","chat")
-           and b.lower()=="league"
+    if any(a in ("group","chat") and b=="league"
            for a,b in zip(words,words[1:])):
         return True
     if any(t.lower()=="bot" for t in toks) and not (
@@ -1510,9 +1509,12 @@ def _classify_code_refuse(slip):
                             r"|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                             r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
                             r"|[0-9A-HJKMNP-TV-Z]{26}",x) and (
-                        re.search(r"(?<![A-Za-z])(signal|telegram|whatsapp|"
-                                  r"feeling|lucky|viber|skype|imo|"
-                                  r"discord|messenger)(?![A-Za-z])",x,re.I)
+                        re.search(r"(?<![A-Za-z])(?:(?:signal|telegram|"
+                                  r"whatsapp|feeling|lucky|viber|skype|"
+                                  r"imo|discord|messenger)(?:only)?|only"
+                                  r"(?:signal|telegram|whatsapp|feeling|"
+                                  r"lucky|viber|skype|imo|discord|"
+                                  r"messenger))(?![A-Za-z])",x,re.I)
                         or _hyphen_pair_code(x) or any(
                         len(tok)>=3 and tok.isalpha()
                         and any(c.isupper() for c in tok)

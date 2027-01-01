@@ -3658,3 +3658,50 @@ class ReviewRound70(unittest.TestCase):
                     leg(league=league)])]))
         self.assertTrue(shown([row(
             generation_id="2027-01-01-main-011425-55f5eabd")]))
+
+class ReviewRound71(unittest.TestCase):
+    # Combined re-review at 5729714ce: a word inserted between
+    # Bundesliga and United or Rovers evaded the adjacent pair
+    # fence, reversed order served, and generation channel words
+    # joined directly to only served.
+    def test_round71_inserted_word_and_joined_only_forms(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html(
+                {"slips": rows})
+        for league in ("Bundesliga Kickoff United",
+                       "Bundesliga Stage United",
+                       "Bundesliga Women United",
+                       "United Bundesliga", "Rovers Bundesliga",
+                       "United Women Bundesliga"):
+            with self.subTest(league=league):
+                self.assertFalse(shown([row(legs=[
+                    leg(league=league)])]))
+        for gen in ("signalonly", "telegramonly", "viberonly",
+                    "discordonly", "messengeronly", "skypeonly",
+                    "luckyonly", "onlysignal"):
+            with self.subTest(generation_id=gen):
+                self.assertFalse(shown([row(generation_id=gen)]))
+        for league in ("GER Bundesliga", "2. Bundesliga",
+                       "Bundesliga Frauen", "Kickoff 9:05 League",
+                       "Group Stage Premier League"):
+            with self.subTest(league=league):
+                self.assertTrue(shown([row(legs=[
+                    leg(league=league)])]))
+        self.assertTrue(shown([row(
+            generation_id="2027-01-01-main-011425-55f5eabd")]))

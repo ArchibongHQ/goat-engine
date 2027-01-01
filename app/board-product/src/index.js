@@ -1326,13 +1326,14 @@ const leagueRefuse = (text) => {
   if (text.length > 80) return true;
   if (leaguePhraseRefuse(text, true)) return true;
   const toks = codeTokens(text);
-  // Adjacent named pairs refuse wherever they sit, so an
-  // inserted word or time cannot evade the fence.
+  // Bundesliga beside a club suffix refuses in any order or
+  // spacing, so inserted words cannot evade the fence. No
+  // honest Bundesliga league name carries United or Rovers.
   const words = toks.filter((t) => !/^[0-9]+$/.test(t));
-  if (words.some((t, i) => t.toLowerCase() === 'bundesliga'
-      && i + 1 < words.length
-      && ['united', 'rovers'].includes(
-        words[i + 1].toLowerCase()))) return true;
+  const lower = words.map((t) => t.toLowerCase());
+  if (lower.includes('bundesliga')
+      && lower.some((t) => ['united', 'rovers'].includes(t)))
+    return true;
   if (words.some((t, i) => ['group', 'chat'].includes(
         t.toLowerCase()) && i + 1 < words.length
       && words[i + 1].toLowerCase() === 'league')) return true;
@@ -1967,7 +1968,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
         if ((k === 'generation_id' || k === 'generationId')
             && (typeof x === 'boolean' || (typeof x === 'string'
               && !/^(g1|\d{4}-\d{2}-\d{2}-(?:early|main|late)-\d{6}-[0-9a-f]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})$/.test(x)
-              && (/(?<![A-Za-z])(signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)(?![A-Za-z])/i.test(x) || hyphenPairCode(x)
+              && (/(?<![A-Za-z])(?:(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)(?:only)?|only(?:signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger))(?![A-Za-z])/i.test(x) || hyphenPairCode(x)
               || codeTokens(x).some((tok) => tok.length >= 3
                 && /^[A-Za-z]+$/.test(tok) && /[A-Z]/.test(tok))
               || codeTokens(x).some((tok) => tok.length >= 6
