@@ -1350,10 +1350,10 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     next_allowed = pacing["next_allowed"]
                     if next_allowed is not None and now < next_allowed:
                         wait = next_allowed - now
-                        if pacing["spacing_seconds"] + wait > 30.0 \
+                        if (pacing["spacing_seconds"] + wait > 30.0
                                 or pacing["pacing_seconds"]
                                 + pacing["retry_after_seconds"]
-                                + wait > 150.0:
+                                + wait > 150.0):
                             # Aggregate spacing budget spent: proceed
                             # unspaced rather than degrade a lawful
                             # call or wait without bound.
