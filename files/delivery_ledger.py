@@ -551,8 +551,9 @@ def _canonical_label(channel):
     """Channel label identity: case and separator spelling do
     not make a distinct surface."""
     text = _fold_identity(channel).strip().lower()
-    text = re.sub(r"-(?=\d)", ":neg", text)
-    label = re.sub(r"[^a-z0-9]+", ":", text).strip(":")
+    text = re.sub(r"-(?=\d)", ":\x00", text)
+    label = re.sub(r"[^a-z0-9\x00]+", ":", text).strip(":")
+    label = label.replace("\x00", "-")
     for joined, kind in (("whats:app", "whatsapp"),
                          ("dash:board", "dashboard"),
                          ("tele:gram", "telegram")):
