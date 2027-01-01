@@ -588,6 +588,27 @@ def render_featured12_html(board):
         subentries=slip.get("subentries") or [] \
             if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []
         if subentries:
+            _nums=set()
+            for _f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId"):
+                _v=slip.get(_f)
+                if isinstance(_v,str):
+                    _m=re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?",re.sub(r"[^a-z0-9]+","_",_v.strip().lower()))
+                    if _m: _nums.add(int(_m.group(1)))
+            _pidx=slip.get("subentry_index")
+            if _pidx is None: _pidx=slip.get("subentryIndex")
+            if isinstance(_pidx,int) and not isinstance(_pidx,bool): _nums.add(_pidx)
+            _ids=[x.get("subentry_id") or x.get("subentryId") for x in subentries if isinstance(x,dict)]
+            _idxs=[x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex") for x in subentries if isinstance(x,dict)]
+            _codes=[x.get("code") for x in subentries if isinstance(x,dict) and x.get("code")]
+            _bad=(len(_ids)!=len(subentries) or len(set(map(repr,_ids)))!=len(_ids)
+                  or len(set(map(repr,_idxs)))!=len(_idxs)
+                  or len(set(map(repr,_codes)))!=len(_codes)
+                  or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8
+                         or sid!="featured12_singles_basket:%02d"%i
+                         for sid,i in zip(_ids,_idxs))
+                  or (_nums and (len(_nums)!=1 or len(subentries)!=1 or _idxs[0] not in _nums)))
+            if _bad: subentries=[]
+        if subentries:
             for sub in subentries:
                 if sub.get("state") in ("bookable","alias") and sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
                     out.append('<p>%s Code %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["code"])))
