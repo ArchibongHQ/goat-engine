@@ -546,7 +546,9 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
         && snapshotRows(readField(row, 'subentries'), 32).length <= 10
         && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code'))
           && ['bookable','alias'].includes(readField(x, 'state'))
-          && Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')))
+          && Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))
+          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) >= 1
+          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) <= 10)
       ? 'booked'
       : code && (readField(row, 'alias_target')
         ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'))

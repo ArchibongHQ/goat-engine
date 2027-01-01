@@ -916,7 +916,15 @@ def expand_singles_basket(slips):
             single_legs = [x.get("legs", [None])[0] if isinstance(x, dict)
                            and isinstance(x.get("legs"), list) and x.get("legs")
                            else None for x in singles]
-            if slip.get("legs") != single_legs:
+            def _ident(leg):
+                if not isinstance(leg, dict):
+                    return None
+                return (str(leg.get("event_id") or leg.get("eventId") or ""),
+                        str(leg.get("market") or leg.get("market_name")
+                            or leg.get("marketName") or ""),
+                        str(leg.get("specifier") or ""),
+                        str(leg.get("outcome") or leg.get("selection") or ""))
+            if sorted(map(_ident, slip.get("legs"))) != sorted(map(_ident, single_legs)):
                 raise ValueError("adopted basket mixed legs and subentries refused")
             slip = {**slip, "legs": []}
         if slip.get("status") in ("EMPTY", "UNAVAILABLE", "empty") and (singles or slip.get("legs")):
