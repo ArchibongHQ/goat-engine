@@ -139,6 +139,10 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
     const withheldFree = viewFor('free-trial', withheld);
     const withheldPaid = viewFor('jjc', withheld);
     const absentPaid = viewFor('jjc', null);
+    // Slot 12 is Signed Final 4 and its actual code serves when
+    // booked, so this fence checks identity and slot, never a
+    // codeless slot 12. The hostile Feeling Lucky row appended
+    // above must still be refused, which noHostile proves.
     return free.featured12.reason === 'free_trial_summary'
       && featuredEmpty(free.featured12) && noHostile(free)
       && unknown.featured12.reason === 'unknown_tier'
@@ -154,7 +158,7 @@ function serviceFenceProbe(board, paidFeatured, nowMs) {
         === 'signed_final_4'
       && featuredSlips(paid.featured12).at(-1)?.row_id
         === 'featured12_signed_final_4'
-      && featuredSlips(paid.featured12).at(-1)?.code === null
+      && featuredSlips(paid.featured12).at(-1)?.slot === 12
       && noHostile(paid)
       && featuredEmpty(withheldFree.featured12) && noHostile(withheldFree)
       && featuredEmpty(withheldPaid.featured12) && noHostile(withheldPaid)
@@ -266,7 +270,8 @@ export function observeDashboardSource(options = {}) {
 
   // Featured 12 on the dashboard path: paid board view carries
   // the twelve named rows, free trial carries the empty named
-  // surface with no code and no legs, slot 12 Signed Final 4.
+  // surface with no code and no legs, slot 12 Signed Final 4
+  // whose actual code serves when booked.
   const paidFeatured = Array.isArray(paid.featured12?.slips)
     ? paid.featured12.slips : [];
   const freeFeatured = Array.isArray(free.featured12?.slips)

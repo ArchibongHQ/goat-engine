@@ -98,36 +98,145 @@ return slips.map(s=>{const meta=(s.code&&s.codeExpired?'<small>This code has exp
 // the fixture names two sides and the event identity matches
 // its grammar. No club spelling list decides.
 function featured12Cards(featured){
- const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
+ // Registry allowlist, never a denylist: only the twelve named
+ // rows render, under their canonical names. feeling_lucky_whatsapp
+ // is not a row and slot 12 is Signed Final 4, so a Feeling Lucky
+ // or placeholder claim can never render a code, copy button,
+ // link or legs here, while the exact Signed Final 4 row serves
+ // its actual code and link. A code renders only on a booked or
+ // short-shipped canonical row with exact reload proof; free
+ // text that carries a code or link shape is dropped, never
+ // echoed, and honest club, league or venue spelling never
+ // refuses a row.
+ const defs=[['single_pick','Single Pick (Anchor)'],['singles_basket','Singles Basket'],['3_odds','3 Odds (Priority)'],['double_pick','Double Pick'],['steady_5','Steady 5'],['consensus_8','Consensus 8'],['value_six','Value Six (EV+)'],['goal_rush','Goal Rush'],['xg_edge_6','xG Edge 6'],['halves_tempo_6','Halves & Tempo 6'],['lottery_ticket','Lottery Ticket (Priority)'],['signed_final_4','Signed Final 4']];
+ // Structural convergence: registry identity, actual code or
+ // link presence, allowlisted rendering. Free text spellings
+ // never refuse a lawful row.
+ const hasHostileValue = (v, depth = 0) => {
+  if (typeof v === 'number') return !Number.isFinite(v);
+  if (typeof v === 'bigint' || typeof v === 'function'
+      || typeof v === 'symbol') return true;
+  if (!v || typeof v !== 'object') return false;
+  if (v instanceof Date) return true;
+  if (depth > 20) return true;
+  if (Object.getOwnPropertySymbols(v).length) return true;
+  return Object.keys(v).some((k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    return d && 'value' in d && hasHostileValue(d.value, depth + 1);
+  });
+};
+ const foldCodeText=(v)=>typeof v==='string'?v.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,c=>String.fromCharCode(65+c.codePointAt(0)-0x1f1e6)).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g,'').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu,'').replace(/[\u0391-\u03a9\u0406\u0408\u0405\u0410-\u042f]/g,c=>({'\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041c':'M','\u041d':'H','\u041e':'O','\u0420':'P','\u0421':'C','\u0422':'T','\u0425':'X','\u0406':'I','\u0408':'J','\u0405':'S','\u0391':'A','\u0392':'B','\u0395':'E','\u0397':'H','\u0399':'I','\u039a':'K','\u039c':'M','\u039d':'N','\u039f':'O','\u03a1':'P','\u03a4':'T','\u03a7':'X','\u0396':'Z'}[c]??c)).replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g,c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ'['\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22'.indexOf(c)]).replace(/[\u0660-\u0669\u06f0-\u06f9]/g,c=>String(c.charCodeAt(0)%16)):v;
+ const legTextValid = (v) => typeof v === 'string' && v.trim()
+  && v.length <= 240 && !/[<>]/.test(v)
+  && !(foldCodeText(v).match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g)||[])
+    .some(tok=>/\d/.test(tok)&&/[A-Z]/.test(tok))
+  && !/https?:\/\/|www\.|shareCode=/i.test(foldCodeText(v));
+const bookingCodesRefuse = (slip, rowCode) => {
+   const snake = slip.booking_codes;
+   const camel = slip.bookingCodes;
+   if (snake !== undefined && snake !== null
+     && camel !== undefined && camel !== null
+     && JSON.stringify(snake) !== JSON.stringify(camel)) return true;
+   const codes = snake ?? camel;
+   if (codes === undefined || codes === null) return false;
+   if (!Array.isArray(codes) || codes.length > 50) return true;
+   if (codes.some((c) => typeof c !== 'string'
+     || !/^[A-Z0-9]{6}$/.test(c))) return true;
+   if (slip.key === 'singles_basket') {
+     const legCount = Array.isArray(slip.legs)
+      ? slip.legs.filter((l) => l && typeof l === 'object'
+        && legTextValid(l.fixture) && legTextValid(l.market)
+        && Number.isFinite(l.bookie_odds ?? l.odds)
+        && (l.bookie_odds ?? l.odds) > 1).length : 0;
+     if (codes.length > legCount) return true;
+     return Boolean(rowCode && codes.length
+       && !codes.includes(rowCode));
+   }
+   return codes.some((c) => c !== rowCode);
+ };
+ // Structural convergence: free text bounded, markup-free,
+ // actual link or standalone board code only refuses text.
+ const safeText=(v,max=240)=>{
+  if(typeof v!=='string'||v.length>max||/[<>]/.test(v))return null;
+  if(/https?:\/\/|www\.|shareCode=/.test(foldCodeText(v)))return null;
+  if((foldCodeText(v).match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g)||[])
+    .some(tok=>/\d/.test(tok)&&/[A-Z]/.test(tok)))return null;
+  return v.trim()||null;
+ };
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(hasHostileValue(x)||Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'TEST99'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'TEST99'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- const feeling=s=>typeof s==='string'&&s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,c=>({'\u0430':'a','\u0435':'e','\u043e':'o','\u0440':'p','\u0441':'c','\u0445':'x','\u0456':'i','\u0458':'j'})[c]).replace(/[^a-z0-9]/g,'').includes('feelinglucky');
+ const names=Object.fromEntries(defs);
+ const slots=defs.map(d=>d[0]);
  const bounds={single_pick:[1,1],singles_basket:[3,8],'3_odds':[3,3],double_pick:[2,2],steady_5:[4,5],consensus_8:[5,8],value_six:[4,6],goal_rush:[4,6],xg_edge_6:[4,6],halves_tempo_6:[4,6],lottery_ticket:[12,20],signed_final_4:[3,4]};
- const names={single_pick:'Single Pick (Anchor)',singles_basket:'Singles Basket','3_odds':'3 Odds (Priority)',double_pick:'Double Pick',steady_5:'Steady 5',consensus_8:'Consensus 8',value_six:'Value Six (EV+)',goal_rush:'Goal Rush',xg_edge_6:'xG Edge 6',halves_tempo_6:'Halves & Tempo 6',lottery_ticket:'Lottery Ticket (Priority)',signed_final_4:'Signed Final 4'};
- const slots=Object.keys(names);
- const seenRows=new Set();
- const rows=slips.slice(0,12).filter(s=>{if(!s||typeof s!=='object'||(()=>{try{return JSON.stringify(s).split('"').some(feeling)}catch{return true}})())return false;const key=s.source_key||s.key;if(!names[key]||s.row_id!=='featured12_'+key||s.name!==names[key]||seenRows.has(key)||(s.key!=null&&s.key!==key)||(s.category!=null&&s.category!==key&&s.category!==s.row_id)||(s.slot!=null&&s.slot!==slots.indexOf(key)+1)||(s.section!=null&&s.section!=='featured12'))return false;seenRows.add(key);return true});
+ // Identity claims only: a Feeling Lucky claim in an identity
+ // field refuses in any spelling the fold reads. Free text in
+ // legs, league, market or reason never refuses by spelling.
+ const feeling=v=>typeof v==='string'&&foldCodeText(v.toLowerCase().replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,c=>({'\u0430':'a','\u0435':'e','\u043e':'o','\u0440':'p','\u0441':'c','\u0445':'x','\u0456':'i','\u0458':'j'})[c])).replace(/[^a-z0-9]/g,'').includes('feelinglucky');
+ const identityFields=['row_id','rowId','source_key','sourceKey','key','category','name','section','id','slug'];
+ const feelingClaim=s=>identityFields.some(f=>feeling(s[f]));
+ const canonClaim=v=>typeof v==='string'?foldCodeText(v).trim().replace(/([a-z0-9])([A-Z])/g,'$1_$2').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').toLowerCase().replace('slot12','slot_12').replace(/^featured12_/,''):'';
+ const placeholderClaim=s=>identityFields.some(f=>['slot_12_pending_category','featured_slot_12'].includes(canonClaim(s[f])));
+ const codeLinkFields=['booking_code','bookingCode','code','shareCode','share_code','booking_codes','bookingCodes','loadUrl','load_url','loadURL','url','link','href','booking_link','sportybet_link','sportyBetLink','sportybetLink','share_url','booking_url'];
+ const hasCodeOrLink=s=>['BOOKED','SHORT_SHIPPED'].includes(s.status)||codeLinkFields.some(f=>s[f]!==undefined&&s[f]!==null&&s[f]!==''&&!(Array.isArray(s[f])&&s[f].length===0));
+ const claimedKey=s=>{if(!s||typeof s!=='object')return null;if(typeof s.row_id==='string'&&s.row_id.startsWith('featured12_'))return s.row_id.slice('featured12_'.length);const raw=s.source_key||s.key||s.category;return typeof raw==='string'&&raw.startsWith('featured12_')?raw.slice('featured12_'.length):raw};
+ // Hard refusal: a placeholder claim, a Feeling Lucky claim at
+ // slot 12, or a bare slot 12 claim, carrying a booked status,
+ // code or link, refuses every code on the board. The exact
+ // Signed Final 4 registry identity is the one lawful slot 12
+ // claim; its code still needs proof below to render.
+ const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
+ const slotForged=s=>{if(!s||typeof s!=='object'||Array.isArray(s)||!hasCodeOrLink(s))return false;if(placeholderClaim(s))return true;const slotClaim=[12,'12'].includes(s.slot);if(feelingClaim(s))return slotClaim;return slotClaim&&claimedKey(s)!=='signed_final_4'};
+ const forgedBoard=overCap||slips.some(slotForged);
+ const dupKeys=new Set();const firstByKey={};
+ for(const s of slips){const k=claimedKey(s);if(!names[k])continue;if(firstByKey[k]){let identical=false;try{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(x=>[x,canon(v[x])])):v;identical=JSON.stringify(canon(firstByKey[k]))===JSON.stringify(canon(s))}catch{}if(!identical)dupKeys.add(k)}else firstByKey[k]=s}
+ const seenRows=new Set();const rows=[];
+ for(const s of slips){
+  if(!s||typeof s!=='object'||Array.isArray(s))continue;
+  if(feelingClaim(s)||placeholderClaim(s))continue;
+  const key=claimedKey(s);
+  if(!names[key]||seenRows.has(key))continue;
+  if(s.row_id!=='featured12_'+key||s.name!==names[key])continue;
+  if(s.source_key!==key&&s.key!==key)continue;
+  if(s.source_key!=null&&s.source_key!==key)continue;
+  if(s.key!=null&&s.key!==key)continue;
+  if(s.category!=null&&s.category!==key&&s.category!==s.row_id)continue;
+  if(s.slot!=null&&s.slot!==slots.indexOf(key)+1)continue;
+  if(s.section!=null&&s.section!=='featured12')continue;
+  seenRows.add(key);rows.push(s);
+ }
+ const extraConflict=s=>{const key=claimedKey(s);
+  if(s.rowId!=null&&s.rowId!=='featured12_'+key)return true;
+  if(s.sourceKey!=null&&s.sourceKey!==key)return true;
+  for(const f of['id','slug'])if(s[f]!=null&&s[f]!==key)return true;
+  const expectedType={single_pick:'single',singles_basket:'individual_codes'}[key]||'accumulator';
+  if(s.type!=null&&s.type!==''&&s.type!==expectedType)return true;
+  const codeFields=['booking_code','bookingCode','code','shareCode','share_code'].map(f=>s[f]).filter(v=>v!==undefined&&v!==null&&v!=='');
+  if(codeFields.length&&!codeFields.every(v=>v===s.code))return true;
+  try{return bookingCodesRefuse({...s,key},s.code)}catch{return true}};
  const tag=v=>v==null?'':typeof v==='string'?'s:'+v:typeof v==='number'?'n:'+v:(()=>{try{return 'o:'+JSON.stringify(v)}catch{return 'o:cycle'}})();
  const legKey=l=>JSON.stringify([tag(l&&l.fixture),tag(l&&l.market),tag((l&&l.specifier)??''),tag((l&&l.outcome)??(l&&l.selection)),tag((l&&l.event_id)??'')]);
  const legSet=s=>JSON.stringify((Array.isArray(s.legs)?s.legs:[]).map(legKey).sort());
- const boundSet=s=>s.source_key==='singles_basket'&&Array.isArray(s.legs)&&s.legs.length?JSON.stringify([legKey(s.legs[0])]):legSet(s);
+ const boundSet=s=>claimedKey(s)==='singles_basket'&&Array.isArray(s.legs)&&s.legs.length?JSON.stringify([legKey(s.legs[0])]):legSet(s);
  const canonGen=v=>v==null||typeof v==='boolean'?null:(()=>{const t=String(v).trim();return t&&t.length<=256?t:null})();const genClaim=o=>{if(!o)return null;const a=o.generation_id,b=o.generationId;if(a!=null&&b!=null&&canonGen(a)!==canonGen(b))return null;return canonGen(a??b)};const generation=genClaim(featured);
  const rawRecords=featured&&(Array.isArray(featured.reload_records)?featured.reload_records:Array.isArray(featured.booking_reload_records)?featured.booking_reload_records:[]);
  const proof=new Map();
  for(const record of rawRecords.slice(0,256)){if(!record||typeof record!=='object'||typeof record.category!=='string'||typeof record.code!=='string'||((record.booking_reload_exact!=null&&record.reload_exact!=null&&record.booking_reload_exact!==record.reload_exact)||(record.booking_reload_exact!==true&&record.reload_exact!==true))||!generation||genClaim(record)!==generation||!Array.isArray(record.legs))continue;proof.set(record.category,proof.has(record.category)?null:record)}
  const recordSet=record=>JSON.stringify(record.legs.map(legKey).sort());
- const rowProof=s=>{let record=proof.get(s.row_id);if(!record&&s.alias_of){const target=proof.get(s.alias_of);if(target&&target.code===s.code)record=target}if(!record||record.code!==s.code)return false;const bound=boundSet(s);return recordSet(record)===bound||(s.source_key==='singles_basket'&&recordSet(record)===legSet(s))};
+ const rowProof=s=>{let record=proof.get(s.row_id);if(!record&&s.alias_of){const target=proof.get(s.alias_of);if(target&&target.code===s.code)record=target}if(!record||record.code!==s.code)return false;const bound=boundSet(s);return recordSet(record)===bound||(claimedKey(s)==='singles_basket'&&recordSet(record)===legSet(s))};
  const subProof=(s,index,entry)=>{const record=proof.get(s.row_id+'#'+index);return Boolean(record&&entry&&record.code===entry.code&&record.legs.length===1&&Array.isArray(s.legs)&&s.legs[index]&&legKey(record.legs[0])===legKey(s.legs[index]))};
  const codeSets={};rows.forEach(s=>{if(typeof s.code==='string'&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&s.booking_reload_exact===true&&rowProof(s)){(codeSets[s.code]=codeSets[s.code]||new Set()).add(boundSet(s))}});
  return head+rows.map(s=>{
-  const bound=bounds[s.source_key||s.key];
+  const key=claimedKey(s);
+  const bound=bounds[key];
   const legCount=Array.isArray(s.legs)?s.legs.length:0;
+  const refused=forgedBoard||dupKeys.has(key)||extraConflict(s);
   const aliasTarget=s.primary_state==='alias'?rows.find(x=>x.row_id===s.alias_of):null;
-  const owners=rows.filter(x=>x.code===s.code&&(x.status==='BOOKED'||x.status==='SHORT_SHIPPED')&&x.booking_reload_exact===true&&rowProof(x)&&(x.primary_state==='bookable'||x.primary_state==='alias')).sort((a,b)=>slots.indexOf(a.source_key)-slots.indexOf(b.source_key));const aliasOk=(s.primary_state!=='bookable'||owners.length<2||owners[0]===s)&&(s.primary_state!=='alias'||(aliasTarget&&aliasTarget.code===s.code&&aliasTarget.primary_state==='bookable'&&(aliasTarget.status==='BOOKED'||aliasTarget.status==='SHORT_SHIPPED')&&aliasTarget.booking_reload_exact===true&&rowProof(aliasTarget)&&slots.indexOf(aliasTarget.source_key)<slots.indexOf(s.source_key)&&boundSet(aliasTarget)===boundSet(s)));
-  const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&(s.primary_state==='bookable'||s.primary_state==='alias')&&s.booking_reload_exact===true&&rowProof(s)&&bound&&legCount>=bound[0]&&legCount<=bound[1]&&new Set((Array.isArray(s.legs)?s.legs:[]).map(legKey)).size===legCount&&(Array.isArray(s.legs)?s.legs:[]).every(l=>l&&typeof l.fixture==='string'&&l.fixture.trim()&&typeof l.market==='string'&&l.market.trim()&&typeof l.outcome==='string'&&l.outcome.trim()&&(l.odds>1||l.bookie_odds>1)&&typeof l.event_id==='string'&&l.event_id.trim()&&(()=>{const t=l.market+' '+(l.outcome||'');const sp=typeof l.specifier==='number'?String(l.specifier):typeof l.specifier==='string'?l.specifier.trim():'';const ok=/^[+-]?[0-9]+(\.[0-9]+)?$/.test(sp)&&(!/\b(over|under|total)\b/i.test(t)||Number(sp)>0);if(l.specifier!=null&&l.specifier!==''&&!ok)return false;const m=t.match(/\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(\.[0-9]+)?)(?![A-Za-z0-9.])/i);const line=m&&(!/over|under|total/i.test(m[1])||Number(m[2])>0);if(line&&sp&&ok&&/over|under|total/i.test(m[1])&&Number(sp)!==Number(m[2]))return false;return !/\b(over|under|total|handicap|spread)\b/i.test(t)||line||ok})()&&(()=>{const sides=String(l.fixture||'').split(/\s+(?:v|vs\.?)\s+/i);return sides.length>=2&&/[A-Za-z0-9]/.test(sides[0])&&/[A-Za-z0-9]/.test(sides.slice(1).join(' '))&&/^(sr:match:[0-9]+|[0-9]+)$/.test(l.event_id||'')})())&&codeSets[s.code]&&codeSets[s.code].size===1&&aliasOk?s.code:null;
-  const legs=(validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[]).filter(l=>l&&typeof l==='object').map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
-  const subList=validCode&&s.source_key==='singles_basket'&&Array.isArray(s.subentries)&&s.subentries.length===legCount&&s.subentries[0]&&s.subentries[0].code===validCode&&new Set(s.subentries.map(e=>e&&e.code)).size===legCount&&s.subentries.slice(1).every(e=>!rows.some(x=>x!==s&&x.code===e.code))&&s.subentries.every((e,index)=>e&&e.booking_reload_exact===true&&e.reload_code===e.code&&subProof(s,index,e))?s.subentries:[];const subs=subList.filter(e=>e&&/^[A-Z0-9]{6}$/.test(e.code||'')).map(e=>'<span class="badge">'+esc(e.code)+'</span>'+sportyLink({code:e.code})).join(' ');const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode})+(subs?' '+subs:''):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
-  return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.primary_state==='alias'?'Alias of '+(s.alias_of||'earlier row'):(s.status||'EMPTY')):(s.primary_state==='named_exception'?'Named exception':'EMPTY'))+' - '+esc(validCode?legCount:0)+' legs'+(validCode&&Number.isFinite(s.combinedOdds)?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
+  const owners=rows.filter(x=>x.code===s.code&&(x.status==='BOOKED'||x.status==='SHORT_SHIPPED')&&x.booking_reload_exact===true&&rowProof(x)&&(x.primary_state==='bookable'||x.primary_state==='alias')).sort((a,b)=>slots.indexOf(claimedKey(a))-slots.indexOf(claimedKey(b)));const aliasOk=(s.primary_state!=='bookable'||owners.length<2||owners[0]===s)&&(s.primary_state!=='alias'||(aliasTarget&&aliasTarget.code===s.code&&aliasTarget.primary_state==='bookable'&&(aliasTarget.status==='BOOKED'||aliasTarget.status==='SHORT_SHIPPED')&&aliasTarget.booking_reload_exact===true&&rowProof(aliasTarget)&&slots.indexOf(claimedKey(aliasTarget))<slots.indexOf(key)&&boundSet(aliasTarget)===boundSet(s)));
+  const validCode=!refused&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&(s.primary_state==='bookable'||s.primary_state==='alias')&&s.booking_reload_exact===true&&rowProof(s)&&bound&&legCount>=bound[0]&&legCount<=bound[1]&&new Set((Array.isArray(s.legs)?s.legs:[]).map(legKey)).size===legCount&&(Array.isArray(s.legs)?s.legs:[]).every(l=>l&&safeText(l.fixture)&&safeText(l.market)&&safeText(l.outcome)&&(l.odds>1||l.bookie_odds>1)&&typeof l.event_id==='string'&&l.event_id.trim()&&(()=>{const t=l.market+' '+(l.outcome||'');const sp=typeof l.specifier==='number'?String(l.specifier):typeof l.specifier==='string'?l.specifier.trim():'';const ok=/^[+-]?[0-9]+(\.[0-9]+)?$/.test(sp)&&(!/\b(over|under|total)\b/i.test(t)||Number(sp)>0);if(l.specifier!=null&&l.specifier!==''&&!ok)return false;const m=t.match(/\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(\.[0-9]+)?)(?![A-Za-z0-9.])/i);const line=m&&(!/over|under|total/i.test(m[1])||Number(m[2])>0);if(line&&sp&&ok&&/over|under|total/i.test(m[1])&&Number(sp)!==Number(m[2]))return false;return !/\b(over|under|total|handicap|spread)\b/i.test(t)||line||ok})()&&(()=>{const sides=String(l.fixture||'').split(/\s+(?:v|vs\.?)\s+/i);return sides.length>=2&&/[A-Za-z0-9]/.test(sides[0])&&/[A-Za-z0-9]/.test(sides.slice(1).join(' '))&&/^(sr:match:[0-9]+|[0-9]+)$/.test(l.event_id||'')})())&&codeSets[s.code]&&codeSets[s.code].size===1&&aliasOk?s.code:null;
+  const legs=(validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[]).filter(l=>l&&typeof l==='object').map(l=>'<li>'+esc(safeText(l.fixture))+' - '+esc(safeText(l.market))+(safeText(l.outcome)?' '+esc(safeText(l.outcome)):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds??l.bookie_odds)+'</li>').join('');
+  const subList=validCode&&key==='singles_basket'&&Array.isArray(s.subentries)&&s.subentries.length===legCount&&s.subentries[0]&&s.subentries[0].code===validCode&&new Set(s.subentries.map(e=>e&&e.code)).size===legCount&&s.subentries.slice(1).every(e=>!rows.some(x=>x!==s&&x.code===e.code))&&s.subentries.every((e,index)=>e&&e.booking_reload_exact===true&&e.reload_code===e.code&&subProof(s,index,e))?s.subentries:[];const subs=subList.filter(e=>e&&/^[A-Z0-9]{6}$/.test(e.code||'')).map(e=>'<span class="badge">'+esc(e.code)+'</span>'+sportyLink({code:e.code})).join(' ');const reason=safeText(s.shortfallReason??s.shortfall_reason,1000);const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode})+(subs?' '+subs:''):'<small>'+esc(reason||'No code. Empty today, never padded.')+'</small>';
+  return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(names[key])+'</b> <small>'+esc(validCode?(s.primary_state==='alias'?'Alias of '+(s.alias_of||'earlier row'):(s.status||'EMPTY')):(refused||s.primary_state==='named_exception'||s.status==='NAMED_EXCEPTION'?'Named exception':'EMPTY'))+' - '+esc(validCode?legCount:0)+' legs'+(validCode&&Number.isFinite(s.combinedOdds)?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
  }).join('');
 }
 function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>'+sportyLink({code:b.dataset.lotteryAck});slot.hidden=false;b.remove();bindCopy(scope)})}

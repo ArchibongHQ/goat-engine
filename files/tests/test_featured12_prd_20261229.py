@@ -5,7 +5,7 @@ import featured12_builder as f
 NOW="2026-12-29T12:00:00+01:00"
 ALL_KEYS=["single_pick","singles_basket","3_odds","double_pick","steady_5",
  "consensus_8","value_six","goal_rush","xg_edge_6","halves_tempo_6",
- "lottery_ticket","signed_final_4"]
+ "lottery_ticket","signed_final_4"]  # slot 12 is Signed Final 4; the placeholder identity does not survive
 FAMS=[("totals over 1.5","Over/Under","Over 1.5"),
  ("double chance","Double Chance","Home or Draw"),
  ("draw no bet","Draw No Bet","Home")]
@@ -83,6 +83,8 @@ class T(unittest.TestCase):
    r=f.build_featured12([leg(i,**c)],NOW)
    codes=[x["rejection_code"] for x in r["rejected_audit_log"]]
    self.assertTrue("BANNED_MARKET" in codes or "BANNED_UNDER" in codes,codes)
+   # Every row is a real category, slot 12 included, so a banned
+   # pool leaves every row EMPTY, never a placeholder exception.
    self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
  def test_kickoff_buffers_no_feeling_exception(self):
   # Feeling Lucky is WhatsApp only, never a board row: slot 12 is
@@ -92,8 +94,11 @@ class T(unittest.TestCase):
   r=f.build_featured12(legs,NOW)
   self.assertNotIn("feeling_lucky_whatsapp",[s["key"] for s in r["slips"]])
   slot12=r["slips"][11]
+  self.assertEqual(slot12["key"],"signed_final_4")
   self.assertEqual(slot12["row_id"],"featured12_signed_final_4")
+  self.assertEqual(slot12["slot"],12)
   self.assertEqual(slot12["status"],"EMPTY")
+  self.assertEqual(slot12["legs_count"],0)
   self.assertIn("KICKOFF_BUFFER",[x["rejection_code"] for x in r["rejected_audit_log"]])
   legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:05:00+01:00") for i in range(10)]
   for x in legs: x["sharp_record"]=dict(x["sharp_record"],captured_at="2026-12-29T11:50:00+01:00",kickoff="2026-12-29T12:05:00+01:00")
@@ -119,6 +124,10 @@ class T(unittest.TestCase):
   self.assertEqual(f.SPEC["3_odds"][3:12],(3,3,3,1.38,1.56,2.85,3.65,.02,.68))
   self.assertEqual(f.SPEC["lottery_ticket"][3:12],(12,18,20,1.28,1.75,100.0,1000.0,.015,.60))
   self.assertEqual(f.SPEC["signed_final_4"][3:12],(3,4,4,1.45,1.85,3.00,11.50,.03,.60))
+  # Feeling Lucky never enters the registry, and neither does
+  # the placeholder slot 12 identity it once stood in for.
+  self.assertNotIn("feeling_lucky_whatsapp",f.SPEC)
+  self.assertNotIn("slot12_pending_category",f.SPEC)
  def test_arbiter_choose_single_signed_never_invents(self):
   o=leg(1,.70,1.7); o["audit_status"]="SUPPORTED"; o["data_completeness"]=1
   g=leg(2,.69,1.7); g["audit_status"]="WEAK"; g["data_completeness"]=0

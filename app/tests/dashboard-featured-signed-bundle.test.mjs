@@ -79,12 +79,19 @@ test('signed payload allowlist carries featured 12, hostile stripped', () => {
     const double = featured.slips.find((x) => x.key === 'double_pick');
     assert.deepEqual(double.legs, [], place);
     assert.equal(double.combinedOdds, null, place);
+    // Slot 12 identity is Signed Final 4. This raw board carries
+    // no Signed Final 4 row, only a hostile Feeling Lucky row,
+    // so slot 12 is a named exception with no code and no link.
+    // The placeholder identity does not survive as a served row.
     const slot12 = featured.slips.at(-1);
     assert.equal(slot12.key, 'signed_final_4', place);
     assert.equal(slot12.row_id, 'featured12_signed_final_4', place);
+    assert.equal(slot12.section, 'featured12', place);
     assert.equal(slot12.slot, 12, place);
+    assert.equal(slot12.source_key, 'signed_final_4', place);
     assert.equal(slot12.status, 'NAMED_EXCEPTION', place);
     assert.equal(slot12.code, null, place);
+    assert.equal(slot12.loadUrl, null, place);
     assert.deepEqual(slot12.legs, [], place);
     const text = JSON.stringify(clean);
     assert.equal(text.includes('evil.example'), false, place);
