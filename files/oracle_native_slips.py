@@ -492,20 +492,47 @@ def _pool_exclusions(senior, cfg, band):
 
 
 def _identity(legs):
-    return frozenset((str(leg["eventId"]), leg.get("key"))
-                     for leg in legs)
+    def one(leg):
+        book = leg.get("book_as")
+        if isinstance(book, dict) and book.get("market_name"):
+            triple = (str(book.get("market_name")),
+                      str(book.get("specifier") or ""),
+                      str(book.get("selection_desc") or ""))
+        else:
+            triple = (str(leg.get("key") or ""), "", "")
+        return (str(leg.get("eventId") or ""), triple)
+    return frozenset(one(leg) for leg in legs)
+
+
+def _banned_text(text):
+    """Banned direction named in one field on its own words."""
+    low = " " + str(text).lower().replace("|", " ") + " "
+    if banned_direction(text, text, ""):
+        return True
+    if ("both teams to score" in low or "btts" in low
+            or "gg/ng" in low or "gg / ng" in low) and (
+            " no " in low or " ng " in low):
+        return True
+    if "correct score" in low and "0:0" in low:
+        return True
+    return False
 
 
 def _family_leg_lawful(leg):
     """Bookable recheck: stamps alone never grant eligibility.
 
-    One exact booking identity must exist, book_as and key must
-    agree, and no identity field present may name a banned
-    direction beside a benign one.
+    One exact book_as identity must exist, and no identity
+    field present may name a banned direction beside a benign
+    one. The internal key may be a code and need not agree.
     """
     if not isinstance(leg, dict):
         return False
-    if not str(leg.get("eventId") or "").strip():
+    if leg.get("gate_fail"):
+        return False
+    event_id = leg.get("eventId")
+    if isinstance(event_id, bool) \
+            or not isinstance(event_id, (str, int)) \
+            or not str(event_id).strip():
         return False
     odds = _num(leg.get("odds"))
     chance = _num(leg.get("p_stats"))
@@ -517,8 +544,11 @@ def _family_leg_lawful(leg):
     book = leg.get("book_as")
     if not isinstance(book, dict):
         book = {}
-    market = str(book.get("market_name") or "").strip()
-    outcome = str(book.get("selection_desc") or "").strip()
+    if not isinstance(book.get("market_name"), str) \
+            or not isinstance(book.get("selection_desc"), str):
+        return False
+    market = book["market_name"].strip()
+    outcome = book["selection_desc"].strip()
     specifier = str(book.get("specifier") or "").strip()
     key = str(leg.get("key") or "").strip()
     if not market or not outcome:
@@ -529,8 +559,14 @@ def _family_leg_lawful(leg):
                str(leg.get("specifier") or "")),
               (market, str(leg.get("selection") or ""), specifier),
               ("", key, "")]
-    return not any(banned_direction(m, o, sp)
-                   for m, o, sp in fields if m or o)
+    if any(banned_direction(m, o, sp)
+           for m, o, sp in fields if m or o):
+        return False
+    texts = [market, outcome, key,
+             str(leg.get("market") or ""),
+             str(leg.get("outcome") or ""),
+             str(leg.get("selection") or "")]
+    return not any(_banned_text(t) for t in texts if t)
 
 
 def _line_record(leg):
@@ -602,6 +638,8 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
                     ("", leg.get("selection") or "", ""),
                     ("", leg.get("key") or "", "")) if m or o):
                 continue
+            if not _family_leg_lawful(leg):
+                continue
             if not _stats.ranked_ok(leg, cfg):
                 continue
             candidates.append(leg)
@@ -654,6 +692,7 @@ def _suppress_identical(entry, other):
     if entry["legs"] and other["legs"] and \
             _identity(entry["legs"]) == _identity(other["legs"]):
         entry["alias_of"] = other["category"]
+        entry["qualified_count"] = len(entry["legs"])
         entry["empty_reason"] = (
             "%d qualified leg(s) but 0 shipped: identical leg "
             "set to %s, not booked separately"
@@ -719,7 +758,12 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             leg["book_as"] = {}
         odds = _num(leg.get("odds"))
         leg["odds"] = odds if odds is not None else 0.0
-        leg.setdefault("key", "")
+        if not isinstance(leg.get("key"), str):
+            leg["key"] = ""
+        if not isinstance(leg.get("eventId"), (str, int)) \
+                or isinstance(leg.get("eventId"), bool):
+            leg["eventId"] = ""
+        leg["story_strength"] = _num(leg.get("story_strength"))
         leg["played_min"] = _num(leg.get("played_min"))
         if not isinstance(leg.get("ko"), str):
             leg["ko"] = None
@@ -751,12 +795,22 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         senior, legs_all, populate, cfg)
     best_band = dict(band, leg_odds_min=STATS_BEST_STEP_FLOOR,
                      leg_odds_max=float("inf"),
-                     cs_leg_odds_max=float("inf"))
+                     cs_leg_odds_max=float("inf"),
+                     market_floors={})
     best, reason = _stats.build_best(
         best_pool, populate, cfg=cfg, band=best_band)
     best_entry = _entry("STATS_BEST", best, reason, booked=False)
     best_entry["pool_exclusions"] = exclusions
     best_entry["pool_exclusion_identities"] = exclusion_records
+    best_census = dict(best_census)
+    best_census["stepped"] = sum(
+        1 for leg in best if leg.get("stats_best_step"))
+    best_census["unstepped"] = len(best) - best_census["stepped"]
+    best_census["printed_count"] = len(best)
+    printed_ids = {str(leg.get("eventId")) for leg in best}
+    best_census["builder_dropped"] = [
+        str(leg.get("eventId")) for leg in best_pool
+        if str(leg.get("eventId")) not in printed_ids]
     best_entry["stats_best_census"] = best_census
     best_entry["stats_best_steps"] = [
         leg["stats_best_step"] for leg in best
@@ -783,7 +837,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         "HALVES", "CORRECT_SCORE"}
     ruled_band = dict(band, leg_odds_min=1.0,
                       leg_odds_max=float("inf"),
-                      cs_leg_odds_max=float("inf"))
+                      cs_leg_odds_max=float("inf"),
+                      market_floors={})
     for story in STORIES:
         legs, reason = _stats.build_story(
             senior, story, cfg=cfg,

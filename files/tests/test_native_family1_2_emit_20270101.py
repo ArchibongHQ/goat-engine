@@ -51,9 +51,9 @@ def leg(event, story, odds, chance=0.7, market="Total Goals",
     return row
 
 
-def build(chosen, legs_all=None):
+def build(chosen, legs_all=None, cfg=None):
     return native.build_native_categories(
-        chosen, legs_all=legs_all or [],
+        chosen, legs_all=legs_all or [], cfg=cfg,
         population_provenance=native.NATIVE_CHANCE_PROVENANCE)
 
 
@@ -266,6 +266,62 @@ class ReviewRepairTwoTest(unittest.TestCase):
         census = entries["STATS_BEST"]["stats_best_census"]
         reason = census["pool_only_exclusions"][0]["reason"]
         self.assertIn("no analysed leg population", reason)
+
+
+class ReviewRepairThreeTest(unittest.TestCase):
+    def test_census_counts_printed_steps_only(self):
+        chosen = [leg("e%d" % i, "GOALS", 1.80,
+                      chance=0.99 - i * 0.001)
+                  for i in range(40)]
+        chosen.append(leg("e99", "GOALS", 1.10, chance=0.50))
+        step = leg("e99", "BTTS", 1.45, chance=0.51)
+        entries = by_kind(build(chosen, legs_all=[step]))
+        census = entries["STATS_BEST"]["stats_best_census"]
+        self.assertEqual(census["printed_count"], 40)
+        self.assertEqual(census["stepped"], 0)
+        self.assertEqual(census["unstepped"], 40)
+        self.assertIn("e99", census["builder_dropped"])
+
+    def test_cfg_market_floor_does_not_bind(self):
+        cfg = {"band": {"market_floors": {"goals_over_1_5": 1.5}}}
+        entries = by_kind(build([leg("e1", "GOALS", 1.30)],
+                                cfg=cfg))
+        self.assertEqual(entries["STATS_GOALS"]["state"],
+                         "alias")
+        self.assertEqual(entries["STATS_GOALS"]["qualified_count"],
+                         1)
+        self.assertEqual(entries["STATS_BEST"]["state"],
+                         "bookable")
+
+    def test_alias_qualified_count_true(self):
+        entries = by_kind(build(
+            [leg("e%d" % i, "GOALS", 1.80) for i in range(3)]))
+        for kind in ("STATS_BEST_TOP5", "STATS_BEST_TOP10",
+                     "STATS_GOALS", "STATS_TOP20",
+                     "TOP39_PRICE_ONLY"):
+            self.assertEqual(entries[kind]["qualified_count"], 3,
+                             kind)
+            self.assertEqual(entries[kind]["shortfall"], 0, kind)
+
+    def test_hostile_identity_shapes_named(self):
+        bad = leg("e1", "GOALS", 1.80)
+        bad["key"] = ["x"]
+        self.assertTrue(build([bad]))
+        no_id = leg("e1", "GOALS", 1.80)
+        del no_id["eventId"]
+        entries = by_kind(build([no_id]))
+        self.assertNotEqual(entries["STATS_BEST"]["state"],
+                            "bookable")
+        junk = leg("e2", "GOALS", 1.80)
+        junk["story_strength"] = "junk"
+        self.assertTrue(build([junk]))
+
+    def test_banned_btts_no_text_refused(self):
+        bad = leg("e1", "GOALS", 1.80)
+        bad["selection"] = "Both Teams To Score No"
+        entries = by_kind(build([bad]))
+        self.assertNotEqual(entries["STATS_BEST"]["state"],
+                            "bookable")
 
 
 if __name__ == "__main__":
