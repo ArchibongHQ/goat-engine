@@ -270,8 +270,9 @@ def _worker(modules, result_path):
             # The method name names the module in the error list
             # and is set as a real attribute, because TestCase.run
             # resolves it with getattr before running.
-            case = unittest.FunctionTestCase(_reraise)
             method_name = "import_error_%s" % mod
+            _reraise.__name__ = method_name
+            case = unittest.FunctionTestCase(_reraise)
             setattr(case, method_name, _reraise)
             case._testMethodName = method_name
             suite.addTest(case)
