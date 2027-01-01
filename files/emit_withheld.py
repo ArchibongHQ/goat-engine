@@ -54,6 +54,8 @@ recorded in the event's ``ledger_notice`` field instead.
 """
 import argparse
 import hashlib
+import html
+import unicodedata
 import json
 import os
 import re
@@ -176,8 +178,9 @@ def _record_notice_best_effort(ledger_path, run_date, event_file, note,
         return "deduplicated" if notice.get("deduplicated") else "recorded"
     except Exception as exc:  # noqa: BLE001 - ledger must never lose a WITHHELD
         print("WARNING: could not record WITHHELD notice in ledger %s: %s"
-              % (ledger_path, exc), file=sys.stderr)
-        return "failed: %s" % exc
+              % (_strip_lowercase_codes(ledger_path),
+                 _strip_lowercase_codes(exc)), file=sys.stderr)
+        return "failed: %s" % _strip_lowercase_codes(exc)
 
 
 def _now_iso():
@@ -189,18 +192,463 @@ def _today_wat():
     return datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
 
 
+# Checklist names the emitter may read, in order. The final pass
+# writes checklist.json for main and early boards alike, and
+# early_checklist.json is the legacy early final name. The
+# pre-booking variants are gate evidence only when they carry a
+# real blocking failure beside the six lawful pre-booking pending
+# items, and they can never resolve a withheld event.
+_FINAL_CHECKLIST_NAMES = ("checklist.json", "early_checklist.json")
+_PREBOOKING_CHECKLIST_NAMES = (
+    "early_checklist_prebooking.json", "checklist_prebooking.json")
+_PREBOOKING_PENDING_IDS = frozenset({
+    "book-live", "book-buffer", "book-verify",
+    "postbook-quality", "rep-deliver", "wa-deliver"})
+_SLIPS_STATES = ("present", "empty", "absent", "corrupt")
+
+
+def _load_checklist_named(run_dir, names):
+    """First readable checklist among names, with its filename.
+
+    Raises FileNotFoundError when none of the names exists, and
+    ValueError when the first existing one is corrupt or has no
+    items list, so a corrupt final checklist never falls through
+    to a stale variant.
+    """
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, UnicodeDecodeError, OSError) as exc:
+            raise ValueError(
+                "checklist %s is unreadable: %s" % (path, exc))
+        if isinstance(data, dict) \
+                and isinstance(data.get("items"), list):
+            return data, name
+        raise ValueError("checklist %s has no 'items' list" % path)
+    raise FileNotFoundError(
+        "no checklist among %s in %s" % (", ".join(names), run_dir))
+
+
 def _load_checklist(run_dir):
-    path = os.path.join(run_dir, "checklist.json")
+    """Final checklist document, early final name included."""
+    return _load_checklist_named(
+        run_dir, _FINAL_CHECKLIST_NAMES)[0]
+
+
+def _checklist_slips_states(checklist):
+    """Every recorded slips state word, fingerprint first.
+
+    Sources are the slips fingerprint, the fingerprint, the
+    checklist top level and the final gate record. A recorded
+    empty or malformed word still counts, so it cannot hide a
+    disagreement. Only a null or missing word is no record.
+    """
+    fp = checklist.get("board_fingerprint") or {}
+    slips_fp = fp.get("slips") if isinstance(fp, dict) else None
+    gate = checklist.get("final_gate")
+    return [source["slips_state"]
+            for source in (slips_fp, fp, checklist, gate)
+            if isinstance(source, dict)
+            and source.get("slips_state") is not None]
+
+
+def _checklist_slips_state(checklist):
+    """Recorded slips state word, or None for a legacy checklist.
+
+    Disagreeing words return the first, and the fingerprint and
+    absent-refusal checks refuse the disagreement by name, so no
+    reader silently picks a winner.
+    """
+    states = _checklist_slips_states(checklist)
+    return states[0] if states else None
+
+
+def _slips_leg_count(doc):
+    """Legs plus singles across the slips document shapes."""
+    slips = doc.get("slips") if isinstance(doc, dict) else doc
+    total = 0
+    if isinstance(slips, list):
+        for slip in slips:
+            if isinstance(slip, dict):
+                if isinstance(slip.get("legs"), list):
+                    total += len(slip["legs"])
+                if isinstance(slip.get("singles"), list):
+                    total += len(slip["singles"])
+    elif isinstance(doc, dict):
+        for entry in doc.values():
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                total += len(entry["legs"])
+            elif isinstance(entry, list):
+                total += len(entry)
+    return total
+
+
+def _slips_shape_ok(doc):
+    """True when a parsed document is a slips document shape.
+
+    Mirrors the checklist writer rule: a slips list of entries
+    holding legs or singles lists, a category map beside scalar
+    metadata, or a bare list of slip entries. Anything else is
+    corrupt, never honestly empty.
+    """
+    def entry_ok(entry):
+        if not isinstance(entry, dict):
+            return False
+        seen = False
+        for key in ("legs", "singles"):
+            if key in entry:
+                seen = True
+                if not isinstance(entry[key], list) or not all(
+                        isinstance(leg, (dict, str))
+                        for leg in entry[key]):
+                    return False
+        return seen
+    if isinstance(doc, list):
+        return all(entry_ok(entry) for entry in doc)
+    if not isinstance(doc, dict):
+        return False
+    if "slips" in doc:
+        return isinstance(doc.get("slips"), list) and all(
+            entry_ok(entry) for entry in doc["slips"])
+    if not doc:
+        return True
+    categories = 0
+    for entry in doc.values():
+        if entry_ok(entry):
+            categories += 1
+        elif isinstance(entry, list) and all(
+                isinstance(leg, (dict, str)) for leg in entry):
+            categories += 1
+        elif isinstance(entry, (str, int, float, bool)) \
+                or entry is None:
+            continue
+        else:
+            return False
+    return categories > 0
+
+
+def _booking_record_names(run_dir):
+    """Every booking record filename present in the run folder.
+
+    Main and early booking files, journals and receipts all
+    count. Checklist names never count, pre-booking included.
+    """
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        raise
-    except (ValueError, UnicodeDecodeError, OSError) as exc:
-        raise ValueError("checklist %s is unreadable: %s" % (path, exc))
-    if isinstance(data, dict) and isinstance(data.get("items"), list):
-        return data
-    raise ValueError("checklist %s has no 'items' list" % path)
+        names = os.listdir(run_dir)
+    except OSError:
+        return []
+    return [name for name in names
+            if name.endswith(".json")
+            and name not in _FINAL_CHECKLIST_NAMES
+            and name not in _PREBOOKING_CHECKLIST_NAMES
+            and (name.startswith("booking")
+                 or name.startswith("early_booking"))]
+
+
+def _normalise_scan_text(text):
+    """Decode entities and remove invisible format characters.
+
+    A code split by a zero width, bidi, tag, selector or other
+    format character renders as one readable token, so scan and
+    strip copies remove every Unicode format character plus the
+    default ignorable selectors and joiners before matching.
+    """
+    decoded = str(text or "")
+    for _ in range(4):
+        unescaped = html.unescape(decoded)
+        if unescaped == decoded:
+            break
+        decoded = unescaped
+    ignorable = (
+        (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C),
+        (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+        (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F),
+        (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+        (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB),
+        (0xE0000, 0xE0FFF))
+    return "".join(
+        ch for ch in decoded
+        if unicodedata.category(ch) != "Cf"
+        and not any(lo <= ord(ch) <= hi for lo, hi in ignorable))
+
+
+def _assert_page_code_free(page_html):
+    """Refuse a withheld page carrying a code or slip link.
+
+    The page builder strips uppercase code tokens. This second
+    check catches lowercase code shapes and any SportyBet link
+    text the builder pattern misses, before the page is written.
+    The token label never carries the code itself.
+    """
+    found = []
+    # Visible text only: style colours and markup attributes are
+    # not codes a reader could use.
+    text = re.sub(r"<(style|script)\b.*?</\1>", " ", page_html,
+                  flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = _normalise_scan_text(text)
+    if "sportybet" in page_html.lower():
+        found.append("sportybet-link")
+    if re.search(r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])"
+                 r"[A-Za-z0-9]{6}\b", text):
+        # Uppercase shapes were already stripped or refused by
+        # the builder, so a remaining mixed token with a lower
+        # case letter is the gap this check closes.
+        for token in re.findall(r"\b[A-Za-z0-9]{6}\b", text):
+            if re.fullmatch(r"rule\d+", token):
+                continue
+            if any(c.isdigit() for c in token) \
+                    and any(c.islower() for c in token):
+                found.append("lowercase-code")
+                break
+    if found:
+        raise WithheldPageUnsafeError(
+            "WITHHELD page carries code-like content: %s"
+            % ", ".join(found), tokens=found)
+
+
+def _validator_state_problem(run_dir, run_date, checklist):
+    """Disagreement between validator result and checklist state."""
+    path = os.path.join(
+        run_dir, "validator_result_%s.json" % run_date)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return "dated validator result is unreadable"
+    if not isinstance(doc, dict):
+        return "dated validator result is not a record"
+    if doc.get("generation_id") and checklist.get("generation_id") \
+            and doc["generation_id"] != checklist["generation_id"]:
+        return ("validator result generation disagrees with "
+                "checklist generation")
+    if doc.get("slips_state") not in _SLIPS_STATES:
+        if _checklist_slips_state(checklist) is None \
+                and "slips_state" not in doc:
+            # Both records predate the state word: the legacy
+            # hash-only rule stands, no invented disagreement.
+            return None
+        return ("dated validator result carries no valid "
+                "slips_state word")
+    state = _checklist_slips_state(checklist)
+    if state is None:
+        if doc["slips_state"] in ("absent", "corrupt"):
+            return ("validator result slips_state %r beside a "
+                    "checklist with no state word"
+                    % doc["slips_state"])
+        return None
+    if doc["slips_state"] != state:
+        return ("validator result slips_state %r disagrees with "
+                "checklist slips_state %r"
+                % (doc["slips_state"], state))
+    return None
+
+
+def _final_gate(checklist):
+    """(gate record, malformed flag) for a checklist document."""
+    if "final_gate" not in checklist:
+        return {}, False
+    gate = checklist.get("final_gate")
+    if gate is None:
+        return {}, True
+    if not isinstance(gate, dict):
+        return {}, True
+    return gate, False
+
+
+_CODE_WORD_ALLOWLIST = frozenset({
+    "absent", "beside", "checks", "exists", "folder", "record",
+    "slips", "state", "title", "board", "gate", "clean",
+    "empty", "present", "corrupt", "blocked", "failing",
+    "evidence", "checklist", "withheld", "validator",
+    "report", "early", "main", "final", "failed",
+    "errors", "passed", "result", "status", "reason",
+    "oracle", "market", "closed", "during", "season", "window",
+    "before", "within", "across", "behind", "around",
+    "source", "method", "detail", "counts", "latest",
+    "engine", "bundle", "halves", "scored", "design",
+    "merged", "proven", "remain", "stands", "yields",
+    "aimode", "funnel", "share", "score", "fresh",
+    "priced", "corners", "under", "validate",
+    "cannot", "fields", "wiring", "signed", "verdict",
+    "second", "minute", "league", "player", "season"})
+
+
+def _strip_lowercase_codes(text):
+    """Remove lowercase code shapes from a dynamic page field.
+
+    Booking codes are six characters and pure letter codes exist,
+    so a six character token with a lowercase letter in evidence,
+    a title or a fix note is treated as code-like, apart from the
+    plain words the gate itself writes. The replacement is
+    visible so the page stays auditable.
+    """
+    def replace(match):
+        token = match.group(0)
+        if token.lower() in _CODE_WORD_ALLOWLIST \
+                or re.fullmatch(r"rule\d+", token):
+            return token
+        if any(c.isalpha() for c in token):
+            return "[code removed]"
+        return token
+    # Underscore counts as a separator here because the page
+    # builder renders it as a space, which would otherwise
+    # expose a six character folder-name segment as a token.
+    decoded = _normalise_scan_text(text)
+    return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
+                  r"(?![A-Za-z0-9])", replace, decoded)
+
+
+def _sanitise_failing(failing):
+    """Copy failing items with lowercase codes stripped."""
+    out = []
+    for item in failing:
+        if isinstance(item, dict):
+            item = dict(item)
+            for key in ("id", "title", "rule", "evidence"):
+                if item.get(key):
+                    item[key] = _strip_lowercase_codes(item[key])
+        out.append(item)
+    return out
+
+
+def _sanitise_summary(summary):
+    """Copy a checklist summary with code shapes stripped."""
+    if not isinstance(summary, dict):
+        return summary
+    def clean(value):
+        if isinstance(value, str):
+            return _strip_lowercase_codes(value)
+        if isinstance(value, dict):
+            return {_strip_lowercase_codes(k): clean(v)
+                    for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value]
+        return value
+    return {_strip_lowercase_codes(k): clean(v)
+            for k, v in summary.items()}
+
+
+def _assert_dynamic_code_free(failing, summary, *texts):
+    """Refuse the page when a dynamic field carries a code shape.
+
+    Stripping evidence would change the pinned unsafe page
+    contract: a code in a dynamic field escalates as
+    WITHHELD_PAGE_UNSAFE with no page sent. Plain gate words and
+    rule references are exempt. The run folder name is stripped
+    separately because a folder segment is not a code.
+    """
+    found = []
+
+    def scan(value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                scan(k)
+                scan(v)
+        elif isinstance(value, (list, tuple)):
+            for v in value:
+                scan(v)
+        elif isinstance(value, str):
+            decoded = _normalise_scan_text(value)
+            for token in re.findall(
+                    r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
+                    r"(?![A-Za-z0-9])", decoded):
+                if token.lower() in _CODE_WORD_ALLOWLIST \
+                        or re.fullmatch(r"rule\d+", token):
+                    continue
+                if any(c.isalpha() for c in token):
+                    found.append(token)
+
+    # Evidence prose is stripped for the page instead of refused,
+    # because plain six letter words are ordinary evidence. The
+    # identifier fields below refuse, so a code there escalates.
+    for item in failing or []:
+        if isinstance(item, dict):
+            scan(item.get("id"))
+    scan(summary)
+    for text in texts:
+        scan(text)
+    if found:
+        raise WithheldPageUnsafeError(
+            "WITHHELD page carries code-like content",
+            tokens=sorted(set(found)))
+
+
+def _fingerprint_files(checklist):
+    """Verdicts and slips filenames a checklist fingerprint binds."""
+    fp = checklist.get("board_fingerprint") or {}
+    if not isinstance(fp, dict):
+        return {}
+    out = {}
+    for key, out_key in (("verdicts", "verdicts_file"),
+                         ("slips", "slips_file")):
+        entry = fp.get(key)
+        if isinstance(entry, dict) \
+                and isinstance(entry.get("file"), str):
+            out[out_key] = entry["file"]
+    return out
+
+
+def _resolve_binding_problem(event, checklist):
+    """Pass and generation binding between event and checklist.
+
+    A checklist proves only the pass its fingerprint judged.
+    Early verdicts beside main slips, an early event cleared by
+    main fingerprint files, a main event cleared by early
+    fingerprint files, or generations that disagree all refuse.
+    Events written before fingerprint binding carry no
+    fingerprint_files record, so the verdict file name and the
+    generation carry the binding for those.
+    """
+    files = _fingerprint_files(checklist)
+    verdicts = files.get("verdicts_file", "")
+    slips = files.get("slips_file", "")
+    if verdicts and slips \
+            and verdicts.startswith("early_") \
+            != slips.startswith("early_"):
+        return ("checklist fingerprint mixes early and main "
+                "pass files")
+    if "fingerprint_files" in event \
+            and not isinstance(event["fingerprint_files"], dict):
+        return "withheld event fingerprint binding is malformed"
+    bound = event.get("fingerprint_files") or {}
+    if isinstance(bound, dict) and bound:
+        for key, value in bound.items():
+            if key not in ("verdicts_file", "slips_file") \
+                    or not isinstance(value, str):
+                return ("withheld event fingerprint binding "
+                        "is malformed")
+        for key, value in bound.items():
+            if files.get(key) != value:
+                return ("checklist fingerprint %s does not match "
+                        "the withheld event binding" % key)
+    event_verdict = str(event.get("verdict_file") or "")
+    if event_verdict.startswith("early_") and verdicts \
+            and not verdicts.startswith("early_"):
+        return ("early withheld event cannot clear on main "
+                "pass proof")
+    same_generation = bool(
+        event.get("generation_id")
+        and checklist.get("generation_id")
+        and event["generation_id"] == checklist["generation_id"])
+    if verdicts.startswith("early_") \
+            and not event_verdict.startswith("early_") \
+            and not same_generation:
+        return ("withheld event cannot clear on early "
+                "pass proof")
+    if event.get("generation_id") \
+            and checklist.get("generation_id") \
+            and event["generation_id"] \
+            != checklist["generation_id"]:
+        return "checklist generation does not match the event"
+    return None
 
 
 def _atomic_write_json(path, obj):
@@ -245,29 +693,70 @@ def _event_path(run_dir, run_date):
 
 def _load_event(path):
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        doc = json.load(f)
+    if not isinstance(doc, dict):
+        raise ValueError("withheld event is not a record")
+    for key in ("failing_checks", "fix_attempts"):
+        if key in doc and not isinstance(doc[key], list):
+            raise ValueError(
+                "withheld event %s is not a list" % key)
+    return doc
 
 
 def _fingerprint_failure(run_dir, checklist):
     """Slice 7: a checklist that cannot prove it describes the
     current verdicts/slips is itself a blocking gate failure.
     Missing fingerprint was vacuous ok: a stale all-PASS checklist
-    read as no gate failure for a board it never checked."""
+    read as no gate failure for a board it never checked.
+
+    Slips state is judged beside the hash. Absent is truthful only
+    with a null hash and no slips file on disk. Present, empty and
+    corrupt each need the hash to match and the file content to
+    agree with the word, so no state can borrow another state's
+    proof. A legacy checklist with no state word keeps the old
+    hash-only rule."""
     fp = checklist.get("board_fingerprint") or {}
+    state = _checklist_slips_state(checklist)
     for key, default in (("verdicts", "verdicts.json"),
                          ("slips", "slips.json")):
         # Early checklists fingerprint early_verdicts.json /
         # early_slips.json; honour the recorded filename (basename
         # only, fail closed on any path) instead of assuming the
         # main-board names (16 Dec 2026 early withheld false FAIL).
-        fname = (fp.get(key) or {}).get("file") or default
-        if fname != os.path.basename(fname):
+        entry = fp.get(key) if isinstance(fp, dict) else None
+        if not isinstance(entry, dict):
+            entry = {}
+        fname = entry.get("file") or default
+        if not isinstance(fname, str) \
+                or fname != os.path.basename(fname):
             return "%s fingerprint file %r is not a plain filename" \
                 % (key, fname)
-        want = ((fp.get(key) or {}).get("sha256"))
+        want = entry.get("sha256")
         path = os.path.join(run_dir, fname)
+        if key == "slips":
+            states = _checklist_slips_states(checklist)
+            if any(s != states[0] for s in states[1:]):
+                return "slips_state records disagree in checklist"
+            if state is not None and state not in _SLIPS_STATES:
+                return "unknown slips_state %r in checklist" % (state,)
+            if state == "absent":
+                if want:
+                    return ("absent slips state carries a hash in "
+                            "board_fingerprint")
+                if os.path.lexists(path):
+                    return ("absent slips state claimed while %s "
+                            "exists" % fname)
+                continue
+        if want is not None and not isinstance(want, str):
+            return "%s hash in board_fingerprint is not text" % key
         if not want:
             return "no %s hash in board_fingerprint" % key
+        if os.path.islink(path):
+            real = os.path.realpath(path)
+            root = os.path.realpath(run_dir)
+            if os.path.commonpath([real, root]) != root:
+                return ("%s is a link outside the run folder"
+                        % fname)
         if not os.path.isfile(path):
             return "%s missing, checklist fingerprint unverifiable" % fname
         with open(path, "rb") as fh:
@@ -275,6 +764,95 @@ def _fingerprint_failure(run_dir, checklist):
         if got != want:
             return ("%s hash %s does not match checklist "
                     "fingerprint %s" % (fname, got[:12], want[:12]))
+        if key == "slips" and state is not None:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                shape_ok = _slips_shape_ok(doc)
+            except (OSError, ValueError):
+                doc, shape_ok = None, False
+            if state == "corrupt":
+                if shape_ok:
+                    return ("corrupt slips state claimed but %s "
+                            "parses as a slips document" % fname)
+            elif not shape_ok:
+                return ("%s slips state claimed but %s is not a "
+                        "readable slips document" % (state, fname))
+            elif state == "empty" and _slips_leg_count(doc):
+                return ("empty slips state claimed but %s carries "
+                        "legs" % fname)
+            elif state == "present" and not _slips_leg_count(doc):
+                return ("present slips state claimed but %s carries "
+                        "no legs" % fname)
+    return None
+
+
+def _record_present(run_dir, names):
+    """True when any named record exists with real content.
+
+    An empty object, empty list or empty slips list is no record.
+    An unreadable file counts as present, because its content
+    cannot be proven empty.
+    """
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            return True
+        if doc not in ({}, [], {"slips": []}, None):
+            return True
+    return False
+
+
+def _absent_state_refusal(run_dir, checklist, failing):
+    """Reason absent slips state must refuse emission, or None.
+
+    Absent is accepted only beside blocking failures with codes
+    absent and booking absent. Beside codes, a booking receipt, a
+    clean checklist, a slips file on disk or a hash, the absent
+    claim contradicts the run folder and emission refuses by
+    name. Missing never means empty.
+    """
+    states = _checklist_slips_states(checklist)
+    if "absent" not in states:
+        return None
+    if any(s != states[0] for s in states[1:]):
+        return "slips_state records disagree in checklist"
+    fp = checklist.get("board_fingerprint") or {}
+    slips_fp = fp.get("slips") if isinstance(fp, dict) else None
+    if not isinstance(slips_fp, dict):
+        slips_fp = {}
+    fname = slips_fp.get("file") or "slips.json"
+    if slips_fp.get("sha256"):
+        return "absent slips state carries a hash"
+    if not isinstance(fname, str) \
+            or fname != os.path.basename(fname):
+        return ("absent slips state with a fingerprint file "
+                "that is not a plain filename")
+    if os.path.lexists(os.path.join(run_dir, fname)):
+        return "absent slips state claimed while %s exists" % fname
+    if _record_present(run_dir, ("codes.json", "early_codes.json")):
+        return "absent slips state beside codes present"
+    if _record_present(run_dir, _booking_record_names(run_dir)):
+        return "absent slips state beside a booking receipt present"
+    core = [it for it in failing
+            if it.get("id") != "checklist-fingerprint"
+            and not _is_booking_pending(it)
+            and it.get("id") not in _PREBOOKING_PENDING_IDS]
+    gate, gate_malformed = _final_gate(checklist)
+    if gate.get("blocked") or gate_malformed \
+            or ("summary" in checklist
+                and not isinstance(
+                    checklist.get("summary"), dict)) \
+            or checklist.get("validator_result_write_failure"):
+        core = core or [{"id": "checklist-final-gate"}]
+    if not core:
+        return ("absent slips state beside a clean checklist "
+                "with no blocking failure")
     return None
 
 
@@ -561,9 +1139,13 @@ def _withheld_event_state(run_dir, run_date):
             event.get("status") == "fixed":
         return None
     raw = event.get("failing_checks") or []
+    if not isinstance(raw, list):
+        return None
     items = []
     for entry in raw:
-        if isinstance(entry, dict) and entry.get("id"):
+        if isinstance(entry, dict) \
+                and isinstance(entry.get("id"), str) \
+                and entry["id"]:
             items.append(entry)
         elif str(entry).strip():
             items.extend(_code_items([str(entry)],
@@ -601,8 +1183,12 @@ def _no_code_slips(run_dir):
         if not isinstance(slip, dict):
             return None, None
         legs = slip.get("legs")
-        if legs:
+        singles = slip.get("singles")
+        if legs or singles:
             return False, None
+        if singles is not None \
+                and not isinstance(singles, list):
+            return None, None
         if not isinstance(legs, list) or \
                 not str(slip.get("empty_reason") or "").strip():
             return None, None
@@ -874,7 +1460,8 @@ def _print_no_code(run_date, verifier_name, summary):
     print("NO-CODE: %s board: the verifier passed (%s) and every "
           "slip is honestly empty, so there is no code to book and "
           "nothing is withheld. %s"
-          % (run_date, verifier_name, summary))
+          % (run_date, _strip_lowercase_codes(verifier_name),
+             _strip_lowercase_codes(summary)))
 
 
 def _generation_state(run_dir, run_date, verdict_file=None):
@@ -889,6 +1476,7 @@ def _generation_state(run_dir, run_date, verdict_file=None):
     names = (
         prefix + "verdicts.json", prefix + "slips.json",
         prefix + "arbiter_record.json", "checklist.json",
+        verdict_file or "checklist.json",
         "release_gate.json", "suite_result.json",
         prefix + "engine_selfcheck_result_%s.json" % run_date,
         prefix + "verifier_result_%s.json" % run_date)
@@ -899,13 +1487,59 @@ def _generation_state(run_dir, run_date, verdict_file=None):
         return None, str(exc)
 
 
+def _load_gate_checklist(run_dir):
+    """Checklist the emitter may judge, with its filename.
+
+    The final checklist wins whenever it exists. A pre-booking
+    variant is used only when no final checklist exists and it
+    carries a real blocking failure beside the six lawful
+    pre-booking pending items. A clean pre-booking record is not
+    gate evidence for emission, so FileNotFoundError sends the
+    caller to its verifier and preflight paths instead.
+    """
+    try:
+        return _load_checklist_named(run_dir, _FINAL_CHECKLIST_NAMES)
+    except FileNotFoundError:
+        if _record_present(
+                run_dir, ("codes.json", "early_codes.json")) \
+                or _record_present(
+                    run_dir, _booking_record_names(run_dir)):
+            # Codes or booking records mean the board moved past
+            # the pre-booking pass. Its failure is stale evidence
+            # and must not emit beside a booked board.
+            raise FileNotFoundError(
+                "pre-booking checklist is stale beside codes or "
+                "booking records")
+        checklist, name = _load_checklist_named(
+            run_dir, _PREBOOKING_CHECKLIST_NAMES)
+        failing = gate_failure_items(checklist.get("items", []),
+                                     checklist=checklist)
+        core = [it for it in failing
+                if it.get("id") not in _PREBOOKING_PENDING_IDS
+                and not _is_booking_pending(it)]
+        gate, gate_malformed = _final_gate(checklist)
+        if gate.get("blocked") or gate_malformed \
+                or checklist.get("validator_result_write_failure") \
+                or ("summary" in checklist
+                    and not isinstance(
+                        checklist.get("summary"), dict)) \
+                or _checklist_slips_state(checklist) in (
+                    "corrupt", "absent"):
+            return checklist, name
+        if not core:
+            raise FileNotFoundError(
+                "pre-booking checklist %s carries no blocking "
+                "failure beside its lawful pending items" % name)
+        return checklist, name
+
+
 def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                    ledger_path=None, chat_id="chat"):
     verdict_file = "checklist.json"
     checklist_summary = None
     verifier = None
     try:
-        checklist = _load_checklist(run_dir)
+        checklist, verdict_file = _load_gate_checklist(run_dir)
     except FileNotFoundError:
         # No checklist yet: the verifier/withheld record is the
         # gate evidence. A withheld record emits the page naming
@@ -946,7 +1580,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                           "clean verifier record %s does not prove "
                           "an empty no-code board; cannot certify "
                           "what shipped"
-                          % (run_dir, verifier["name"]),
+                          % (_strip_lowercase_codes(run_dir),
+                             _strip_lowercase_codes(verifier["name"])),
                           file=sys.stderr)
                     return 1
         elif (event_state := _withheld_event_state(
@@ -971,7 +1606,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                 if source is not None]
             if not sources and preflight is None:
                 print("ERROR: no checklist.json in %s; cannot tell "
-                      "what failed" % run_dir, file=sys.stderr)
+                      "what failed" % _strip_lowercase_codes(run_dir),
+                      file=sys.stderr)
                 return 1
             failing = []
             verdict_file = "completeness_coverage_record.json"
@@ -982,12 +1618,65 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             if not failing and preflight is not None:
                 failing, verdict_file = preflight
     except ValueError as exc:
-        print("ERROR: %s" % exc, file=sys.stderr)
+        print("ERROR: %s" % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     else:
         checklist_summary = checklist.get("summary")
         failing = gate_failure_items(checklist.get("items", []),
                                      checklist=checklist)
+        if verdict_file in _PREBOOKING_CHECKLIST_NAMES:
+            # The six lawful pre-booking pending items are never
+            # named as the cause. Only the real failure emits.
+            failing = [it for it in failing
+                       if it.get("id")
+                       not in _PREBOOKING_PENDING_IDS]
+        refusal = _absent_state_refusal(run_dir, checklist, failing)
+        if refusal:
+            print("ERROR: emission refused, %s" % _strip_lowercase_codes(refusal),
+                  file=sys.stderr)
+            # Internal sentinel: cmd_emit maps this to exit 1
+            # without trying the explicit blocker fallback, so a
+            # hard blockers record can never defeat the refusal.
+            return 5
+        gate, gate_malformed = _final_gate(checklist)
+        summary_malformed = "summary" in checklist \
+            and not isinstance(checklist_summary, dict)
+        if summary_malformed:
+            checklist_summary = None
+        if gate.get("blocked") or gate_malformed \
+                or summary_malformed \
+                or checklist.get("validator_result_write_failure"):
+            failing = failing + [{
+                "id": "checklist-final-gate",
+                "title": "Checklist final gate blocked",
+                "rule": "blocking: a checklist that records its "
+                        "own block withholds, never passes",
+                "blocking": True, "status": "FAIL",
+                "evidence": str(
+                    checklist.get(
+                        "validator_result_write_failure")
+                    or ("final_gate record is malformed"
+                        if gate_malformed else
+                        "summary record is malformed"
+                        if summary_malformed else
+                        "final_gate.blocked is true"))}]
+        if _checklist_slips_state(checklist) == "corrupt":
+            failing = failing + [{
+                "id": "slips-state-corrupt",
+                "title": "Slips file is corrupt",
+                "rule": "blocking: corrupt slips withhold, "
+                        "never pass as empty",
+                "blocking": True, "status": "FAIL",
+                "evidence": "slips_state is corrupt"}]
+        validator_problem = _validator_state_problem(
+            run_dir, run_date, checklist)
+        if validator_problem:
+            failing = failing + [{
+                "id": "validator-state-disagreement",
+                "title": "Validator result state agrees",
+                "rule": "blocking: state records must agree",
+                "blocking": True, "status": "FAIL",
+                "evidence": validator_problem}]
         fp_problem = _fingerprint_failure(run_dir, checklist)
         if fp_problem:
             failing = [{"id": "checklist-fingerprint",
@@ -996,7 +1685,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                                 "checklist withholds, never passes",
                         "blocking": True, "status": "FAIL",
                         "evidence": fp_problem}] + failing
-    if verdict_file == "checklist.json":
+    if verdict_file in _FINAL_CHECKLIST_NAMES:
         design = _design_checker_failure_items(run_dir)
         if design is not None:
             failing = failing + design[0]
@@ -1055,7 +1744,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         failing = [it for it in failing
                    if not _is_booking_pending(it)]
     if not failing:
-        print("no gate failure in %s; nothing withheld" % run_dir)
+        print("no gate failure in %s; nothing withheld"
+          % _strip_lowercase_codes(run_dir))
         return 2
     generation_id, generation_conflict = _generation_state(
         run_dir, run_date, verdict_file)
@@ -1168,6 +1858,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         "checklist_summary": checklist_summary,
         "generation_id": generation_id,
         "generation_conflict": generation_conflict,
+        "fingerprint_files": _fingerprint_files(
+            locals().get("checklist") or {}),
         "fix_attempts": attempts,
         "fixed": False,
         "fixed_at_utc": None,
@@ -1183,14 +1875,20 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         page_path = os.path.join(run_dir, "withheld.html")
         # Render before opening the file: an unsafe page must
         # leave no withheld.html behind for a later send to pick up.
+        _assert_dynamic_code_free(
+            failing, checklist_summary, artifact, fix_note,
+            verdict_file, generation_id)
         page_html = build_withheld_html(
             run_date=run_date,
-            run_dir_name=os.path.basename(
-                os.path.abspath(run_dir)),
-            artifact=artifact, failing=failing,
+            run_dir_name=_strip_lowercase_codes(
+                os.path.basename(os.path.abspath(run_dir))),
+            artifact=artifact,
+            failing=_sanitise_failing(failing),
             summary=checklist_summary,
-            checklist_path=verdict_file, fix_note=fix_note,
+            checklist_path=verdict_file,
+            fix_note=fix_note,
             generation_id=generation_id)
+        _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
         # Lane 131: the event binds the exact page bytes, the
@@ -1229,13 +1927,13 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         event["ledger_notice"] = _record_notice_best_effort(
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
             "WITHHELD_PAGE_UNSAFE: page NOT sent (code-like tokens: %s)"
-            % ", ".join(exc.tokens), chat_id=chat_id,
+            % "code-like", chat_id=chat_id,
             source_file=event_file,
             source_sha256=event["bound_sha256"],
             source_byte_length=event["bound_byte_length"],
             dedupe_content={"event_type": "WITHHELD_PAGE_UNSAFE",
                             "artifact": artifact,
-                            "tokens": sorted(exc.tokens),
+                            "tokens": ["code-like"],
                             "generation_id": generation_id,
                             "generation_conflict": generation_conflict,
                             "failing": _failing_identity(failing),
@@ -1245,11 +1943,12 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
               "%s failed its code-free self-check (tokens: %s) and was "
               "NOT sent. Event %s updated; fix the checklist evidence "
               "that carried a code and re-emit."
-              % (run_date, ", ".join(exc.tokens),
+              % (run_date, "code-like",
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print("ERROR: could not build withheld page: %s" % exc,
+        print("ERROR: could not build withheld page: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
     event["ledger_notice"] = _record_notice_best_effort(
@@ -1271,12 +1970,12 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         return 4
     print("WITHHELD: %s board, %d failing check%s"
           % (run_date, len(failing), "" if len(failing) == 1 else "s"))
-    for it in failing:
+    for it in _sanitise_failing(failing):
         print("  - %s: %s. Evidence: %s"
               % (it.get("id"), it.get("title"),
                  str(it.get("evidence") or "")[:160]))
     print("Artifact withheld: %s (no selections, no slip codes in this "
-          "message)." % artifact)
+          "message)." % _strip_lowercase_codes(artifact))
     print("A fix is underway; the next watcher window runs at 06:25 after "
           "the 06:00 delivery (22:45 after the 22:00 early pass). If the "
           "gate clears, the fixed board follows "
@@ -1304,6 +2003,10 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     """
     code = _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                           ledger_path=ledger_path, chat_id=chat_id)
+    if code == 5:
+        # Absent-state refusal. The explicit blocker fallback
+        # must never convert this into an emission.
+        return 1
     if code != 1:
         return code
     explicit = _explicit_blockers(run_dir)
@@ -1370,6 +2073,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              "status": b.get("status"),
              "evidence": b.get("evidence")} for b in explicit],
         "checklist_summary": None,
+        "fingerprint_files": {},
         "generation_id": generation_id,
         "generation_conflict": generation_conflict,
         "fix_attempts": attempts,
@@ -1380,12 +2084,19 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     }
     _atomic_write_json(event_file, event)
     try:
+        _assert_dynamic_code_free(
+            explicit, None, artifact, fix_note,
+            "hard_blockers.json", generation_id)
         page_html = build_withheld_html(
             run_date=run_date,
-            run_dir_name=os.path.basename(os.path.abspath(run_dir)),
-            artifact=artifact, failing=explicit, summary=None,
-            checklist_path="hard_blockers.json", fix_note=fix_note,
+            run_dir_name=_strip_lowercase_codes(
+                os.path.basename(os.path.abspath(run_dir))),
+            artifact=artifact,
+            failing=_sanitise_failing(explicit), summary=None,
+            checklist_path="hard_blockers.json",
+            fix_note=fix_note,
             generation_id=generation_id)
+        _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
     except WithheldPageUnsafeError as exc:
@@ -1408,14 +2119,14 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date,
             event_file,
             "WITHHELD_PAGE_UNSAFE: page NOT sent (code-like "
-            "tokens: %s)" % ", ".join(exc.tokens),
+            "tokens: %s)" % "code-like",
             chat_id=chat_id, source_file=event_file,
             source_sha256=event["bound_sha256"],
             source_byte_length=event["bound_byte_length"],
             dedupe_content={
                 "event_type": "WITHHELD_PAGE_UNSAFE",
                 "artifact": artifact,
-                "tokens": sorted(exc.tokens),
+                "tokens": ["code-like"],
                 "generation_id": generation_id,
                 "generation_conflict": generation_conflict,
                 "failing": _failing_identity(explicit),
@@ -1426,11 +2137,12 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
               "(tokens: %s) and was NOT sent. Event %s updated; "
               "fix the checklist evidence that carried a code "
               "and re-emit."
-              % (run_date, ", ".join(exc.tokens),
+              % (run_date, "code-like",
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print("ERROR: could not build withheld page: %s" % exc,
+        print("ERROR: could not build withheld page: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
     event["page"] = "withheld.html"
@@ -1457,7 +2169,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     print("WITHHELD: %s board, %d failing check%s"
           % (run_date, len(explicit),
              "" if len(explicit) == 1 else "s"))
-    for b in explicit:
+    for b in _sanitise_failing(explicit):
         print("  - %s: %s" % (b.get("id"), b.get("title")))
     print("Event: %s" % os.path.basename(event_file))
     return 0
@@ -1465,34 +2177,77 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
 def cmd_resolve(run_dir, run_date, superseded_by):
     event_file = _event_path(run_dir, run_date)
     if not os.path.exists(event_file):
-        print("ERROR: no withheld event %s to resolve" % event_file,
+        print("ERROR: no withheld event %s to resolve" % _strip_lowercase_codes(event_file),
               file=sys.stderr)
         return 1
     try:
         event = _load_event(event_file)
     except (ValueError, OSError) as exc:
-        print("ERROR: withheld event unreadable: %s" % exc, file=sys.stderr)
+        print("ERROR: withheld event unreadable: %s"
+              % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     # 20 Dec 2026 P0: resolve is proof-gated, never free text alone.
     # The corrected board must have a passing, fingerprinted
     # checklist before the event may clear.
     try:
-        checklist = _load_checklist(run_dir)
+        checklist, checklist_name = _load_checklist_named(
+            run_dir, _FINAL_CHECKLIST_NAMES)
     except (ValueError, OSError) as exc:
-        print("ERROR: resolve refused, checklist unreadable: %s" % exc,
+        print("ERROR: resolve refused, checklist unreadable: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
-    if checklist is None:
-        print("ERROR: resolve refused, no checklist.json proof in %s"
-              % run_dir, file=sys.stderr)
+    if checklist_name == "early_checklist.json":
+        # The legacy early final name clears only an early event,
+        # or an event bound to the same generation. It must never
+        # clear a main board withheld event by accident.
+        event_verdict = str(event.get("verdict_file") or "")
+        same_generation = bool(
+            event.get("generation_id")
+            and checklist.get("generation_id")
+            and event["generation_id"]
+            == checklist["generation_id"])
+        if not event_verdict.startswith("early_") \
+                and not same_generation:
+            print("ERROR: resolve refused, early checklist does "
+                  "not bind to this withheld event",
+                  file=sys.stderr)
+            return 1
+    binding_problem = _resolve_binding_problem(event, checklist)
+    if binding_problem:
+        print("ERROR: resolve refused, %s" % _strip_lowercase_codes(binding_problem),
+              file=sys.stderr)
         return 1
     failing = gate_failure_items(checklist.get("items", []),
                                  checklist=checklist)
     fp_problem = _fingerprint_failure(run_dir, checklist)
+    if _checklist_slips_state(checklist) in ("absent", "corrupt"):
+        # A checklist with no slips file, or a corrupt one, is not
+        # proof a corrected board shipped, however clean its rows.
+        print("ERROR: resolve refused, slips state is %s"
+              % _checklist_slips_state(checklist), file=sys.stderr)
+        return 1
+    gate, gate_malformed = _final_gate(checklist)
+    summary = checklist.get("summary")
+    if gate.get("blocked") or gate_malformed \
+            or ("summary" in checklist
+                and not isinstance(summary, dict)) \
+            or checklist.get("validator_result_write_failure"):
+        print("ERROR: resolve refused, checklist final gate is "
+              "blocked", file=sys.stderr)
+        return 1
+    validator_problem = _validator_state_problem(
+        run_dir, run_date, checklist)
+    if validator_problem:
+        print("ERROR: resolve refused, %s" % _strip_lowercase_codes(validator_problem),
+              file=sys.stderr)
+        return 1
     if failing or fp_problem:
         print("ERROR: resolve refused, gate still failing: %s%s"
-              % (", ".join(str(i.get("id")) for i in failing),
-                 ("; " + fp_problem) if fp_problem else ""),
+              % (", ".join(_strip_lowercase_codes(i.get("id"))
+                           for i in failing),
+                 ("; " + _strip_lowercase_codes(fp_problem))
+                 if fp_problem else ""),
               file=sys.stderr)
         return 1
     if not str(superseded_by or "").strip():
@@ -1505,7 +2260,8 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     event["superseded_by"] = superseded_by
     _atomic_write_json(event_file, event)
     print("withheld event %s marked fixed (superseded by %s)"
-          % (os.path.basename(event_file), superseded_by))
+          % (os.path.basename(event_file),
+             _strip_lowercase_codes(superseded_by)))
     return 0
 
 
@@ -1513,12 +2269,14 @@ def cmd_record_attempt(run_dir, run_date, note):
     event_file = _event_path(run_dir, run_date)
     if not os.path.exists(event_file):
         print("ERROR: no withheld event %s to record an attempt on"
-              % event_file, file=sys.stderr)
+              % _strip_lowercase_codes(event_file),
+              file=sys.stderr)
         return 1
     try:
         event = _load_event(event_file)
     except (ValueError, OSError) as exc:
-        print("ERROR: withheld event unreadable: %s" % exc, file=sys.stderr)
+        print("ERROR: withheld event unreadable: %s"
+              % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     event.setdefault("fix_attempts", []).append(
         {"at_utc": _now_iso(), "note": note})
@@ -1561,6 +2319,13 @@ def main(argv=None):
         base = os.path.basename(os.path.abspath(args.run_dir))
         run_date = base if len(base) == 10 and base[4] == "-" \
             and base[7] == "-" else _today_wat()
+    try:
+        from datetime import date as _date
+        _date.fromisoformat(run_date)
+    except (ValueError, TypeError):
+        print("ERROR: run date is not a valid date",
+              file=sys.stderr)
+        return 1
     if args.resolve:
         return cmd_resolve(args.run_dir, run_date, args.superseded_by
                            or "corrected board delivered")
