@@ -1196,7 +1196,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // only the contributing fields, honest neighbours survive.
   const refs = [];
   const ref = (obj, key, fallback = null) => {
-    if (obj && typeof obj[key] === 'string') {
+    if (obj && typeof obj[key] === 'string'
+      && obj[key] !== 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.') {
       refs.push({ text: obj[key], scrub: () => { obj[key] = fallback; } });
     }
   };

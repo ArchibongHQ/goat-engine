@@ -541,6 +541,22 @@ export const scrubServedPayload = (root, codes) => {
     'Clean slips ship short or empty, never padded.',
     'Coverage is stated from the board audit, never estimated.',
     'No board published yet. Empty is honest, never padded.',
+    'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
+    'Daily report for your plan. Empty categories ship empty, never padded.',
+    'Empty today: no clean legs qualified. Ships empty, never padded.',
+    'Empty today: ships empty, never padded.',
+    'Empty today: the recorded code was invalid, so no code or link is shown. Ships empty, never padded.',
+    'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.',
+    'Featured 12 is not served on this tier or board state. Nothing is padded.',
+    'No slip codes on your tier today. Clean categories ship empty, never padded.',
+    'empty: below floor or no clean legs, never padded',
+    'Alias refused: target must be a booked row with the same code.',
+    'free_trial_summary', 'unknown_tier', 'no_board_published',
+    'withheld', 'published', 'empty', 'whatsapp_only',
+    'Your one Free Trial 3 odds code, sent the day after signup. It stays on your dashboard for 24 hours, then disappears.',
+    'Your one Free Trial code has already been shown. It is not shown again.',
+    'Your one Free Trial code has had its 24 hours and is gone.',
+    'No 3 odds code to send today, so this day does not use the reveal. The next coded day is the one reveal day. Nothing is padded.',
     INVALID_CODE_LABEL,
     ...BOARD_51_DEFS.map((d) => d.name),
     ...FEATURED12_DEFS.map(([, n]) => n)]);
@@ -1144,7 +1160,9 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'shortfallReason')
         ?? readField(slip, 'reason') ?? readField(slip, 'label'), 240);
     const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target');
-    const slipJoin = codePhrasing([shortfallReason === INVALID_CODE_LABEL ? null : shortfallReason,
+    const slipJoin = codePhrasing([shortfallReason === INVALID_CODE_LABEL
+      || shortfallReason === 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.'
+      ? null : shortfallReason,
       ...legs.flatMap((l) => [l.fixture, l.market, l.outcome,
         l.specifier])].filter(Boolean).join(' '));
     return { key, name, status, code,
