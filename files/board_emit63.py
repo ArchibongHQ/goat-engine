@@ -224,16 +224,6 @@ def _subentries(reg, slip, booking, claims):
     return out
 
 
-def _find_claim(claim_id, local, booking):
-    if claim_id in local:
-        return local[claim_id]
-    record = (booking or {}).get(claim_id) or {}
-    if record.get("reload_exact") is True and record.get("code"):
-        return {"code": record["code"], "link": record.get("link"),
-                "booking_outcome": "booked_exact_reload"}
-    return None
-
-
 _CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
