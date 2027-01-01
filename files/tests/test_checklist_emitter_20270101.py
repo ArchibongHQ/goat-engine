@@ -562,6 +562,25 @@ class ReviewRound3Tests(unittest.TestCase):
         self.assertIsNotNone(emit_withheld._validator_state_problem(
             tmp, "2027-01-01", doc))
 
+    def test_entity_encoded_code_stripped(self):
+        self.assertNotIn(
+            "abcdef", emit_withheld._strip_lowercase_codes(
+                "code &#97;bcdef here"))
+
+    def test_malformed_event_fields_refused_at_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "withheld_2027-01-01.json")
+            with open(path, "w") as fh:
+                json.dump({"failing_checks": 3,
+                           "fix_attempts": "bad"}, fh)
+            with self.assertRaises(ValueError):
+                emit_withheld._load_event(path)
+
+    def test_invalid_run_date_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(emit_withheld.main(
+                [tmp, "--run-date", "abcdef"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

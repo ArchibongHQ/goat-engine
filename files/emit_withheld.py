@@ -54,6 +54,7 @@ recorded in the event's ``ledger_notice`` field instead.
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -465,8 +466,14 @@ def _strip_lowercase_codes(text):
     # Underscore counts as a separator here because the page
     # builder renders it as a space, which would otherwise
     # expose a six character folder-name segment as a token.
+    decoded = str(text or "")
+    for _ in range(4):
+        unescaped = html.unescape(decoded)
+        if unescaped == decoded:
+            break
+        decoded = unescaped
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
-                  r"(?![A-Za-z0-9])", replace, str(text or ""))
+                  r"(?![A-Za-z0-9])", replace, decoded)
 
 
 def _sanitise_failing(failing):
@@ -614,6 +621,10 @@ def _load_event(path):
         doc = json.load(f)
     if not isinstance(doc, dict):
         raise ValueError("withheld event is not a record")
+    for key in ("failing_checks", "fix_attempts"):
+        if key in doc and not isinstance(doc[key], list):
+            raise ValueError(
+                "withheld event %s is not a list" % key)
     return doc
 
 
@@ -1526,7 +1537,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             if not failing and preflight is not None:
                 failing, verdict_file = preflight
     except ValueError as exc:
-        print("ERROR: %s" % exc, file=sys.stderr)
+        print("ERROR: %s" % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     else:
         checklist_summary = checklist.get("summary")
@@ -1540,7 +1551,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                        not in _PREBOOKING_PENDING_IDS]
         refusal = _absent_state_refusal(run_dir, checklist, failing)
         if refusal:
-            print("ERROR: emission refused, %s" % refusal,
+            print("ERROR: emission refused, %s" % _strip_lowercase_codes(refusal),
                   file=sys.stderr)
             # Internal sentinel: cmd_emit maps this to exit 1
             # without trying the explicit blocker fallback, so a
@@ -1789,7 +1800,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             artifact=_strip_lowercase_codes(artifact),
             failing=_sanitise_failing(failing),
             summary=_sanitise_summary(checklist_summary),
-            checklist_path=verdict_file,
+            checklist_path=_strip_lowercase_codes(verdict_file),
             fix_note=_strip_lowercase_codes(fix_note),
             generation_id=_strip_lowercase_codes(generation_id) if generation_id else generation_id)
         _assert_page_code_free(page_html)
@@ -1811,7 +1822,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         # watcher still has a trigger, and the escalation is recorded in
         # the ledger as a notice — the page itself never goes out.
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
-        event["unsafe_tokens"] = ["code-like"]
+        event["unsafe_tokens"] = exc.tokens
         event["page"] = None
         event["page_sha256"] = None
         event["page_byte_length"] = None
@@ -1851,7 +1862,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print("ERROR: could not build withheld page: %s" % exc,
+        print("ERROR: could not build withheld page: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
     event["ledger_notice"] = _record_notice_best_effort(
@@ -2001,7 +2013,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         _atomic_write_bytes(page_path, page_bytes)
     except WithheldPageUnsafeError as exc:
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
-        event["unsafe_tokens"] = ["code-like"]
+        event["unsafe_tokens"] = exc.tokens
         event["page"] = None
         event["page_sha256"] = None
         event["page_byte_length"] = None
@@ -2041,7 +2053,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
-        print("ERROR: could not build withheld page: %s" % exc,
+        print("ERROR: could not build withheld page: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
     event["page"] = "withheld.html"
@@ -2082,7 +2095,8 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     try:
         event = _load_event(event_file)
     except (ValueError, OSError) as exc:
-        print("ERROR: withheld event unreadable: %s" % exc, file=sys.stderr)
+        print("ERROR: withheld event unreadable: %s"
+              % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     # 20 Dec 2026 P0: resolve is proof-gated, never free text alone.
     # The corrected board must have a passing, fingerprinted
@@ -2091,7 +2105,8 @@ def cmd_resolve(run_dir, run_date, superseded_by):
         checklist, checklist_name = _load_checklist_named(
             run_dir, _FINAL_CHECKLIST_NAMES)
     except (ValueError, OSError) as exc:
-        print("ERROR: resolve refused, checklist unreadable: %s" % exc,
+        print("ERROR: resolve refused, checklist unreadable: %s"
+              % _strip_lowercase_codes(exc),
               file=sys.stderr)
         return 1
     if checklist_name == "early_checklist.json":
@@ -2112,7 +2127,7 @@ def cmd_resolve(run_dir, run_date, superseded_by):
             return 1
     binding_problem = _resolve_binding_problem(event, checklist)
     if binding_problem:
-        print("ERROR: resolve refused, %s" % binding_problem,
+        print("ERROR: resolve refused, %s" % _strip_lowercase_codes(binding_problem),
               file=sys.stderr)
         return 1
     failing = gate_failure_items(checklist.get("items", []),
@@ -2136,13 +2151,15 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     validator_problem = _validator_state_problem(
         run_dir, run_date, checklist)
     if validator_problem:
-        print("ERROR: resolve refused, %s" % validator_problem,
+        print("ERROR: resolve refused, %s" % _strip_lowercase_codes(validator_problem),
               file=sys.stderr)
         return 1
     if failing or fp_problem:
         print("ERROR: resolve refused, gate still failing: %s%s"
-              % (", ".join(str(i.get("id")) for i in failing),
-                 ("; " + fp_problem) if fp_problem else ""),
+              % (", ".join(_strip_lowercase_codes(i.get("id"))
+                           for i in failing),
+                 ("; " + _strip_lowercase_codes(fp_problem))
+                 if fp_problem else ""),
               file=sys.stderr)
         return 1
     if not str(superseded_by or "").strip():
@@ -2169,7 +2186,8 @@ def cmd_record_attempt(run_dir, run_date, note):
     try:
         event = _load_event(event_file)
     except (ValueError, OSError) as exc:
-        print("ERROR: withheld event unreadable: %s" % exc, file=sys.stderr)
+        print("ERROR: withheld event unreadable: %s"
+              % _strip_lowercase_codes(exc), file=sys.stderr)
         return 1
     event.setdefault("fix_attempts", []).append(
         {"at_utc": _now_iso(), "note": note})
@@ -2212,6 +2230,13 @@ def main(argv=None):
         base = os.path.basename(os.path.abspath(args.run_dir))
         run_date = base if len(base) == 10 and base[4] == "-" \
             and base[7] == "-" else _today_wat()
+    try:
+        from datetime import date as _date
+        _date.fromisoformat(run_date)
+    except (ValueError, TypeError):
+        print("ERROR: run date is not a valid date",
+              file=sys.stderr)
+        return 1
     if args.resolve:
         return cmd_resolve(args.run_dir, run_date, args.superseded_by
                            or "corrected board delivered")
