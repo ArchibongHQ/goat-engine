@@ -121,6 +121,55 @@ function featured12Cards(featured){
     || fragments.some((a, i) => fragments.slice(i, i + 3).join('|')
       === 'feel|ing|lucky');
 };
+
+const crossRowIdentityKeys = (rows) => {
+  const fragments = [];
+  (rows || []).forEach((slip, index) => {
+    if (!slip || typeof slip !== 'object') return;
+    const key = slip.key ?? slip.category;
+    if (key === 'slot12_pending_category'
+      && !slip.booking_code && !slip.code
+      && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)) return;
+    const collect = (v, depth = 0) => {
+      if (depth > 20 || fragments.length > 2000) return;
+      if (typeof v === 'string') {
+        for (const w of v.match(/[A-Za-z]+/g) || []) {
+          if (['whats', 'app', 'what', 'sapp', 'slot', 'twelve',
+              'named', 'exception', 'external', 'dispatch', 'feeling',
+              'lucky', 'feel', 'ing'].includes(w.toLowerCase())) {
+            fragments.push([w.toLowerCase(), index,
+              typeof key === 'string'
+                ? key.toLowerCase().replace(/^featured12[:_]/, '')
+                : key]);
+          }
+        }
+      } else if (Array.isArray(v)) {
+        for (const x of v) collect(x, depth + 1);
+      } else if (v && typeof v === 'object') {
+        for (const x of Object.values(v)) collect(x, depth + 1);
+      }
+    };
+    collect(slip);
+  });
+  const pairs = new Set(['whats|app', 'app|whats', 'what|sapp',
+    'sapp|what', 'slot|twelve', 'twelve|slot', 'named|exception',
+    'exception|named', 'external|dispatch', 'dispatch|external',
+    'feeling|lucky', 'lucky|feeling']);
+  const marked = new Set();
+  fragments.forEach(([a, i, ka], n) => {
+    const next = fragments[n + 1];
+    if (next && next[1] !== i && pairs.has(`${a}|${next[0]}`)) {
+      marked.add(ka); marked.add(next[2]);
+    }
+    const triple = fragments.slice(n, n + 3);
+    if (triple.length === 3
+      && triple.map((f) => f[0]).join('|') === 'feel|ing|lucky'
+      && new Set(triple.map((f) => f[1])).size > 1) {
+      triple.forEach((f) => marked.add(f[2]));
+    }
+  });
+  return marked;
+};
  // Registry allowlist, never a denylist: only the twelve named
  // rows render, under their canonical names. feeling_lucky_whatsapp
  // is not a row and slot 12 is a named exception, so neither can
@@ -660,6 +709,9 @@ const digitSequenceLawful = (match, field) => {
       || (whole === '0' && frac.length === 3));
   }
   if (struct) {
+    if (field === 'specifier' && chunks.length === 1
+        && chunks[0] === ':' && groups.length === 2
+        && groups.every((g) => g.length <= 2)) return true;
     if (['fixture', 'home', 'away', 'league'].includes(field)
         && chunks.length === 1 && chunks[0] === ':'
         && groups.length === 2 && groups[0].length <= 2
@@ -689,7 +741,8 @@ const digitSequenceLawful = (match, field) => {
   return false;
 };
 const digitSequenceCode = (text, field) => {
-  let folded = foldConfusables(String(text));
+  let folded = foldConfusables(String(text))
+    .replace(/\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+\d{4})?\b/gi, ' odds ');
   if (!LEG_STRUCT_FIELDS.has(field)) {
     folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
     folded = folded.replace(/\b[WDL]\d\b/g, ' odds ')
@@ -706,9 +759,11 @@ const scrubDigitSequences = (text, field) => {
       .replace(/\b\d+\s+wins\s+from\s+\d+\b/gi, ' odds ')
       .replace(/(?<![\d.])\d-\d(?![\d.])/g, ' odds ')
       .replace(/\b[WDL]{3,}\b/g, ' odds ')
-      .replace(/\b\d+\s+wins?,\s*\d+\s+draws?,\s*\d+\s+loss(?:es)?\b/gi, ' odds ')
+      .replace(/\bform\s+(?:[WDL]\s+){2,}[WDL]\b/gi, ' odds ')
+      .replace(/\b\d+\s+wins?,?\s+\d+\s+draws?,?\s+\d+\s+loss(?:es)?\b/gi, ' odds ')
       .replace(/\b\d+\s+from\s+\d+\b/gi, ' odds ')
-      .replace(/\bin\s+\d+\s+of\s+last\s+\d+\b/gi, ' odds ');
+      .replace(/\bin\s+\d+\s+of\s+last\s+\d+\b/gi, ' odds ')
+      .replace(/\bin\s+last\s+\d+\b/gi, ' odds ');
   }
   if (field === 'league') {
     folded = folded.trim().replace(
@@ -716,10 +771,10 @@ const scrubDigitSequences = (text, field) => {
       'odds');
   }
   if (field === 'specifier') {
-    folded = folded.trim().replace(/^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$/i, 'odds');
+    folded = folded.trim().replace(/^(?:(?:total|hcp)=[+-]?\d{1,2}(?:\.(?:0|00|25|5|50|75))?|hcp=\d{1,2}:\d{1,2})$/i, 'odds');
   }
   folded = folded.replace(/\b\d{1,2}:\d{2}\b/g, ' odds ')
-    .replace(/\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:\s+\d{4})?\b/gi, ' odds ')
+    .replace(/\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+\d{4})?\b/gi, ' odds ')
     .replace(/\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{4}\b/gi, ' odds ');
   return folded.replace(/(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~'|\\]+\s*\d+)+(?![A-Za-z0-9])/g,
     (m) => (digitSequenceLawful(m, field) ? ' odds ' : m));
@@ -985,11 +1040,18 @@ const classifyCodeRefuse = (slip, rowCode) => {
               || codeTokens(x).some((tok) => /[A-Za-z]/.test(tok)
                 && /\d/.test(tok) && !/^[0-9a-f]{8}$/.test(tok)
                 && tok !== 'g1')
-              || codeTokens(x).some((tok, i, toks) => i + 1 < toks.length
-                && /^[A-Za-z]{2,}$/.test(tok)
-                && !['gen', 'early', 'main', 'late', 'board', 'date']
-                  .includes(tok.toLowerCase())
-                && /^\d{2,}$/.test(toks[i + 1])))))) return true;
+              || codeTokens(x).filter((tok) => !['v', 'vs', 'x',
+                  'versus', 'at', 'and', 'the', 'against']
+                  .includes(tok.toLowerCase()))
+                .some((tok, i, toks) => i + 1 < toks.length
+                  && ((/^[A-Za-z]{2,}$/.test(tok)
+                    && !['gen', 'early', 'main', 'late', 'board', 'date']
+                      .includes(tok.toLowerCase())
+                    && /^\d{2,}$/.test(toks[i + 1]))
+                  || (/^\d{2,}$/.test(tok)
+                    && /^[A-Za-z]{2,}$/.test(toks[i + 1])
+                    && !['gen', 'early', 'main', 'late', 'board', 'date']
+                      .includes(toks[i + 1].toLowerCase())))))))) return true;
         const known0 = KNOWN_BY_CTX[ctx];
         if (['bookingCode', 'booking_code_alias', 'alias_code'].includes(k)
             && x !== null && x !== undefined && x !== ''
@@ -1242,6 +1304,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
  const forgedBoard=slips.some(x=>x&&typeof x==='object'&&((x.key==='slot12_pending_category'&&(x.booking_code||x.code||['BOOKED','SHORT_SHIPPED'].includes(x.status)))));
  const dupKeys=new Set();const firstByKey={};
  for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??x.name)){const dk=(()=>{const nk=defs.find(d=>d[1]===x.name)?.[0];const raw=x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??nk;return typeof raw==='string'?raw.toLowerCase().replace(/^featured12[:_]/,''):raw})();if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
+ for(const k of crossRowIdentityKeys(slips))dupKeys.add(k);
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
@@ -1296,7 +1359,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
     if(!l||typeof l!=='object'||Array.isArray(l))return '';
     const fixture=safeText(l.fixture),market=safeText(l.market);
     const outcome=l.outcome==null?null:safeText(String(l.outcome));
-    const specifier=l.specifier==null?null:safeText(String(l.specifier));
+    const specifier=l.specifier==null?null:(/^(?:(?:total|hcp)=[+-]?\d{1,2}(?:\.(?:0|00|25|5|50|75))?|hcp=\d{1,2}:\d{1,2})$/i.test(String(l.specifier).trim())?String(l.specifier).trim():safeText(String(l.specifier)));
     if(!fixture||!market||!(Number.isFinite(l.odds)&&l.odds>1))return '';
     if(l.outcome!=null&&!outcome)return '';
     if(l.specifier!=null&&!specifier)return '';

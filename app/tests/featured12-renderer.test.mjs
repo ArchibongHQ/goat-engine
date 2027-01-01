@@ -2412,12 +2412,16 @@ test('round38 specifier shapes and prose', () => {
     key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
     legs: [leg()], ...over })]).includes('TEST09');
   for (const patch of [{ legs: [leg({ specifier: 12 })] },
+      { legs: [leg({ specifier: 'total=123456' })] },
+      { legs: [leg({ specifier: 'hcp=123456' })] },
+      { legs: [leg({ specifier: 'total=12345' })] },
       { legs: [leg({ specifier: true })] }]) {
     assert.equal(served(row(patch)), null, JSON.stringify(patch));
     assert.equal(client(patch), false, JSON.stringify(patch));
   }
   for (const [specifier, outcome] of [['total=1.5', 'Over 1.5'],
-      ['hcp=-0.25', 'Home -0.25'], ['total=2.50', 'Over 2.5']]) {
+      ['hcp=-0.25', 'Home -0.25'], ['hcp=0:1', 'Home -1'],
+      ['hcp=1:0', 'Away -1'], ['total=2.50', 'Over 2.5']]) {
     assert.equal(served(row({ legs: [leg({ specifier, outcome })] })),
       'TEST09', specifier);
     assert.equal(client({ legs: [leg({ specifier, outcome })] }),
@@ -2428,6 +2432,9 @@ test('round38 specifier shapes and prose', () => {
       'clean sheets in 4 of last 5 today',
       'date 1 January 2027 today',
       'form 3 wins, 1 draw, 1 loss today',
+      'form W W D L W today', 'date January 1, 2027 today',
+      'clean sheets in last 5 today',
+      'form 3 wins 1 draw 1 loss today',
       'clean sheet rate 60 percent today']) {
     assert.equal(served(row({ legs: [leg({ narrative_summary: value })] })),
       'TEST09', value);
@@ -2447,6 +2454,13 @@ test('round39 generation pair filler', () => {
     key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
     legs: [leg()], ...over })]).includes('TEST09');
   for (const patch of [{ generation_id: 'xyz-123' },
+      { generation_id: '123-xyz' }, { generation_id: '123-abc' },
+      { generation_id: '12-xyz' }, { generation_id: '1234-xyz' },
+      { generation_id: '123-xy' }, { generation_id: '123_xyz' },
+      { generation_id: '123.xyz' }, { generation_id: 'xyz-v-123' },
+      { generation_id: 'xyz-x-123' }, { generation_id: '123-v-xyz' },
+      { generation_id: '123-vs-xyz' },
+      { generation_id: 'xyz-versus-123' },
       { legs: [leg({ fixture: 'Abc v Home' })] },
       { legs: [leg({ fixture: 'XYZ v Bodo' })] },
       { legs: [leg({ fixture: 'Abc v Chelsea' })] },
@@ -2499,5 +2513,29 @@ test('round40 league digits cross segment identity', () => {
         leg({ fixture: 'Named v Chelsea' })] }]) {
     assert.equal(served(row(patch)), null, JSON.stringify(patch));
     assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+});
+
+test('round41 cross row identity fragments', () => {
+  const leg = (fixture) => ({ fixture, market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8, bookie_odds: 1.8 });
+  const row = (key, name, slot, code, fixture) => ({ key, name,
+    row_id: 'featured12_' + key, section: 'featured12', slot,
+    source_key: key, status: 'BOOKED', booking_code: code,
+    code, legs: [leg(fixture)] });
+  for (const [first, second] of [['Whats', 'App'], ['Slot', 'Twelve'],
+      ['Named', 'Exception'], ['External', 'Dispatch'],
+      ['Feeling', 'Lucky'], ['App', 'Whats']]) {
+    const rows = [
+      row('single_pick', 'Single Pick (Anchor)', 1, 'TEST09',
+        first + ' v Chelsea'),
+      row('double_pick', 'Double Pick', 4, 'TEST66',
+        second + ' v Chelsea')];
+    const served = cleanFeatured12({ slips: rows }).slips;
+    assert.equal(served[0].code, null, first + '|' + second);
+    assert.equal(served[3].code, null, first + '|' + second);
+    const html = clientCards(rows);
+    assert.equal(html.includes('TEST09'), false, first + '|' + second);
+    assert.equal(html.includes('TEST66'), false, first + '|' + second);
   }
 });

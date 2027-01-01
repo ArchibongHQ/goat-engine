@@ -1843,12 +1843,17 @@ class ReviewRound12(unittest.TestCase):
             return f.render_featured12_html({"slips": [r]})
 
         for patch in ({"legs": [leg(specifier=12)]},
+                      {"legs": [leg(specifier="total=123456")]},
+                      {"legs": [leg(specifier="hcp=123456")]},
+                      {"legs": [leg(specifier="total=12345")]},
                       {"legs": [leg(specifier=True)]},
                       {"family": datetime.datetime(2027, 1, 1)}):
             with self.subTest(patch=patch):
                 self.assertNotIn("TEST09", render(row(**patch)))
         for specifier, outcome in (("total=1.5", "Over 1.5"),
                                    ("hcp=-0.25", "Home -0.25"),
+                                   ("hcp=0:1", "Home -1"),
+                                   ("hcp=1:0", "Away -1"),
                                    ("total=2.50", "Over 2.5")):
             with self.subTest(specifier=specifier):
                 self.assertIn("TEST09", render(row(legs=[
@@ -1859,6 +1864,10 @@ class ReviewRound12(unittest.TestCase):
                       "clean sheets in 4 of last 5 today",
                       "date 1 January 2027 today",
                       "form 3 wins, 1 draw, 1 loss today",
+                      "form W W D L W today",
+                      "date January 1, 2027 today",
+                      "clean sheets in last 5 today",
+                      "form 3 wins 1 draw 1 loss today",
                       "clean sheet rate 60 percent today"):
             with self.subTest(value=value):
                 self.assertIn("TEST09", render(row(legs=[
@@ -1886,6 +1895,18 @@ class ReviewRound12(unittest.TestCase):
 
         for patch in (
                 {"generation_id": "xyz-123"},
+                {"generation_id": "123-xyz"},
+                {"generation_id": "123-abc"},
+                {"generation_id": "12-xyz"},
+                {"generation_id": "1234-xyz"},
+                {"generation_id": "123-xy"},
+                {"generation_id": "123_xyz"},
+                {"generation_id": "123.xyz"},
+                {"generation_id": "xyz-v-123"},
+                {"generation_id": "xyz-x-123"},
+                {"generation_id": "123-v-xyz"},
+                {"generation_id": "123-vs-xyz"},
+                {"generation_id": "xyz-versus-123"},
                 {"legs": [leg(fixture="Abc v Home")]},
                 {"legs": [leg(fixture="XYZ v Bodo")]},
                 {"legs": [leg(fixture="Abc v Chelsea")]},
@@ -1952,3 +1973,43 @@ class ReviewRound12(unittest.TestCase):
                           leg(fixture="Named v Chelsea")]}):
             with self.subTest(patch=patch):
                 self.assertNotIn("TEST09", render(row(**patch)))
+
+    def test_round41_cross_row_identity_fragments(self):
+        def leg(fixture):
+            return {"fixture": fixture, "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+
+        def row(key, name, slot, code, fixture):
+            return {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key,
+                    "type": "single" if key == "single_pick"
+                    else "accumulator",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg(fixture)]}
+
+        for first, second in (("Whats", "App"), ("Slot", "Twelve"),
+                              ("Named", "Exception"),
+                              ("External", "Dispatch"),
+                              ("Feeling", "Lucky"),
+                              ("App", "Whats")):
+            with self.subTest(first=first, second=second):
+                html = f.render_featured12_html({"slips": [
+                    row("single_pick", "Single Pick (Anchor)", 1,
+                        "TEST09", first + " v Chelsea"),
+                    row("double_pick", "Double Pick", 4,
+                        "TEST66", second + " v Chelsea")]})
+                self.assertNotIn("TEST09", html)
+                self.assertNotIn("TEST66", html)
+        html = f.render_featured12_html({"slips": [
+            row("single_pick", "Single Pick (Anchor)", 1,
+                "TEST09", "Arsenal v Chelsea"),
+            {"key": "slot12_pending_category",
+             "name": "Featured Slot 12",
+             "row_id": "featured12_slot12_pending_category",
+             "section": "featured12", "slot": 12,
+             "source_key": "slot12_pending_category",
+             "type": "named_exception",
+             "status": "NAMED_EXCEPTION", "legs": []}]})
+        self.assertIn("TEST09", html)

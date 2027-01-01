@@ -543,6 +543,10 @@ def _digit_sequence_lawful(match,field):
         return not struct and ((len(whole)==1 and len(frac)==2)
             or (whole=="0" and len(frac)==3))
     if struct:
+        if field=="specifier" and len(chunks)==1 \
+                and chunks[0]==":" and len(groups)==2 \
+                and all(len(g)<=2 for g in groups):
+            return True
         if field in ("fixture","home","away","league") \
                 and len(chunks)==1 and chunks[0]==":" \
                 and len(groups)==2 and len(groups[0])<=2 \
@@ -578,6 +582,9 @@ def _digit_sequence_lawful(match,field):
     return False
 def _digit_sequence_code(text,field):
     folded=_fold_confusables(str(text))
+    folded=re.sub(
+        r"\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+\d{4})?\b",
+        " odds ",folded,flags=re.I)
     if field not in _LEG_STRUCT_FIELDS:
         folded=re.sub(r"\b\d+(?:\.\d+)?\s*(?:%|percent\b)",
                       " odds ",folded,flags=re.I)
@@ -597,21 +604,26 @@ def _scrub_digit_sequences(text,field):
                       " odds ",folded,flags=re.I)
         folded=re.sub(r"(?<![\d.])\d-\d(?![\d.])"," odds ",folded)
         folded=re.sub(r"\b[WDL]{3,}\b"," odds ",folded)
-        folded=re.sub(r"\b\d+\s+wins?,\s*\d+\s+draws?,\s*\d+\s+loss(?:es)?\b",
+        folded=re.sub(r"\bform\s+(?:[WDL]\s+){2,}[WDL]\b",
+                      " odds ",folded,flags=re.I)
+        folded=re.sub(r"\b\d+\s+wins?,?\s+\d+\s+draws?,?\s+\d+\s+loss(?:es)?\b",
                       " odds ",folded,flags=re.I)
         folded=re.sub(r"\b\d+\s+from\s+\d+\b"," odds ",folded,
                       flags=re.I)
         folded=re.sub(r"\bin\s+\d+\s+of\s+last\s+\d+\b",
                       " odds ",folded,flags=re.I)
+        folded=re.sub(r"\bin\s+last\s+\d+\b"," odds ",folded,flags=re.I)
     if field=="league":
         folded=re.sub(r"^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round)\s+\d{1,3})$",
                       "odds",folded.strip(),flags=re.I)
     if field=="specifier":
-        folded=re.sub(r"^(?:total|hcp)=[+-]?\d+(?:\.\d+)?$",
-                      "odds",folded.strip(),flags=re.I)
+        folded=re.sub(
+            r"^(?:(?:total|hcp)=[+-]?\d{1,2}"
+            r"(?:\.(?:0|00|25|5|50|75))?|hcp=\d{1,2}:\d{1,2})$",
+            "odds",folded.strip(),flags=re.I)
     folded=re.sub(r"\b\d{1,2}:\d{2}\b"," odds ",folded)
     folded=re.sub(
-        r"\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:\s+\d{4})?\b",
+        r"\b(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+\d{4})?\b",
         " odds ",folded,flags=re.I)
     folded=re.sub(
         r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\s+\d{4}\b",
@@ -863,13 +875,26 @@ def _classify_code_refuse(slip):
                                    r"[0-9a-f]{8}",tok)
                                and tok not in ("g1",)
                                for tok in _code_tokens(x))
-                        or any(a.isalpha() and len(a)>=2
-                               and a.lower() not in (
-                                   "gen","early","main","late",
-                                   "board","date")
-                               and b.isdigit() and len(b)>=2
-                               for a,b in zip(_code_tokens(x),
-                                              _code_tokens(x)[1:]))))):
+                        or any(
+                               (a.isalpha() and len(a)>=2
+                                and a.lower() not in (
+                                    "gen","early","main","late",
+                                    "board","date")
+                                and b.isdigit() and len(b)>=2)
+                               or (a.isdigit() and len(a)>=2
+                                   and b.isalpha() and len(b)>=2
+                                   and b.lower() not in (
+                                       "gen","early","main","late",
+                                       "board","date"))
+                               for a,b in zip(
+                                   [t for t in _code_tokens(x)
+                                    if t.lower() not in (
+                                        "v","vs","x","versus","at",
+                                        "and","the","against")],
+                                   [t for t in _code_tokens(x)
+                                    if t.lower() not in (
+                                        "v","vs","x","versus","at",
+                                        "and","the","against")][1:]))))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 _short_val=isinstance(x,bool) and (
@@ -2161,6 +2186,52 @@ def _duplicate_disagree_keys(slips):
             first[key]=slip
     return dup
 
+def _cross_row_fragment_indexes(slips):
+    """Row indexes whose identity fragments pair across rows.
+
+    Round 40 refused fragments split inside one row. The same
+    fragments split across neighbouring cards still spell the
+    forbidden identity on the rendered board, so both rows lose
+    their code. The lawful slot 12 named-exception row is exempt.
+    """
+    fragments=[]
+    for index,slip in enumerate(slips or []):
+        if not isinstance(slip,dict): continue
+        if slip.get("key")=="slot12_pending_category" and not (
+                slip.get("booking_code") or slip.get("code")
+                or slip.get("status") in ("BOOKED","SHORT_SHIPPED")):
+            continue
+        def collect(v,depth=0):
+            if depth>20 or len(fragments)>2000: return
+            if isinstance(v,str):
+                for w in re.findall(r"[A-Za-z]+",
+                                    _fold_confusables(v)):
+                    if w.lower() in ("whats","app","what","sapp",
+                            "slot","twelve","named","exception",
+                            "external","dispatch","feeling","lucky",
+                            "feel","ing"):
+                        fragments.append((w.lower(),index))
+            elif isinstance(v,dict):
+                for x in v.values(): collect(x,depth+1)
+            elif isinstance(v,(list,tuple)):
+                for x in v: collect(x,depth+1)
+        collect(slip)
+    pairs={("whats","app"),("app","whats"),("what","sapp"),
+           ("sapp","what"),("slot","twelve"),("twelve","slot"),
+           ("named","exception"),("exception","named"),
+           ("external","dispatch"),("dispatch","external"),
+           ("feeling","lucky"),("lucky","feeling")}
+    marked=set()
+    for (a,i),(b,j) in zip(fragments,fragments[1:]):
+        if i!=j and (a,b) in pairs:
+            marked.add(i); marked.add(j)
+    for n in range(len(fragments)-2):
+        words=[fragments[n+k][0] for k in range(3)]
+        indexes={fragments[n+k][1] for k in range(3)}
+        if words==["feel","ing","lucky"] and len(indexes)>1:
+            marked.update(indexes)
+    return marked
+
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
@@ -2169,12 +2240,13 @@ def render_featured12_html(board):
                 '<p>Unavailable. No code.</p></section>')
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen_keys=set(); dup_keys=_duplicate_disagree_keys(slips)
+    cross_rows=_cross_row_fragment_indexes(slips)
     forged_board=any(isinstance(x,dict) and (
             x.get("key")=="slot12_pending_category" and (
                 x.get("booking_code") or x.get("code")
                 or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
         for x in slips)
-    for slip in slips:
+    for index,slip in enumerate(slips):
         if isinstance(slip,dict) and slip.get("key") in SLOT:
             if slip["key"] in seen_keys: continue
             seen_keys.add(slip["key"])
@@ -2185,7 +2257,7 @@ def render_featured12_html(board):
         if forged_board:
             slip=_refuse_row(dict(slip),
               "forged featured row, refused")
-        elif slip.get("key") in dup_keys:
+        elif slip.get("key") in dup_keys or index in cross_rows:
             slip=_refuse_row(dict(slip),
               "duplicate featured row, refused")
         elif _is_named_exception_row(slip):
@@ -2249,7 +2321,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
                 or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
         for x in result.get("slips") or [])
     dup_keys=_duplicate_disagree_keys(result.get("slips") or [])
-    for slip in result.get("slips") or []:
+    cross_rows=_cross_row_fragment_indexes(result.get("slips") or [])
+    for index,slip in enumerate(result.get("slips") or []):
         if not isinstance(slip,dict):
             continue
         if slip.get("key") in SLOT:
@@ -2260,7 +2333,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
         if forged_board:
             _refuse_row(slip,"forged featured row, refused")
             continue
-        if slip.get("key") in dup_keys:
+        if slip.get("key") in dup_keys or index in cross_rows:
             _refuse_row(slip,"duplicate featured row, refused")
             continue
         if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):

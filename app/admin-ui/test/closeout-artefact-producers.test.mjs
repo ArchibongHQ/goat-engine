@@ -1635,6 +1635,12 @@ test('round38 specifier shapes receipts', () => {
     generation_id: 'g1', booking_reload_exact: true }];
   const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
   assert.equal(ok(row({ legs: [leg({ specifier: 12 })] })), false);
+  assert.equal(ok(row({ legs: [leg({
+    specifier: 'total=123456' })] })), false);
+  assert.equal(ok(row({ legs: [leg({
+    specifier: 'hcp=123456' })] })), false);
+  assert.equal(ok(row({ legs: [leg({ specifier: 'hcp=0:1' })] })), true);
+  assert.equal(ok(row({ legs: [leg({ specifier: 'hcp=1:0' })] })), true);
   assert.equal(ok(row({ legs: [leg({ specifier: 'total=1.5' })] })), true);
   assert.equal(ok(row({ legs: [leg({
     narrative_summary: 'form WWDLW today' })] })), true);
@@ -1651,6 +1657,12 @@ test('round39 generation pair filler receipts', () => {
     generation_id: 'g1', booking_reload_exact: true }];
   const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
   assert.equal(ok(row({ generation_id: 'xyz-123' })), false);
+  for (const generation of ['123-xyz', '123-abc', '12-xyz', '1234-xyz',
+      '123-xy', '123_xyz', '123.xyz', 'xyz-v-123', 'xyz-x-123',
+      '123-v-xyz', '123-vs-xyz', 'xyz-versus-123']) {
+    assert.equal(ok(row({ generation_id: generation })), false,
+      generation);
+  }
   assert.equal(ok(row({ legs: [leg({ fixture: 'Abc v Home' })] })), false);
   assert.equal(ok(row({ legs: [leg({ reason: 'Abc Home' })] })), false);
   assert.equal(ok(row({ generation_id: 'g1' })), true);
@@ -1671,4 +1683,26 @@ test('round40 league digits cross segment receipts', () => {
     leg({ league: 'Exception' })] })), false);
   assert.equal(ok(row({ legs: [leg({ fixture: 'Whats v Chelsea' }),
     leg({ fixture: 'App v Chelsea' })] })), false);
+});
+
+test('round41 cross row identity fragments receipts', () => {
+  const leg = (fixture) => ({ fixture, market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8 });
+  const row = (key, code, fixture) => ({ key, status: 'BOOKED',
+    code, legs: [leg(fixture)] });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloads = [
+    { category: 'featured12:single_pick', code: 'TEST09',
+      generation_id: 'g1', booking_reload_exact: true },
+    { category: 'featured12:double_pick', code: 'TEST66',
+      generation_id: 'g1', booking_reload_exact: true }];
+  for (const [first, second] of [['Whats', 'App'], ['Slot', 'Twelve'],
+      ['Named', 'Exception'], ['External', 'Dispatch'],
+      ['Feeling', 'Lucky']]) {
+    assert.equal(produceBookingReceipts(mk([
+      row('single_pick', 'TEST09', first + ' v Chelsea'),
+      row('double_pick', 'TEST66', second + ' v Chelsea')]),
+    reloads).ok, false, first + '|' + second);
+  }
 });
