@@ -601,7 +601,10 @@ class ReviewBlockTests(unittest.TestCase):
             self._teams(tmp)
             counts = {}
             def runner(cmd, **kw):
-                name = pathlib.Path(cmd[1]).name
+                # Understat now runs through the priming wrapper;
+                # count it as the fetch_xg step it executes.
+                name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                        else pathlib.Path(cmd[1]).name)
                 counts[name] = counts.get(name, 0) + 1
                 if name == "fetch_xg_fallback.py":
                     return FakeProc(1, stderr="[WinError 32] .tmp in use")
@@ -973,6 +976,241 @@ class ReviewFixes20261230(unittest.TestCase):
             self.assertEqual(o._env_cap("ORACLE_XG_FALLBACK_MAX_TEAMS",40),0)
     def test_seed_hashes_enforced(self):
         self.assertTrue(o.verify_seed_hashes())
+
+class StructuredFunnelInterpreterTests(unittest.TestCase):
+    """Browser tiers must run under an interpreter with Playwright.
+
+    Regression: 1 Jan 2027 chain ran system Python without the
+    package, so Understat, FotMob and Sofascore all answered zero
+    while a provisioned venv with matching Chromium sat unused.
+    """
+
+    def _fake_venv(self, root, with_playwright=True):
+        venv = pathlib.Path(root) / "venv"
+        (venv / "bin").mkdir(parents=True)
+        python = venv / "bin" / "python"
+        python.write_text("", encoding="utf-8")
+        if with_playwright:
+            pkg = (venv / "lib" / "python3.12" / "site-packages"
+                   / "playwright")
+            pkg.mkdir(parents=True)
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+        return python
+
+    def test_oracle_python_prefers_env_candidate_with_playwright(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._fake_venv(tmp)
+            old = os.environ.get("ORACLE_XG_PYTHON")
+            try:
+                os.environ["ORACLE_XG_PYTHON"] = str(python)
+                self.assertEqual(o.oracle_python(), str(python))
+            finally:
+                if old is None:
+                    os.environ.pop("ORACLE_XG_PYTHON", None)
+                else:
+                    os.environ["ORACLE_XG_PYTHON"] = old
+
+    def test_oracle_python_rejects_candidate_without_playwright(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            python = self._fake_venv(tmp, with_playwright=False)
+            old = os.environ.get("ORACLE_XG_PYTHON")
+            try:
+                os.environ["ORACLE_XG_PYTHON"] = str(python)
+                self.assertNotEqual(o.oracle_python(), str(python))
+            finally:
+                if old is None:
+                    os.environ.pop("ORACLE_XG_PYTHON", None)
+                else:
+                    os.environ["ORACLE_XG_PYTHON"] = old
+
+    def test_chain_browser_steps_use_resolved_interpreter(self):
+        from unittest import mock
+        seen = []
+
+        def runner(cmd, **kwargs):
+            name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                    else pathlib.Path(cmd[1]).name)
+            seen.append((cmd[0], name))
+            return FakeProc(0, stdout="0/0 teams matched")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = pathlib.Path(tmp)
+            xgdir = run_dir / ".tmp" / "xg"
+            xgdir.mkdir(parents=True)
+            (xgdir / "teams_today.txt").write_text(
+                "Arsenal\tPremier League\n", encoding="utf-8")
+            (xgdir / "team_xg_table.json").write_text(
+                json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
+                                         "src": "understat"}}),
+                encoding="utf-8")
+            with mock.patch.dict(os.environ,
+                                 {o.AI_MODE_OWNER_ENV:
+                                  o.ORACLE_AI_MODE_OWNER}), \
+                    mock.patch.object(o, "oracle_python",
+                                      return_value="/sentinel/python"):
+                o.run_oracle_chain(run_dir, runner=runner, retries=0,
+                                   retry_delay=0)
+        browser_steps = {"fetch_xg.py", "fetch_fotmob_xg.py",
+                         "fetch_sofascore.py", "fetch_xg_fallback.py"}
+        checked = {name for _, name in seen if name in browser_steps}
+        self.assertEqual(checked, browser_steps)
+        for interpreter, name in seen:
+            if name in browser_steps:
+                self.assertEqual(interpreter, "/sentinel/python", name)
+
+    def test_child_env_defaults_browsers_path(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            cache = home / ".cache" / "ms-playwright"
+            cache.mkdir(parents=True)
+            staging = pathlib.Path(tmp)
+            old = os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+            try:
+                with mock.patch.object(pathlib.Path, "home",
+                                       return_value=home):
+                    env = o._child_env(staging)
+            finally:
+                if old is not None:
+                    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = old
+            self.assertEqual(env.get("PLAYWRIGHT_BROWSERS_PATH"),
+                             str(cache))
+
+    def test_understat_step_names_current_seasons(self):
+        seen = []
+
+        def runner(cmd, **kwargs):
+            seen.append(list(cmd))
+            return FakeProc(0, stdout="0/0 teams matched")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = pathlib.Path(tmp)
+            xgdir = run_dir / ".tmp" / "xg"
+            xgdir.mkdir(parents=True)
+            (xgdir / "teams_today.txt").write_text(
+                "Arsenal\tPremier League\n", encoding="utf-8")
+            (xgdir / "team_xg_table.json").write_text(
+                json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
+                                         "src": "understat"}}),
+                encoding="utf-8")
+            o.run_oracle_chain(run_dir, runner=runner,
+                               board_date="2027-01-01", retries=0,
+                               retry_delay=0)
+        understat = seen[0]
+        self.assertIn("--seasons", understat)
+        seasons = understat[understat.index("--seasons") + 1:]
+        self.assertEqual(seasons[:2], ["2025", "2026"])
+
+    def test_primed_urlopen_adds_referer_and_cookie(self):
+        import http.cookiejar
+        import urllib.request
+        jar = http.cookiejar.CookieJar()
+        cookie = http.cookiejar.Cookie(
+            0, "session", "abc", None, False, "understat.com", True,
+            False, "/", True, False, None, False, None, None, {})
+        jar.set_cookie(cookie)
+        captured = {}
+
+        def original(req, timeout=None):
+            captured["referer"] = req.get_header("Referer")
+            captured["cookie"] = req.get_header("Cookie")
+            return FakeProc(0)
+
+        patched = o._primed_urlopen(original, jar)
+        req = urllib.request.Request(
+            "https://understat.com/getLeagueData/EPL/2026")
+        patched(req, timeout=5)
+        self.assertEqual(
+            captured["referer"],
+            "https://understat.com/league/EPL/2026")
+        self.assertIn("session=abc", captured["cookie"] or "")
+
+    def test_empty_playwright_package_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "bin" / "python"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("", encoding="utf-8")
+            pkg = (root / "lib" / "python3.12" / "site-packages"
+                   / "playwright")
+            pkg.mkdir(parents=True)
+            self.assertFalse(o._interpreter_has_playwright(str(exe)))
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            self.assertTrue(o._interpreter_has_playwright(str(exe)))
+
+    def test_relative_env_interpreter_rejected(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ,
+                             {o.ORACLE_PYTHON_ENV: "relative/python"}):
+            self.assertNotEqual(o.oracle_python(), "relative/python")
+
+    def test_env_venv_symlink_judged_at_venv_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            python = self._fake_venv(str(root), with_playwright=True)
+            link = root / "venv" / "bin" / "python-link"
+            try:
+                os.symlink(python, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks not supported here")
+            old = os.environ.get("ORACLE_XG_PYTHON")
+            try:
+                os.environ["ORACLE_XG_PYTHON"] = str(link)
+                self.assertEqual(o.oracle_python(), str(link))
+            finally:
+                if old is None:
+                    os.environ.pop("ORACLE_XG_PYTHON", None)
+                else:
+                    os.environ["ORACLE_XG_PYTHON"] = old
+
+    def test_prime_seasons_union_board_and_clock(self):
+        self.assertEqual(o._prime_seasons([2020, 2021], 2026),
+                         [2020, 2021, 2025, 2026])
+        self.assertEqual(o._prime_seasons([2025, 2026], 2026),
+                         [2025, 2026])
+
+    def test_zero_matched_tiers_name_gaps(self):
+        def runner(cmd, **kwargs):
+            name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                    else pathlib.Path(cmd[1]).name)
+            if name == "fetch_xg.py":
+                return FakeProc(
+                    0, stderr="[xg] WARN advanced EPL/2026: bad json")
+            if name in ("fetch_fotmob_xg.py", "fetch_sofascore.py"):
+                return FakeProc(0, stdout="0/1 teams matched")
+            if name == "build_xg_table.py":
+                return FakeProc(0, stdout="1 teams")
+            return FakeProc(0, stdout="1/1 teams matched")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = pathlib.Path(tmp)
+            xgdir = run_dir / ".tmp" / "xg"
+            xgdir.mkdir(parents=True)
+            (xgdir / "teams_today.txt").write_text(
+                "Arsenal\tPremier League\n", encoding="utf-8")
+            (xgdir / "team_xg_table.json").write_text(
+                json.dumps({"Arsenal": {"xgf": 2.0, "xga": 1.0,
+                                         "src": "understat"}}),
+                encoding="utf-8")
+            results = o.run_oracle_chain(
+                run_dir, runner=runner, board_date="2027-01-01",
+                retries=0, retry_delay=0)
+        gaps = o.chain_status(results)["gaps"]
+        self.assertIn("understat_advanced_unavailable", gaps)
+        self.assertIn("fotmob_zero_matched", gaps)
+        self.assertIn("sofascore_zero_matched", gaps)
+
+    def test_chain_status_names_playwright_gap(self):
+        results = [
+            {"cmd": "fetch_fotmob_xg.py", "returncode": 0, "ok": True,
+             "gap": "playwright_unavailable"},
+            {"cmd": "build_xg_table.py", "returncode": 0, "ok": True,
+             "table_rows": 3},
+        ]
+        status = o.chain_status(results)
+        self.assertIn("playwright_unavailable", status["gaps"])
+        self.assertFalse(status["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
