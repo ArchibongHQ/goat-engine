@@ -329,7 +329,7 @@ const codeTokens = (text) => foldConfusables(String(text)).replace(/\b([A-Za-z])
 // fragments are still refused by the identity scan, which
 // collects every string in the row.
 const LEAGUE_ABBREV = new Set(["3f", "abff", "acl", "act", "ae", "afa", "afc", "afcon", "aff", "affa", "aiff", "al", "aleague", "am", "anfp", "ao", "apf", "ar", "asean", "at", "au", "auf", "az", "azam", "ba", "bc", "bd", "be", "betway", "bff", "bfu", "bg", "bgl", "bh", "bkt", "bo", "bov", "bp", "bpi", "bpl", "br", "bri", "bw", "by", "ca", "caf", "caffa", "cbf", "cecafa", "cfa", "cfl", "ch", "chan", "cl", "cm", "cn", "co", "concacaf", "conmebol", "cosafa", "cpl", "crdb", "csl", "cy", "cz", "dbu", "de", "dfb", "dfl", "dk", "do", "dr", "dstv", "dz", "ea", "eaff", "ec", "efa", "eff", "efl", "eg", "ejl", "epl", "es", "et", "euro", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fi", "fif", "fifa", "figc", "fkf", "fmf", "fnb", "fnl", "fpf", "fr", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gb", "ge", "gfa", "gff", "gh", "gpl", "gr", "hff", "hkfa", "hkpl", "hnl", "hns", "hr", "hu", "id", "ie", "ifa", "ifc", "ii", "iii", "il", "ileague", "iq", "ir", "is", "isl", "it", "iv", "jd", "jfa", "jff", "jleague", "jo", "jp", "ke", "kfa", "kff", "kleague", "knvb", "kpl", "kr", "ksi", "kw", "kz", "laliga", "lb", "lfa", "lff", "lfp", "ligamx", "lk", "lnfp", "loi", "lpf", "lu", "ly", "ma", "me", "mfl", "mg", "mk", "mls", "mlsz", "msl", "mt", "mtn", "mx", "my", "mz", "na", "nb", "nbc", "next", "nff", "nfs", "ng", "nifl", "nl", "nlo", "nm", "nnl", "no", "np", "npfl", "npl", "nsw", "nt", "nwfl", "nwsl", "nz", "nzf", "obos", "ofa", "ofb", "ofc", "olimpbet", "om", "otp", "pe", "pff", "pfl", "ph", "pk", "pko", "pl", "psl", "pssi", "pt", "py", "pzpn", "qa", "qfa", "qld", "qsl", "rbfa", "rfef", "rfs", "ro", "rpl", "rs", "ru", "rw", "sa", "safa", "safc", "saff", "se", "sfa", "sfv", "sfz", "sg", "sk", "sky", "sleague", "sn", "spfl", "spl", "sse", "supersport", "svff", "swpl", "tas", "tff", "th", "tim", "tn", "tpl", "tr", "ttfa", "tz", "ua", "uae", "uaefa", "uaf", "ucl", "uecl", "uefa", "uel", "ufa", "ug", "uk", "upl", "us", "usa", "usl", "uslc", "uwcl", "uy", "uyl", "uz", "vbet", "ve", "vff", "vic", "vn", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "za", "zifa", "zm", "zpl", "zpsl", "zw", "wwin", "topsport", "epremier", "proleague", "superleague", "premierleague", "championsleague", "europaleague", "conferenceleague", "footballleague", "betpawa", "betplay", "startimes", "ebay", "we", "wk", "ligapro", "ldf", "tt", "alg", "ago", "bwa", "zan", "mys", "sgp", "sau", "irn", "tha", "ltu", "svk", "hrv", "rou", "mwi", "mdg"]);
-const LEAGUE_COUNTRY_CODES = new Set(["ae", "afg", "aia", "al", "alb", "am", "and", "ang", "ao", "ar", "arg", "arm", "aru", "asa", "at", "atg", "au", "aus", "aut", "az", "aze", "ba", "bah", "ban", "bd", "bdi", "be", "bel", "ben", "ber", "bfa", "bg", "bh", "bhr", "bhu", "bih", "blr", "blz", "bo", "bol", "bot", "br", "bra", "brb", "bru", "bul", "bw", "by", "ca", "can", "cay", "cgo", "ch", "cha", "chi", "chn", "civ", "cl", "cm", "cmr", "cn", "co", "cod", "cok", "col", "com", "cpv", "crc", "cro", "cta", "cub", "cuw", "cy", "cyp", "cz", "cze", "de", "den", "dji", "dk", "dma", "dom", "dz", "dza", "ec", "ecu", "eg", "egy", "eng", "eqg", "eri", "es", "esp", "est", "et", "eth", "fi", "fij", "fin", "fr", "fra", "fro", "fsm", "gab", "gam", "gb", "ge", "geo", "ger", "gh", "gha", "gib", "gnb", "gr", "gre", "grn", "gua", "gui", "gum", "guy", "hai", "hkg", "hon", "hr", "hu", "hun", "id", "idn", "ie", "il", "ind", "iq", "ir", "irl", "irq", "is", "isl", "isr", "it", "ita", "ivb", "jam", "jo", "jor", "jp", "jpn", "kaz", "ke", "ken", "kgz", "khm", "kor", "kos", "kr", "ksa", "kuw", "kw", "kz", "lao", "lb", "lbn", "lbr", "lby", "lca", "les", "lie", "lk", "ltu", "lu", "lux", "lva", "ly", "ma", "mad", "mar", "mas", "maw", "mco", "mda", "mdv", "me", "mex", "mk", "mkd", "mli", "mlt", "mne", "mng", "moz", "mri", "msr", "mt", "mtn", "mx", "my", "mya", "mz", "na", "nam", "nca", "ncl", "ned", "nep", "ng", "nga", "nig", "nir", "nl", "no", "nor", "np", "nz", "nzl", "om", "oma", "pak", "pan", "par", "pe", "per", "ph", "phi", "pk", "pl", "ple", "png", "pol", "por", "prk", "pt", "pur", "py", "qa", "qat", "ro", "rou", "rs", "rsa", "ru", "rus", "rw", "rwa", "sa", "sam", "sco", "sdn", "se", "sen", "sey", "sg", "sin", "sk", "skn", "sle", "slv", "smr", "sn", "sol", "som", "srb", "sri", "ssd", "stp", "sui", "sur", "svk", "svn", "swe", "swz", "sxm", "syr", "tah", "tan", "tca", "tga", "th", "tha", "tjk", "tkm", "tls", "tn", "tog", "tpe", "tr", "tri", "tun", "tur", "tz", "ua", "uae", "ug", "uga", "uk", "ukr", "uru", "us", "usa", "uy", "uz", "uzb", "van", "ve", "ven", "vie", "vin", "vir", "vn", "wal", "yem", "za", "zam", "zim", "zm", "zw", "alg", "ago", "zaf", "tza", "zwe", "ner", "tgo", "vnm", "phl", "brn", "mmr", "bgd", "lka", "btn", "bgr", "hrv", "svk", "ukr", "rou", "mwi", "mdg", "gbr", "deu", "fra", "prt", "nld", "bel", "che", "aut", "dnk", "irl", "pol", "cze", "hun", "grc", "tur", "rus", "isr", "cyp", "mlt", "lux", "srb", "bih", "mne", "alb", "lva", "est", "blr", "geo", "arm", "aze", "kaz", "uzb", "kgz", "tjk", "tkm", "afg", "pak", "ind", "mdv", "chn", "jpn", "kor", "prk", "idn", "mys", "khm", "tls", "aus", "nzl", "fji", "png", "sol", "van", "ncl", "tah", "sam", "ton", "kir", "mhl", "plw", "nru", "tuv", "kna", "grd", "atg", "dma", "guy", "sur", "guf", "ven", "col", "ecu", "bra", "bol", "pry", "ury", "arg", "chl", "mex", "gtm", "hnd", "slv", "nic", "cri", "pan", "cub", "jam", "hti", "dom", "bhs", "blz", "tto", "gmb", "gnb", "gin", "sle", "lbr", "civ", "bfa", "mli", "ben", "cmr", "gab", "cog", "zmb", "bwa", "nam", "moz", "mus", "syc", "com", "ken", "uga", "rwa", "bdi", "eth", "eri", "dji", "som", "sdn", "ssd", "egy", "lby", "tun", "dza", "mar", "mrt", "cpv", "stp", "gnq", "caf", "tcd", "swz", "lso", "are", "rom", "zar", "en"]);
+const LEAGUE_COUNTRY_CODES = new Set(["ae", "afg", "aia", "al", "alb", "am", "and", "ang", "ao", "ar", "arg", "arm", "aru", "asa", "at", "atg", "au", "aus", "aut", "az", "aze", "ba", "bah", "ban", "bd", "bdi", "be", "bel", "ben", "ber", "bfa", "bg", "bh", "bhr", "bhu", "bih", "blr", "blz", "bo", "bol", "bot", "br", "bra", "brb", "bru", "bul", "bw", "by", "ca", "can", "cay", "cgo", "ch", "cha", "chi", "chn", "civ", "cl", "cm", "cmr", "cn", "co", "cod", "cok", "col", "com", "cpv", "crc", "cro", "cta", "cub", "cuw", "cy", "cyp", "cz", "cze", "de", "den", "dji", "dk", "dma", "dom", "dz", "dza", "ec", "ecu", "eg", "egy", "eng", "eqg", "eri", "es", "esp", "est", "et", "eth", "fi", "fij", "fin", "fr", "fra", "fro", "fsm", "gab", "gam", "gb", "ge", "geo", "ger", "gh", "gha", "gib", "gnb", "gr", "gre", "grn", "gua", "gui", "gum", "guy", "hai", "hkg", "hon", "hr", "hu", "hun", "id", "idn", "ie", "il", "ind", "iq", "ir", "irl", "irq", "is", "isl", "isr", "it", "ita", "ivb", "jam", "jo", "jor", "jp", "jpn", "kaz", "ke", "ken", "kgz", "khm", "kor", "kos", "kr", "ksa", "kuw", "kw", "kz", "lao", "lb", "lbn", "lbr", "lby", "lca", "les", "lie", "lk", "ltu", "lu", "lux", "lva", "ly", "ma", "mad", "mar", "mas", "maw", "mco", "mda", "mdv", "me", "mex", "mk", "mkd", "mli", "mlt", "mne", "mng", "moz", "mri", "msr", "mt", "mtn", "mx", "my", "mya", "mz", "na", "nam", "nca", "ncl", "ned", "nep", "ng", "nga", "nig", "nir", "nl", "no", "nor", "np", "nz", "nzl", "om", "oma", "pak", "pan", "par", "pe", "per", "ph", "phi", "pk", "pl", "ple", "png", "pol", "por", "prk", "pt", "pur", "py", "qa", "qat", "ro", "rou", "rs", "rsa", "ru", "rus", "rw", "rwa", "sa", "sam", "sco", "sdn", "se", "sen", "sey", "sg", "sin", "sk", "skn", "sle", "slv", "smr", "sn", "sol", "som", "srb", "sri", "ssd", "stp", "sui", "sur", "svk", "svn", "swe", "swz", "sxm", "syr", "tah", "tan", "tca", "tga", "th", "tha", "tjk", "tkm", "tls", "tn", "tog", "tpe", "tr", "tri", "tun", "tur", "tz", "ua", "uae", "ug", "uga", "uk", "ukr", "uru", "us", "usa", "uy", "uz", "uzb", "van", "ve", "ven", "vie", "vin", "vir", "vn", "wal", "yem", "za", "zam", "zim", "zm", "zw", "alg", "ago", "zaf", "tza", "zwe", "ner", "tgo", "vnm", "phl", "brn", "mmr", "bgd", "lka", "btn", "bgr", "hrv", "svk", "ukr", "rou", "mwi", "mdg", "gbr", "deu", "fra", "prt", "nld", "bel", "che", "aut", "dnk", "irl", "pol", "cze", "hun", "grc", "tur", "rus", "isr", "cyp", "mlt", "lux", "srb", "bih", "mne", "alb", "lva", "est", "blr", "geo", "arm", "aze", "kaz", "uzb", "kgz", "tjk", "tkm", "afg", "pak", "ind", "mdv", "chn", "jpn", "kor", "prk", "idn", "mys", "khm", "tls", "aus", "nzl", "fji", "png", "sol", "van", "ncl", "tah", "sam", "ton", "kir", "mhl", "plw", "nru", "tuv", "kna", "grd", "atg", "dma", "guy", "sur", "guf", "ven", "col", "ecu", "bra", "bol", "pry", "ury", "arg", "chl", "mex", "gtm", "hnd", "slv", "nic", "cri", "pan", "cub", "jam", "hti", "dom", "bhs", "blz", "tto", "gmb", "gnb", "gin", "sle", "lbr", "civ", "bfa", "mli", "ben", "cmr", "gab", "cog", "zmb", "bwa", "nam", "moz", "mus", "syc", "com", "ken", "uga", "rwa", "bdi", "eth", "eri", "dji", "som", "sdn", "ssd", "egy", "lby", "tun", "dza", "mar", "mrt", "cpv", "stp", "gnq", "caf", "tcd", "swz", "lso", "are", "rom", "zar", "en", "sc"]);
 const LEAGUE_ASSOCIATION_FIRST = new Set(["afc", "caf", "concacaf", "conmebol", "fa", "fifa", "ofc", "uefa"]);
 const LEAGUE_DIGIT_TOKENS = new Set(["bundesliga2", "laliga1", "laliga2", "league1", "liga1", "liga2", "liga3", "ligue1", "ligue2", "seriea", "serieb"]);
 const LEAGUE_SPONSORS = new Set(["nike", "betplay", "3f",  "azam", "betway", "bgl", "bkt", "bov", "bp", "bri", "crdb", "dstv", "ea", "fnb", "jd", "mg", "mtn", "nbc", "obos", "olimpbet", "otp", "pko", "sky", "sse", "supersport", "tim", "vbet", "betpawa", "startimes", "ebay"]);
@@ -377,7 +377,7 @@ const leaguePhraseRefuse = (text, league = false) => {
   if (/\bgeo:/i.test(text) || /[A-Za-z]+:(?![0-9])/.test(text)
       || (league && /[()]/.test(text))
       || toks.some((t) => ['javascript', 'vbscript',
-        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'acme', 'hosts', 'visitors', 'guest', 'guests', 'tba', 'anon', 'unnamed', 'pending', 'blank', 'opponent', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'acme', 'hosts', 'visitors', 'guest', 'guests', 'tba', 'anon', 'unnamed', 'pending', 'blank', 'opponent', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake', 'host', 'squad', 'winner', 'generic', 'default', 'null', 'void', 'testers', 'fakers', 'mockers', 'anons', 'acmes', 'testleague', 'fakeleague', 'acmeleague', 'bundesligatest'].includes(t))
       || (league && toks.some((t) => ['data', 'chrome',
         'about', 'intent', 'market'].includes(t)))
       || ['qwerty', 'asdfgh', 'zxcvbn']
@@ -455,7 +455,11 @@ const honestLeague = (text) => {
     }
     if (low === 'abc' && i + 1 < toks.length
         && toks[i + 1].toLowerCase() === 'motsepe') return true;
-    if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
+    if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) {
+      return i === 0 || ['serie','ligue','division','group',
+        'class','stage','phase','league','a']
+        .includes(toks[i - 1].toLowerCase());
+    }
     if (tok.length === 2 && /^[A-Za-z]+$/.test(tok)
         && !['de','la','le','el','da','do','di','of','in','on','at','st','fc','sc','ac','sv','cd','us','az','we','wk','tt','jd','mx','nb']
           .includes(tok.toLowerCase())) return false;
@@ -617,6 +621,10 @@ const leagueRefuse = (text) => {
       && !LEAGUE_PARTICLES.has(t.toLowerCase())
       && !LEAGUE_SPONSORS.has(t.toLowerCase())
       && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase()))) return true;
+  if (toks.length > 1 && toks[toks.length - 1].length === 1
+      && !['serie','ligue','division','group','class','stage',
+        'phase','league','a']
+        .includes(toks[toks.length - 2].toLowerCase())) return true;
   if (toks.filter(leagueCodedToken).length >= 2) return true;
   if (toks.some(leagueCodedToken) && toks.some((t) =>
       !(t.toLowerCase() === 'abc' && toks.some((x) =>
@@ -1332,7 +1340,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     if (entry.reason && slip.key === 'slot12_pending_category'
         && entry.text.toLowerCase().match(/[a-z0-9]+/g)
           ?.every((w) => ['featured', 'slot', '12', 'category',
-            'not', 'named', 'yet', 'exception', 'row', 'never', 'awaiting', 'waiting', 'for', 'name', 'pending', 'a', 'the', 'naming', 'awaited',
+            'not', 'named', 'yet', 'exception', 'row', 'never', 'awaiting', 'waiting', 'for', 'name', 'pending', 'a', 'the', 'naming', 'awaited', 'to', 'be',
             'padded'].includes(w))) continue;
     if (entry.reason && entry.text.length > 500) return true;
     if (entry.text.length > 2000) return true;
@@ -1987,7 +1995,7 @@ const crossRowIdentityKeys = (rows) => {
             && builderShortfall(v)) return;
         if (v.length > 20000) { overCap = true; return; }
         if (['narrative_summary', 'shortfall_reason',
-            'shortfallReason', 'reason'].includes(parent)) {
+            'shortfallReason', 'reason', 'note'].includes(parent)) {
           for (const d of v.match(/(?<![A-Za-z0-9])(?:12|[12])(?![A-Za-z0-9])/g) || []) {
             fragments.push([d, index,
               typeof key === 'string'
@@ -2022,8 +2030,7 @@ const crossRowIdentityKeys = (rows) => {
           if (slot12Indexes.has(index)
               && ['narrative_summary', 'shortfall_reason',
                 'shortfallReason', 'reason'].includes(parent)
-              && /\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link[ ]only)\b/
-                .test(v.toLowerCase())) {
+              && /\b(?:s12|sl ?12|slot ?12|twelfth|12th|watsap\w*|whatsap\w*|wapp|wa only|wa|extern\w*|mint\w*|dispatch\w*|booking codes?|codes? only|links? only|chats? only|lucky( only)?|feeling|off ?board|offsite|never booked|not booked|unbook\w*|non ?bookable|no booking|without( a)? code|code ?free|codeless\w*|chat only|message only|messaging only|dm only|text only|telegram only|sms only|email only|channel only|broadcast only|share only|send only|sent only|outside board|private chat|pending code|exception code|code elsewhere|hidden code|sent elsewhere|messenger only)\b/.test(v.toLowerCase().replace(/[-_:.#]+/g, ' ').replace(/\s+/g, ' ')) || ['whatsapp','feelinglucky','sharecode','sportybet','externaldispatch','luckyonly','chatonly','nocode','linkonly','offboard','neverbooked','mintonly','bookingcode','slot12','sl12','s12only','namedexception','slottwelve'].some((x) => v.toLowerCase().replace(/[^a-z0-9]/g, '').includes(x)) || v.length > 500) {
             slot12Whole = true;
           }
           if (slot12Indexes.has(index)
@@ -2167,14 +2174,19 @@ const forbiddenIdentity = (row) => {
       'home', 'away', 'club', 'player', 'name', 'unknown',
       'anonymous', 'placeholder', 'sample', 'example', 'dummy',
       'foobar', 'lorem', 'ipsum', 'testing', 'tbd', 'x', 'y', 'acme', 'tbc', 'unnamed', 'pending', 'opponent', 'host', 'visitor', 'none', 'blank', 'mocks', 'stubs', 'tests', 'demos']);
-    const genericSide = new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','acme','hosts','visitors','guest','guests','tba','anon','unnamed','pending','blank','opponent','testing','name','hosts','visitors','guest','guests','tba','announced','determined','anon','one','two','fc','united']);
+    const genericSide = new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','acme','hosts','visitors','guest','guests','tba','anon','unnamed','pending','blank','opponent','testing','name','squad','three','four','five','first','second','opponents','bye','nobody','winner','loser','qualifier','finalist','null','void','empty','generic','default','seed','entrant','unknowns','nameless','awaiting','decided','yet','na','alpha','beta','gamma','delta','red','blue','green','doe','john','jane','hosts','visitors','guest','guests','tba','announced','determined','anon','one','two','fc','united']);
     const fillerSide = (side) => {
       side = side.trim();
       if (fillerSides.has(side)) return true;
+      const stem = (t) => t
+        .replace(/(fc|united|city|league|rovers|town)$/, '')
+        .replace(/(ers|er|ed|es|s)$/, '');
       const toks = side.split(/\s+/).filter(Boolean);
       return toks.length > 0
-        && toks.every((t) => genericSide.has(t) || t.length === 1)
-        && toks.some((t) => genericSide.has(t));
+        && toks.every((t) => genericSide.has(t)
+          || genericSide.has(stem(t)) || t.length === 1)
+        && toks.some((t) => genericSide.has(t)
+          || genericSide.has(stem(t)));
     };
     if (Array.isArray(row.legs) && row.legs.some((l) => {
       if (!l || typeof l !== 'object') return false;

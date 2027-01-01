@@ -2497,3 +2497,46 @@ test('round61 plural suffix tba lower tail reason receipts', () => {
   }
   assert.equal(ok(row()), true);
 });
+
+test('round62 stem glued separator reason cap receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const fixture of ['Testers v Chelsea', 'DummyFC v Chelsea',
+      'To Be Decided v Chelsea', 'NA v Chelsea',
+      'Team Three v Team Four', 'Squad A v Squad B',
+      'Winner v Chelsea', 'Null v Chelsea',
+      'Team Alpha v Team Beta']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), false, fixture);
+  }
+  for (const league of ['Testers League', 'TestLeague',
+      'Bundesliga a', 'Host League', 'Bundesliga testers']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
+  }
+  for (const reason of ['wa-only', 'sl_12', 'booking-code',
+      'xwhatsapp only', 'luckyonly', 'no codes',
+      'telegram only', 'twelfth slot', 'aa bb cc dd '.repeat(1500)]) {
+    assert.equal(ok([row(),
+      { ...slot12, shortfall_reason: reason }]), false, reason.slice(0, 20));
+  }
+  assert.equal(ok(row()), true);
+  assert.equal(ok(row({ legs: [leg(
+    { league: 'SC Premier League' })] })), true);
+});

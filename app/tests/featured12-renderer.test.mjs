@@ -3483,3 +3483,47 @@ test('round61 plural suffix tba lower tail reason', () => {
   assert.equal(served([row()]).includes('TEST09'), true);
   assert.equal(clientCards([row()]).includes('TEST09'), true);
 });
+
+test('round62 stem glued separator reason cap', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const fixture of ['Testers v Chelsea', 'DummyFC v Chelsea',
+      'To Be Decided v Chelsea', 'NA v Chelsea',
+      'Team Three v Team Four', 'Squad A v Squad B',
+      'Winner v Chelsea', 'Null v Chelsea',
+      'Team Alpha v Team Beta']) {
+    const rows = [row({ legs: [leg({ fixture })] })];
+    assert.equal(served(rows).includes('TEST09'), false, fixture);
+    assert.equal(clientCards(rows).includes('TEST09'), false, fixture);
+  }
+  for (const league of ['Testers League', 'TestLeague',
+      'Bundesliga a', 'Host League', 'Bundesliga testers']) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, league);
+    assert.equal(clientCards(rows).includes('TEST09'), false, league);
+  }
+  for (const reason of ['wa-only', 'sl_12', 'booking-code',
+      'xwhatsapp only', 'luckyonly', 'no codes',
+      'telegram only', 'twelfth slot', 'aa bb cc dd '.repeat(1500)]) {
+    const rows = [row(), { ...slot12, shortfall_reason: reason }];
+    assert.equal(served(rows).includes('TEST09'), false, reason.slice(0, 20));
+    assert.equal(clientCards(rows).includes('TEST09'), false, reason.slice(0, 20));
+  }
+  assert.equal(served([row()]).includes('TEST09'), true);
+  const sc = [row({ legs: [leg({ league: 'SC Premier League' })] })];
+  assert.equal(served(sc).includes('TEST09'), true);
+  assert.equal(clientCards(sc).includes('TEST09'), true);
+});
