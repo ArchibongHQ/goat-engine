@@ -110,6 +110,331 @@ class FootballDataTests(unittest.TestCase):
         self.assertTrue(events[0]["xg"]["home"]["measured"])
         self.assertFalse(events[0]["xg"]["home"]["low_confidence"])
 
+    def test_confirmed_aliases_seed_team_map_identity_safe(self):
+        # 1 Jan 2027: three generic-word refusals split the counts,
+        # verdicts 32 against Oracle applied 29. Supplied Oracle
+        # code stays verbatim; plumbing seeds confirmed alias
+        # entries into the run team_map the matcher tries first.
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            (fd / "team_map.json").write_text(json.dumps({
+                "teams": {"E2|uid:23957": {"div": "E2",
+                                            "fd_team": "AFC Wimbledon"}},
+                "leagues": {}, "names": {}}), encoding="utf-8")
+            added = o.seed_confirmed_fd_aliases(fd)
+            self.assertEqual(added, 3)
+            team_map = json.loads(
+                (fd / "team_map.json").read_text(encoding="utf-8"))
+            teams = team_map["teams"]
+            self.assertEqual(
+                teams["E2|uid:23957"]["fd_team"], "AFC Wimbledon")
+            self.assertEqual(
+                teams["E2|lg:24|peterborough united"]["fd_team"],
+                "Peterboro")
+            self.assertEqual(
+                teams["E2|lg:24|bradford city fc"]["fd_team"],
+                "Bradford")
+            self.assertEqual(
+                teams["E3|lg:25|rotherham united"]["fd_team"],
+                "Rotherham")
+            for key in ("E2|lg:24|peterborough united",
+                        "E2|lg:24|bradford city fc",
+                        "E3|lg:25|rotherham united"):
+                self.assertEqual(teams[key]["how"], "plumbing-confirmed")
+            # Idempotent: a second seed adds nothing and keeps bytes.
+            before = (fd / "team_map.json").read_bytes()
+            self.assertEqual(o.seed_confirmed_fd_aliases(fd), 0)
+            self.assertEqual((fd / "team_map.json").read_bytes(), before)
+
+    def test_seeded_aliases_match_in_oracle_matcher(self):
+        # The verbatim Oracle matcher accepts the three fixtures
+        # once plumbing seeds the confirmed entries. No Oracle
+        # tree file is edited.
+        import importlib.util
+        tools = pathlib.Path(__file__).resolve().parents[1] / "oracle_xg"
+        sys.path.insert(0, str(tools))
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "fd_features_probe", tools / "football_data_features.py")
+            feats = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(feats)
+        finally:
+            sys.path.remove(str(tools))
+        def row(div, team):
+            return {"div": div, "team": team, "country": "ENG",
+                    "key": team.lower(), "elo": 1500.0, "elo_n": 20,
+                    "last_date": "2026-12-26"}
+        table = {"as_of": "2027-01-01", "teams": {
+            "E2|AFC Wimbledon": row("E2", "AFC Wimbledon"),
+            "E2|Peterboro": row("E2", "Peterboro"),
+            "E2|Wigan": row("E2", "Wigan"),
+            "E2|Bradford": row("E2", "Bradford"),
+            "E3|Colchester": row("E3", "Colchester"),
+            "E3|Rotherham": row("E3", "Rotherham")}}
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            (fd / "team_map.json").write_text(json.dumps({
+                "teams": {
+                    "E2|lg:24|afc wimbledon": {
+                        "div": "E2", "fd_team": "AFC Wimbledon"},
+                    "E2|lg:24|wigan athletic": {
+                        "div": "E2", "fd_team": "Wigan"},
+                    "E3|lg:25|colchester united": {
+                        "div": "E3", "fd_team": "Colchester"}},
+                "leagues": {}, "names": {}}), encoding="utf-8")
+            o.seed_confirmed_fd_aliases(fd)
+            team_map = json.loads(
+                (fd / "team_map.json").read_text(encoding="utf-8"))
+        for home, away, hint in (
+                ("AFC Wimbledon", "Peterborough United", "24"),
+                ("Wigan Athletic", "Bradford City FC", "24"),
+                ("Colchester United", "Rotherham United", "25")):
+            h, a, how = feats.match_fixture(
+                home, away, hint, table, team_map)
+            self.assertIsNotNone(h, (home, away, how))
+            self.assertIsNotNone(a, (home, away, how))
+            self.assertIn("map", how)
+
+    def test_seed_refuses_corrupt_or_missing_team_map_by_name(self):
+        # Review 1 Jan 2027: corrupt map was wiped to three keys
+        # and the Oracle loader then refused the file outright.
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+            (fd / "team_map.json").write_text("{corrupt",
+                                              encoding="utf-8")
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+            self.assertEqual(
+                (fd / "team_map.json").read_text(encoding="utf-8"),
+                "{corrupt")
+            (fd / "team_map.json").write_text(json.dumps(
+                {"teams": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+
+    def test_seed_refuses_conflicting_existing_entry_by_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            (fd / "team_map.json").write_text(json.dumps({
+                "teams": {"E2|lg:24|peterborough united": {
+                    "div": "E2", "fd_team": "Wrong Town"}},
+                "leagues": {}, "names": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+            teams = json.loads((fd / "team_map.json").read_text(
+                encoding="utf-8"))["teams"]
+            self.assertEqual(
+                teams["E2|lg:24|peterborough united"]["fd_team"],
+                "Wrong Town")
+
+    def test_apply_names_matched_fixture_with_invalid_values(self):
+        events = [{"eventId": "sr:match:1", "home": "Alpha",
+                   "away": "Beta"},
+                  {"eventId": "sr:match:2", "home": "Gamma",
+                   "away": "Delta"}]
+        payload = {"matched": 2, "covered": 2, "features": {
+            "sr:match:1": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                "fd_away": {"xg_for": 1.2, "xg_against": 1.4}},
+            "sr:match:2": {
+                "fd_home": {"xg_for": 99.0, "xg_against": 1.1},
+                "fd_away": {"xg_for": 1.2, "xg_against": 99.0}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 1)
+        self.assertTrue(counts["reconciliation"]["reconciles"])
+        self.assertEqual(counts["refused_fixtures"][0]["fixture"],
+                         "Gamma v Delta")
+
+    def test_seed_conflict_covers_sporty_names(self):
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            (fd / "team_map.json").write_text(json.dumps({
+                "teams": {"E2|lg:24|peterborough united": {
+                    "div": "E2", "fd_team": "Peterboro",
+                    "sporty_names": ["Wrong Town"]}},
+                "leagues": {}, "names": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+
+    def test_apply_reconciliation_names_every_gap(self):
+        # Pre-stamped event, id-keyed feature, covered excess and
+        # one invalid side must each be named, never a bare false.
+        events = [
+            {"eventId": "sr:match:1", "home": "Alpha", "away": "Beta",
+             "oracle_football_data": {"stale": True}},
+            {"eventId": "sr:match:2", "id": "alt2", "home": "Gamma",
+             "away": "Delta"},
+            {"eventId": "sr:match:3", "home": "Epsilon",
+             "away": "Zeta"}]
+        payload = {"matched": 3, "covered": 5, "features": {
+            "sr:match:1": {
+                "fd_home": {"xg_for": 99.0, "xg_against": 1.0},
+                "fd_away": {"xg_for": 1.0, "xg_against": 99.0}},
+            "alt2": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                "fd_away": {"xg_for": 1.2, "xg_against": 1.4}},
+            "sr:match:3": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                "fd_away": {"xg_for": 99.0, "xg_against": 1.4}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 2)
+        refused = {r["fixture"] for r in counts["refused_fixtures"]}
+        self.assertIn("Alpha v Beta", refused)
+        self.assertNotIn("Gamma v Delta", refused)
+        partial = {r["fixture"] for r in counts["partial_fixtures"]}
+        self.assertIn("Epsilon v Zeta", partial)
+        rec = counts["reconciliation"]
+        self.assertFalse(rec["reconciles"])
+        self.assertEqual(rec["gap_count"], 2)
+        self.assertIn("covered_excess", rec["gap_reason"])
+
+    def test_seed_sporty_names_shape_strict_and_ancestor_link(self):
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            for names in ("Peterborough United",
+                          {"Peterborough United": True}, None):
+                entry = {"div": "E2", "fd_team": "Peterboro"}
+                if names is not None:
+                    entry["sporty_names"] = names
+                (fd / "team_map.json").write_text(json.dumps({
+                    "teams": {"E2|lg:24|peterborough united": entry},
+                    "leagues": {}, "names": {}}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    o.seed_confirmed_fd_aliases(fd)
+            real = fd / "real" / "football_data_uk"
+            real.mkdir(parents=True)
+            (real / "team_map.json").write_text(json.dumps(
+                {"teams": {}, "leagues": {}, "names": {}}),
+                encoding="utf-8")
+            link = fd / "link"
+            link.symlink_to(fd / "real", target_is_directory=True)
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(
+                    link / "football_data_uk")
+
+    def test_apply_unnamed_event_never_matches_none_feature(self):
+        events = [{"home": "Alpha", "away": "Beta"},
+                  {"home": "Gamma", "away": "Delta"}]
+        payload = {"matched": 1, "covered": 1, "features": {
+            None: {"fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                   "fd_away": {"xg_for": 1.2, "xg_against": 1.4}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 0)
+        self.assertEqual(len(counts["refused_fixtures"]), 2)
+
+    def test_apply_string_missing_identity_and_duplicate_conflict(self):
+        block = {"fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                 "fd_away": {"xg_for": 1.2, "xg_against": 1.4}}
+        events = [{"eventId": "None", "home": "Alpha", "away": "Beta"},
+                  {"eventId": "sr:match:1", "home": "Alpha",
+                   "away": "Beta"},
+                  {"eventId": "sr:match:1", "home": "Gamma",
+                   "away": "Delta"}]
+        payload = {"matched": 2, "covered": 2, "features": {
+            "None": block, "sr:match:1": block}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 0)
+        for ev in events:
+            self.assertNotIn("oracle_football_data", ev)
+        # Refused rows name real fixtures only, no phantom rows
+        # from missing-spelling feature keys, counts reconcile.
+        self.assertNotIn("None v None", [r["fixture"] for r in
+                                         counts["refused_fixtures"]])
+        rec = counts["reconciliation"]
+        self.assertEqual(rec["matched"] + rec["refused_covered"]
+                         + rec["gap_count"], rec["covered"])
+        if not rec["reconciles"]:
+            self.assertTrue(rec["gap_reason"])
+        # Malformed identity types refuse, never stamp.
+        for bad in (["sr:1"], True, 1.0, {"a": 1}):
+            evs = [{"eventId": bad, "home": "Alpha", "away": "Beta"}]
+            c = o.apply_football_data(evs, {"covered": 1, "features": {
+                str(bad): block}})
+            self.assertEqual(c["matched"], 0, bad)
+            self.assertNotIn("oracle_football_data", evs[0])
+        # Invented refused key naming no fixture cannot close
+        # a coverage gap.
+        c = o.apply_football_data(
+            [{"eventId": 123, "home": "Alpha", "away": "Beta"}],
+            {"covered": 1, "features": {},
+             "refused_covered": {"999": "invented"}})
+        self.assertEqual(c["refused_fixtures"], [])
+        self.assertFalse(c["reconciliation"]["reconciles"])
+        self.assertEqual(c["reconciliation"]["gap_count"], 1)
+        reasons = {r["reason"] for r in counts["refused_fixtures"]}
+        self.assertIn("event_identity_missing", reasons)
+        self.assertIn("duplicate_conflicting_fixture", reasons)
+
+    def test_apply_identity_rule_shared_both_fields(self):
+        block = {"fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                 "fd_away": {"xg_for": 1.2, "xg_against": 1.4}}
+        events = [
+            {"eventId": "sr:valid", "id": "None",
+             "home": "Alpha", "away": "Beta"},
+            {"eventId": "sr:1", "home": "Alpha", "away": "Beta"},
+            {"eventId": "sr:2", "id": "sr:1",
+             "home": "Gamma", "away": "Delta"},
+            {"eventId": " none ", "home": "Epsilon", "away": "Zeta"},
+            {"eventId": "sr:3", "home": ["bad"], "away": "Beta"}]
+        payload = {"matched": 3, "covered": 3, "features": {
+            "None": block, "sr:1": block, "none": block,
+            "sr:3": block}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 0)
+        for ev in events:
+            self.assertNotIn("oracle_football_data", ev)
+        # Refused rows name real fixtures only, no phantom rows
+        # from missing-spelling feature keys, counts reconcile.
+        self.assertNotIn("None v None", [r["fixture"] for r in
+                                         counts["refused_fixtures"]])
+        rec = counts["reconciliation"]
+        self.assertEqual(rec["matched"] + rec["refused_covered"]
+                         + rec["gap_count"], rec["covered"])
+        if not rec["reconciles"]:
+            self.assertTrue(rec["gap_reason"])
+        # Malformed identity types refuse, never stamp.
+        for bad in (["sr:1"], True, 1.0, {"a": 1}):
+            evs = [{"eventId": bad, "home": "Alpha", "away": "Beta"}]
+            c = o.apply_football_data(evs, {"covered": 1, "features": {
+                str(bad): block}})
+            self.assertEqual(c["matched"], 0, bad)
+            self.assertNotIn("oracle_football_data", evs[0])
+
+    def test_apply_counts_reconcile_by_fixture_name(self):
+        events = [
+            {"eventId": "sr:match:1", "home": "AFC Wimbledon",
+             "away": "Peterborough United"},
+            {"eventId": "sr:match:2", "home": "Wigan Athletic",
+             "away": "Bradford City FC"},
+            {"eventId": "sr:match:3", "home": "Nowhere",
+             "away": "Elsewhere"}]
+        payload = {
+            "matched": 1, "covered": 2,
+            "features": {"sr:match:1": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1,
+                            "elo": 1500},
+                "fd_away": {"xg_for": 1.2, "xg_against": 1.4,
+                            "elo": 1490}}},
+            "refused_covered": {
+                "sr:match:2": "'Bradford City FC' differs only by "
+                              "generic word(s) ['city']"}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 1)
+        self.assertEqual(counts["matched_fixtures"],
+                         ["AFC Wimbledon v Peterborough United"])
+        self.assertEqual(counts["refused_fixtures"], [{
+            "fixture": "Wigan Athletic v Bradford City FC",
+            "eventId": "sr:match:2",
+            "reason": "'Bradford City FC' differs only by generic "
+                      "word(s) ['city']"}])
+        rec = counts["reconciliation"]
+        self.assertEqual(rec["covered"], 2)
+        self.assertEqual(rec["matched"], 1)
+        self.assertEqual(rec["refused_covered"], 1)
+        self.assertTrue(rec["reconciles"])
+
 
 class CloudGuardTests(unittest.TestCase):
     def setUp(self):
