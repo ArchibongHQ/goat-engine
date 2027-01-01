@@ -31,7 +31,7 @@ import build_report  # noqa: E402
 NOW = "2026-12-29T12:00:00+01:00"
 CARD_RE = re.compile(r"<article class='slip reveal'.*?</article>", re.S)
 FEATURED_CARD_RE = re.compile(
-    r"<article class=\"featured-slip\">.*?</article>", re.S)
+    r"<article class=\"featured-slip\" data-row-id=\"featured12_[a-z0-9_]+\">.*?</article>", re.S)
 HEADING_RE = re.compile(r"<h3>(.*?)</h3>", re.S)
 
 
