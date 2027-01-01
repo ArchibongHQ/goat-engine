@@ -2079,3 +2079,32 @@ test('round53 invisible key honest wider forged neighbours receipts', () => {
     }
   }
 });
+
+test('round54 distinct fragment cap timing receipts', () => {
+  const halves = ['feeling', 'lucky', 'whats', 'app', 'slot',
+    'twelve', 'named', 'exception', 'external', 'dispatch'];
+  const words = [];
+  for (const half of halves) {
+    for (let i = 0; i < half.length; i++) {
+      for (const r of 'abcdefghijklmnopqrstuvwxyz') {
+        if (r !== half[i]) {
+          words.push(half.slice(0, i) + r + half.slice(i + 1));
+        }
+      }
+    }
+  }
+  const unique = [...new Set(words)];
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8, league: 'ENG Premier League' };
+  const rows = Array.from({ length: 12 }, (_, n) => ({
+    key: 'single_pick', status: 'BOOKED', code: 'TEST09',
+    generation_id: unique.slice(n * 126, n * 126 + 126).join(' '),
+    legs: [leg] }));
+  const start = Date.now();
+  const out = produceBookingReceipts(
+    { ...board, slips: [], board51: [], featured12: { slips: rows } },
+    [{ category: 'featured12:single_pick', code: 'TEST09',
+       generation_id: 'g1', booking_reload_exact: true }]);
+  assert.ok(Date.now() - start < 5000, 'timing');
+  assert.equal(out.ok, false);
+});

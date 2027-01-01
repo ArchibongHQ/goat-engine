@@ -2137,6 +2137,7 @@ def _forbidden_identity(slip,kind="feeling"):
     if slip.get("key")=="slot12_pending_category":
         return False
     fragments=[]; over_cap=[False]; words_seen=[0]
+    unique_fragments=set()
     def collect(v,depth=0,parent=None):
         if depth>20 or over_cap[0]: return
         if isinstance(v,str):
@@ -2147,7 +2148,14 @@ def _forbidden_identity(slip,kind="feeling"):
                 if words_seen[0]>10000:
                     over_cap[0]=True; return
                 if _is_identity_fragment(w.lower()):
-                    if len(fragments)>=200:
+                    # Distinct fragments bound the pair claim:
+                    # honest boards carry a handful, while
+                    # one-letter substitutions of every half
+                    # make over a thousand distinct fragments
+                    # and a quadratic pair loop.
+                    unique_fragments.add(w.lower())
+                    if len(fragments)>=200 \
+                            or len(unique_fragments)>64:
                         over_cap[0]=True; return
                     fragments.append(w.lower())
         elif isinstance(v,dict):
@@ -2923,6 +2931,7 @@ def _cross_row_fragment_indexes(slips):
     their code. The lawful slot 12 named-exception row is exempt.
     """
     fragments=[]; over_cap=[False]; words_seen=[0]
+    unique_fragments=set()
     for index,slip in enumerate(slips or []):
         if not isinstance(slip,dict): continue
         if slip.get("key")=="slot12_pending_category" and not (
@@ -2940,7 +2949,9 @@ def _cross_row_fragment_indexes(slips):
                     if words_seen[0]>20000:
                         over_cap[0]=True; return
                     if _is_identity_fragment(w.lower()):
-                        if len(fragments)>=2000:
+                        unique_fragments.add(w.lower())
+                        if len(fragments)>=2000 \
+                                or len(unique_fragments)>128:
                             over_cap[0]=True; return
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):

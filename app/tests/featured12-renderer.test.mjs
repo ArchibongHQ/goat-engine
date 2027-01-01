@@ -3000,3 +3000,37 @@ test('round53 invisible key honest wider forged neighbours', () => {
     }
   }
 });
+
+test('round54 distinct fragment cap timing', () => {
+  const halves = ['feeling', 'lucky', 'whats', 'app', 'slot',
+    'twelve', 'named', 'exception', 'external', 'dispatch'];
+  const words = [];
+  for (const half of halves) {
+    for (let i = 0; i < half.length; i++) {
+      for (const r of 'abcdefghijklmnopqrstuvwxyz') {
+        if (r !== half[i]) {
+          words.push(half.slice(0, i) + r + half.slice(i + 1));
+        }
+      }
+    }
+  }
+  const unique = [...new Set(words)];
+  assert.ok(unique.length > 1200);
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8, bookie_odds: 1.8,
+    league: 'ENG Premier League' };
+  const rows = Array.from({ length: 12 }, (_, n) => ({
+    key: 'single_pick', status: 'BOOKED', booking_code: 'TEST09',
+    generation_id: unique.slice(n * 126, n * 126 + 126).join(' '),
+    legs: [leg] }));
+  const start = Date.now();
+  const served = cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const client = clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: 'Single Pick (Anchor)',
+    code: r.booking_code, generation_id: r.generation_id,
+    legs: r.legs })));
+  assert.ok(Date.now() - start < 5000, 'timing');
+  assert.equal(served.includes('TEST09'), false);
+  assert.equal(client.includes('TEST09'), false);
+});

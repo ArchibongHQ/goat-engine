@@ -2411,6 +2411,7 @@ const fragmentShuffledRows = (fragments) => {
 const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
+  const uniqueFragments = new Set();
   let overCap = false;
   let wordsSeen = 0;
   const collect = (v, depth = 0, parent = null) => {
@@ -2421,7 +2422,11 @@ const crossSegmentIdentity = (slip) => {
         wordsSeen += 1;
         if (wordsSeen > 10000) { overCap = true; return; }
         if (isIdentityFragment(w.toLowerCase())) {
-          if (fragments.length >= 200) { overCap = true; return; }
+          uniqueFragments.add(w.toLowerCase());
+          if (fragments.length >= 200
+              || uniqueFragments.size > 64) {
+            overCap = true; return;
+          }
           fragments.push(w.toLowerCase());
         }
       }
@@ -2469,6 +2474,7 @@ const crossSegmentIdentity = (slip) => {
 
 const crossRowIdentityKeys = (rows) => {
   const fragments = [];
+  const uniqueFragments = new Set();
   let overCap = false;
   let wordsSeen = 0;
   (rows || []).forEach((slip, index) => {
@@ -2485,7 +2491,9 @@ const crossRowIdentityKeys = (rows) => {
           wordsSeen += 1;
           if (wordsSeen > 20000) { overCap = true; return; }
           if (isIdentityFragment(w.toLowerCase())) {
-            if (fragments.length >= 2000) {
+            uniqueFragments.add(w.toLowerCase());
+            if (fragments.length >= 2000
+                || uniqueFragments.size > 128) {
               overCap = true; return;
             }
             fragments.push([w.toLowerCase(), index,

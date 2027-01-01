@@ -2715,3 +2715,38 @@ class ReviewRound12(unittest.TestCase):
                     sharp_odds={key: 1.8})])))
                 self.assertFalse(shown(row(legs=[leg(
                     sharp_market_odds={key: 1.8})])))
+
+    def test_round54_distinct_fragment_cap_timing(self):
+        import time
+        halves = ("feeling", "lucky", "whats", "app", "slot",
+                  "twelve", "named", "exception", "external",
+                  "dispatch")
+        words = []
+        for half in halves:
+            for i, c in enumerate(half):
+                for r in "abcdefghijklmnopqrstuvwxyz":
+                    if r != c:
+                        words.append(half[:i] + r + half[i + 1:])
+        words = list(dict.fromkeys(words))
+        self.assertGreater(len(words), 1200)
+
+        def row(gen):
+            return {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "generation_id": gen,
+                    "legs": [{"fixture": "Arsenal v Chelsea",
+                              "market": "Over 1.5",
+                              "outcome": "Over 1.5",
+                              "bookie_odds": 1.8,
+                              "league": "ENG Premier League"}]}
+
+        rows = [row(" ".join(words[i:i + 126]))
+                for i in range(0, 12 * 126, 126)]
+        start = time.time()
+        html = f.render_featured12_html({"slips": rows})
+        self.assertLess(time.time() - start, 5)
+        self.assertNotIn("TEST09", html)
