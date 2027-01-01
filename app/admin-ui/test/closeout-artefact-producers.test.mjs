@@ -414,7 +414,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
   // Recognised codeless statuses from the real surfaces stay out.
   const produced = produceBookingReceipts({
     ...board,
-    board51: [...board.board51,
+    slips: [...board.slips,
       { category: 'benchmark_row', status: 'benchmark', code: null,
         legs: 0 },
       { category: 'shadow_row', status: 'shadow-stripped', code: null,

@@ -24,9 +24,11 @@ const board = {
     decision: 'selection', home: 'Arsenal', away: 'Chelsea',
     pick: 'Over 1.5 Yes', odds: 1.8, confidencePct: 70, lbEv: 0.05,
   }],
-  slips: [{ category: 'steady_2', code: 'RETNXD' }],
-  board51: [{ category: 'steady_2', code: 'RETNXD' }],
-  featured12: { slips: [] },
+  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
+  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' },
+    ...Array.from({ length: 50 }, (_, i) => ({
+      category: 'adopted_row_' + i, status: 'empty', code: null, legs: 0 }))],
+  featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })) },
 };
 const capture = {
   head: 'abc1234',
