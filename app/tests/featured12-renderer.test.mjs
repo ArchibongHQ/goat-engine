@@ -1358,3 +1358,47 @@ test('round14 basket served legs presentation identity category duplicate', () =
     name: 'Single Pick (Anchor)', code: 'TEST09', legs: [leg] }),
     dup[1]]).includes('TEST09'), false);
 });
+
+test('round15 padded known codes and honest neighbouring clubs', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const fixture of ['PSV Eindhoven v AFC Ajax',
+      'AFC Bournemouth v Brighton and Hove Albion',
+      'FC København v Brøndby IF', 'PFC Ludogorets v PFC CSKA Sofia',
+      'FK Partizan v FK Crvena zvezda', 'FC Zenit v PFC CSKA Moscow',
+      'Al Ahly v Zamalek SC', 'Legia Warszawa v Lech Poznań']) {
+    assert.equal(cleanFeatured12({ slips: [row({ legs: [leg({ fixture })] })] })
+      .slips[0].code, 'TEST09', fixture);
+    assert.ok(client({ legs: [leg({ fixture })] }).includes('TEST09'), fixture);
+  }
+  for (const data_tier of ['xxtest09x', 'test09xxx', 'xxxtest09',
+      'xxx-test-09', 'test09 test09', 'xABCDEFx', 'xxABCDEF',
+      '123 456', '123-456']) {
+    assert.equal(cleanFeatured12({ slips: [row({ legs: [leg({ data_tier })] })] })
+      .slips[0].code, null, data_tier);
+    assert.equal(client({ legs: [leg({ data_tier })] }).includes('TEST09'),
+      false, data_tier);
+  }
+  for (const field of ['family', 'xg_source', 'level', 'audit_status']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ [field]: 'xxtest09x' })] })] }).slips[0].code, null, field);
+    assert.equal(client({ legs: [leg({ [field]: 'xxtest09x' })] })
+      .includes('TEST09'), false, field);
+  }
+  for (const field of ['channel', 'source']) {
+    assert.equal(cleanFeatured12({ slips: [row({ [field]: 'xxtest09x' })] })
+      .slips[0].code, null, field);
+    assert.equal(client({ [field]: 'xxtest09x' }).includes('TEST09'),
+      false, field);
+  }
+  assert.equal(cleanFeatured12({ slips: [row({
+    legs: [leg({ p_win: '123 456' })] })] }).slips[0].code, null);
+  assert.equal(client({ legs: [leg({ p_win: '123 456' })] })
+    .includes('TEST09'), false);
+});

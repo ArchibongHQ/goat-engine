@@ -668,3 +668,48 @@ class ReviewRound12(unittest.TestCase):
         self.assertNotIn("TEST09", render(dup))
         many = [row() for _ in range(20000)]
         self.assertNotIn("TEST09", render(many))
+
+    def test_round15_padded_known_codes_and_honest_clubs(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for fixture in ("PSV Eindhoven v AFC Ajax",
+                        "AFC Bournemouth v Brighton and Hove Albion",
+                        "FC København v Brøndby IF",
+                        "PFC Ludogorets v PFC CSKA Sofia",
+                        "FK Partizan v FK Crvena zvezda",
+                        "FC Zenit v PFC CSKA Moscow",
+                        "Al Ahly v Zamalek SC",
+                        "Legia Warszawa v Lech Poznań"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(legs=[leg(fixture=fixture)])))
+        for data_tier in ("xxtest09x", "test09xxx", "xxxtest09",
+                          "xxx-test-09", "test09 test09", "xABCDEFx",
+                          "xxABCDEF", "123 456", "123-456"):
+            with self.subTest(data_tier=data_tier):
+                self.assertNotIn("TEST09",
+                                 render(row(legs=[leg(data_tier=data_tier)])))
+        for field in ("family", "xg_source", "level", "audit_status"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(
+                    row(legs=[leg(**{field: "xxtest09x"})])))
+        for field in ("channel", "source"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(row(**{field: "xxtest09x"})))
+        self.assertNotIn("TEST09", render(row(legs=[leg(p_win="123 456")])))

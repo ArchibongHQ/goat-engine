@@ -70,7 +70,9 @@ _CONFUSABLES=str.maketrans({
  "\u039f":"O","\u03a1":"P","\u03a4":"T","\u03a7":"X","\u0396":"Z",
  "\u03b1":"a","\u03b5":"e","\u03b9":"i","\u03ba":"k","\u03bd":"v",
  "\u03bf":"o","\u03c1":"p","\u03c4":"t","\u03c5":"u","\u03c7":"x",
- "\u03c9":"w"})
+ "\u03c9":"w","ø":"o","Ø":"O","æ":"ae","Æ":"Ae","å":"a","Å":"A",
+ "đ":"d","Đ":"D","ł":"l","Ł":"L","þ":"th","Þ":"Th","ð":"d","Ð":"D",
+ "ß":"ss","œ":"oe","Œ":"Oe"})
 def _fold_confusables(v):
     """Fold lookalikes and accents to Latin, case preserved."""
     t=unicodedata.normalize("NFKC",v)
@@ -152,7 +154,7 @@ def _edit_within(a,b,limit):
         if row_min>limit: return False
         prev2,prev=prev,cur
     return prev[len(b)]<=limit
-_FRAGMENT_HONEST={"pool","at","live","left","legs","only","three",
+_FRAGMENT_HONEST={"pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
  "market","single","double","chance","steady","basket","filled",
@@ -290,13 +292,13 @@ _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "identity","completeness","strength","fotmob","totals","league",
  "senior","junior","signed","halves","winner","reason","family",
  "final","other","active","weakly","result","second","exceed",
- "demand","supply","rushes"}
+ "demand","supply","rushes","zvezda","poznan","alert1"}
 _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "cd","us","az","st","ain"})|{"no","bet","yes","btts","final",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc"}
+ "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -337,7 +339,9 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
                 stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit))
     return False
 def _whole_code_in(toks,unknown,title_exempt):
-    return any(len(tok)==6 and (
+    return any((len(tok)==6 or (len(tok)>6 and (
+            any(c.isdigit() for c in tok)
+            or re.search(r"[A-Z0-9]{6}",tok)))) and (
         (any(c.isdigit() for c in tok) or tok.isupper()
          or tok.islower() or tok.lower() not in _HONEST_SIX)
         if unknown else tok.lower() not in _HONEST_SIX
@@ -565,14 +569,32 @@ def _structural_refuse(slip):
                             or folded not in honest_upper):
                         return True
                     compact=re.sub(r"[^A-Z0-9]","",folded)
-                    if 6<=len(compact)<=8 and any(c.isdigit() for c in compact) \
-                            and (any(c.isalpha() for c in compact) or compact.isdigit() and len(compact)==6) and parent not in (
+                    if len(compact)>=6 and (
+                            any(c.isdigit() for c in compact)
+                            and any(c.isalpha() for c in compact)
+                            or compact.isdigit() and len(compact)==6
+                            or re.search(r"[A-Z]{6}",compact)
+                            and compact not in honest_upper
+                            and not any(h in compact
+                                        for h in honest_upper)) \
+                            and parent not in (
                             "declared_partition","partition","outcomes","markets") and k not in (
                             "fixture","market","outcome","selection",
                             "shortfall_reason","shortfallReason",
                             "presentation_html","home","away","league",
                             "reason","target_outcome","target_market",
-                            "event_id","eventId","sharp_captured_at",
+                            "family","source","channel","audit_status",
+                            "audit_verdict","evidence_verdict","provider",
+                            "bookmaker","xg_source","sharp_source","level",
+                            "arbiter_winner","arbiter_reason",
+                            "bonus_adjusted_ev","narrative_summary",
+                            "probability_label","motivation_signal",
+                            "devig_method","literal_tier","sharp_reason","sportybet_link",
+                            "sportyBetLink","sportybetLink","booking_link",
+                            "loadUrl","load_url","loadURL","url","link",
+                            "href","share_url","booking_url","shareCode",
+                            "share_code",
+                            "event_id","eventId","sharp_captured_at","kickoff",
                             "captured_at","kickoff_iso","kickoff_wat",
                             "board_date","date","generation_id","generationId"):
                         return True

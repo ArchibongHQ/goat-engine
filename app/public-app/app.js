@@ -145,15 +145,27 @@ function featured12Cards(featured){
              return true;
            }
            const compact = folded.replace(/[^A-Z0-9]/g, '');
-           if (compact.length >= 6 && compact.length <= 8
-             && /\d/.test(compact) && (/[A-Z]/.test(compact) || /^\d{6}$/.test(compact))
+           if (compact.length >= 6
+             && ((/\d/.test(compact) && /[A-Z]/.test(compact))
+            || /^\d{6}$/.test(compact)
+            || (/[A-Z]{6}/.test(compact) && !honestUpper.has(compact)
+              && ![...honestUpper].some((h) => compact.includes(h))))
              && !['declared_partition', 'partition', 'outcomes', 'markets']
             .includes(parent)
           && !['fixture', 'market', 'outcome', 'selection',
                'shortfall_reason', 'shortfallReason', 'presentation_html',
                'home', 'away', 'league', 'reason', 'target_outcome',
-            'target_market', 'event_id', 'eventId',
-               'sharp_captured_at', 'captured_at', 'kickoff_iso',
+            'target_market', 'family', 'source', 'channel',
+            'audit_status', 'audit_verdict', 'evidence_verdict',
+            'provider', 'bookmaker', 'xg_source', 'sharp_source',
+            'level', 'arbiter_winner', 'arbiter_reason',
+            'bonus_adjusted_ev', 'narrative_summary',
+            'probability_label', 'motivation_signal', 'devig_method',
+            'literal_tier', 'sharp_reason', 'sportybet_link', 'sportyBetLink',
+            'sportybetLink', 'booking_link', 'loadUrl', 'load_url',
+            'loadURL', 'url', 'link', 'href', 'share_url',
+            'booking_url', 'shareCode', 'share_code', 'event_id', 'eventId',
+               'sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
                'kickoff_wat', 'board_date', 'date', 'generation_id',
                'generationId'].includes(k)) return true;
          }
@@ -175,7 +187,7 @@ function featured12Cards(featured){
            && typeof x === 'string' && x
            && !/^sr:match:\d+$/.test(x)
            && !/^[a-z]{1,3}\d+$/.test(x)) return true;
-         if (['sharp_captured_at', 'captured_at', 'kickoff_iso',
+         if (['sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
            'kickoff_wat'].includes(k) && typeof x === 'string' && x
            && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(x)) {
            return true;
@@ -231,9 +243,15 @@ function featured12Cards(featured){
      return walk(slip, 0);
    } catch { return true; }
  };
- const fold=v=>String(v).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
+ const fold=v=>String(v).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ø/g,'o').replace(/Ø/g,'O').replace(/æ/g,'ae').replace(/Æ/g,'Ae').replace(/å/g,'a').replace(/Å/g,'A').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/ł/g,'l').replace(/Ł/g,'L').replace(/þ/g,'th').replace(/Þ/g,'Th').replace(/ð/g,'d').replace(/Ð/g,'D').replace(/ß/g,'ss').replace(/œ/g,'oe').replace(/Œ/g,'Oe').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
  const foldConfusables=(v)=>String(v).normalize('NFKC').normalize('NFD')
   .replace(/[\u0300-\u036f]/g,'')
+  .replace(/ø/g,'o').replace(/Ø/g,'O').replace(/æ/g,'ae')
+  .replace(/Æ/g,'Ae').replace(/å/g,'a').replace(/Å/g,'A')
+  .replace(/đ/g,'d').replace(/Đ/g,'D').replace(/ł/g,'l')
+  .replace(/Ł/g,'L').replace(/þ/g,'th').replace(/Þ/g,'Th')
+  .replace(/ð/g,'d').replace(/Ð/g,'D').replace(/ß/g,'ss')
+  .replace(/œ/g,'oe').replace(/Œ/g,'Oe')
   .replace(/[\u0430\u03b1]/g,'a').replace(/[\u0410\u0391]/g,'A')
   .replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u0415\u0404\u0395]/g,'E')
   .replace(/[\u043e\u03bf]/g,'o').replace(/[\u041e\u039f]/g,'O')
@@ -386,14 +404,14 @@ function featured12Cards(featured){
    'identity', 'completeness', 'strength', 'fotmob', 'totals',
    'league', 'senior', 'junior', 'signed', 'halves', 'winner',
    'reason', 'family', 'final', 'other', 'active', 'weakly',
-   'result', 'second', 'exceed', 'demand', 'supply', 'rushes']);
+   'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1']);
  const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
    (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
      'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
    'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
-   'active', 'weakly', 'result', 'second', 'alert']));
+   'active', 'weakly', 'result', 'second', 'alert', 'and']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc']);
+   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if']);
  const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
    'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
    'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -441,7 +459,10 @@ function featured12Cards(featured){
  };
  const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
    const row = String(rowCode || '').toUpperCase();
-   return toks.some((tok) => tok.length === 6
+   return toks.some((tok) => (tok.length === 6
+       || (tok.length > 6 && (/\d/.test(tok)
+         || /[A-Z0-9]{6}/.test(tok) || /[a-z0-9]{6}/.test(tok)
+           && /\d/.test(tok))))
      && (unknown
        ? (/\d/.test(tok) || tok === tok.toUpperCase()
          || tok === tok.toLowerCase()
@@ -639,9 +660,9 @@ const bookingCodesRefuse = (slip, rowCode) => {
   if(reason)for(const tok of v.match(/[A-Za-z]{6}/g)||[])if(!HONEST_SIX.has(tok.toLowerCase()))return null;
   if(/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/.test(t))return null;
   if(/[_|:;]/.test(t))return null;
-  const honestTok=['lawful','strict','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','exceed','demand','supply','rushes','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich'];
+  const honestTok=['lawful','strict','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','exceed','demand','supply','rushes','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich','zvezda','poznan'];
   const rawToks=v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  if(rawToks.some(w=>w.length===6&&/[^\x00-\x7f]/.test(w)))return null;
+  if(rawToks.some(w=>w.length===6&&/[^\x00-\x7f]/.test(w)&&!/^[A-Z][a-z]+$/.test(foldConfusables(w))))return null;
   const toks0=t.split(/[^a-z0-9]+/).filter(Boolean);
   if(toks0.some((w,i)=>w.length===6&&(/\d/.test(w)||(!honestTok.includes(w)&&(rawToks[i]===rawToks[i].toLowerCase()||rawToks[i]===rawToks[i].toUpperCase())))))return null;
   if(/%[0-9a-f]{2}/.test(t)||/\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/.test(t))return null;

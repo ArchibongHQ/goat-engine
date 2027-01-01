@@ -903,3 +903,39 @@ test('round14 admin basket served legs presentation identity', () => {
       false, JSON.stringify(over));
   }
 });
+
+test('round15 admin padded known codes and honest clubs', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const fixture of ['PSV Eindhoven v AFC Ajax',
+      'AFC Bournemouth v Brighton and Hove Albion',
+      'FC København v Brøndby IF', 'PFC Ludogorets v PFC CSKA Sofia',
+      'FK Partizan v FK Crvena zvezda', 'FC Zenit v PFC CSKA Moscow',
+      'Al Ahly v Zamalek SC', 'Legia Warszawa v Lech Poznań']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ fixture })] })]), reloadRow).ok, true, fixture);
+  }
+  for (const data_tier of ['xxtest09x', 'test09xxx', 'xxxtest09',
+      'xxx-test-09', 'test09 test09', 'xABCDEFx', 'xxABCDEF',
+      '123 456', '123-456']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ data_tier })] })]), reloadRow).ok, false, data_tier);
+  }
+  for (const field of ['family', 'xg_source', 'level', 'audit_status']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ [field]: 'xxtest09x' })] })]),
+      reloadRow).ok, false, field);
+  }
+  for (const field of ['channel', 'source']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ [field]: 'xxtest09x' })]), reloadRow).ok, false, field);
+  }
+  assert.equal(produceBookingReceipts(
+    mk([row({ legs: [leg({ p_win: '123 456' })] })]), reloadRow).ok, false);
+});

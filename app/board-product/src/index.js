@@ -215,6 +215,12 @@ const CONFUSABLES = { '\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041
 const foldConfusables = (v) => typeof v === 'string'
   ? v.normalize('NFKC').normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ø/g, 'o').replace(/Ø/g, 'O').replace(/æ/g, 'ae')
+    .replace(/Æ/g, 'Ae').replace(/å/g, 'a').replace(/Å/g, 'A')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/ł/g, 'l')
+    .replace(/Ł/g, 'L').replace(/þ/g, 'th').replace(/Þ/g, 'Th')
+    .replace(/ð/g, 'd').replace(/Ð/g, 'D').replace(/ß/g, 'ss')
+    .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
     .replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
     (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g, '')
@@ -807,7 +813,7 @@ const fragmentPair = (text) => {
     for (let j = i + 1; j < frags.length; j++) {
       const joined = (frags[i] + frags[j]).toLowerCase();
       if (joined.length === 6
-        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice', 'aldraw', 'ahlino', 'fckoln']
+        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice', 'aldraw', 'ahlino', 'fckoln', 'alahly', 'ahlyal']
           .includes(joined)) return true;
     }
   }
@@ -926,14 +932,14 @@ const HONEST_SIX = new Set(['bolton', 'oxford', 'fulham', 'palace',
   'identity', 'completeness', 'strength', 'fotmob', 'totals',
   'league', 'senior', 'junior', 'signed', 'halves', 'winner',
   'reason', 'family', 'final', 'other', 'active', 'weakly',
-  'result', 'second', 'exceed', 'demand', 'supply', 'rushes']);
+  'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1']);
 const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
     'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
   'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
-  'active', 'weakly', 'result', 'second', 'alert']));
+  'active', 'weakly', 'result', 'second', 'alert', 'and']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc']);
+  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -981,7 +987,10 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
 };
 const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
   const row = String(rowCode || '').toUpperCase();
-  return toks.some((tok) => tok.length === 6
+  return toks.some((tok) => (tok.length === 6
+      || (tok.length > 6 && (/\d/.test(tok)
+        || /[A-Z0-9]{6}/.test(tok) || /[a-z0-9]{6}/.test(tok)
+          && /\d/.test(tok))))
     && (unknown
       ? (/\d/.test(tok) || tok === tok.toUpperCase()
         || tok === tok.toLowerCase()
@@ -1215,15 +1224,27 @@ const structuralRefuse = (slip) => {
             return true;
           }
           const compact = folded.replace(/[^A-Z0-9]/g, '');
-          if (compact.length >= 6 && compact.length <= 8
-            && /\d/.test(compact) && (/[A-Z]/.test(compact) || /^\d{6}$/.test(compact))
+          if (compact.length >= 6
+            && ((/\d/.test(compact) && /[A-Z]/.test(compact))
+            || /^\d{6}$/.test(compact)
+            || (/[A-Z]{6}/.test(compact) && !honestUpper.has(compact)
+              && ![...honestUpper].some((h) => compact.includes(h))))
             && !['declared_partition', 'partition', 'outcomes', 'markets']
             .includes(parent)
           && !['fixture', 'market', 'outcome', 'selection',
               'shortfall_reason', 'shortfallReason', 'presentation_html',
               'home', 'away', 'league', 'reason', 'target_outcome',
-            'target_market', 'event_id', 'eventId',
-              'sharp_captured_at', 'captured_at', 'kickoff_iso',
+            'target_market', 'family', 'source', 'channel',
+            'audit_status', 'audit_verdict', 'evidence_verdict',
+            'provider', 'bookmaker', 'xg_source', 'sharp_source',
+            'level', 'arbiter_winner', 'arbiter_reason',
+            'bonus_adjusted_ev', 'narrative_summary',
+            'probability_label', 'motivation_signal', 'devig_method',
+            'literal_tier', 'sharp_reason', 'sportybet_link', 'sportyBetLink',
+            'sportybetLink', 'booking_link', 'loadUrl', 'load_url',
+            'loadURL', 'url', 'link', 'href', 'share_url',
+            'booking_url', 'shareCode', 'share_code', 'event_id', 'eventId',
+              'sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
               'kickoff_wat', 'board_date', 'date', 'generation_id',
               'generationId'].includes(k)) return true;
         }
@@ -1245,7 +1266,7 @@ const structuralRefuse = (slip) => {
           && typeof x === 'string' && x
           && !/^sr:match:\d+$/.test(x)
           && !/^[a-z]{1,3}\d+$/.test(x)) return true;
-        if (['sharp_captured_at', 'captured_at', 'kickoff_iso',
+        if (['sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
           'kickoff_wat'].includes(k) && typeof x === 'string' && x
           && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(x)) {
           return true;
@@ -1449,13 +1470,13 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
         'chelsea', 'liverpool', 'tottenham', 'newcastle',
         'filled', 'closed', 'bolton', 'oxford', 'celtic',
         'fulham', 'wolves', 'palace', 'forest', 'hearts',
-        'galaxy', 'munich'].includes(w))
+        'galaxy', 'munich', 'zvezda'].includes(w))
     || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(tf)
     || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(tf)
     || /(?:^|[^a-z0-9])[a-z0-9]{3} [a-z0-9]{3}(?:$|[^a-z0-9])/i.test(tf)
     || ((tf || '').match(/(?<![a-z0-9])[a-z0-9]+[ _/][a-z0-9]+(?![a-z0-9])/gi) || [])
       .some((w) => w.replace(/[ _/]/g, '').length === 6
-        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice', 'aldraw', 'ahlino', 'fckoln']
+        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice', 'aldraw', 'ahlino', 'fckoln', 'alahly', 'ahlyal']
           .includes(w.replace(/[ _/]/g, '').toLowerCase())
         && !/^(pool|legs|never|padded|lawful|strict)/i.test(w)
         && !w.toLowerCase().split(/[ _/]/).some(
@@ -1485,7 +1506,8 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
       || splitCodeIn(toks, null, false, !reason);
   })();
   const unlisted = t && t.split(/[^\p{L}\p{N}]+/u)
-    .some((w) => w.length === 6 && /[^\x00-\x7f]/.test(w));
+    .some((w) => w.length === 6 && /[^\x00-\x7f]/.test(w)
+      && !/^[A-Z][a-z]+$/.test(foldConfusables(w)));
   return t && !unlisted && !fillerSplit && !lowerCode
     ? boundText(t, max) : null;
 };
