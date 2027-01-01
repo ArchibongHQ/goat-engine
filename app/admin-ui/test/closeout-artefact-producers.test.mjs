@@ -798,7 +798,7 @@ test('review round 11 admin duplicate basket structural', () => {
       bookingCodes: ['ABC123', 'TEST02'], legs: [leg] },
     { presentation_html: 'TEST09', legs: [leg] },
     { note: 'BOLTON', legs: [leg] },
-    { booking_link: 'https://x.example/XYZ789', legs: [leg] },
+    { booking_link: 'https://x.example/TEST09', legs: [leg] },
     { legs: [{ ...leg, confidence: 'ABC123' }] },
   ]) {
     assert.equal(produceBookingReceipts(

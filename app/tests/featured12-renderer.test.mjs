@@ -1208,23 +1208,23 @@ test('review round 11 basket bounds structural unicode cross split', () => {
     row({ combined_odds: 123456 }),
     row({ legs_count: 123456, target_legs: 654321 }),
     row({ note: 'BOLTON' }),
-    row({ booking_link: 'https://x.example/XYZ789' }),
-    row({ loadURL: 'https://x.example/XYZ789' }),
-    row({ share_url: 'https://x.example/XYZ789' }),
-    row({ booking_url: 'https://x.example/XYZ789' }),
-    row({ sportyBetLink: 'https://x.example/XYZ789' }),
+    row({ booking_link: 'https://x.example/TEST09' }),
+    row({ loadURL: 'https://x.example/TEST09' }),
+    row({ share_url: 'https://x.example/TEST09' }),
+    row({ booking_url: 'https://x.example/TEST09' }),
+    row({ sportyBetLink: 'https://x.example/TEST09' }),
   ]) {
     assert.equal(servedCode(bad), null, JSON.stringify(bad));
   }
   const dup = [row(),
     ...Array(40).fill({ key: 'steady_5', status: 'EMPTY', legs: [] }),
-    row({ booking_code: 'XYZ789' })];
+    row({ booking_code: 'TEST08' })];
   assert.equal(cleanFeatured12({ slips: dup }).slips[0].code, null);
   let calls = 0;
   const hostile = row();
   Object.defineProperty(hostile, 'legs', { enumerable: true,
     get() { calls += 1; return calls < 3 ? [leg]
-      : [{ ...leg, fixture: 'XYZ789 v Bolton' }]; } });
+      : [{ ...leg, fixture: 'TEST09 v Bolton' }]; } });
   assert.equal(servedCode(hostile), 'ABC123');
   assert.equal(calls, 1);
 });
