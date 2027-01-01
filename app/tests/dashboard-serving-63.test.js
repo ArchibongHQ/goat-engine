@@ -2278,3 +2278,38 @@ test('134 deep split identity status collect loss variants', () => {
   assert.ok(collectBoardCodes(graph).has('TEST09'));
   assert.ok(Date.now() - started < 2000);
 });
+
+test('135 key value identity pattern collect loss split', () => {
+  for (const name of [{ feeling: 'lucky' }, { feel: 'inglucky' }]) {
+    const clean = sanitizeBoardPayload({ status: 'published',
+      categories: [{ category: 'goal_rush', name,
+        status: 'booked', code: 'TEST08', legs: 3 }] });
+    assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  }
+  const row = { category: 'goal_rush', name: 'Feeling',
+    status: 'booked', code: 'TEST08', legs: 3 };
+  Object.defineProperty(row, 'label', { enumerable: true,
+    get() { throw new Error('x'); } });
+  assert.ok(!JSON.stringify(sanitizeBoardPayload({
+    status: 'published', categories: [row] })).includes('TEST08'));
+  for (const shape of [{ codeValue: 'TEST09' },
+    { codesList: ['TEST09'] },
+    { bookingHref: 'https://x/?shareCode=TEST09' },
+    { urlValue: 'https://x/test09' },
+    { code: { a: { b: { c: 'TEST09' } } } },
+    { link: { a: { b: { c: 'https://x/?shareCode=TEST09' } } } }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.ok(collectBoardCodes(revoked.proxy).size >= 1);
+  let deep = { code: 'TEST09' };
+  for (let i = 0; i < 80; i += 1) deep = { child: deep };
+  const clean = sanitizeBoardPayload({ status: 'published',
+    deep, categories: [{ category: 'goal_rush', label: 't e s',
+      shortfall: 't 0 9', status: 'booked', code: 'TEST08',
+      legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('t e s'));
+  assert.ok(!JSON.stringify(clean).includes('t 0 9'));
+});

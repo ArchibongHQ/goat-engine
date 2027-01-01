@@ -306,28 +306,56 @@ const collectIdentityText = (values) => {
       }
     } catch { return null; }
   }
-  return [parts.join(' '), keyParts.join(' ')];
+  const valuesText = parts.join(' ');
+  const keysText = keyParts.join(' ');
+  return [valuesText, keysText, keysText + valuesText,
+    valuesText + keysText];
 };
 export const feelingClaimText = (value) => {
   const text = collectIdentityText([value]);
   return text === null || text.some((t) => foldConfusables(t)
-    .toLowerCase().replace(/[^a-z0-9]/g, '')
+    .toLowerCase().replace(/[^a-z]/g, '')
     .includes('feelinglucky'));
 };
 export const rowFeelingClaim = (row) => {
   const fields = ['category', 'key', 'id', 'slug', 'name',
     'display_name', 'displayName', 'label', 'row_id', 'rowId',
     'source_key', 'sourceKey', 'section', 'type', 'title'];
-  const values = [];
+  const perField = [];
   for (const f of fields) {
+    let value;
     try {
-      values.push(row && typeof row === 'object' ? row[f] : null);
-    } catch { values.push(null); }
+      value = row && typeof row === 'object' ? row[f] : null;
+    } catch {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(row, f);
+        if (!desc || desc.enumerable) return true;
+      } catch { return true; }
+      value = null;
+    }
+    const texts = collectIdentityText([value]);
+    if (texts === null) return true;
+    perField.push(texts);
   }
-  const text = collectIdentityText(values);
-  return text === null || text.some((t) => foldConfusables(t)
-    .toLowerCase().replace(/[^a-z0-9]/g, '')
-    .includes('feelinglucky'));
+  const squash = (t) => foldConfusables(t).toLowerCase()
+    .replace(/[^a-z]/g, '');
+  const squashed = perField.map((texts) => texts.map(squash));
+  const claim = (t) => t.includes('feelinglucky');
+  if (squashed.some((texts) => texts.some(claim))) return true;
+  for (let i = 0; i < squashed.length; i += 1) {
+    for (let j = 0; j < squashed.length; j += 1) {
+      if (i === j) continue;
+      for (const a of squashed[i]) {
+        for (const b of squashed[j]) {
+          if (claim(a + b)) return true;
+        }
+      }
+    }
+  }
+  const joined = squashed.map((texts) => texts[0]).join('');
+  const joinedKeys = squashed.map((texts) => texts[1]).join('');
+  return claim(joined) || claim(joinedKeys)
+    || claim(joinedKeys + joined);
 };
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
@@ -936,7 +964,7 @@ export const scrubServedPayload = (root, codes) => {
     targets);
   entries.forEach((e, i) => {
     const whole = (codes?.has('\u0000collect-loss')
-      && squashConfusable(e.text).length >= 6)
+      && squashConfusable(e.text).length >= 1)
       || carriesBoardCode(e.text, codes)
       || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
         .includes('FEELINGLUCKY')
@@ -964,10 +992,9 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   const loss = () => out.add('\u0000collect-loss');
   const normKey = (k) => foldConfusables(String(k ?? ''))
     .toLowerCase().replace(/[^a-z0-9]/g, '');
-  const isCodeKey = (nk) => nk === 'code' || nk === 'codes'
-    || nk.endsWith('code') || nk.endsWith('codes');
-  const isLinkKey = (nk) => ['url', 'link', 'href'].includes(nk)
-    || nk.endsWith('url') || nk.endsWith('link');
+  const isCodeKey = (nk) => nk.includes('code');
+  const isLinkKey = (nk) => nk.includes('link')
+    || nk.includes('url') || nk.includes('href');
   const addSquashed = (text) => {
     const sq = foldConfusables(text).toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
@@ -1001,8 +1028,12 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   };
   const visited = new Map();
   let budget = 100000;
-  const stack = [[root, Array.isArray(root) || typeof root === 'string'
-    ? 'code' : null, depth, 2]];
+  let rootContext = null;
+  try {
+    rootContext = Array.isArray(root) || typeof root === 'string'
+      ? 'code' : null;
+  } catch { loss(); return out; }
+  const stack = [[root, rootContext, depth, 8]];
   while (stack.length) {
     const [value, context, d, inherit] = stack.pop();
     if (budget-- <= 0) { loss(); break; }
@@ -1040,7 +1071,7 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
         try { v = value[k]; } catch { loss(); continue; }
         const nk = normKey(k);
         let child = null;
-        let childInherit = 2;
+        let childInherit = 8;
         if (isCodeKey(nk)) child = 'code';
         else if (isLinkKey(nk)) child = 'link';
         else if (context && inherit > 0
@@ -1049,6 +1080,9 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
               .includes(nk))) {
           child = context;
           childInherit = inherit - 1;
+        } else if (context && inherit === 0 && v != null
+          && v !== '') {
+          loss();
         }
         if (context === 'code'
           && /^[A-Za-z0-9]{6}$/.test(foldConfusables(k))) {
@@ -2824,7 +2858,7 @@ export function sanitizeBoardPayload(payload) {
   const scrubPaths = new Set();
   for (const e of entries) {
     if ((boardCodes.has('\u0000collect-loss')
-        && squashConfusable(e.value).length >= 6)
+        && squashConfusable(e.value).length >= 1)
       || carriesBoardCode(e.value, boardCodes)
       || squash(e.value).includes('FEELINGLUCKY')) {
       scrubPaths.add(e.path.join('.'));
