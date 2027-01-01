@@ -1,7 +1,9 @@
 // Featured 12 renderer tests. The served featured surface is
 // rebuilt from an allowlist: forged codes and links are stripped,
 // Feeling Lucky is WhatsApp only, never a board row, slot 12 is
-// Signed Final 4 with namespace identity on every row, free
+// Signed Final 4 whose actual code serves when booked, with
+// namespace identity on every row. Honest club and league names
+// serve; refusal binds to identity, code and link claims, free
 // trial gets no featured codes or legs, and the subscriber files
 // render featured before adopted 51. No merge, deploy or payment.
 import { test } from 'node:test';
@@ -53,6 +55,18 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(double.status, 'EMPTY');
   assert.deepEqual(double.legs, []);
   assert.match(double.shortfallReason, /code was invalid/);
+  // One registry identity per row, derived downstream: row_id,
+  // section, slot and source_key all name the same registry row.
+  // Camel case aliases are not a second identity opinion, so
+  // this test binds to the snake case registry fields only.
+  assert.ok(featured.slips.every((x, i) =>
+    x.row_id === `featured12_${x.key}`
+      && x.section === 'featured12' && x.source_key === x.key
+      && x.slot === i + 1));
+  // Slot 12 is Signed Final 4. This raw board carries no Signed
+  // Final 4 row, only a hostile Feeling Lucky row, so slot 12
+  // is a named exception with no code and no link. The
+  // placeholder identity does not survive as a served row.
   const slot12 = featured.slips.at(-1);
   assert.equal(slot12.key, 'signed_final_4');
   assert.equal(slot12.row_id, 'featured12_signed_final_4');
@@ -63,9 +77,6 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(slot12.code, null);
   assert.equal(slot12.loadUrl, null);
   assert.deepEqual(slot12.legs, []);
-  assert.ok(featured.slips.every(
-    (x) => x.row_id === `featured12_${x.key}`
-      && x.section === 'featured12' && x.source_key === x.key));
   assert.equal(JSON.stringify(featured).includes('TEST01'), false);
   assert.equal(JSON.stringify(featured).includes('feeling_lucky'),
     false);
@@ -595,7 +606,7 @@ test('alias pointer must name earlier row with same code', () => {
   assert.equal(dup.slips[0].primary_state, 'named_exception');
 });
 
-test('round 14 cleaner refuses feeling lucky leg and incomplete leg', () => {
+test('round 14 cleaner serves honest fixture name, refuses incomplete leg', () => {
   const claim = (fixture, eventId) => cleanFeatured12({
     generation_id: 'g1',
     reload_records: [{
@@ -613,7 +624,14 @@ test('round 14 cleaner refuses feeling lucky leg and incomplete leg', () => {
         specifier: '1.5', bookie_odds: 1.9, event_id: eventId }],
     }],
   });
-  assert.equal(claim('Feeling Lucky v B', 'sr:match:1').slips[0].code, null);
+  // Reason for the changed assertion: refusal binds to a
+  // Feeling Lucky identity claim, never to fixture spelling.
+  // An honest fixture name whose reload record proves the same
+  // leg serves, exactly as honest league names serve below.
+  // Feeling Lucky identity refusal is kept in the round 16
+  // category test and the structural identity tests below.
+  assert.equal(claim('Feeling Lucky v B', 'sr:match:1').slips[0].code,
+    'ABC123');
   assert.equal(claim('A v B', '').slips[0].code, null);
   const lawful = claim('A v B', 'sr:match:1');
   assert.equal(lawful.slips[0].code, 'ABC123');
@@ -633,6 +651,9 @@ test('round 16 served records and specifier fence', () => {
     slips: [],
   });
   assert.deepEqual(featured.reload_records, []);
+  assert.equal(featured.slips.at(-1).key, 'signed_final_4');
+  assert.equal(featured.slips.at(-1).code, null);
+  assert.equal(featured.slips.at(-1).loadUrl, null);
   const noSpecifier = cleanFeatured12({
     generation_id: 'g1',
     reload_records: [{
@@ -679,30 +700,68 @@ test('round 36 served leg text binds to reload identity, not shape', () => {
   // and a single-token fixture is not a fixture identity.
   assert.equal(claim('BAN v ANA', 'A v B'), null);
   assert.equal(claim('TEST09'), null);
+});
 
 // Test-change-reason: coordinator structural convergence
 // decision 1 Jan 2027, reversible by Peter exact words, never
 // Peter approval. Lexical round tests that refused honest free
 // text by spelling are removed because that is no longer the
 // contract. Identity, code, link, duplicate, basket, hostile
-// shape and allowlist tests remain.
+// shape and allowlist tests remain. Slot 12 in these tests is
+// Signed Final 4; a placeholder or bare slot 12 claim carrying
+// a code or link is a forged claim and still refuses, because
+// it carries no Signed Final 4 identity.
+
+// Reload proof for otherwise lawful rows, so a refusal below
+// can only be caused by the claim under test, never by missing
+// proof. Records are derived from the row identity and legs.
+const reloadRecordsFor = (slips) => {
+  const seen = new Set();
+  const records = [];
+  for (const slip of slips) {
+    const code = slip?.booking_code ?? slip?.code;
+    if (!slip?.row_id || !code || !Array.isArray(slip.legs)
+      || !slip.legs.length) continue;
+    const record = { category: slip.row_id, code,
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: slip.legs.map((leg) => ({ fixture: leg.fixture,
+        market: leg.market, outcome: leg.outcome,
+        specifier: leg.specifier, event_id: leg.event_id })) };
+    const key = JSON.stringify(record);
+    if (!seen.has(key)) { seen.add(key); records.push(record); }
+  }
+  return records;
+};
+const withReloadProof = (slips) => ({ generation_id: 'g1',
+  reload_records: reloadRecordsFor(slips), slips });
 
 test('identity conflict and smuggled text serve no code', () => {
-  const featured = cleanFeatured12({ slips: [
-    { key: 'steady_5', name: 'Feeling Lucky (WhatsApp)',
+  const featured = cleanFeatured12(withReloadProof([
+    // Otherwise lawful Steady 5 row: only the Feeling Lucky
+    // identity claim can refuse it.
+    { key: 'steady_5', row_id: 'featured12_steady_5',
+      section: 'featured12', slot: 5, source_key: 'steady_5',
+      name: 'Feeling Lucky (WhatsApp)',
       sourceKey: 'feeling_lucky_whatsapp', status: 'BOOKED',
-      booking_code: 'ABC123', combined_odds: 5,
-      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
-    { key: 'single_pick', status: 'EMPTY',
+      booking_code: 'ABC123', booking_reload_exact: true,
+      combined_odds: 5,
+      legs: [0, 1, 2, 3].map((i) => ({ fixture: 'A' + i + ' v B' + i,
+        market: 'Over', outcome: 'Yes', specifier: '1.5',
+        bookie_odds: 1.9, event_id: 'sr:match:' + i })) },
+    { key: 'single_pick', row_id: 'featured12_single_pick',
+      section: 'featured12', slot: 1, source_key: 'single_pick',
+      name: 'Single Pick (Anchor)', status: 'EMPTY',
       shortfall_reason: 'Feeling Lucky ABC123 https://sportybet.example/ABC123',
       legs: [] },
-  ] });
+  ]));
   const steady = featured.slips.find((x) => x.key === 'steady_5');
   assert.equal(steady.code, null);
   assert.equal(steady.loadUrl, null);
   assert.deepEqual(steady.legs, []);
-  assert.equal(JSON.stringify(featured).includes('ABC123'), false);
-  assert.equal(JSON.stringify(featured).includes('sportybet.example'), false);
+  assert.equal(JSON.stringify(featured.slips).includes('ABC123'),
+    false);
+  assert.equal(JSON.stringify(featured.slips)
+    .includes('sportybet.example'), false);
 });
 
 // Client renderer is the last fence: registry allowlist, code
@@ -719,13 +778,21 @@ function clientCards(slips) {
     + s.code + '">link</a>';
   const fn = new Function('esc', 'sportyLink',
     js.slice(start, end) + '\nreturn featured12Cards;')(esc, sportyLink);
-  return fn({ slips });
+  return fn(withReloadProof(slips));
 }
-const honestLeg = { fixture: 'Bolton v Oxford', market: 'Over 1.5',
-  outcome: 'Yes', odds: 1.9 };
+const honestLeg = { fixture: 'Bolton v Oxford', market: 'Over',
+  outcome: 'Yes', specifier: '1.5', odds: 1.9, bookie_odds: 1.9,
+  event_id: 'sr:match:1' };
+const honestLegs = [0, 1, 2, 3].map((i) => ({ ...honestLeg,
+  fixture: 'Bolton' + i + ' v Oxford' + i,
+  event_id: 'sr:match:' + (i + 1) }));
+// Otherwise lawful Steady 5 row, so client dedupe and caps are
+// proved on a row that really renders its code.
 const bookedRow = (patch = {}) => ({ key: 'steady_5',
-  name: 'Steady 5', status: 'BOOKED', code: 'ABC123',
-  legs: [honestLeg], ...patch });
+  row_id: 'featured12_steady_5', section: 'featured12', slot: 5,
+  source_key: 'steady_5', name: 'Steady 5', status: 'BOOKED',
+  code: 'ABC123', booking_reload_exact: true,
+  primary_state: 'bookable', legs: honestLegs, ...patch });
 
 test('client dedupes canonical rows and guards hostile featured', () => {
   const html = clientCards([bookedRow(), bookedRow()]);
@@ -761,14 +828,16 @@ test('structural convergence free text serves identity code link refuse', () => 
   // words, never Peter approval: refusal binds to row identity,
   // actual code or link presence, allowlisted construction.
   const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
-    market: 'Over 1.5', outcome: 'Over 1.5', bookie_odds: 1.8,
+    market: 'Over', outcome: 'Yes', specifier: '1.5',
+    bookie_odds: 1.8, event_id: 'sr:match:1',
     league: 'ENG Premier League', ...over });
   const row = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', booking_code: 'TEST09',
-    legs: [leg()], ...over });
-  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0];
+    booking_reload_exact: true, legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12(withReloadProof([r]))
+    .slips[0];
   for (const league of ['GroupLeague', 'ChatLeague',
     'BundesligaUnited', 'League Group', 'Kickoff 9:05pm League',
     'Feeling Lucky League', 'WhatsApp League']) {
@@ -809,9 +878,12 @@ test('structural convergence free text serves identity code link refuse', () => 
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', code: 'TEST09',
+    booking_reload_exact: true, primary_state: 'bookable',
     generation_id: 'signalonly',
     legs: [{ fixture: 'BAN v ANA', market: 'Feeling Lucky Market',
-      league: 'GroupLeague', odds: 1.8 }], ...over });
+      outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1',
+      league: 'GroupLeague', odds: 1.8, bookie_odds: 1.8 }],
+    ...over });
   assert.match(clientCards([clientRow()]), /TEST09/);
   assert.doesNotMatch(clientCards([clientRow({
     name: 'Feeling Lucky' })]), /TEST09/);
@@ -825,14 +897,15 @@ test('structural convergence free text serves identity code link refuse', () => 
 
 test('structural rereview identity code link parity', () => {
   const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
-    market: 'Over 1.5', outcome: 'Over 1.5', bookie_odds: 1.8,
-    ...over });
+    market: 'Over', outcome: 'Yes', specifier: '1.5',
+    bookie_odds: 1.8, event_id: 'sr:match:1', ...over });
   const row = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', booking_code: 'TEST09',
-    legs: [leg()], ...over });
-  const served = (rows) => cleanFeatured12({ slips: rows });
+    booking_reload_exact: true, legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12(withReloadProof(rows));
+  assert.equal(served([row()]).slips[0].code, 'TEST09');
   for (const over of [{ key: 'SINGLE_PICK' },
     { key: 'featured12_single_pick' },
     { bookingCode: 'TEST99' }]) {
@@ -847,13 +920,23 @@ test('structural rereview identity code link parity', () => {
     type: 'individual_codes',
     booking_codes: ['TEST09', 'TEST99'],
     legs: [leg(), leg({ fixture: 'TEST99 v Chelsea' })] })])
-    .slips[1];
+    .slips.find((x) => x.key === 'singles_basket');
+  // A refused basket serves no bookingCodes field at all, so
+  // the invariant reads the actual served fields: TEST99 is
+  // absent, no code serves, and served basket codes (absent
+  // when refused) never exceed the cleaned legs served.
   assert.equal(JSON.stringify(basket).includes('TEST99'), false);
-  assert.ok(basket.bookingCodes.length <= basket.legsCount);
+  assert.equal(basket.code, null);
+  assert.ok((basket.bookingCodes ?? []).length
+    <= basket.legs.length);
+  assert.equal(basket.legsCount, basket.legs.length);
+  // Forged placeholder claim, never a served identity: a code
+  // or link under it refuses the whole board, because slot 12
+  // serves only under Signed Final 4 identity.
   const slot12 = (over) => row({
-    key: 'signed_final_4', name: 'Featured Slot 12',
-    slot: 12, source_key: 'signed_final_4',
-    row_id: 'featured12_signed_final_4',
+    key: 'slot12_pending_category', name: 'Featured Slot 12',
+    slot: 12, source_key: 'slot12_pending_category',
+    row_id: 'featured12_slot12_pending_category',
     type: 'named_exception', status: 'EMPTY',
     booking_code: null, legs: [], ...over });
   for (const over of [{ shareCode: 'TEST99' },
@@ -869,14 +952,16 @@ test('structural rereview identity code link parity', () => {
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', code: 'TEST09',
-    legs: [{ fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
-      outcome: 'Over 1.5', odds: 1.8 }], ...over });
+    booking_reload_exact: true, primary_state: 'bookable',
+    legs: [{ fixture: 'Arsenal v Chelsea', market: 'Over',
+      outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1',
+      odds: 1.8, bookie_odds: 1.8 }], ...over });
   assert.doesNotMatch(clientCards([clientRow({
     bookingCode: 'TEST99' })]), /TEST09|TEST99/);
   const clientSlot12 = clientRow({
-    key: 'signed_final_4', name: 'Featured Slot 12',
-    slot: 12, source_key: 'signed_final_4',
-    row_id: 'featured12_signed_final_4',
+    key: 'slot12_pending_category', name: 'Featured Slot 12',
+    slot: 12, source_key: 'slot12_pending_category',
+    row_id: 'featured12_slot12_pending_category',
     type: 'named_exception', status: 'EMPTY', code: null,
     legs: [], shareCode: 'TEST99' });
   assert.doesNotMatch(
@@ -885,82 +970,89 @@ test('structural rereview identity code link parity', () => {
 
 test('structural rereview2 confusable and alias parity', () => {
   const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
-    market: 'Over 1.5', outcome: 'Over 1.5', bookie_odds: 1.8,
-    ...over });
+    market: 'Over', outcome: 'Yes', specifier: '1.5',
+    bookie_odds: 1.8, event_id: 'sr:match:1', ...over });
   const row = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', booking_code: 'TEST09',
-    legs: [leg()], ...over });
+    code: 'TEST09', booking_reload_exact: true,
+    primary_state: 'bookable', legs: [leg()], ...over });
   for (const fixture of ['\u0422\u0415ST99 v Chelsea',
     '\uff34\uff25\uff33\uff34\uff19\uff19 v Chelsea']) {
-    const out = cleanFeatured12({ slips: [row({
-      legs: [leg({ fixture })] })] }).slips[0];
+    const out = cleanFeatured12(withReloadProof([row({
+      legs: [leg({ fixture })] })])).slips[0];
     assert.equal(out.code, null, fixture);
     assert.equal(JSON.stringify(out).includes(fixture), false);
-    const client = clientCards([row({ code: 'TEST09',
-      legs: [{ fixture, market: 'Over 1.5', odds: 1.8 }] })]);
+    const client = clientCards([row({
+      legs: [{ fixture, market: 'Over', outcome: 'Yes',
+        specifier: '1.5', event_id: 'sr:match:1', odds: 1.8,
+        bookie_odds: 1.8 }] })]);
     assert.doesNotMatch(client, /TEST09/);
     assert.equal(client.includes(fixture), false);
   }
-  const slot12 = { category: 'signed_final_4',
+  // Forged placeholder claim with a code, never served.
+  const slot12 = { category: 'slot12_pending_category',
     status: 'NAMED_EXCEPTION', shareCode: 'TEST99' };
-  assert.equal(cleanFeatured12(
-    { slips: [row(), slot12] }).slips[0].code, null);
-  assert.doesNotMatch(clientCards([
-    row({ code: 'TEST09',
-      legs: [{ fixture: 'Arsenal v Chelsea',
-        market: 'Over 1.5', odds: 1.8 }] }), slot12]),
+  assert.equal(cleanFeatured12(withReloadProof([row(), slot12])).slips[0].code, null);
+  assert.doesNotMatch(clientCards([row(), slot12]),
   /TEST09|TEST99/);
-  assert.equal(cleanFeatured12(
-    { slips: [row()] }).slips[0].code, 'TEST09');
+  assert.equal(cleanFeatured12(withReloadProof([row()]))
+    .slips[0].code, 'TEST09');
 });
 
 test('structural rereview3 invisible fold and slot claim', () => {
-  const leg = (fixture) => ({ fixture, market: 'Over 1.5',
-    outcome: 'Over 1.5', bookie_odds: 1.8, odds: 1.8 });
+  const leg = (fixture) => ({ fixture, market: 'Over',
+    outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1',
+    bookie_odds: 1.8, odds: 1.8 });
   const row = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', booking_code: 'TEST09',
-    code: 'TEST09', legs: [leg('Arsenal v Chelsea')], ...over });
+    code: 'TEST09', booking_reload_exact: true,
+    primary_state: 'bookable',
+    legs: [leg('Arsenal v Chelsea')], ...over });
   for (const fixture of ['TEST\u200b99 v Chelsea',
     'TEST\u00ad99 v Chelsea', 'TE\u0301ST99 v Chelsea',
     '\u1d1b\u1d07\ua731\u1d1b99 v Chelsea',
     'TEST\u0669\u0669 v Chelsea']) {
-    const out = cleanFeatured12({ slips: [row({
-      legs: [leg(fixture)] })] }).slips[0];
+    const out = cleanFeatured12(withReloadProof([row({
+      legs: [leg(fixture)] })])).slips[0];
     assert.equal(out.code, null, fixture);
     const client = clientCards([row({ legs: [leg(fixture)] })]);
     assert.doesNotMatch(client, /TEST09/, fixture);
     assert.equal(client.includes(fixture), false, fixture);
   }
+  // Bare slot 12 claim with a code and no Signed Final 4
+  // identity: forged, refuses.
   const slot12 = { slot: 12, status: 'NAMED_EXCEPTION',
     shareCode: 'TEST99' };
-  assert.equal(cleanFeatured12(
-    { slips: [row(), slot12] }).slips[0].code, null);
+  assert.equal(cleanFeatured12(withReloadProof([row(), slot12])).slips[0].code, null);
   assert.doesNotMatch(clientCards([row(), slot12]),
     /TEST09|TEST99/);
-  assert.equal(cleanFeatured12(
-    { slips: [row()] }).slips[0].code, 'TEST09');
+  assert.equal(cleanFeatured12(withReloadProof([row()]))
+    .slips[0].code, 'TEST09');
   assert.match(clientCards([row()]), /TEST09/);
 });
 
 test('structural rereview4 fold and slot claim parity', () => {
-  const leg = (fixture) => ({ fixture, market: 'Over 1.5',
-    outcome: 'Over 1.5', bookie_odds: 1.8, odds: 1.8 });
+  const leg = (fixture) => ({ fixture, market: 'Over',
+    outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1',
+    bookie_odds: 1.8, odds: 1.8 });
   const row = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     type: 'single', status: 'BOOKED', booking_code: 'TEST09',
-    code: 'TEST09', legs: [leg('Arsenal v Chelsea')], ...over });
+    code: 'TEST09', booking_reload_exact: true,
+    primary_state: 'bookable',
+    legs: [leg('Arsenal v Chelsea')], ...over });
   for (const fixture of ['TEST\ufe0f99 v Chelsea',
     'TEST\u202e99 v Chelsea', 'TEST\u{e0061}99 v Chelsea',
     'TEST\u316499 v Chelsea',
     '\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f9}99 v Chelsea',
     'A\u0299C123 v Chelsea']) {
-    const out = cleanFeatured12({ slips: [row({
-      legs: [leg(fixture)] })] }).slips[0];
+    const out = cleanFeatured12(withReloadProof([row({
+      legs: [leg(fixture)] })])).slips[0];
     assert.equal(out.code, null, fixture);
     const client = clientCards([row({ legs: [leg(fixture)] })]);
     assert.doesNotMatch(client, /TEST09/, fixture);
@@ -970,15 +1062,64 @@ test('structural rereview4 fold and slot claim parity', () => {
     { source_key: 'featured_slot_12' },
     { slug: 'Featured-Slot-12' },
     { name: 'featured slot 12' }, { slot: '12' }]) {
+    // Slot 12 claim by name or slot alone, with a code and no
+    // Signed Final 4 identity: forged, refuses.
     const slot12 = { ...claim, status: 'NAMED_EXCEPTION',
       shareCode: 'TEST99' };
-    assert.equal(cleanFeatured12(
-      { slips: [row(), slot12] }).slips[0].code, null,
-    JSON.stringify(claim));
+    assert.equal(cleanFeatured12(withReloadProof([row(), slot12]))
+      .slips[0].code, null, JSON.stringify(claim));
     assert.doesNotMatch(clientCards([row(), slot12]),
       /TEST09|TEST99/, JSON.stringify(claim));
   }
-  assert.equal(cleanFeatured12(
-    { slips: [row()] }).slips[0].code, 'TEST09');
+  assert.equal(cleanFeatured12(withReloadProof([row()]))
+    .slips[0].code, 'TEST09');
   assert.match(clientCards([row()]), /TEST09/);
+});
+
+test('signed final 4 actual code serves, feeling claim refused', () => {
+  const legs = [0, 1, 2].map((i) => ({ fixture: 'A' + i + ' v B' + i,
+    market: 'Over', outcome: 'Yes', specifier: '1.5',
+    bookie_odds: 1.9, odds: 1.9, event_id: 'sr:match:' + (i + 1) }));
+  const signed = { key: 'signed_final_4',
+    row_id: 'featured12_signed_final_4', section: 'featured12',
+    slot: 12, source_key: 'signed_final_4', name: 'Signed Final 4',
+    type: 'accumulator', status: 'BOOKED', booking_code: 'TEST12',
+    code: 'TEST12', booking_reload_exact: true,
+    primary_state: 'bookable', legs };
+  const feeling = { key: 'feeling_lucky_whatsapp', slot: 12,
+    name: 'Feeling Lucky', status: 'BOOKED',
+    booking_code: 'TEST99', shareCode: 'TEST99',
+    sportybet_link: 'https://www.sportybet.com/ng/?shareCode=TEST99',
+    legs };
+  // Half one: Signed Final 4 alone, with its actual code and
+  // reload proof, serves that code and the rebuilt link.
+  const featured = cleanFeatured12(withReloadProof([signed]));
+  const slot12 = featured.slips.at(-1);
+  assert.equal(slot12.key, 'signed_final_4');
+  assert.equal(slot12.name, 'Signed Final 4');
+  assert.equal(slot12.code, 'TEST12');
+  assert.match(slot12.loadUrl, /shareCode=TEST12/);
+  assert.equal(JSON.stringify(featured.slips).includes('TEST99'),
+    false);
+  assert.equal(JSON.stringify(featured.slips)
+    .includes('feeling_lucky'), false);
+  assert.match(clientCards([signed]), /TEST12/);
+  assert.doesNotMatch(clientCards([signed]), /TEST99/);
+  // Half two: a Feeling Lucky identity claim at slot 12 beside
+  // it refuses the whole board on the JS surfaces, the Signed
+  // Final 4 code included. This refusal is never weakened to
+  // let the lawful row serve beside a forged claim.
+  const refused = cleanFeatured12(
+    withReloadProof([signed, feeling]));
+  assert.equal(refused.slips.at(-1).key, 'signed_final_4');
+  assert.equal(refused.slips.at(-1).code, null);
+  assert.ok(refused.slips.every((x) => x.code === null));
+  assert.equal(JSON.stringify(refused.slips).includes('TEST12'),
+    false);
+  assert.equal(JSON.stringify(refused.slips).includes('TEST99'),
+    false);
+  assert.equal(JSON.stringify(refused.slips)
+    .includes('feeling_lucky'), false);
+  assert.doesNotMatch(clientCards([signed, feeling]),
+    /TEST12|TEST99/);
 });

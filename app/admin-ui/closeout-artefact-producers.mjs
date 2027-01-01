@@ -113,11 +113,9 @@ const bookingCodesRefuse = (slip, rowCode) => {
   }
   return codes.some((c) => c !== rowCode);
 };
-// Structural field validation: stake percentages are bounded,
-// event identity and capture stamps carry their honest shapes,
-// containers carry object shape, numeric fields carry numeric
-// bounds, and a code-shaped string in any known field refuses.
-// A known field is not a hiding place for an alias code.
+// Results the producers in this module actually minted, each
+// bound to its artefact kind. The write step accepts only these
+// objects under their own kind, so a hand-made result carrying
 // invented numbers under a producer source name can never reach
 // the run folder, and a minted chats bundle passed as booking
 // receipts refuses instead of being misfiled. Minted artefacts
@@ -149,7 +147,7 @@ function boardIdentity(board) {
   const parsed = nonEmpty(b.date)
     && /^\d{4}-\d{2}-\d{2}$/.test(b.date)
     ? new Date(b.date + 'T00:00:00Z') : null;
-  const year = Number(b.date.slice(0, 4));
+  const year = parsed ? Number(b.date.slice(0, 4)) : 0;
   const date = parsed && !Number.isNaN(parsed.getTime())
     && year >= 2020 && year <= 2100
     && parsed.toISOString().slice(0, 10) === b.date ? b.date : null;
@@ -260,8 +258,7 @@ export function produceMobileProofArtefact(capture, options = {}) {
 const EMPTY_ROW_STATUSES = new Set([
   'empty', 'short', 'alias', 'locked', 'benchmark', 'print-only',
   'shadow-stripped', 'retired-stripped', 'unknown-stripped',
-  'named_exception', 'not-live', 'EMPTY', 'UNAVAILABLE',
-  'NAMED_EXCEPTION',
+  'not-live', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION',
 ]);
 // The explicit-empty subset: the only statuses an unnamed row may
 // carry and stay out, because an unnamed row has no category
@@ -596,15 +593,11 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
   }
   return false;
 };
-// Hostile row shapes refuse by name instead of throwing
-// out of the producer. The inner population keeps the
-// Signed Final 4 registry and namespace above.
+// Fail closed by name on a hostile board shape, the same named
+// refusal a malformed row earns, never a thrown producer.
 function bookedPopulation(board, boardGeneration) {
-  try {
-    return bookedPopulationInner(board, boardGeneration);
-  } catch {
-    return 'booking_receipts_board_row_malformed';
-  }
+  try { return bookedPopulationInner(board, boardGeneration); }
+  catch { return 'booking_receipts_board_row_malformed'; }
 }
 function bookedPopulationInner(board, boardGeneration) {
   const featured = board?.featured12;
@@ -634,67 +627,115 @@ function bookedPopulationInner(board, boardGeneration) {
   if (containers.some((container) => container.length > 256)) {
     return 'booking_receipts_board_row_malformed';
   }
-  // Alias code and link fields from the slot 12 branch fold
-  // into the namespace row shape: an alias field must carry
-  // the row code, a codeless row carries no link, and
-  // booking_codes must bind to the row or, for the basket, to
-  // its cleaned legs. A duplicate featured row is not deduped
-  // here: the exact twelve row check below refuses it.
-  const presentField = (r, field) => r?.[field] !== undefined
-    && r?.[field] !== null && r?.[field] !== ''
-    && !(Array.isArray(r[field]) && r[field].length === 0);
-  const aliasFieldMismatch = (r) => {
-    if (!r) return false;
-    const codeFields = ['booking_code', 'bookingCode', 'shareCode',
-      'share_code'];
-    const linkFields = ['loadUrl', 'load_url', 'loadURL', 'link',
-      'href', 'url', 'sportybet_link', 'sportybetLink',
-      'sportyBetLink', 'booking_link', 'share_url', 'booking_url'];
-    return codeFields.some((field) => presentField(r, field)
-        && r[field] !== r.code)
-      || ((r.code === null || r.code === undefined || r.code === '')
-        && linkFields.some((field) => presentField(r, field)))
-      || bookingCodesRefuse(r,
-        typeof r.code === 'string' ? r.code : null)
-      || (r.primaryState != null && r.primary_state != null
-        && r.primaryState !== r.primary_state)
-      || (r.aliasOf != null && r.alias_of != null
-        && r.aliasOf !== r.alias_of);
-  };
-  const nonFeaturedMismatch = (r) => {
-    if (!r) return false;
-    const category = typeof r.category === 'string'
-      ? r.category.toLowerCase().replace(/[^a-z0-9]+/g, '_') : '';
-    const status = typeof r.status === 'string'
-      ? r.status.toLowerCase().replace(/[^a-z0-9]+/g, '_') : '';
-    return aliasFieldMismatch(r)
-      || ['slot12_pending_category', 'slot_12_pending_category',
-        'featured_slot_12', 'whatsapp', 'external_dispatch',
-        'named_exception'].includes(category)
-      || ['whatsapp', 'whatsapp_only', 'external_dispatch']
-        .includes(status);
-  };
+  const firstFeatured = new Map();
+  for (const row of featuredRows) {
+    const r = obj(row);
+    const k = r?.key ?? r?.category;
+    if (typeof k !== 'string') continue;
+    if (firstFeatured.has(k)) {
+      let identical = false;
+      try {
+        const canon = (v) => Array.isArray(v) ? v.map(canon)
+          : v && typeof v === 'object'
+            ? Object.fromEntries(Object.keys(v).sort()
+              .map((x) => [x, canon(v[x])])) : v;
+        identical = JSON.stringify(canon(firstFeatured.get(k)))
+          === JSON.stringify(canon(row));
+      } catch { identical = false; }
+      if (!identical) {
+        return 'booking_receipts_board_row_malformed';
+      }
+    } else firstFeatured.set(k, row);
+  }
+  // Forged identity on the served and adopted surfaces:
+  // category, name and status are identity fields, so a Feeling
+  // Lucky, WhatsApp only, external dispatch or slot 12
+  // placeholder claim there refuses by name. Descriptive free
+  // text in other fields is judged by the code claim fence and
+  // the Feeling Lucky claim scan, not by this identity check.
+  const canonId = (v) => typeof v === 'string'
+    ? foldConfusables(v).trim()
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+      .toLowerCase().replace('feelinglucky', 'feeling_lucky')
+      .replace('slot12', 'slot_12')
+      .replace('whats_app', 'whatsapp')
+      .replace(/^featured12_/, '') : '';
+  const forgedIdentity = (r) => [
+      'feeling_lucky', 'feeling_lucky_whatsapp',
+      'slot_12_pending_category', 'featured_slot_12',
+      'whatsapp', 'whatsapp_only', 'external_dispatch',
+      'named_exception',
+    ].includes(canonId(r?.category))
+    || canonId(r?.name).includes('feeling_lucky')
+    || canonId(r?.name) === 'whatsapp_only'
+    || ['whatsapp', 'whatsapp_only', 'external_dispatch']
+      .includes(canonId(r?.status));
   const rows = [
     ...containers[0].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), nonFeaturedMismatch(r), false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 0, r];
+        isFeelingLuckyClaim(r), forgedIdentity(r), false,
+        r?.primary_state ?? null, r?.alias_of ?? null, null, null, 0, r];
     }),
     ...containers[1].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), nonFeaturedMismatch(r), false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 1, r];
+        isFeelingLuckyClaim(r), forgedIdentity(r), false,
+        r?.primary_state ?? null, r?.alias_of ?? null, null, null, 1, r];
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
       const key = r?.source_key ?? r?.key ?? r?.category;
       // One identity form everywhere: featured12_<source_key>.
       // A bare colliding slug with no row identity refuses; it is
-      // never guessed into the Featured section.
+      // never guessed into the Featured section. Slot 12 is
+      // signed_final_4 in the registry above, so the old
+      // slot12_pending_category placeholder is not a registry
+      // key and refuses as a mismatch, code or no code.
       const identity = nonEmpty(r?.row_id) ? r.row_id
         : nonEmpty(key) ? `featured12_${key}` : key;
       const registry = FEATURED_REGISTRY.get(key);
-      const mismatch = (key != null && !registry)
+      // Alias identity fields bind to the same registry row:
+      // camelCase identity spellings, id and slug, the row type,
+      // and any alias code or link field. An alias code must be
+      // the row code itself, a link needs a valid row code to
+      // bind to, and booking_codes must bind to cleaned legs.
+      // Feeling Lucky never mints, links or renders here: its
+      // identity claim refuses above, and a code or link on a
+      // codeless or empty featured row refuses here.
+      const present = (f) => r?.[f] !== undefined
+        && r?.[f] !== null && r?.[f] !== ''
+        && !(Array.isArray(r?.[f]) && r[f].length === 0);
+      const codeFields = ['booking_code', 'bookingCode',
+        'shareCode', 'share_code'];
+      const linkFields = ['loadUrl', 'load_url', 'loadURL', 'link',
+        'href', 'url', 'sportybet_link', 'sportybetLink',
+        'sportyBetLink', 'booking_link', 'share_url',
+        'booking_url'];
+      const validCode = typeof r?.code === 'string'
+        && BOOKING_CODE.test(r.code) ? r.code : null;
+      const hasAlias = [...codeFields, ...linkFields,
+        'booking_codes', 'bookingCodes'].some(present);
+      const expectedType = key === 'single_pick' ? 'single'
+        : key === 'singles_basket' ? 'individual_codes'
+          : 'accumulator';
+      const aliasMismatch = codeFields.some(
+          (f) => present(f) && r[f] !== validCode)
+        || (linkFields.some(present) && !validCode)
+        || bookingCodesRefuse({ ...r, key }, validCode)
+        || (present('sourceKey') && r.sourceKey !== key)
+        || (present('rowId') && r.rowId !== `featured12_${key}`)
+        || ['id', 'slug'].some((f) => present(f) && r[f] !== key)
+        || (present('type') && r.type !== expectedType)
+        || (present('status') && !['BOOKED', 'SHORT_SHIPPED',
+          'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']
+          .includes(r.status))
+        || (EMPTY_ROW_STATUSES.has(r?.status) && hasAlias)
+        || (Array.isArray(r?.legs)
+          && r.legs.some((l) => !l || typeof l !== 'object'));
+      const mismatch = aliasMismatch
+        || (key != null && !registry)
         || (registry && r?.name != null && r.name !== registry[0])
         || (registry && r?.slot != null && r.slot !== registry[1])
         || (nonEmpty(r?.row_id)
@@ -703,19 +744,6 @@ function bookedPopulationInner(board, boardGeneration) {
         || (r?.key != null && r.key !== key)
         || (r?.category != null && r.category !== key)
         || (r?.section != null && r.section !== 'featured12')
-        || aliasFieldMismatch(r)
-        || (r?.sourceKey != null && r.sourceKey !== key)
-        || (r?.id != null && r.id !== key)
-        || (r?.slug != null && r.slug !== key)
-        || (nonEmpty(r?.rowId)
-          && r.rowId !== `featured12_${key}`)
-        || (r?.type != null && r.type !== ''
-          && r.type !== ({ single_pick: 'single',
-            singles_basket: 'individual_codes' }[key]
-            || 'accumulator'))
-        || ['whatsapp', 'whatsapp_only', 'external_dispatch']
-          .includes(typeof r?.status === 'string'
-            ? r.status.toLowerCase() : '')
         || (key != null && (!nonEmpty(r?.row_id)
           || r?.section !== 'featured12'
           || r?.slot !== registry?.[1]
@@ -794,6 +822,10 @@ function bookedPopulationInner(board, boardGeneration) {
         : 'booking_receipts_board_row_unbound';
     }
     if (codeless) {
+      if (typeof category === 'string'
+          && category.includes('forged:')) {
+        return 'booking_receipts_board_row_malformed';
+      }
       if (!isFeatured && primaryState != null
           && primaryState !== 'lawful_empty'
           && primaryState !== 'named_exception') {

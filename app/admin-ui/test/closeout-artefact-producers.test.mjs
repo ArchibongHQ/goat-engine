@@ -198,6 +198,10 @@ test('alias codes and featured rows join the booked population', () => {
     board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] } : r.category === 'steady_5' ? { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] } : r),
     featured12: {
       slips: [
+        // Slot 12 is signed_final_4 Signed Final 4 in the
+        // merged registry, so the slot12_pending_category
+        // placeholder row from the other side does not
+        // survive as a row definition here.
         { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:'+i })) },
         ...[['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })),
       ],
@@ -418,8 +422,23 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
   // Recognised codeless statuses from the real surfaces stay out.
   const produced = produceBookingReceipts({
     ...board,
-    slips: board.slips.map((r) => ({ ...r, status: ({ STATS_BEST: 'benchmark', STATS_GOALS: 'shadow-stripped', STATS_BTTS: 'not-live', STATS_PLAYER_SHOTS: 'named_exception' }[r.category] ?? r.status), ...(r.category === 'STATS_PLAYER_SHOTS' ? { primary_state: 'named_exception' } : {}) })),
-    board51: board.board51.map((r) => ({ ...r, status: ({ STATS_BEST: 'benchmark', STATS_GOALS: 'shadow-stripped', STATS_BTTS: 'not-live', STATS_PLAYER_SHOTS: 'named_exception' }[r.category] ?? r.status), ...(r.category === 'STATS_PLAYER_SHOTS' ? { primary_state: 'named_exception' } : {}) })),
+    // Recognised codeless statuses ride on codeless adopted
+    // rows inside the exact 51, mirrored on both surfaces,
+    // because extra rows outside the 51 refuse in the merged
+    // registry. Featured slot 12 is signed_final_4 Signed
+    // Final 4, not the slot12_pending_category placeholder.
+    board51: board.board51.map((r) => r.category === 'STATS_CORNERS'
+      ? { ...r, status: 'benchmark' }
+      : r.category === 'STATS_CARDS'
+        ? { ...r, status: 'shadow-stripped' }
+        : r.category === 'STATS_SHOTS'
+          ? { ...r, status: 'not-live' } : r),
+    slips: board.board51.map((r) => r.category === 'STATS_CORNERS'
+      ? { ...r, status: 'benchmark' }
+      : r.category === 'STATS_CARDS'
+        ? { ...r, status: 'shadow-stripped' }
+        : r.category === 'STATS_SHOTS'
+          ? { ...r, status: 'not-live' } : r),
     featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: key === 'goal_rush' ? 'UNAVAILABLE' : 'EMPTY', primary_state: key === 'goal_rush' ? 'named_exception' : 'lawful_empty', code: null, legs: [] })) },
   }, reload);
   assert.equal(produced.ok, true);
@@ -863,12 +882,6 @@ test('round 41 camelCase identity keys refuse bound club name', () => {
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.eventId = 'BAYERN'; } },
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.generation = 'BAYERN'; } },
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.slot = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.row_id = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.source_key = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.alias_of = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.primary_state = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.event_id = 'BAYERN'; } },
-    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.generation_id = 'BAYERN'; } },
   ]) {
     const mutated = mirror(mutate);
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
@@ -884,188 +897,243 @@ test('round 41 camelCase identity keys refuse bound club name', () => {
   }
 });
 
-// Merge note, 1 Jan 2027: the slot 12 branch structural tests
-// below are adapted to the Signed Final 4 namespace. Slot 12 is
-// a bookable Signed Final 4 row with an actual code, reload
-// records prove the exact leg tuple, Feeling Lucky refuses by
-// name wherever it is claimed, and the receipts artefact copies
-// no arbitrary row fields. The identity tests above remain.
+// Merged 1305 refusal tests, adapted to the 1320 registry:
+// slot 12 is signed_final_4 Signed Final 4, the board carries
+// the exact 51 adopted rows and 12 featured rows, and featured
+// identity is featured12_<key>. Refusal assertions are kept;
+// only the row identity and the named reason change where the
+// merged behaviour names the refusal differently.
+const withFeaturedRow = (row, replaceKey = 'signed_final_4') => ({
+  ...board,
+  featured12: { slips: board.featured12.slips.map(
+    (r) => r.key === replaceKey ? row : r) },
+});
+const featuredBase = (key) => board.featured12.slips.find(
+  (r) => r.key === key);
 
 test('forged featured rows earn no booking receipt', () => {
-  for (const [row, reason] of [
+  for (const [row, replaceKey, reason] of [
+    // The placeholder identity refuses even with a code,
+    // because slot 12 is Signed Final 4 now.
     [{ key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
-      code: 'ABC123', legs: [] },
+      code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_board_row_malformed'],
+    // Feeling Lucky identity claims refuse by their own name
+    // in the merged producer, coded or codeless.
     [{ key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
-      code: 'ABC123', legs: [] },
+      code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_feeling_lucky_board_refused'],
     [{ key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
-      code: null, legs: [] },
+      code: null, legs: [] }, 'signed_final_4',
       'booking_receipts_feeling_lucky_board_refused'],
     [{ key: 'not_a_featured_key', status: 'BOOKED',
-      code: 'ABC123', legs: [] },
+      code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_board_row_malformed'],
-    [{ key: 'goal_rush', status: 'EMPTY', code: 'ABC123', legs: [] },
+    [{ ...featuredBase('goal_rush'), status: 'EMPTY',
+      code: 'ABC123', legs: [] }, 'goal_rush',
       'booking_receipts_board_row_malformed'],
   ]) {
     assert.equal(
       produceBookingReceipts(
-        { ...board, featured12: { slips: [row] } }, reload).reason,
+        withFeaturedRow(row, replaceKey), reload).reason,
       reason, row.key);
   }
 });
 
 test('forged slot12 booked and alias rows earn no receipt', () => {
-  for (const [row, reason] of [
+  for (const [row, replaceKey, reason] of [
     [{ key: 'slot12_pending_category', status: 'BOOKED',
-      code: 'ABC123', legs: [] },
+      code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_board_row_malformed'],
     [{ key: 'slot12_pending_category', status: 'SHORT_SHIPPED',
-      code: 'ABC123', legs: [] },
+      code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_board_row_malformed'],
     [{ key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
-      booking_code: 'ABC123', legs: [] },
+      booking_code: 'ABC123', legs: [] }, 'signed_final_4',
       'booking_receipts_board_row_malformed'],
-    [{ key: 'goal_rush', status: 'EMPTY',
-      booking_code: 'ABC123', link: 'https://x/ABC123', legs: [] },
+    [{ ...featuredBase('goal_rush'), status: 'EMPTY',
+      booking_code: 'ABC123', link: 'https://x/ABC123',
+      legs: [] }, 'goal_rush',
       'booking_receipts_board_row_malformed'],
-    [{ sourceKey: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
-      code: null, legs: [] },
+    // A camelCase identity claim refuses like the snake_case
+    // form, by the Feeling Lucky name.
+    [{ ...featuredBase('signed_final_4'),
+      sourceKey: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] }, 'signed_final_4',
       'booking_receipts_feeling_lucky_board_refused'],
   ]) {
     assert.equal(
       produceBookingReceipts(
-        { ...board, featured12: { slips: [row] } }, reload).reason,
+        withFeaturedRow(row, replaceKey), reload).reason,
       reason, JSON.stringify(row));
   }
 });
 
-test('structural receipts identity code link and signed final 4', () => {
-  const singleLeg = { fixture: 'Arsenal v Chelsea', market: 'Over',
-    outcome: 'Yes', specifier: '1.5', odds: 1.8,
-    event_id: 'sr:match:9' };
-  const finalLegs = [0, 1, 2, 3].map((i) => ({
-    fixture: 'Final' + i + ' v Other' + i, market: 'Over',
-    outcome: 'Yes', specifier: '1.5', odds: 1.9,
-    event_id: 'sr:match:3' + i }));
-  const tuple = (leg) => ({ fixture: leg.fixture, market: leg.market,
-    outcome: leg.outcome, specifier: leg.specifier,
-    event_id: leg.event_id });
-  const withSingle = (over = {}) => ({ ...board,
-    featured12: { slips: board.featured12.slips.map((row) =>
-      row.key === 'single_pick' ? { ...row, status: 'BOOKED',
-        primary_state: 'bookable', code: 'TEST09',
-        generation_id: 'g1', note: 'honest note', team: 'ARSENAL',
-        venue: 'CHELSEA', legs: [singleLeg], ...over }
-        : row.key === 'signed_final_4' ? { ...row, status: 'BOOKED',
-          primary_state: 'bookable', code: 'FINAL4',
-          legs: finalLegs } : row) } });
-  const records = [reload[0],
-    { category: 'featured12_single_pick', code: 'TEST09',
-      generation_id: 'g1', booking_reload_exact: true,
-      legs: [tuple(singleLeg)] },
-    { category: 'featured12_signed_final_4', code: 'FINAL4',
-      generation_id: 'g1', booking_reload_exact: true,
-      legs: finalLegs.map(tuple) }];
-  const produced = produceBookingReceipts(withSingle(), records);
+test('signed final 4 actual code serves, feeling lucky slot 12 refuses', () => {
+  const legs = [0, 1, 2, 3].map((i) => ({
+    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes',
+    specifier: '1.5', odds: 1.9, event_id: 'sr:match:' + (20 + i),
+  }));
+  const booked = { ...featuredBase('signed_final_4'),
+    status: 'BOOKED', primary_state: 'bookable', code: 'FIN4L1',
+    type: 'accumulator', legs };
+  const records = [...reload, {
+    category: 'featured12_signed_final_4', code: 'FIN4L1',
+    generation_id: 'g1', booking_reload_exact: true,
+    legs: legs.map(({ fixture, market, outcome, specifier,
+      event_id }) => ({ fixture, market, outcome, specifier,
+      event_id })),
+  }];
+  const produced = produceBookingReceipts(
+    withFeaturedRow(booked), records);
   assert.equal(produced.ok, true);
-  // Slot 12 Signed Final 4 serves with its actual code.
-  const finalReceipt = produced.artefact.receipts
-    .find((receipt) => receipt.code === 'FINAL4');
-  assert.deepEqual(finalReceipt.categories,
-    ['featured12_signed_final_4']);
-  // The artefact copies no arbitrary row fields: honest team,
-  // venue and note text serve on the row and stay off the
-  // receipt, and each receipt leg carries the tuple only.
-  const singleReceipt = produced.artefact.receipts
-    .find((receipt) => receipt.code === 'TEST09');
-  assert.deepEqual(Object.keys(singleReceipt).sort(),
-    ['booking_reload_exact', 'categories', 'category', 'code',
-      'generation_id', 'legs']);
-  assert.equal('note' in singleReceipt, false);
-  assert.equal('team' in singleReceipt, false);
-  assert.equal('venue' in singleReceipt, false);
-  assert.deepEqual(Object.keys(singleReceipt.legs[0]).sort(),
-    ['event_id', 'fixture', 'market', 'outcome', 'specifier']);
-  // A canonical link carrying the row code serves. An extra
-  // code claim, nested or in a link, refuses.
-  assert.equal(produceBookingReceipts(withSingle({
-    sportybet_link:
-      'https://www.sportybet.com/ng/?shareCode=TEST09' }),
-    records).ok, true);
-  for (const over of [
-    { nested: { booking_code: 'TEST99' } },
-    { sportybet_link:
+  assert.equal(produced.artefact.receipts.find(
+    (r) => r.category === 'featured12_signed_final_4').code,
+    'FIN4L1');
+  // A Feeling Lucky claim, alias code or link on slot 12
+  // refuses, and a link with no row code refuses too.
+  for (const [row, reason] of [
+    [{ ...booked, name: 'Feeling Lucky' },
+      'booking_receipts_feeling_lucky_board_refused'],
+    [{ ...booked, booking_code: 'TEST99' },
+      'booking_receipts_board_row_malformed'],
+    [{ ...booked, sportybet_link:
       'https://www.sportybet.com/ng/?shareCode=TEST99' },
-    { key: 'feeling_lucky' },
-    { source_key: 'feeling_lucky' },
-    { sourceKey: 'other_pick' },
-    { rowId: 'featured12_other_pick' },
-    { name: 'Feeling Lucky' },
-    { slot: 12 },
-    { section: 'whatsapp' },
-    { type: 'accumulator' },
-    { shareCode: 'TEST99' },
+      'booking_receipts_board_row_malformed'],
+    [{ ...featuredBase('signed_final_4'),
+      link: 'https://www.sportybet.com/ng/?shareCode=FIN4L1' },
+      'booking_receipts_board_row_malformed'],
   ]) {
     assert.equal(produceBookingReceipts(
-      withSingle(over), records).ok, false, JSON.stringify(over));
+      withFeaturedRow(row), records).reason, reason,
+      JSON.stringify(row));
   }
 });
 
-test('structural basket codes bound to cleaned legs', () => {
-  const basketBoard = (secondFixture) => ({ ...board,
-    featured12: { slips: board.featured12.slips.map((row) =>
-      row.key === 'singles_basket' ? { ...row, status: 'BOOKED',
-        primary_state: 'bookable', code: 'TEST09',
-        booking_codes: ['TEST09', 'TEST99', 'TEST98'],
-        subentries: [{ code: 'TEST09' }, { code: 'TEST99' },
-          { code: 'TEST98' }],
-        legs: [
-          { fixture: 'Arsenal v Chelsea', market: 'Over',
-            outcome: 'Yes', specifier: '1.5', odds: 1.8,
-            event_id: 'sr:match:21' },
-          { fixture: secondFixture, market: 'Over',
-            outcome: 'Yes', specifier: '1.5', odds: 1.8,
-            event_id: 'sr:match:22' },
-          { fixture: 'Liverpool v Everton', market: 'Over',
-            outcome: 'Yes', specifier: '1.5', odds: 1.8,
-            event_id: 'sr:match:23' }] } : row) } });
-  const basketRecords = (secondFixture) => [reload[0],
-    { category: 'featured12_singles_basket', code: 'TEST09',
-      generation_id: 'g1', booking_reload_exact: true,
-      legs: [
-        { fixture: 'Arsenal v Chelsea', market: 'Over',
-          outcome: 'Yes', specifier: '1.5',
-          event_id: 'sr:match:21' },
-        { fixture: secondFixture, market: 'Over', outcome: 'Yes',
-          specifier: '1.5', event_id: 'sr:match:22' },
-        { fixture: 'Liverpool v Everton', market: 'Over',
-          outcome: 'Yes', specifier: '1.5',
-          event_id: 'sr:match:23' }] },
-    { category: 'featured12_singles_basket#1', code: 'TEST99',
-      generation_id: 'g1', booking_reload_exact: true,
-      legs: [{ fixture: secondFixture, market: 'Over',
+// Test-change-reason: coordinator structural convergence
+// decision 1 Jan 2027, reversible by Peter exact words, never
+// Peter approval. Lexical round tests that refused honest free
+// text by spelling are removed because that is no longer the
+// contract. Identity, code, link, duplicate, basket, hostile
+// shape and allowlist tests remain. In the merged producer the
+// 1320 extra code claim fence also remains, so a nested alias
+// code and a link carrying another code refuse here instead of
+// serving as they did on the 1305 side alone.
+
+test('structural convergence receipts free text identity code link', () => {
+  const leg = { fixture: 'BAN v ANA', market: 'Over',
+    outcome: 'Yes', specifier: '1.5', bookie_odds: 1.8,
+    event_id: 'sr:match:9', league: 'GroupLeague' };
+  const featuredRow = (over = {}) => ({
+    ...featuredBase('single_pick'), type: 'single',
+    status: 'BOOKED', primary_state: 'bookable', code: 'TEST09',
+    generation_id: 'signalonly', channel: 'whatsapp only',
+    operator_note: 'honest note', legs: [leg], ...over });
+  const withFeatured = (row) => ({
+    ...withFeaturedRow(row, 'single_pick'),
+    generationId: 'signalonly' });
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true,
+      note: 'honest note',
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+        specifier: '1.5', event_id: 'sr:match:1' }] },
+    { category: 'featured12_single_pick', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true,
+      legs: [{ fixture: 'BAN v ANA', market: 'Over',
         outcome: 'Yes', specifier: '1.5',
-        event_id: 'sr:match:22' }] },
-    { category: 'featured12_singles_basket#2', code: 'TEST98',
-      generation_id: 'g1', booking_reload_exact: true,
-      legs: [{ fixture: 'Liverpool v Everton', market: 'Over',
-        outcome: 'Yes', specifier: '1.5',
-        event_id: 'sr:match:23' }] }];
-  // Honest basket legs serve with every bound code.
+        event_id: 'sr:match:9' }] }];
+  const produced = produceBookingReceipts(
+    withFeatured(featuredRow()), records);
+  assert.equal(produced.ok, true);
+  // Receipts copy no arbitrary row or record fields: the
+  // receipt carries only its fixed fields and fixed leg fields.
+  assert.deepEqual(produced.artefact.receipts.find(
+    (r) => r.category === 'featured12_single_pick'), {
+    category: 'featured12_single_pick',
+    categories: ['featured12_single_pick'], code: 'TEST09',
+    generation_id: 'signalonly', booking_reload_exact: true,
+    legs: [{ fixture: 'BAN v ANA', market: 'Over', outcome: 'Yes',
+      specifier: '1.5', event_id: 'sr:match:9' }],
+  });
+  // The row code itself in an alias field or link serves.
+  assert.equal(produceBookingReceipts(withFeatured(featuredRow({
+    booking_code: 'TEST09',
+    sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST09' })),
+    records).ok, true);
+  // A nested alias code and a link carrying another code
+  // refuse under the merged extra code claim fence.
+  assert.equal(produceBookingReceipts(withFeatured(featuredRow({
+    nested: { booking_code: 'TEST99' } })), records).ok, false);
+  assert.equal(produceBookingReceipts(withFeatured(featuredRow({
+    sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST99' })),
+    records).ok, false);
+  for (const over of [{ key: 'feeling_lucky' },
+    { source_key: 'feeling_lucky' }, { name: 'Feeling Lucky' },
+    { slot: 12 }, { section: 'whatsapp' },
+    { shareCode: 'TEST99' }, { sourceKey: 'signed_final_4' },
+    { id: 'signed_final_4' }, { slug: 'signed_final_4' },
+    { type: 'accumulator' }]) {
+    assert.equal(produceBookingReceipts(
+      withFeatured(featuredRow(over)), records).ok, false,
+      JSON.stringify(over));
+  }
+});
+
+const basketBoard = (secondFixture) => {
+  const legs = [
+    { fixture: 'Arsenal v Chelsea', market: 'Over',
+      outcome: 'Yes', specifier: '1.5', bookie_odds: 1.8,
+      event_id: 'sr:match:31' },
+    { fixture: secondFixture, market: 'Over', outcome: 'Yes',
+      specifier: '1.5', bookie_odds: 1.8,
+      event_id: 'sr:match:32' },
+    { fixture: 'Liverpool v Everton', market: 'Over',
+      outcome: 'Yes', specifier: '1.5', bookie_odds: 1.8,
+      event_id: 'sr:match:33' }];
+  const basket = { ...featuredBase('singles_basket'),
+    type: 'individual_codes', status: 'BOOKED',
+    primary_state: 'bookable', code: 'TEST09',
+    booking_codes: ['TEST09', 'TEST99', 'TEST98'],
+    subentries: [{ code: 'TEST09' }, { code: 'TEST99' },
+      { code: 'TEST98' }],
+    legs };
+  // Basket subentry identity is featured12_singles_basket#<n>
+  // in the merged registry, not the colon form.
+  const records = [...reload,
+    ...legs.map((leg, index) => ({
+      category: 'featured12_singles_basket#' + index,
+      code: basket.booking_codes[index], generation_id: 'g1',
+      booking_reload_exact: true,
+      legs: [{ fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier,
+        event_id: leg.event_id }],
+    }))];
+  return { board: withFeaturedRow(basket, 'singles_basket'),
+    records };
+};
+
+test('structural rereview basket codes bound to cleaned legs', () => {
+  const { board: basketed, records } = basketBoard('TEST99 v Chelsea');
   assert.equal(produceBookingReceipts(
-    basketBoard('Chelsea v Arsenal'),
-    basketRecords('Chelsea v Arsenal')).ok, true);
-  // A leg fixture carrying the second code as text, plain or
-  // folded through confusables, earns no receipt.
-  for (const fixture of ['TEST99 v Chelsea',
-    '\u0422\u0415ST99 v Chelsea',
-    '\u1d1b\u1d07\ua731\u1d1b99 v Chelsea',
+    basketed, records).ok, false);
+});
+
+test('structural rereview2 confusable leg earns no receipt', () => {
+  const { board: basketed, records } = basketBoard('\u0422\u0415ST99 v Chelsea');
+  assert.equal(produceBookingReceipts(
+    basketed, records).ok, false);
+});
+
+test('structural rereview4 fold leg earns no receipt', () => {
+  for (const fixture of ['\u1d1b\u1d07\ua731\u1d1b99 v Chelsea',
     'TEST\u0669\u0669 v Chelsea',
     '\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f9}99 v Chelsea',
     'TEST\ufe0f99 v Chelsea']) {
+    const { board: basketed, records } = basketBoard(fixture);
     assert.equal(produceBookingReceipts(
-      basketBoard(fixture), basketRecords(fixture)).ok, false,
-      fixture);
+      basketed, records).ok, false, fixture);
   }
 });

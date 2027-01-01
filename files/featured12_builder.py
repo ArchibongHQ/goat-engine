@@ -11,7 +11,6 @@ import math
 import re
 import unicodedata
 from copy import deepcopy
-from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 try:
  import sharp_record as _sharp
@@ -37,102 +36,182 @@ CATS = [
  ("lottery_ticket","Lottery Ticket (Priority)","accumulator",12,18,20,1.28,1.75,100.0,1000.0,.015,.60,dict(tier=1,league=3,family=.40,rank=("ev","prob"),supported=True,no_disagree=True)),
  # Slot 12 Signed Final 4: coordinator decision under Peter delegation
  # 1 Jan 2027, reversible by Peter in exact words. Feeling Lucky is
- # WhatsApp only and never a board row. The slot12_pending_category
- # placeholder from PR1305 is retired by this lawful twelfth row.
+ # WhatsApp only and never a board row.
  ("signed_final_4","Signed Final 4","accumulator",3,4,4,1.45,1.85,3.00,11.50,.03,.60,dict(tier=1,signed=True,league=1,family=.25,rank=("prob","ev"))),
 ]
-# One registry table, derived identity, no second opinion, following
-# Oracle market_registry: CATS is the single table, SPEC and REGISTRY
-# are derived from it once, and IDENTITY views are derived from
-# REGISTRY. There is no parallel SLOT table or row_identity system.
 SPEC={c[0]:c for c in CATS}
+# Namespace identity contract: every Featured row carries row_id,
+# section, slot and source_key together, so a Featured row can never
+# collide with an adopted row of the same name in a slug-keyed map.
 REGISTRY=tuple({"row_id":"featured12_"+c[0],"section":"featured12",
   "slot":i+1,"source_key":c[0],"name":c[1]} for i,c in enumerate(CATS))
 IDENTITY={r["source_key"]:r for r in REGISTRY}
 IDENTITY_BY_ROW={r["row_id"]:r for r in REGISTRY}
 COLLIDING_KEYS=frozenset({"single_pick","singles_basket","steady_5",
   "goal_rush","lottery_ticket"})
-# Actual code and link field names from PR1305. A claim in one of
-# these fields is judged structurally; free text elsewhere is not.
+_FEELING_LUCKY_FORMS=frozenset({"feeling lucky",
+  "feeling lucky whatsapp","featured12 feeling lucky",
+  "featured12 feeling lucky whatsapp"})
+
+# Actual code and link claim fields. These names carry a booking
+# claim, never an identity: identity still comes only from CATS
+# through REGISTRY, IDENTITY and SPEC above. Feeling Lucky is
+# WhatsApp only, so a Feeling Lucky claim in any of these fields,
+# or in an alias, type or status field, refuses by name and no
+# code or link field survives a refusal.
 CODE_LINK_FIELDS=("booking_code","booking_codes","bookingCode",
  "bookingCodes","code","loadUrl","load_url","loadURL","url","link",
- "href","booking_link","sportybet_link","sportyBetLink","shareCode","share_code",
- "share_url","booking_url","sportybetLink")
+ "href","booking_link","sportybet_link","sportyBetLink","shareCode",
+ "share_code","share_url","booking_url","sportybetLink")
+_CODE_CLAIM_FIELDS=("booking_code","bookingCode","code","shareCode",
+ "share_code")
+_ROW_STATUSES=frozenset({"BOOKED","SHORT_SHIPPED","EMPTY",
+ "UNAVAILABLE","NAMED_EXCEPTION"})
 
-_CONFUSABLES=str.maketrans({
- "\u0410":"A","\u0412":"B","\u0415":"E","\u041a":"K","\u041c":"M",
- "\u041d":"H","\u041e":"O","\u0420":"P","\u0421":"C","\u0422":"T",
- "\u0425":"X","\u0406":"I","\u0408":"J","\u0405":"S","\u04ba":"H",
- "\u0430":"a","\u0432":"b","\u0435":"e","\u043a":"k","\u043c":"m",
- "\u043d":"h","\u043e":"o","\u0440":"p","\u0441":"c","\u0442":"t",
- "\u0445":"x","\u0443":"y","\u0456":"i","\u0457":"i","\u0458":"j",
- "\u0455":"s","\u04bb":"h","\u0391":"A","\u0392":"B","\u0395":"E",
- "\u0397":"H","\u0399":"I","\u039a":"K","\u039c":"M","\u039d":"N",
- "\u039f":"O","\u03a1":"P","\u03a4":"T","\u03a7":"X","\u0396":"Z",
- "\u03b1":"a","\u03b5":"e","\u03b9":"i","\u03ba":"k","\u03bd":"v",
- "\u03bf":"o","\u03c1":"p","\u03c4":"t","\u03c5":"u","\u03c7":"x",
- "\u03c9":"w","ø":"o","Ø":"O","æ":"ae","Æ":"Ae","å":"a","Å":"A",
- "đ":"d","Đ":"D","ł":"l","Ł":"L","þ":"th","Þ":"Th","ð":"d","Ð":"D",
- "ß":"ss","œ":"oe","Œ":"Oe","ı":"i","İ":"I"})
-_SMALL_CAPS=str.maketrans({
- "\u1d00":"A","\u0299":"B","\u1d04":"C","\u1d05":"D","\u1d07":"E",
- "\ua730":"F","\u0262":"G","\u029c":"H","\u026a":"I","\u1d0a":"J",
- "\u1d0b":"K","\u029f":"L","\u1d0d":"M","\u0274":"N","\u1d0f":"O",
- "\u1d18":"P","\ua7af":"Q","\u0280":"R","\ua731":"S","\u1d1b":"T",
- "\u1d1c":"U","\u1d20":"V","\u1d21":"W","\u028f":"Y","\u1d22":"Z"})
-def _fold_confusables(v):
-    """Fold lookalikes and accents to Latin, case preserved."""
-    t="".join(str(unicodedata.digit(c)) if c.isdigit()
-              and ord(c)>127 else c for c in v)
-    t="".join(chr(65+ord(c)-0x1F1E6)
-              if 0x1F1E6<=ord(c)<=0x1F1FF else c for c in t)
-    t=t.translate(_SMALL_CAPS)
-    t=unicodedata.normalize("NFKC",t)
-    t="".join(c for c in unicodedata.normalize("NFD",t)
-              if not unicodedata.combining(c))
-    # Invisible joiners and soft hyphens inside a code token do
-    # not break the claim: fold them out before judging, as the
-    # served and admin surfaces already do.
-    t="".join(c for c in t
-              if unicodedata.category(c)!="Cf"
-              and c not in "\u00ad\u115f\u1160\u17b4\u17b5"
-              "\u3164\uffa0"
-              and not 0xfe00<=ord(c)<=0xfe0f
-              and not 0xe0100<=ord(c)<=0xe01ef)
-    return t.translate(_CONFUSABLES)
-def _canon_identity(v):
-    """Fold an identity spelling to snake_case, namespace stripped."""
-    if not isinstance(v,str): return ""
-    t=_fold_confusables(v.strip())
-    t="".join(c for c in t if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
-    t="".join(c for c in unicodedata.normalize("NFD",t) if not unicodedata.combining(c))
-    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",t)
-    t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
-    t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12").replace("whats_app","whatsapp")
-    if t.startswith("featured12_"): t=t[len("featured12_"):]
-    return t
-def _is_feeling_lucky(value):
-    """True only for a real Feeling Lucky identity claim.
+def _strip_code_link(slip):
+    """Clear code and link claims already present on a slip.
 
-    A string is judged as an identity value. A slip dict is judged
-    on identity fields only, folded through confusables and canon
-    spelling, so honest free text in league, fixture, market,
-    reason, generation, channel or label never claims the product
-    and survives. Feeling Lucky is WhatsApp only, never a board
-    row, and refuses mint, link and render on the board path.
+    Only fields the slip already carries are touched, so the row
+    shape is unchanged. Free text stays untouched.
     """
-    if isinstance(value,dict):
-        for field in ("key","category","source_key","sourceKey",
-                      "row_id","rowId","id","slug","name","type",
-                      "status"):
-            canon=_canon_identity(value.get(field))
-            if "feeling_lucky" in canon: return True
-            if field in ("type","status") and canon in (
-                    "whatsapp","external_dispatch"):
-                return True
-        return False
+    for field in CODE_LINK_FIELDS:
+        if field in slip:
+            slip[field]=[] if field in ("booking_codes",
+                                        "bookingCodes") else None
+    return slip
+
+def _claim_refusal(row,identity):
+    """Refusal code for claims that disagree with the registry.
+
+    Alias fields must name the same registry row, type must be
+    the row type from CATS, status must be a known row state,
+    and every actual code field present must agree on one code.
+    A WhatsApp or external dispatch type or status is a Feeling
+    Lucky board claim and refuses under that name. Descriptive
+    free text is not judged here.
+    """
+    for field in ("sourceKey","id","slug"):
+        if row.get(field) not in (None,identity["source_key"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+    if row.get("rowId") not in (None,identity["row_id"]):
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    slot=row.get("slot")
+    if slot is not None and (isinstance(slot,bool)
+            or not isinstance(slot,int)
+            or slot!=identity["slot"]):
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    for field in ("type","status"):
+        value=row.get(field)
+        if isinstance(value,str) and re.sub(
+                r"[^a-z]","",value.lower()) in (
+                "whatsapp","externaldispatch",
+                "feelingluckywhatsapp"):
+            return "FEELING_LUCKY_BOARD_REFUSED"
+    typ=row.get("type")
+    if typ is not None and typ!="" \
+            and typ!=SPEC[identity["source_key"]][2]:
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    status=row.get("status")
+    if status is not None and status not in _ROW_STATUSES:
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    codes=set()
+    for field in _CODE_CLAIM_FIELDS:
+        value=row.get(field)
+        if value is None or value=="": continue
+        if not isinstance(value,str) or not re.fullmatch(
+                r"[A-Z0-9]{6}",value):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        codes.add(value)
+    if len(codes)>1: return "ROW_IDENTITY_MISMATCH_REFUSED"
+    row_code=next(iter(codes),None)
+    snake=row.get("booking_codes"); camel=row.get("bookingCodes")
+    if snake is not None and camel is not None and snake!=camel:
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    listed=snake if snake is not None else camel
+    if listed is not None:
+        if not isinstance(listed,(list,tuple)) or len(listed)>50:
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if any(not isinstance(c,str) or not re.fullmatch(
+                r"[A-Z0-9]{6}",c) for c in listed):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if identity["source_key"]=="singles_basket":
+            legs=row.get("legs")
+            if len(listed)>(len(legs)
+                            if isinstance(legs,list) else 0):
+                return "ROW_IDENTITY_MISMATCH_REFUSED"
+            if row_code and listed and row_code not in listed:
+                return "ROW_IDENTITY_MISMATCH_REFUSED"
+        elif any(c!=row_code for c in listed):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+    return None
+
+def _normalise_identity_text(value):
+    if not isinstance(value,str): return ""
+    text=re.sub(r"[^a-z0-9]+"," ",value.strip()[:4096].lower())
+    text=re.sub(r"\s+"," ",text).strip()
+    return text[:4096]
+
+def _is_feeling_lucky(value):
     if not isinstance(value,str): return False
-    return "feeling_lucky" in _canon_identity(value)
+    text=unicodedata.normalize("NFKD",value.lower())
+    text="".join(c for c in text if not unicodedata.combining(c))
+    text=text.translate({0x430:"a",0x435:"e",0x43e:"o",0x440:"p",
+                         0x441:"c",0x445:"x",0x456:"i",0x458:"j"})
+    compact=re.sub(r"[^a-z0-9]","",text.lower())
+    return "feelinglucky" in compact
+
+# Feeling Lucky scan contract: claim fields (identity, alias, type,
+# status, code and link) refuse, and so does a Feeling Lucky string
+# smuggled in any unknown or nested field, key or value. The only
+# exempt paths are the allowlisted descriptive ones at the row root:
+# the legs subtree (honest fixture, market, league and venue text
+# serves escaped, bound by the reload proof at render, with no
+# spelling fence), generation_id and shortfall_reason. A nested
+# field reusing one of those names is not exempt.
+_DESCRIPTIVE_PATHS=frozenset({"legs","generation_id",
+ "shortfall_reason"})
+# Scan bounds: hostile nesting, cycles, shared subtrees or oversized
+# text fail closed as a claim instead of hanging the scan. The caps
+# sit far above any lawful row shape and above the 13-level nesting
+# the contract test exercises.
+_SCAN_MAX_DEPTH=32
+_SCAN_MAX_NODES=8192
+_SCAN_MAX_CHARS=262144
+
+def _feeling_lucky_claim(row):
+    """True for a Feeling Lucky claim anywhere in the row except
+    the allowlisted descriptive root paths. Iterative and bounded
+    in depth, node count and scanned characters; exceeding a bound
+    returns True so the row refuses by name."""
+    if not isinstance(row,dict): return False
+    if len(row)>_SCAN_MAX_NODES: return True
+    stack=[(key,1) for key in row if key not in _DESCRIPTIVE_PATHS]
+    stack+=[(value,1) for key,value in row.items()
+            if key not in _DESCRIPTIVE_PATHS]
+    nodes=0; chars=0
+    while stack:
+        value,depth=stack.pop()
+        nodes+=1
+        if nodes>_SCAN_MAX_NODES or depth>_SCAN_MAX_DEPTH:
+            return True
+        if isinstance(value,(bytes,bytearray)):
+            chars+=len(value)
+            if chars>_SCAN_MAX_CHARS: return True
+            value=bytes(value).decode("utf-8","ignore")
+        if isinstance(value,str):
+            chars+=len(value)
+            if chars>_SCAN_MAX_CHARS: return True
+            if _is_feeling_lucky(value): return True
+        elif isinstance(value,dict):
+            # Keys and values both enter the stack, so charge both
+            # before expanding a container of hostile size.
+            if nodes+2*len(value)>_SCAN_MAX_NODES: return True
+            stack.extend((key,depth+1) for key in value)
+            stack.extend((item,depth+1) for item in value.values())
+        elif isinstance(value,(list,tuple,set,frozenset)):
+            if nodes+len(value)>_SCAN_MAX_NODES: return True
+            stack.extend((item,depth+1) for item in value)
+    return False
 
 def resolve_identity(value,section=None):
     """Resolve a Featured identity or refuse by name.
@@ -141,7 +220,7 @@ def resolve_identity(value,section=None):
     that also names an adopted row is refused without its section,
     never guessed into either section. Bare double_pick refuses as
     retired; core Double Pick is steady_2 and untouched. Feeling
-    Lucky and the retired slot12 placeholder refuse in every form.
+    Lucky refuses in every form: WhatsApp only, never a board row.
     """
     text=str(value or "").strip()
     if _is_feeling_lucky(text): return None,"FEELING_LUCKY_BOARD_REFUSED"
@@ -159,148 +238,6 @@ def resolve_identity(value,section=None):
         return dict(IDENTITY[text]),None
     return None,"UNKNOWN_FEATURED_ROW_REFUSED"
 
-def _booking_codes_refuse(slip,row_code):
-    """Basket and row code list agreement, judged structurally.
-
-    Snake and camel lists must agree, every code must be shape
-    valid, a basket never carries more codes than legs, and a
-    non-basket list never carries a code other than the row code.
-    Leg text spelling is not judged here; the reload record binds
-    leg identity at render.
-    """
-    snake=slip.get("booking_codes"); camel=slip.get("bookingCodes")
-    if snake is not None and camel is not None and snake!=camel:
-        return True
-    codes=snake if snake is not None else camel
-    if codes is None: return False
-    if not isinstance(codes,(list,tuple)) or len(codes)>50:
-        return True
-    if any(not isinstance(c,str)
-           or not re.fullmatch(r"[A-Z0-9]{6}",c) for c in codes):
-        return True
-    if slip.get("key")=="singles_basket" or \
-            slip.get("source_key")=="singles_basket":
-        legs=slip.get("legs")
-        if len(codes)>(len(legs) if isinstance(legs,list) else 0):
-            return True
-        return bool(row_code and codes and row_code not in codes)
-    return any(c!=row_code for c in codes)
-
-def _identity_conflict(slip,identity=None):
-    """Registry validator fold of the PR1305 structural checks.
-
-    Every identity field present must name the same registry row,
-    type and status must be lawful for that row, and every actual
-    code field present must agree with the one row code. Link
-    fields are never trusted: construction rebuilds the canonical
-    link from the row code and drops any other link, so a forged
-    link cannot ride and cannot refuse an honest row either.
-    Unknown and free-text fields are ignored here and dropped or
-    escaped by construction at render.
-    """
-    if not isinstance(slip,dict): return True
-    if identity is None:
-        key=slip.get("key")
-        identity=IDENTITY.get(key) if isinstance(key,str) else None
-        if identity is None: return True
-    key=identity["source_key"]
-    for field in ("key","category","source_key","sourceKey","id","slug"):
-        value=slip.get(field)
-        if value is not None and value!=key: return True
-    for field in ("row_id","rowId"):
-        value=slip.get(field)
-        if value is not None and value!=identity["row_id"]: return True
-    if slip.get("name") is not None and slip.get("name")!=identity["name"]:
-        return True
-    if slip.get("section") is not None and slip.get("section")!="featured12":
-        return True
-    slot=slip.get("slot")
-    if slot is not None and (isinstance(slot,bool)
-            or not isinstance(slot,int) or slot!=identity["slot"]):
-        return True
-    typ=slip.get("type")
-    if typ is not None and typ!="" and typ!=SPEC[key][2]: return True
-    status=slip.get("status")
-    if status is not None and status not in (
-            "BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE",
-            "NAMED_EXCEPTION"): return True
-    codes=set()
-    for field in ("booking_code","bookingCode","code","shareCode",
-                  "share_code"):
-        value=slip.get(field)
-        if value is None or value=="": continue
-        if not isinstance(value,str) or not re.fullmatch(
-                r"[A-Z0-9]{6}",value):
-            return True
-        codes.add(value)
-    if len(codes)>1: return True
-    row_code=next(iter(codes),None)
-    return _booking_codes_refuse(slip,row_code)
-
-def _placeholder_claim(slip):
-    """True for a retired slot12 placeholder identity claim only.
-
-    Slot 12 itself is lawful Signed Final 4. A claim naming the
-    placeholder, or claiming slot 12 with no lawful registry
-    identity, is not. Free text mentioning slot 12 does not claim.
-    """
-    if not isinstance(slip,dict): return False
-    fields=("key","category","source_key","sourceKey","row_id",
-            "rowId","id","slug","name")
-    if any(_canon_identity(slip.get(f)) in (
-            "slot_12_pending_category","featured_slot_12")
-            for f in fields):
-        return True
-    lawful={r["source_key"] for r in REGISTRY} | \
-        {r["row_id"] for r in REGISTRY}
-    if any(slip.get(f) in lawful for f in fields): return False
-    return slip.get("slot") in (12,"12")
-
-def _placeholder_forged(slip):
-    """Placeholder claim carrying a booked state or code or link.
-
-    Such a forged board claim refuses the whole board path, as in
-    PR1305, now bound to the retired placeholder identity rather
-    than lawful slot 12.
-    """
-    if not _placeholder_claim(slip): return False
-    if slip.get("status") in ("BOOKED","SHORT_SHIPPED"): return True
-    return any(slip.get(f) not in (None,"",[],())
-               for f in CODE_LINK_FIELDS)
-
-def _strip_code_link(slip,nested=False):
-    """Strip actual code and link fields; free text stays untouched.
-
-    With nested, unknown nested containers on a refused row are
-    also cleared, because they have no allowlisted field to ride
-    in and a nested code cannot survive a refusal.
-    """
-    for field in CODE_LINK_FIELDS:
-        slip[field]=[] if field in ("booking_codes","bookingCodes") else None
-    if nested:
-        for field in list(slip):
-            if field in CODE_LINK_FIELDS or field in (
-                    "legs","guidance","subentries"):
-                continue
-            if isinstance(slip[field],(dict,list,tuple)):
-                slip[field]=None
-    return slip
-
-def _code_shaped_text(v,reason=False,leg=False):
-    """True only for an actual link or standalone board code.
-
-    A six character token mixing letters and digits is a board
-    code shape; ordinary words, glued league names, channel
-    words and split fragments are free text and serve.
-    """
-    if not isinstance(v,str): return False
-    folded=_fold_confusables(v)
-    if re.search(r"https?://|www\.|shareCode=",folded): return True
-    return any(any(c.isdigit() for c in tok)
-               and any(c.isalpha() for c in tok)
-               for tok in re.findall(
-                   r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",
-                   folded))
 def validate_identity_rows(rows):
     """Refuse duplicate or mismatched Featured identities by name."""
     seen=set()
@@ -308,23 +245,19 @@ def validate_identity_rows(rows):
         return "ROW_IDENTITY_MISMATCH_REFUSED"
     for row in rows:
         if not isinstance(row,dict): return "ROW_IDENTITY_MISMATCH_REFUSED"
-        if _is_feeling_lucky(row):
+        if _feeling_lucky_claim(row):
             return "FEELING_LUCKY_BOARD_REFUSED"
-        for field in ("row_id","rowId","source_key","sourceKey","key",
-                      "category","name","section","id","slug","type",
-                      "status"):
+        row_id=row.get("row_id")
+        for field in ("row_id","source_key","key","category","name",
+                      "section"):
             if row.get(field) is not None and not isinstance(
                     row.get(field),str):
                 return "ROW_IDENTITY_MISMATCH_REFUSED"
-        if row.get("slot") is not None and (
-                isinstance(row.get("slot"),bool)
-                or not isinstance(row.get("slot"),int)):
+        if row.get("slot") is not None and not isinstance(
+                row.get("slot"),int):
             return "ROW_IDENTITY_MISMATCH_REFUSED"
-        row_id=row.get("row_id") or row.get("rowId")
         if not row_id:
-            key=(row.get("source_key") or row.get("sourceKey")
-                 or row.get("key") or row.get("category")
-                 or row.get("id") or row.get("slug"))
+            key=row.get("source_key") or row.get("key")
             if key in COLLIDING_KEYS: return "BARE_COLLIDING_SLUG_REFUSED"
             if key=="double_pick": return "RETIRED_CATEGORY_REFUSED"
             return "ROW_IDENTITY_MISMATCH_REFUSED"
@@ -332,8 +265,20 @@ def validate_identity_rows(rows):
         seen.add(row_id)
         identity=IDENTITY_BY_ROW.get(row_id)
         if identity is None: return "UNKNOWN_FEATURED_ROW_REFUSED"
-        if _identity_conflict(row,identity):
+        if row.get("section") not in (None,identity["section"]):
             return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("slot") not in (None,identity["slot"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("source_key") not in (None,identity["source_key"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("key") not in (None,identity["source_key"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("category") not in (None,identity["source_key"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        if row.get("name") not in (None,identity["name"]):
+            return "ROW_IDENTITY_MISMATCH_REFUSED"
+        refusal=_claim_refusal(row,identity)
+        if refusal: return refusal
     return None
 
 def _identity_fields(source_key):
@@ -784,36 +729,42 @@ def build_featured12(raw_legs,now=None):
 def _slip_identity(slip):
     """Identity for a slip, or a named refusal.
 
-    Every identity field present must agree with the one registry
-    row, folded through the PR1305 structural validator. A Feeling
-    Lucky claim in an identity field, in any spelling, refuses by
-    name. Honest free text in any other field never claims a row
-    and survives; actual code fields must agree with the row code.
+    Every identity field present must agree: row_id, section, slot,
+    source_key, key, category and canonical name, plus the alias,
+    type, status and actual code claims checked by _claim_refusal.
+    A Feeling Lucky claim in an identity, type, status, code or
+    link field, or smuggled in any unknown or nested field,
+    refuses by name. Only the allowlisted descriptive root paths
+    (legs, generation_id, shortfall_reason) are exempt, so honest
+    leg and generation text still serves.
     """
     if not isinstance(slip,dict):
         return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-    for field in ("row_id","rowId","source_key","sourceKey","key",
-                  "name","category","section","id","slug","type",
-                  "status"):
+    for field in ("row_id","source_key","key","name","category",
+                  "section"):
         if slip.get(field) is not None and not isinstance(
                 slip.get(field),str):
             return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-    if _is_feeling_lucky(slip):
+    if _feeling_lucky_claim(slip):
         return None,"FEELING_LUCKY_BOARD_REFUSED"
-    row_id=slip.get("row_id") or slip.get("rowId")
-    if row_id:
-        identity,refusal=resolve_identity(row_id,
+    if slip.get("row_id"):
+        identity,refusal=resolve_identity(slip["row_id"],
                                           section=slip.get("section"))
         if refusal: return None,refusal
     else:
         identity,refusal=resolve_identity(
-            slip.get("source_key") or slip.get("sourceKey")
-            or slip.get("key") or slip.get("category")
-            or slip.get("id") or slip.get("slug"),
-            section=slip.get("section"))
+            slip.get("source_key") or slip.get("key")
+            or slip.get("category"),section=slip.get("section"))
         if refusal: return None,refusal
-    if _identity_conflict(slip,identity):
+    if slip.get("slot") not in (None,identity["slot"]):
         return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+    for field in ("source_key","key","category"):
+        if slip.get(field) not in (None,identity["source_key"]):
+            return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+    if slip.get("name") not in (None,identity["name"]):
+        return None,"ROW_IDENTITY_MISMATCH_REFUSED"
+    refusal=_claim_refusal(slip,identity)
+    if refusal: return None,refusal
     return identity,None
 
 def rebind_featured(slip,live,now=None):
@@ -830,14 +781,12 @@ def rebind_featured(slip,live,now=None):
     now=_parse_dt(now) or datetime.now(timezone.utc)
     if not isinstance(slip,dict): slip={}
     identity,refusal=_slip_identity(slip)
-    if not refusal and slip.get("status")=="NAMED_EXCEPTION":
-        refusal="NAMED_EXCEPTION_REFUSED"
     if refusal:
         return _strip_code_link({**slip,"status":"EMPTY","primary_state":"named_exception",
                 "alias_of":None,"legs":[],"legs_count":0,"combined_odds":0,
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,
                 "booking_codes":[],"subentries":[],"sportybet_link":None,"code":None,"booking_reload_exact":False,
-                "booking_eligible":False,"shortfall_reason":refusal},nested=True)
+                "booking_eligible":False,"shortfall_reason":refusal})
     spec=SPEC[identity["source_key"]]
     kept=[]; leagues={}; families={}; seen_events=set()
     fam_cap=max(1,math.floor(spec[4]*spec[-1].get("family",1)))
@@ -949,24 +898,6 @@ def _leg_text_clean(leg):
     return bool(re.fullmatch(r"(sr:match:[0-9]+|[0-9]+)",
                              str(leg.get("event_id") or "")))
 
-def _duplicate_disagree_row_ids(slips):
-    """Row ids whose duplicate rows disagree; identical dedupe."""
-    first={}; dup=set()
-    for slip in slips or []:
-        identity,refusal=_slip_identity(slip)
-        if refusal: continue
-        row_id=identity["row_id"]
-        if row_id in first:
-            try:
-                identical=first[row_id]==slip
-            except Exception:
-                identical=False
-            if not identical: dup.add(row_id)
-        else:
-            first[row_id]=slip
-    return dup
-
-
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped.
 
@@ -989,8 +920,6 @@ def render_featured12_html(board):
                             sub["reload_code"]=None
     slips=(board or {}).get("slips") if isinstance(board,dict) else []
     if not isinstance(slips,list): slips=[]
-    forged_board=any(_placeholder_forged(x) for x in slips[:32])
-    dup_disagree=_duplicate_disagree_row_ids(slips[:32])
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen=set()
     # Code integrity: duplicate code on different legs, unlawful
@@ -1034,8 +963,7 @@ def render_featured12_html(board):
         if identity: by_row[identity["row_id"]]=slip
     for slip in slips[:32]:
         identity,refusal=_slip_identity(slip)
-        if forged_board or refusal or identity["row_id"] in seen \
-                or identity["row_id"] in dup_disagree: continue
+        if refusal or identity["row_id"] in seen: continue
         seen.add(identity["row_id"])
         title=identity["name"]
         legs_count=slip.get("legs_count")
@@ -1050,9 +978,7 @@ def render_featured12_html(board):
         out.append('<p>Status %s | legs %d | combined %s | joint %s | slip EV %s</p>'%(
           _esc(slip.get("status")),legs_count,
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
-        if slip.get("shortfall_reason") and not _code_shaped_text(
-                str(slip["shortfall_reason"]),reason=True):
-            out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
+        if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
         spec=SPEC[identity["source_key"]]
         raw_count=len(slip.get("legs")) if isinstance(
@@ -1151,8 +1077,6 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
     slips=result.get("slips") if isinstance(result.get("slips"),list) else []
     result["slips"]=slips
     minted={}; code_owner={}; codes=[]; seen_rows=set()
-    forged_board=any(_placeholder_forged(x) for x in slips[:32])
-    dup_disagree=_duplicate_disagree_row_ids(slips[:32])
     def slot_of(slip):
         identity,_refusal=_slip_identity(slip)
         return identity["slot"] if identity else 99
@@ -1162,14 +1086,10 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
               alias_of=None,booking_code=None,booking_codes=[],
               sportybet_link=None,booking_eligible=False,legs=[],subentries=[],
               legs_count=0,shortfall_reason="ROW_CAP_REFUSED")
-            _strip_code_link(slip,nested=True)
+            _strip_code_link(slip)
     for slip in sorted(slips[:32],key=slot_of):
         if not isinstance(slip,dict): continue
         identity,refusal=_slip_identity(slip)
-        if forged_board and not refusal:
-            refusal="FORGED_FEATURED_ROW_REFUSED"
-        if not refusal and identity["row_id"] in dup_disagree:
-            refusal="DUPLICATE_ROW_ID_REFUSED"
         if not refusal and identity["row_id"] in seen_rows:
             refusal="DUPLICATE_ROW_ID_REFUSED"
         if refusal:
@@ -1178,7 +1098,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
               subentries=[],sportybet_link=None,booking_eligible=False,
               code=None,booking_reload_exact=False,
               legs=[],legs_count=0,shortfall_reason=refusal)
-            _strip_code_link(slip,nested=True)
+            _strip_code_link(slip)
             continue
         seen_rows.add(identity["row_id"])
         slip.update(_identity_fields(identity["source_key"]))
@@ -1249,7 +1169,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
               subentries=[],sportybet_link=None,booking_eligible=False,
               code=None,booking_reload_exact=False,
               legs=[],legs_count=0,shortfall_reason=mint_refusal)
-            _strip_code_link(slip,nested=True)
+            _strip_code_link(slip)
             continue
         _strip_code_link(slip)
         slip["booking_codes"]=slip_codes
