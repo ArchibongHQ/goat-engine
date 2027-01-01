@@ -54,8 +54,20 @@ const foldDigit = (c) => {
   }
   return c;
 };
+const SMALL_CAPS = { '\u1d00': 'A', '\u0299': 'B', '\u1d04': 'C',
+  '\u1d05': 'D', '\u1d07': 'E', '\ua730': 'F', '\u0262': 'G',
+  '\u029c': 'H', '\u026a': 'I', '\u1d0a': 'J', '\u1d0b': 'K',
+  '\u029f': 'L', '\u1d0d': 'M', '\u0274': 'N', '\u1d0f': 'O',
+  '\u1d18': 'P', '\ua7af': 'Q', '\u0280': 'R', '\ua731': 'S',
+  '\u1d1b': 'T', '\u1d1c': 'U', '\u1d20': 'V', '\u1d21': 'W',
+  '\u028f': 'Y', '\u1d22': 'Z' };
+const foldSmallCaps = (v) => v
+  .replace(/[\u{1f1e6}-\u{1f1ff}]/gu,
+    (c) => String.fromCharCode(65 + c.codePointAt(0) - 0x1f1e6))
+  .replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g,
+    (c) => SMALL_CAPS[c] ?? c);
 const foldConfusables = (v) => typeof v === 'string'
-  ? v.normalize('NFKC').normalize('NFD').replace(/\p{Nd}/gu, foldDigit)
+  ? foldSmallCaps(v).normalize('NFKC').normalize('NFD').replace(/\p{Nd}/gu, foldDigit)
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/ø/g, 'o').replace(/Ø/g, 'O').replace(/æ/g, 'ae')
     .replace(/Æ/g, 'Ae').replace(/å/g, 'a').replace(/Å/g, 'A')
@@ -168,16 +180,27 @@ const forbiddenText = (text) => {
     .map((w) => w.replace(/l/g, '1').replace(/z/g, '2')
       .replace(/o/g, '0').replace(/s/g, '5'));
   const targets = IDENTITY_TARGETS;
-  const hit = (joined) => targets.some(([target, limit]) =>
+  const hitCache = new Map(); const prefixCache = new Map();
+  const hit = (joined) => {
+    if (hitCache.has(joined)) return hitCache.get(joined);
+    const result = hitInner(joined); hitCache.set(joined, result);
+    return result;
+  };
+  const hitInner = (joined) => targets.some(([target, limit]) =>
     joined.includes(target)
     || (Math.abs(joined.length - target.length) <= limit + 1
       && (joined[0] === target[0]
         || joined[joined.length - 1] === target[target.length - 1])
       && editWithin(joined, target, limit)));
-  const prefixClose = (joined) => targets.some(([target]) =>
-    target.includes(joined)
-    || editWithin(joined, target.slice(0, joined.length),
-      joined.length >= 6 ? 3 : 2));
+  const prefixClose = (joined) => {
+    if (prefixCache.has(joined)) return prefixCache.get(joined);
+    const result = targets.some(([target]) =>
+      target.includes(joined)
+      || editWithin(joined, target.slice(0, joined.length),
+        joined.length >= 6 ? 3 : 2));
+    prefixCache.set(joined, result);
+    return result;
+  };
   for (let i = 0; i < words.length; i++) {
     if (words[i].length > 10) continue;
     if (!prefixClose(words[i]) && !hit(words[i])
@@ -266,7 +289,7 @@ const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', '
   'event', 'mismatch', 'specifier', 'target', 'partition',
   'incomplete', 'undeclared', 'inactive', 'timestamp', 'kickoff',
   'after', 'stale', 'bookmaker', 'historical', 'repetition', 'relegation', 'battle', 'champions',
-  'league', 'race', 'record', 'approved', 'qualified', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'against', 'shown', 'eligible', 'fixture', 'ambiguous', 'found', 'arsenal', 'chelsea', 'barcelona', 'liverpool', 'tottenham', 'newcastle', 'manchester', 'juventus', 'leverkusen', 'marseille', 'feyenoord', 'galatasaray', 'lager', 'gor', 'mahia', 'leopards', 'dimayor', 'malaysia', 'singapore', 'saudi', 'roshn', 'persian', 'gulf', 'nashville', 'philadelphia', 'colorado', 'earthquakes', 'portland', 'percent', 'stepped',
+  'league', 'race', 'record', 'approved', 'qualified', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'against', 'shown', 'eligible', 'fixture', 'ambiguous', 'found', 'arsenal', 'chelsea', 'barcelona', 'liverpool', 'tottenham', 'newcastle', 'manchester', 'juventus', 'leverkusen', 'marseille', 'feyenoord', 'galatasaray', 'lager', 'san', 'diego', 'taca', 'portugal', 'thai', 'lyga', 'nike', 'persha', 'liha', 'canada', 'gor', 'mahia', 'leopards', 'dimayor', 'malaysia', 'singapore', 'saudi', 'roshn', 'persian', 'gulf', 'nashville', 'philadelphia', 'colorado', 'earthquakes', 'portland', 'percent', 'stepped',
   'required', 'otherwise', 'publicly', 'available', 'motivation',
   'combined', 'expected', 'judgement', 'calibration', 'pending',
   'championship', 'closing', 'implied', 'positive', 'january']);
@@ -277,12 +300,12 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'proof', 'bonus', 'terms', 'empty', 'today', 'shown', 'ships',
   'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert', 'and']));
-const CLUB_ABBREV = new Set(['ii', 'losc', 'ogc', 'ssc', 'acf', 'cfc', 'usm', 'uanl', 'ss', 'bc', 'tp', 'cr', 'mc', 'js', 'sd', 'as', 'rc', 'og', 'fc', 'ac',
+const CLUB_ABBREV = new Set(['kv', 'ca', 'rs', 'far', 'fus', 'ts', 'am', 'ec', 'kcb', 'rfs', 'zed', 'kmc', 'jkt', 'adt', 'utc', 'ii', 'losc', 'ogc', 'ssc', 'acf', 'cfc', 'usm', 'uanl', 'ss', 'bc', 'tp', 'cr', 'mc', 'js', 'sd', 'as', 'rc', 'og', 'fc', 'ac',
   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc', 'ado', 'ldu', 'hd', 'lask', 'bsc', 'agf', 'ob', 'aab', 'kfum', 'aif', 'gais', 'sjk', 'vps', 'eif', 'gks', 'mfk', 'dac', 'kfc', 'vsc', 'mtk', 'te', 'vtk', 'eto', 'osk', 'uta', 'csm', 'tsc', 'imt', 'ofk', 'ofi', 'nfc', 'apoel', 'ael', 'en', 'paeek', 'lnz', 'belaz', 'bate', 'agmk', 'psm', 'psis', 'pss', 'psbs', 'bg', 'pdrm', 'dpmm', 'hkfc', 'msv', 'kf', 'hsv', 'ssv', 'bsv', 'fcu', 'scp', 'slb', 'fcp', 'kvc']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
-const HONEST_PADDED_JOINS = new Set(['fairprice', 'fairand', 'andline', 'fairline', 'priceline', 'andvalue', 'closingvalue', 'fairvalue', 'priceand', 'andclosing', 'closingline', 'linevalue', 'goalsnot', 'bonusterms', 'bonusnot', 'termsnot', 'emptytoday', 'emptycode', 'emptyshown', 'emptyships', 'emptyempty', 'emptynever', 'todaycode', 'todayshown', 'todayships', 'todayempty', 'todaynever', 'recordedcode', 'codeshown', 'codeships', 'codeempty', 'codenever', 'invalidshown', 'invalidships', 'invalidempty', 'invalidnever', 'shownships', 'shownempty', 'shownnever', 'shipsempty', 'shipsnever', 'belowlegs', 'belownever', 'legsnever', '80race', '80title', 'titlerace', 'sharpevent', 'sharpfixture', 'fixturenot', 'notfound', 'sharpfound', 'fixtureambiguous', 'sharpafter', 'sharpstale', 'sharpnot', 'westham', 'westman', 'westcity', 'hamman', 'hamcity', 'mancity', 'astonvilla', 'astonleeds', 'villaleeds', 'romarc', 'romalens', 'asrc', 'aslens', 'nicefc', 'nicekoln', 'ogfc', 'ogkoln', 'alal', 'ahlinassr', 'alnassr', 'psvafc', 'psvajax', 'afcajax', 'cskafk', 'cskarostov', 'fkrostov', 'rbvfl', 'kaagent', 'kaarsc', 'gentrsc', 'drawbet', 'nobet', 'overunder', 'bothteams', 'bothscore', 'teamsscore', 'cleansheet', 'firsthalf', 'totalgoals', 'seriea', 'laliga', 'ligue1', 'novalue', 'notoday', 'valuetoday', 'emptyno', 'emptyclean', 'emptylegs', 'emptyships', 'todayno', 'todayclean', 'todaylegs', 'todayships', 'noclean', 'nolegs', 'noships', 'noempty', 'nonever', 'cleanlegs', 'cleanships', 'cleanempty', 'cleannever', 'legsships', 'legsempty', 'legsnever', 'shipsnever', 'bragaporto', 'intermilan', 'goals80', '80not', 'pfcpfc', 'pfccska', 'pfcsofia', 'cskasofia', 'fczenit', 'fcpfc', 'fccska', 'zenitpfc', 'zenitcska', 'pfcmoscow', 'legialech', 'goalsrace', 'goalstitle', '80goals', 'notrace', 'nottitle', 'emptythe', 'todaythe', 'thecode', 'codewas', 'wasso', 'sono', 'nocode', 'codeor', 'orlink', 'linkis', 'isshown', 'thetoday', 'thewas', 'theso', 'theno', 'theor', 'thelink', 'theis', 'theshown', 'theships', 'theempty', 'thenever', 'wasno', 'wascode', 'wasor', 'waslink', 'wasis', 'wasshown', 'wasships', 'wasempty', 'wasnever', 'socode', 'soor', 'solink', 'sois', 'soshown', 'soships', 'soempty', 'sonever', 'noor', 'nolink', 'nois', 'noshown', 'oris', 'orshown', 'orships', 'orempty', 'ornever', 'linkships', 'linkempty', 'linknever', 'isships', 'isempty', 'isnever', 'goalsgoals', 'notgoals', 'racegoals', 'titlegoals', '280not', '580not', 'emptywas', 'todaywas', 'thewas', '25race', '25title', 'emptyso', 'todayso', '2title', '5title', '2race', '5race', 'emptyor', 'todayor', 'codeso', 'linkso', 'shownso', 'shipsso', 'emptyis', 'todayis', '0goals', '2goals', '3goals', '5goals', 'codecode', 'codeis', 'codelink', 'codeno', 'goals0', 'goals2', 'goals3', 'goals5', 'linkshown', 'notnot', 'proofnot', 'bonusproof', 'termsproof', 'goalsproof', 'finalproof', 'weakproof', 'bproof', 'already', 'proofb', 'bbonus', 'bterms', 'homeform', 'onlylegs', 'under13', 'under14', 'under15', 'under16', 'under17', 'under18', 'under19', 'under20', 'under21', 'under22', 'under23', 'under24', 'legs12', '12never', 'below12', 'legs0', '0never']);
+const HONEST_PADDED_JOINS = new Set(['sandiego', 'diegofc', 'sanfcdc', 'diegodc', 'fcdcover', 'sandcover', 'dcoverover', 'diegodcover', 'dcunited', 'unitedover', 'fairprice', 'fairand', 'andline', 'fairline', 'priceline', 'andvalue', 'closingvalue', 'fairvalue', 'priceand', 'andclosing', 'closingline', 'linevalue', 'goalsnot', 'bonusterms', 'bonusnot', 'termsnot', 'emptytoday', 'emptycode', 'emptyshown', 'emptyships', 'emptyempty', 'emptynever', 'todaycode', 'todayshown', 'todayships', 'todayempty', 'todaynever', 'recordedcode', 'codeshown', 'codeships', 'codeempty', 'codenever', 'invalidshown', 'invalidships', 'invalidempty', 'invalidnever', 'shownships', 'shownempty', 'shownnever', 'shipsempty', 'shipsnever', 'belowlegs', 'belownever', 'legsnever', '80race', '80title', 'titlerace', 'sharpevent', 'sharpfixture', 'fixturenot', 'notfound', 'sharpfound', 'fixtureambiguous', 'sharpafter', 'sharpstale', 'sharpnot', 'westham', 'westman', 'westcity', 'hamman', 'hamcity', 'mancity', 'astonvilla', 'astonleeds', 'villaleeds', 'romarc', 'romalens', 'asrc', 'aslens', 'nicefc', 'nicekoln', 'ogfc', 'ogkoln', 'alal', 'ahlinassr', 'alnassr', 'psvafc', 'psvajax', 'afcajax', 'cskafk', 'cskarostov', 'fkrostov', 'rbvfl', 'kaagent', 'kaarsc', 'gentrsc', 'drawbet', 'nobet', 'overunder', 'bothteams', 'bothscore', 'teamsscore', 'cleansheet', 'firsthalf', 'totalgoals', 'seriea', 'laliga', 'ligue1', 'novalue', 'notoday', 'valuetoday', 'emptyno', 'emptyclean', 'emptylegs', 'emptyships', 'todayno', 'todayclean', 'todaylegs', 'todayships', 'noclean', 'nolegs', 'noships', 'noempty', 'nonever', 'cleanlegs', 'cleanships', 'cleanempty', 'cleannever', 'legsships', 'legsempty', 'legsnever', 'shipsnever', 'bragaporto', 'intermilan', 'goals80', '80not', 'pfcpfc', 'pfccska', 'pfcsofia', 'cskasofia', 'fczenit', 'fcpfc', 'fccska', 'zenitpfc', 'zenitcska', 'pfcmoscow', 'legialech', 'goalsrace', 'goalstitle', '80goals', 'notrace', 'nottitle', 'emptythe', 'todaythe', 'thecode', 'codewas', 'wasso', 'sono', 'nocode', 'codeor', 'orlink', 'linkis', 'isshown', 'thetoday', 'thewas', 'theso', 'theno', 'theor', 'thelink', 'theis', 'theshown', 'theships', 'theempty', 'thenever', 'wasno', 'wascode', 'wasor', 'waslink', 'wasis', 'wasshown', 'wasships', 'wasempty', 'wasnever', 'socode', 'soor', 'solink', 'sois', 'soshown', 'soships', 'soempty', 'sonever', 'noor', 'nolink', 'nois', 'noshown', 'oris', 'orshown', 'orships', 'orempty', 'ornever', 'linkships', 'linkempty', 'linknever', 'isships', 'isempty', 'isnever', 'goalsgoals', 'notgoals', 'racegoals', 'titlegoals', '280not', '580not', 'emptywas', 'todaywas', 'thewas', '25race', '25title', 'emptyso', 'todayso', '2title', '5title', '2race', '5race', 'emptyor', 'todayor', 'codeso', 'linkso', 'shownso', 'shipsso', 'emptyis', 'todayis', '0goals', '2goals', '3goals', '5goals', 'codecode', 'codeis', 'codelink', 'codeno', 'goals0', 'goals2', 'goals3', 'goals5', 'linkshown', 'notnot', 'proofnot', 'bonusproof', 'termsproof', 'goalsproof', 'finalproof', 'weakproof', 'bproof', 'already', 'proofb', 'bbonus', 'bterms', 'homeform', 'onlylegs', 'under13', 'under14', 'under15', 'under16', 'under17', 'under18', 'under19', 'under20', 'under21', 'under22', 'under23', 'under24', 'legs12', '12never', 'below12', 'legs0', '0never']);
 const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
 const hasVowel = (w) => /[aeiou]/i.test(w);
 const sequenceWord = (w) => {
@@ -293,7 +316,7 @@ const sequenceWord = (w) => {
 };
 const titleHonest = (w) => w.length >= 4 && isTitleWord(w)
   && hasVowel(w) && !sequenceWord(w);
-const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/)
+const codeTokens = (text) => foldConfusables(String(text)).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').split(/[^A-Za-z0-9]+/)
   .filter(Boolean);
 
 // Honest league or competition name, abbreviations included.
@@ -305,17 +328,18 @@ const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/
 // split alias code cannot hide in the league field. Identity
 // fragments are still refused by the identity scan, which
 // collects every string in the row.
-const LEAGUE_ABBREV = new Set(["3f", "abff", "acl", "act", "ae", "afa", "afc", "afcon", "aff", "affa", "aiff", "al", "aleague", "am", "anfp", "ao", "apf", "ar", "asean", "at", "au", "auf", "az", "azam", "ba", "bc", "bd", "be", "betway", "bff", "bfu", "bg", "bgl", "bh", "bkt", "bo", "bov", "bp", "bpi", "bpl", "br", "bri", "bw", "by", "ca", "caf", "caffa", "cbf", "cecafa", "cfa", "cfl", "ch", "chan", "cl", "cm", "cn", "co", "concacaf", "conmebol", "cosafa", "cpl", "crdb", "csl", "cy", "cz", "dbu", "de", "dfb", "dfl", "dk", "do", "dr", "dstv", "dz", "ea", "eaff", "ec", "efa", "eff", "efl", "eg", "ejl", "epl", "es", "et", "euro", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fi", "fif", "fifa", "figc", "fkf", "fmf", "fnb", "fnl", "fpf", "fr", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gb", "ge", "gfa", "gff", "gh", "gpl", "gr", "hff", "hkfa", "hkpl", "hnl", "hns", "hr", "hu", "id", "ie", "ifa", "ifc", "ii", "iii", "il", "ileague", "iq", "ir", "is", "isl", "it", "iv", "jd", "jfa", "jff", "jleague", "jo", "jp", "ke", "kfa", "kff", "kleague", "knvb", "kpl", "kr", "ksi", "kw", "kz", "laliga", "lb", "lfa", "lff", "lfp", "ligamx", "lk", "lnfp", "loi", "lpf", "lu", "ly", "ma", "me", "mfl", "mg", "mk", "mls", "mlsz", "msl", "mt", "mtn", "mx", "my", "mz", "na", "nb", "nbc", "next", "nff", "nfs", "ng", "nifl", "nl", "nlo", "nm", "nnl", "no", "np", "npfl", "npl", "nsw", "nt", "nwfl", "nwsl", "nz", "nzf", "obos", "ofa", "ofb", "ofc", "olimpbet", "om", "otp", "pe", "pff", "pfl", "ph", "pk", "pko", "pl", "psl", "pssi", "pt", "py", "pzpn", "qa", "qfa", "qld", "qsl", "rbfa", "rfef", "rfs", "ro", "rpl", "rs", "ru", "rw", "sa", "safa", "safc", "saff", "se", "sfa", "sfv", "sfz", "sg", "sk", "sky", "sleague", "sn", "spfl", "spl", "sse", "supersport", "svff", "swpl", "tas", "tff", "th", "tim", "tn", "tpl", "tr", "ttfa", "tz", "ua", "uae", "uaefa", "uaf", "ucl", "uecl", "uefa", "uel", "ufa", "ug", "uk", "upl", "us", "usa", "usl", "uslc", "uwcl", "uy", "uyl", "uz", "vbet", "ve", "vff", "vic", "vn", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "za", "zifa", "zm", "zpl", "zpsl", "zw", "wwin", "topsport", "epremier", "proleague", "superleague", "premierleague", "championsleague", "europaleague", "conferenceleague", "footballleague", "betpawa", "betplay", "startimes", "ebay", "we", "wk", "ligapro", "ldf", "tt", "alg", "ago", "bwa", "zan", "mys", "sgp", "sau", "irn"]);
-const LEAGUE_COUNTRY_CODES = new Set(["ae", "afg", "aia", "al", "alb", "am", "and", "ang", "ao", "ar", "arg", "arm", "aru", "asa", "at", "atg", "au", "aus", "aut", "az", "aze", "ba", "bah", "ban", "bd", "bdi", "be", "bel", "ben", "ber", "bfa", "bg", "bh", "bhr", "bhu", "bih", "blr", "blz", "bo", "bol", "bot", "br", "bra", "brb", "bru", "bul", "bw", "by", "ca", "can", "cay", "cgo", "ch", "cha", "chi", "chn", "civ", "cl", "cm", "cmr", "cn", "co", "cod", "cok", "col", "com", "cpv", "crc", "cro", "cta", "cub", "cuw", "cy", "cyp", "cz", "cze", "de", "den", "dji", "dk", "dma", "dom", "dz", "dza", "ec", "ecu", "eg", "egy", "eng", "eqg", "eri", "es", "esp", "est", "et", "eth", "fi", "fij", "fin", "fr", "fra", "fro", "fsm", "gab", "gam", "gb", "ge", "geo", "ger", "gh", "gha", "gib", "gnb", "gr", "gre", "grn", "gua", "gui", "gum", "guy", "hai", "hkg", "hon", "hr", "hu", "hun", "id", "idn", "ie", "il", "ind", "iq", "ir", "irl", "irq", "is", "isl", "isr", "it", "ita", "ivb", "jam", "jo", "jor", "jp", "jpn", "kaz", "ke", "ken", "kgz", "khm", "kor", "kos", "kr", "ksa", "kuw", "kw", "kz", "lao", "lb", "lbn", "lbr", "lby", "lca", "les", "lie", "lk", "ltu", "lu", "lux", "lva", "ly", "ma", "mad", "mar", "mas", "maw", "mco", "mda", "mdv", "me", "mex", "mk", "mkd", "mli", "mlt", "mne", "mng", "moz", "mri", "msr", "mt", "mtn", "mx", "my", "mya", "mz", "na", "nam", "nca", "ncl", "ned", "nep", "ng", "nga", "nig", "nir", "nl", "no", "nor", "np", "nz", "nzl", "om", "oma", "pak", "pan", "par", "pe", "per", "ph", "phi", "pk", "pl", "ple", "png", "pol", "por", "prk", "pt", "pur", "py", "qa", "qat", "ro", "rou", "rs", "rsa", "ru", "rus", "rw", "rwa", "sa", "sam", "sco", "sdn", "se", "sen", "sey", "sg", "sin", "sk", "skn", "sle", "slv", "smr", "sn", "sol", "som", "srb", "sri", "ssd", "stp", "sui", "sur", "svk", "svn", "swe", "swz", "sxm", "syr", "tah", "tan", "tca", "tga", "th", "tha", "tjk", "tkm", "tls", "tn", "tog", "tpe", "tr", "tri", "tun", "tur", "tz", "ua", "uae", "ug", "uga", "uk", "ukr", "uru", "us", "usa", "uy", "uz", "uzb", "van", "ve", "ven", "vie", "vin", "vir", "vn", "wal", "yem", "za", "zam", "zim", "zm", "zw", "alg", "ago"]);
+const LEAGUE_ABBREV = new Set(["3f", "abff", "acl", "act", "ae", "afa", "afc", "afcon", "aff", "affa", "aiff", "al", "aleague", "am", "anfp", "ao", "apf", "ar", "asean", "at", "au", "auf", "az", "azam", "ba", "bc", "bd", "be", "betway", "bff", "bfu", "bg", "bgl", "bh", "bkt", "bo", "bov", "bp", "bpi", "bpl", "br", "bri", "bw", "by", "ca", "caf", "caffa", "cbf", "cecafa", "cfa", "cfl", "ch", "chan", "cl", "cm", "cn", "co", "concacaf", "conmebol", "cosafa", "cpl", "crdb", "csl", "cy", "cz", "dbu", "de", "dfb", "dfl", "dk", "do", "dr", "dstv", "dz", "ea", "eaff", "ec", "efa", "eff", "efl", "eg", "ejl", "epl", "es", "et", "euro", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fi", "fif", "fifa", "figc", "fkf", "fmf", "fnb", "fnl", "fpf", "fr", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gb", "ge", "gfa", "gff", "gh", "gpl", "gr", "hff", "hkfa", "hkpl", "hnl", "hns", "hr", "hu", "id", "ie", "ifa", "ifc", "ii", "iii", "il", "ileague", "iq", "ir", "is", "isl", "it", "iv", "jd", "jfa", "jff", "jleague", "jo", "jp", "ke", "kfa", "kff", "kleague", "knvb", "kpl", "kr", "ksi", "kw", "kz", "laliga", "lb", "lfa", "lff", "lfp", "ligamx", "lk", "lnfp", "loi", "lpf", "lu", "ly", "ma", "me", "mfl", "mg", "mk", "mls", "mlsz", "msl", "mt", "mtn", "mx", "my", "mz", "na", "nb", "nbc", "next", "nff", "nfs", "ng", "nifl", "nl", "nlo", "nm", "nnl", "no", "np", "npfl", "npl", "nsw", "nt", "nwfl", "nwsl", "nz", "nzf", "obos", "ofa", "ofb", "ofc", "olimpbet", "om", "otp", "pe", "pff", "pfl", "ph", "pk", "pko", "pl", "psl", "pssi", "pt", "py", "pzpn", "qa", "qfa", "qld", "qsl", "rbfa", "rfef", "rfs", "ro", "rpl", "rs", "ru", "rw", "sa", "safa", "safc", "saff", "se", "sfa", "sfv", "sfz", "sg", "sk", "sky", "sleague", "sn", "spfl", "spl", "sse", "supersport", "svff", "swpl", "tas", "tff", "th", "tim", "tn", "tpl", "tr", "ttfa", "tz", "ua", "uae", "uaefa", "uaf", "ucl", "uecl", "uefa", "uel", "ufa", "ug", "uk", "upl", "us", "usa", "usl", "uslc", "uwcl", "uy", "uyl", "uz", "vbet", "ve", "vff", "vic", "vn", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "za", "zifa", "zm", "zpl", "zpsl", "zw", "wwin", "topsport", "epremier", "proleague", "superleague", "premierleague", "championsleague", "europaleague", "conferenceleague", "footballleague", "betpawa", "betplay", "startimes", "ebay", "we", "wk", "ligapro", "ldf", "tt", "alg", "ago", "bwa", "zan", "mys", "sgp", "sau", "irn", "tha", "ltu", "svk", "hrv", "rou", "mwi", "mdg"]);
+const LEAGUE_COUNTRY_CODES = new Set(["ae", "afg", "aia", "al", "alb", "am", "and", "ang", "ao", "ar", "arg", "arm", "aru", "asa", "at", "atg", "au", "aus", "aut", "az", "aze", "ba", "bah", "ban", "bd", "bdi", "be", "bel", "ben", "ber", "bfa", "bg", "bh", "bhr", "bhu", "bih", "blr", "blz", "bo", "bol", "bot", "br", "bra", "brb", "bru", "bul", "bw", "by", "ca", "can", "cay", "cgo", "ch", "cha", "chi", "chn", "civ", "cl", "cm", "cmr", "cn", "co", "cod", "cok", "col", "com", "cpv", "crc", "cro", "cta", "cub", "cuw", "cy", "cyp", "cz", "cze", "de", "den", "dji", "dk", "dma", "dom", "dz", "dza", "ec", "ecu", "eg", "egy", "eng", "eqg", "eri", "es", "esp", "est", "et", "eth", "fi", "fij", "fin", "fr", "fra", "fro", "fsm", "gab", "gam", "gb", "ge", "geo", "ger", "gh", "gha", "gib", "gnb", "gr", "gre", "grn", "gua", "gui", "gum", "guy", "hai", "hkg", "hon", "hr", "hu", "hun", "id", "idn", "ie", "il", "ind", "iq", "ir", "irl", "irq", "is", "isl", "isr", "it", "ita", "ivb", "jam", "jo", "jor", "jp", "jpn", "kaz", "ke", "ken", "kgz", "khm", "kor", "kos", "kr", "ksa", "kuw", "kw", "kz", "lao", "lb", "lbn", "lbr", "lby", "lca", "les", "lie", "lk", "ltu", "lu", "lux", "lva", "ly", "ma", "mad", "mar", "mas", "maw", "mco", "mda", "mdv", "me", "mex", "mk", "mkd", "mli", "mlt", "mne", "mng", "moz", "mri", "msr", "mt", "mtn", "mx", "my", "mya", "mz", "na", "nam", "nca", "ncl", "ned", "nep", "ng", "nga", "nig", "nir", "nl", "no", "nor", "np", "nz", "nzl", "om", "oma", "pak", "pan", "par", "pe", "per", "ph", "phi", "pk", "pl", "ple", "png", "pol", "por", "prk", "pt", "pur", "py", "qa", "qat", "ro", "rou", "rs", "rsa", "ru", "rus", "rw", "rwa", "sa", "sam", "sco", "sdn", "se", "sen", "sey", "sg", "sin", "sk", "skn", "sle", "slv", "smr", "sn", "sol", "som", "srb", "sri", "ssd", "stp", "sui", "sur", "svk", "svn", "swe", "swz", "sxm", "syr", "tah", "tan", "tca", "tga", "th", "tha", "tjk", "tkm", "tls", "tn", "tog", "tpe", "tr", "tri", "tun", "tur", "tz", "ua", "uae", "ug", "uga", "uk", "ukr", "uru", "us", "usa", "uy", "uz", "uzb", "van", "ve", "ven", "vie", "vin", "vir", "vn", "wal", "yem", "za", "zam", "zim", "zm", "zw", "alg", "ago", "zaf", "tza", "zwe", "ner", "tgo", "vnm", "phl", "brn", "mmr", "bgd", "lka", "btn", "bgr", "hrv", "svk", "ukr", "rou", "mwi", "mdg", "gbr", "deu", "fra", "prt", "nld", "bel", "che", "aut", "dnk", "irl", "pol", "cze", "hun", "grc", "tur", "rus", "isr", "cyp", "mlt", "lux", "srb", "bih", "mne", "alb", "lva", "est", "blr", "geo", "arm", "aze", "kaz", "uzb", "kgz", "tjk", "tkm", "afg", "pak", "ind", "mdv", "chn", "jpn", "kor", "prk", "idn", "mys", "khm", "tls", "aus", "nzl", "fji", "png", "sol", "van", "ncl", "tah", "sam", "ton", "kir", "mhl", "plw", "nru", "tuv", "kna", "grd", "atg", "dma", "guy", "sur", "guf", "ven", "col", "ecu", "bra", "bol", "pry", "ury", "arg", "chl", "mex", "gtm", "hnd", "slv", "nic", "cri", "pan", "cub", "jam", "hti", "dom", "bhs", "blz", "tto", "gmb", "gnb", "gin", "sle", "lbr", "civ", "bfa", "mli", "ben", "cmr", "gab", "cog", "zmb", "bwa", "nam", "moz", "mus", "syc", "com", "ken", "uga", "rwa", "bdi", "eth", "eri", "dji", "som", "sdn", "ssd", "egy", "lby", "tun", "dza", "mar", "mrt", "cpv", "stp", "gnq", "caf", "tcd", "swz", "lso"]);
 const LEAGUE_ASSOCIATION_FIRST = new Set(["afc", "caf", "concacaf", "conmebol", "fa", "fifa", "ofc", "uefa"]);
 const LEAGUE_DIGIT_TOKENS = new Set(["bundesliga2", "laliga1", "laliga2", "league1", "liga1", "liga2", "liga3", "ligue1", "ligue2", "seriea", "serieb"]);
-const LEAGUE_SPONSORS = new Set(["betplay", "3f",  "azam", "betway", "bgl", "bkt", "bov", "bp", "bri", "crdb", "dstv", "ea", "fnb", "jd", "mg", "mtn", "nbc", "obos", "olimpbet", "otp", "pko", "sky", "sse", "supersport", "tim", "vbet", "betpawa", "startimes", "ebay"]);
+const LEAGUE_SPONSORS = new Set(["nike", "betplay", "3f",  "azam", "betway", "bgl", "bkt", "bov", "bp", "bri", "crdb", "dstv", "ea", "fnb", "jd", "mg", "mtn", "nbc", "obos", "olimpbet", "otp", "pko", "sky", "sse", "supersport", "tim", "vbet", "betpawa", "startimes", "ebay"]);
 const LEAGUE_ASSOCIATIONS = new Set(["abff", "afa", "afc", "affa", "aiff", "anfp", "apf", "auf", "bff", "bfu", "caf", "caffa", "cbf", "cfa", "concacaf", "conmebol", "dbu", "dfb", "dfl", "eaff", "efa", "eff", "ejl", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fif", "fifa", "figc", "fkf", "fmf", "fpf", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gfa", "gff", "hff", "hkfa", "hns", "ifa", "jfa", "jff", "kfa", "kff", "knvb", "ksi", "lfa", "lff", "lfp", "lnfp", "mlsz", "nff", "nfs", "nzf", "ofa", "ofb", "ofc", "pff", "pssi", "pzpn", "qfa", "rbfa", "rfef", "rfs", "safa", "saff", "sfa", "sfv", "sfz", "svff", "tff", "ttfa", "uaefa", "uaf", "uefa", "ufa", "vff", "zifa"]);
 const LEAGUE_COMPETITIONS = new Set(["acl", "afcon", "aff", "aleague", "asean", "bpi", "bpl", "bundesliga2", "cecafa", "cfl", "chan", "cosafa", "cpl", "csl", "epl", "euro", "fnl", "gpl", "hkpl", "hnl", "ileague", "isl", "jleague", "kleague", "kpl", "laliga", "laliga1", "laliga2", "league1", "liga1", "liga2", "liga3", "ligamx", "ligue1", "ligue2", "loi", "mfl", "mls", "msl", "mx", "nb", "nifl", "nlo", "nm", "nnl", "npfl", "npl", "nwfl", "nwsl", "pfl", "psl", "qsl", "rpl", "safc", "seriea", "serieb", "sleague", "spfl", "spl", "swpl", "tpl", "ucl", "uecl", "uel", "upl", "usl", "uslc", "uwcl", "uyl", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "zpl", "zpsl", "we", "wk", "ligapro", "lpf", "ldf", "tt"]);
-const LEAGUE_COUNTRY_LEAGUES = {"ae": ["uae", "uaefa"], "al": ["fshf"], "alb": ["fshf"], "am": ["ffa"], "ar": ["afa"], "arg": ["afa"], "arm": ["ffa"], "at": ["ofb"], "au": ["aleague", "fa"], "aus": ["aleague", "fa"], "aut": ["ofb"], "az": ["affa"], "aze": ["affa"], "ba": ["nfs"], "bd": ["bpl"], "be": ["rbfa"], "bel": ["rbfa"], "bg": ["bfu"], "bh": ["bfa"], "bhr": ["bfa"], "bih": ["nfs"], "blr": ["abff"], "bo": ["fbf"], "bol": ["fbf"], "br": ["cbf", "seriea", "serieb"], "bra": ["cbf", "seriea", "serieb"], "bul": ["bfu"], "gam": ["gfa"], "bw": ["bpl", "fnb"], "bot": ["fnb"], "bwa": ["fnb"], "by": ["abff"], "ca": ["cpl"], "can": ["cpl"], "cgo": ["ligue1"], "chi": ["anfp"], "chn": ["cfa", "csl"], "civ": ["ligue1"], "cl": ["anfp"], "cn": ["cfa", "csl"], "co": ["fcf"], "cod": ["ligue1"], "col": ["fcf", "betplay"], "cro": ["hnl", "hns", "supersport", "nl"], "cy": ["cfa"], "cyp": ["cfa"], "cz": ["facr", "fnl"], "cze": ["facr", "fnl"], "de": ["bundesliga2", "dfb", "dfl"], "den": ["3f", "dbu"], "dk": ["3f", "dbu"], "dz": ["ligue1"], "dza": ["ligue1"], "ec": ["fef", "ligapro"], "ecu": ["fef", "ligapro"], "ee": ["ejl"], "eg": ["epl"], "egy": ["epl"], "eng": ["efl", "epl", "fa", "wnl", "wsl"], "es": ["laliga", "laliga2", "rfef"], "esp": ["laliga", "laliga2", "rfef"], "est": ["ejl"], "et": ["epl"], "fi": ["sfv"], "fin": ["sfv"], "fr": ["fff", "ligue1", "ligue2"], "fra": ["fff", "ligue1", "ligue2"], "gb": ["efl", "epl", "wnl", "wsl"], "ge": ["gff"], "geo": ["gff"], "ger": ["bundesliga2", "dfb", "dfl"], "gh": ["gpl", "betpawa"], "gha": ["gpl", "betpawa"], "gr": ["hff"], "gre": ["hff"], "hai": ["fhf"], "hkg": ["hkfa", "hkpl"], "hr": ["hnl", "hns", "supersport"], "hu": ["mlsz", "nb", "nb1", "otp"], "hun": ["mlsz", "nb", "nb1", "otp"], "id": ["bri", "liga1", "pssi"], "idn": ["bri", "liga1", "pssi"], "ie": ["fai", "loi"], "il": ["ifa"], "ind": ["aiff", "isl"], "iq": ["ifa"], "ir": ["ffa"], "irl": ["fai", "loi"], "irn": ["ffa"], "irq": ["ifa"], "is": ["isl", "ksi"], "isl": ["isl", "ksi"], "isr": ["ifa"], "it": ["figc", "seriea", "serieb", "tim", "ebay"], "ita": ["figc", "seriea", "serieb", "tim", "ebay"], "jam": ["jff"], "jo": ["jfa"], "jor": ["jfa"], "jp": ["jfa", "jleague", "j1", "j2", "we"], "jpn": ["jfa", "jleague", "j1", "j2", "j3", "we"], "kaz": ["kff", "kpl", "olimpbet"], "ke": ["fkf", "kpl"], "ken": ["fkf", "kpl"], "kor": ["kfa", "kleague", "wk"], "kr": ["kfa", "kleague", "wk"], "ksa": ["saff", "spl"], "kw": ["kfa"], "kwt": ["kfa"], "kz": ["kff", "kpl", "olimpbet"], "lb": ["lfa"], "lbn": ["lfa"], "lk": ["slc"], "lt": ["lff"], "ltu": ["lff"], "lu": ["bgl"], "lux": ["bgl"], "lv": ["lff"], "lva": ["lff"], "me": ["cfl", "fscg"], "mex": ["ligamx", "mx"], "mk": ["ffm"], "mkd": ["ffm"], "mlt": ["bov"], "mne": ["cfl", "fscg"], "mt": ["bov"], "mx": ["ligamx", "mx"], "my": ["fam", "msl"], "mys": ["fam", "msl"], "na": ["npl"], "ned": ["knvb"], "ng": ["nlo", "nnl", "npfl", "nwfl"], "nga": ["nlo", "nnl", "npfl", "nwfl"], "nir": ["ifa", "nifl"], "nl": ["knvb"], "no": ["nff", "obos"], "nor": ["nff", "obos"], "np": ["npl"], "nz": ["nzf"], "nzl": ["nzf"], "om": ["ofa"], "oma": ["ofa"], "par": ["apf"], "pe": ["fpf", "liga1"], "per": ["fpf", "liga1"], "ph": ["pfl"], "phi": ["pfl"], "pk": ["ppl"], "pl": ["pko", "pzpn"], "ple": ["pfa"], "pol": ["pko", "pzpn"], "por": ["bpi", "fpf"], "pt": ["bpi", "fpf"], "py": ["apf"], "qa": ["qfa", "qsl"], "qat": ["qfa", "qsl"], "ro": ["frf", "liga1"], "rou": ["frf", "liga1"], "rs": ["fss"], "rsa": ["psl", "betway", "mtn", "mtn8", "abc"], "ru": ["rfs", "rpl"], "rus": ["rfs", "rpl"], "rw": ["rpl"], "sa": ["npl", "psl", "saff", "spl"], "sco": ["sfa", "spfl", "spl", "swpl", "fa"], "se": ["svff", "obos"], "sen": ["ligue1"], "sg": ["fas", "spl"], "sgp": ["fas", "spl"], "sk": ["sfz"], "sn": ["ligue1"], "srb": ["fss"], "svk": ["sfz"], "swe": ["svff", "obos"], "syr": ["sfa"], "th": ["fat", "tpl"], "tha": ["fat", "tpl"], "tn": ["ligue1"], "tr": ["tff"], "tri": ["ttfa", "tt"], "tun": ["ligue1"], "tur": ["tff"], "ua": ["uaf", "upl", "vbet"], "uae": ["uae", "uaefa"], "ug": ["upl", "startimes"], "uga": ["upl", "startimes"], "uk": ["efl", "epl", "wnl", "wsl"], "ukr": ["uaf", "upl", "vbet"], "uru": ["auf"], "us": ["mls", "nwsl", "usl", "uslc"], "usa": ["mls", "nwsl", "usl", "uslc"], "uy": ["auf"], "uz": ["ufa"], "uzb": ["ufa"], "ve": ["fvf"], "ven": ["fvf"], "vie": ["vff", "vpl"], "vn": ["vff", "vpl"], "wal": ["faw", "jd"], "za": ["psl", "betway", "mtn", "mtn8", "abc"], "zam": ["zpl", "mtn"], "zim": ["psl"], "zm": ["zpl", "mtn"], "zw": ["psl"], "tan": ["nbc"], "tz": ["nbc"], "alg": ["ligue1"], "ago": ["girabola"], "ang": ["girabola"], "pan": ["lpf"], "dom": ["ldf"]};
+const LEAGUE_COUNTRY_LEAGUES = {
+  zaf: ["psl", "betway", "mtn", "mtn8", "abc"], tza: ["nbc"], zwe: ["psl"], ner: ["ligue"], tgo: ["championnat"], vnm: ["vleague"], phl: ["pfl"], brn: ["super"], mmr: ["national"], bgd: ["premier"], lka: ["sri"], btn: ["premier"], bgr: ["bfu", "first"],"ae": ["uae", "uaefa"], "al": ["fshf"], "alb": ["fshf"], "am": ["ffa"], "ar": ["afa"], "arg": ["afa"], "arm": ["ffa"], "at": ["ofb"], "au": ["aleague", "fa"], "aus": ["aleague", "fa"], "aut": ["ofb"], "az": ["affa"], "aze": ["affa"], "ba": ["nfs"], "bd": ["bpl"], "be": ["rbfa"], "bel": ["rbfa"], "bg": ["bfu"], "bh": ["bfa"], "bhr": ["bfa"], "bih": ["nfs"], "blr": ["abff"], "bo": ["fbf"], "bol": ["fbf"], "br": ["cbf", "seriea", "serieb"], "bra": ["cbf", "seriea", "serieb"], "bul": ["bfu"], "gam": ["gfa"], "bw": ["bpl", "fnb"], "bot": ["fnb"], "bwa": ["fnb"], "by": ["abff"], "ca": ["cpl"], "can": ["cpl", "league1"], "cgo": ["ligue1"], "chi": ["anfp"], "chn": ["cfa", "csl"], "civ": ["ligue1"], "cl": ["anfp"], "cn": ["cfa", "csl"], "co": ["fcf"], "cod": ["ligue1"], "col": ["fcf", "betplay"], "cro": ["hnl", "hns", "supersport", "nl"], "hrv": ["hnl", "supersport", "nl"], "cy": ["cfa"], "cyp": ["cfa"], "cz": ["facr", "fnl"], "cze": ["facr", "fnl"], "de": ["bundesliga2", "dfb", "dfl"], "den": ["3f", "dbu"], "dk": ["3f", "dbu"], "dz": ["ligue1"], "dza": ["ligue1"], "ec": ["fef", "ligapro"], "ecu": ["fef", "ligapro"], "ee": ["ejl"], "eg": ["epl"], "egy": ["epl"], "eng": ["efl", "epl", "fa", "wnl", "wsl"], "es": ["laliga", "laliga2", "rfef"], "esp": ["laliga", "laliga2", "rfef"], "est": ["ejl"], "et": ["epl"], "fi": ["sfv"], "fin": ["sfv"], "fr": ["fff", "ligue1", "ligue2"], "fra": ["fff", "ligue1", "ligue2"], "gb": ["efl", "epl", "wnl", "wsl"], "ge": ["gff"], "geo": ["gff"], "ger": ["bundesliga2", "dfb", "dfl"], "gh": ["gpl", "betpawa"], "gha": ["gpl", "betpawa"], "gr": ["hff"], "gre": ["hff"], "hai": ["fhf"], "hkg": ["hkfa", "hkpl"], "hr": ["hnl", "hns", "supersport"], "hu": ["mlsz", "nb", "nb1", "otp"], "hun": ["mlsz", "nb", "nb1", "otp"], "id": ["bri", "liga1", "pssi"], "idn": ["bri", "liga1", "pssi"], "ie": ["fai", "loi"], "il": ["ifa"], "ind": ["aiff", "isl"], "iq": ["ifa"], "ir": ["ffa"], "irl": ["fai", "loi"], "irn": ["ffa"], "irq": ["ifa"], "is": ["isl", "ksi"], "isl": ["isl", "ksi"], "isr": ["ifa"], "it": ["figc", "seriea", "serieb", "tim", "ebay"], "ita": ["figc", "seriea", "serieb", "tim", "ebay"], "jam": ["jff"], "jo": ["jfa"], "jor": ["jfa"], "jp": ["jfa", "jleague", "j1", "j2", "we"], "jpn": ["jfa", "jleague", "j1", "j2", "j3", "we"], "kaz": ["kff", "kpl", "olimpbet"], "ke": ["fkf", "kpl"], "ken": ["fkf", "kpl"], "kor": ["kfa", "kleague", "wk"], "kr": ["kfa", "kleague", "wk"], "ksa": ["saff", "spl"], "kw": ["kfa"], "kwt": ["kfa"], "kz": ["kff", "kpl", "olimpbet"], "lb": ["lfa"], "lbn": ["lfa"], "lk": ["slc"], "lt": ["lff"], "ltu": ["lff"], "lu": ["bgl"], "lux": ["bgl"], "lv": ["lff"], "lva": ["lff"], "me": ["cfl", "fscg"], "mex": ["ligamx", "mx"], "mk": ["ffm"], "mkd": ["ffm"], "mlt": ["bov"], "mne": ["cfl", "fscg"], "mt": ["bov"], "mx": ["ligamx", "mx"], "my": ["fam", "msl"], "mys": ["fam", "msl"], "na": ["npl"], "ned": ["knvb"], "ng": ["nlo", "nnl", "npfl", "nwfl"], "nga": ["nlo", "nnl", "npfl", "nwfl"], "nir": ["ifa", "nifl"], "nl": ["knvb"], "no": ["nff", "obos"], "nor": ["nff", "obos"], "np": ["npl"], "nz": ["nzf"], "nzl": ["nzf"], "om": ["ofa"], "oma": ["ofa"], "par": ["apf"], "pe": ["fpf", "liga1"], "per": ["fpf", "liga1"], "ph": ["pfl"], "phi": ["pfl"], "pk": ["ppl"], "pl": ["pko", "pzpn"], "ple": ["pfa"], "pol": ["pko", "pzpn"], "por": ["bpi", "fpf"], "pt": ["bpi", "fpf"], "py": ["apf"], "qa": ["qfa", "qsl"], "qat": ["qfa", "qsl"], "ro": ["frf", "liga1"], "rou": ["frf", "liga1", "ii"], "rs": ["fss"], "rsa": ["psl", "betway", "mtn", "mtn8", "abc"], "ru": ["rfs", "rpl"], "rus": ["rfs", "rpl"], "rw": ["rpl"], "sa": ["npl", "psl", "saff", "spl"], "sco": ["sfa", "spfl", "spl", "swpl", "fa"], "se": ["svff", "obos"], "sen": ["ligue1"], "sg": ["fas", "spl"], "sgp": ["fas", "spl"], "sk": ["sfz"], "sn": ["ligue1"], "srb": ["fss"], "svk": ["sfz"], "swe": ["svff", "obos"], "syr": ["sfa"], "th": ["fat", "tpl"], "tha": ["fat", "tpl"], "tn": ["ligue1"], "tr": ["tff"], "tri": ["ttfa", "tt"], "tun": ["ligue1"], "tur": ["tff"], "ua": ["uaf", "upl", "vbet"], "uae": ["uae", "uaefa"], "ug": ["upl", "startimes"], "uga": ["upl", "startimes", "fufa"], "uk": ["efl", "epl", "wnl", "wsl"], "ukr": ["uaf", "upl", "vbet"], "uru": ["auf"], "us": ["mls", "nwsl", "usl", "uslc"], "usa": ["mls", "nwsl", "usl", "uslc"], "uy": ["auf"], "uz": ["ufa"], "uzb": ["ufa"], "ve": ["fvf"], "ven": ["fvf"], "vie": ["vff", "vpl"], "vn": ["vff", "vpl"], "wal": ["faw", "jd"], "za": ["psl", "betway", "mtn", "mtn8", "abc"], "zam": ["zpl", "mtn"], "zim": ["psl"], "zm": ["zpl", "mtn"], "zw": ["psl"], "tan": ["nbc"], "tz": ["nbc"], "alg": ["ligue1"], "ago": ["girabola"], "ang": ["girabola"], "pan": ["lpf"], "dom": ["ldf"]};
 const LEAGUE_ASSOCIATION_COMPETITIONS = {"afc": ["acl"], "caf": ["afcon", "chan", "wafcon"], "concacaf": [], "conmebol": [], "dfb": [], "fa": ["wnl", "wsl"], "faw": [], "fifa": ["wc"], "fkf": [], "knvb": [], "ofb": [], "ofc": ["acl"], "uefa": ["euro", "ucl", "uecl", "uel", "uwcl", "uyl"]};
 const LEAGUE_NAMED_PAIRS = new Set(["betway psl", "bri liga1", "cro supersport", "den 3f", "dstv psl", "eng sky", "hun otp", "irl sse", "ita tim", "kaz olimpbet", "laliga ea", "league1 bc", "ligue2 bkt", "lux bgl", "mlt bov", "mtn fa", "nor obos", "npl act", "npl nsw", "npl nt", "npl qld", "npl tas", "npl vic", "pko bp", "pol pko", "supersport hnl", "ukr vbet", "vbet upl", "wal jd", "rsa abc", "sa abc"]);
-const LEAGUE_GENERIC_WORDS = new Set(["bank", "bet", "bowl", "challenge", "champions", "championship", "county", "cup", "district", "division", "elite", "first", "five", "football", "four", "friendly", "grand", "group", "international", "league", "level", "liga", "ligue", "men", "national", "nationwide", "next", "one", "open", "plate", "premier", "premiership", "pro", "regional", "round", "season", "second", "serie", "series", "shield", "soccer", "sport", "sports", "state", "super", "third", "three", "tier", "trophy", "two", "women", "youth", "expansion", "prva"]);
+const LEAGUE_GENERIC_WORDS = new Set(["bank", "bet", "bowl", "challenge", "champions", "championship", "county", "cup", "district", "division", "elite", "first", "five", "football", "four", "friendly", "grand", "group", "international", "league", "level", "liga", "ligue", "men", "national", "nationwide", "next", "one", "open", "plate", "premier", "premiership", "pro", "regional", "round", "season", "second", "serie", "series", "shield", "soccer", "sport", "sports", "state", "super", "third", "three", "tier", "trophy", "two", "women", "youth", "expansion", "prva", "big", "top", "last", "stage", "phase", "class", "championnat", "castle"]);
 const LEAGUE_PARTICLES = new Set(["and", "bin", "da", "das", "de", "den", "der", "des", "di", "do", "dos", "du", "el", "het", "ibn", "la", "las", "le", "les", "los", "next", "of", "ten", "ter", "the", "van", "von"]);
 // Coded fragment token in a league name, any case.
 // Abbreviations, country codes, digit-suffix forms such
@@ -339,16 +363,25 @@ const leagueCodedToken = (tok) => {
 // Two coded tokens that belong together in one name:
 // country and its league, association and its
 // competition, or a named sponsor pair.
-const leaguePairLawful = (a, b) =>
+const leaguePairLawful = (a, b) => a === b ||
   LEAGUE_NAMED_PAIRS.has(a + ' ' + b)
   || (LEAGUE_COUNTRY_LEAGUES[a] || []).includes(b)
   || (LEAGUE_ASSOCIATION_COMPETITIONS[a] || []).includes(b);
 // Forbidden identity or code phrase in a league name.
-const leaguePhraseRefuse = (text) => {
+const leaguePhraseRefuse = (text, league = false) => {
+  if (league && /[^\x20-\x7e\u00c0-\u024f\u0300-\u036f]/.test(text)) return true;
   if (/[\u200b\u200c\u200d\u2060\u00ad\ufeff\u180e\u034f\u061c\u200e\u200f\u202a\u202e\u2066\u2069\u17b4\u17b5\ufe00-\ufe0f\u2800\u3164\uffa0\u115f\u1160\p{Cf}]/u.test(text)) {
     return true;
   }
   const toks = codeTokens(text).map((t) => t.toLowerCase());
+  if (/[A-Za-z]+:(?![0-9])/.test(text)
+      || (league && /[()]/.test(text))
+      || toks.some((t) => ['javascript', 'vbscript',
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh'].includes(t))
+      || (league && toks.some((t) => ['geo', 'data', 'chrome',
+        'about', 'intent', 'market'].includes(t)))
+      || ['qwerty', 'asdfgh', 'zxcvbn']
+        .some((row) => toks.join('').includes(row))) return true;
   const targets = ['whatsapp', 'feelinglucky', 'sharecode',
     'sportybet', 'slot12', 'slottwelve', 'namedexception',
     'externaldispatch'];
@@ -393,7 +426,7 @@ const leaguePhraseRefuse = (text) => {
 const honestLeague = (text) => {
   if (typeof text !== 'string' || !text.trim()
       || text.length > 80) return false;
-  if (leaguePhraseRefuse(text)) return false;
+  if (leaguePhraseRefuse(text, true)) return false;
   let toks = codeTokens(text);
   if (toks.length >= 3 && /^\d+$/.test(toks[toks.length - 1])
       && /^\d+$/.test(toks[toks.length - 2])
@@ -430,7 +463,7 @@ const honestLeague = (text) => {
         && vowelWord(tok) && !sequenceWord(tok)) return true;
     if (/^[a-z]+$/.test(tok) && tok.length >= 4
         && vowelWord(tok) && !sequenceWord(tok)) return true;
-    if (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|[A-Za-z]\d{1,3})$/
+    if (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|[A-Za-z]\d{1,3}|\d{1,3}[A-Za-z])$/
         .test(tok)) return true;
     if (/^\d+$/.test(tok)) {
       const prev = i > 0 ? toks[i - 1].toLowerCase() : '';
@@ -446,9 +479,13 @@ const honestLeague = (text) => {
         return true;
       }
       if (tok.length === 1) return true;
+      if (tok.length <= 4 && tok.startsWith('0')
+          && Number(tok) <= 99 && ['league', 'division', 'group',
+            'round', 'tier', 'level', 'of', 'last', 'stage', 'phase',
+            'class'].includes(prev)) return true;
       if (tok.length <= 3 && ['under', 'league', 'division',
           'group', 'round', 'tier', 'level', 'liga', 'ligue',
-          'serie', 'grupo', 'laliga', 'premier'].includes(prev)) {
+          'serie', 'grupo', 'laliga', 'premier', 'of', 'last', 'stage', 'phase', 'class'].includes(prev)) {
         return true;
       }
     }
@@ -468,7 +505,7 @@ const honestLeague = (text) => {
         || ['isl', 'mtn', 'usa', 'uae'].includes(t.toLowerCase()))
       && !/^[Uu](1[3-9]|2[0-4])$/.test(t))) return false;
   if ([['esp', 'la', 'liga'], ['es', 'la', 'liga']]
-      .some((x) => x.every((v, i) =>
+      .some((x) => x.length === toks.length && x.every((v, i) =>
         v === (toks[i] || '').toLowerCase()))) return true;
   let coded = toks.filter((t, i) => leagueCodedToken(t)
       || (t.toLowerCase() === 'abc' && i + 1 < toks.length
@@ -514,6 +551,22 @@ const honestLeague = (text) => {
       && !HONEST_SIX.has(t.toLowerCase())
       && !LEAGUE_SPONSORS.has(t.toLowerCase())
       && !leagueCodedToken(t))) return false;
+  if (!coded.length && toks.length && toks.every((t) =>
+      LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+      || LEAGUE_PARTICLES.has(t.toLowerCase())
+      || (t.length <= 4 && /^[A-Za-z]+$/.test(t)
+        && !FRAGMENT_WORDS.has(t.toLowerCase())
+        && !HONEST_LONG.has(t.toLowerCase())
+        && !HONEST_SIX.has(t.toLowerCase())
+        && !LEAGUE_SPONSORS.has(t.toLowerCase())))
+      && toks.some((t) => t.length >= 2 && t.length <= 4
+        && /^[A-Za-z]+$/.test(t)
+        && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+        && !LEAGUE_PARTICLES.has(t.toLowerCase())
+        && !FRAGMENT_WORDS.has(t.toLowerCase())
+        && !HONEST_LONG.has(t.toLowerCase())
+        && !HONEST_SIX.has(t.toLowerCase())
+        && !LEAGUE_SPONSORS.has(t.toLowerCase()))) return false;
   if (toks.filter((t) => t.length >= 4 && /^[A-Z]+$/.test(t)
       && vowelWord(t)
       && !LEAGUE_ABBREV.has(t.toLowerCase())
@@ -531,7 +584,8 @@ const honestLeague = (text) => {
           && (LEAGUE_ASSOCIATION_COMPETITIONS[coded[1]] || [])
             .includes(coded[2]))
         || [['esp', 'laliga', 'ea'],
-          ['cro', 'supersport', 'hnl']]
+          ['cro', 'supersport', 'hnl'],
+          ['hrv', 'supersport', 'hnl']]
           .some((x) => x.every((v, i) => v === coded[i]))
         || (leaguePairLawful(coded[0], coded[1])
           && LEAGUE_NAMED_PAIRS.has(coded[1] + ' ' + coded[2])))) {
@@ -549,7 +603,7 @@ const honestLeague = (text) => {
 // alone cannot let it mint, link, render or receipt.
 const leagueRefuse = (text) => {
   if (typeof text !== 'string' || !text.trim()) return false;
-  if (leaguePhraseRefuse(text)) return true;
+  if (leaguePhraseRefuse(text, true)) return true;
   if (honestLeague(text)) return false;
   const toks = codeTokens(text);
   if (toks.filter(leagueCodedToken).length >= 2) return true;
@@ -564,6 +618,25 @@ const leagueRefuse = (text) => {
       && !HONEST_SIX.has(t.toLowerCase())
       && !LEAGUE_SPONSORS.has(t.toLowerCase())
       && !leagueCodedToken(t))) return true;
+  if (toks.length && toks.every((t) =>
+      LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+      || LEAGUE_PARTICLES.has(t.toLowerCase())
+      || leagueCodedToken(t)
+      || (t.length <= 4 && /^[A-Za-z]+$/.test(t)
+        && !FRAGMENT_WORDS.has(t.toLowerCase())
+        && !HONEST_LONG.has(t.toLowerCase())
+        && !HONEST_SIX.has(t.toLowerCase())
+        && !LEAGUE_SPONSORS.has(t.toLowerCase())))
+      && toks.some((t) => leagueCodedToken(t)
+        || (t.length <= 4 && /^[A-Za-z]+$/.test(t)
+          && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+          && !LEAGUE_PARTICLES.has(t.toLowerCase())
+          && !FRAGMENT_WORDS.has(t.toLowerCase())
+          && !HONEST_LONG.has(t.toLowerCase())
+          && !HONEST_SIX.has(t.toLowerCase())
+          && !LEAGUE_SPONSORS.has(t.toLowerCase())))
+      && !toks.some((t) => t.length >= 5 && /^[A-Za-z]+$/.test(t)
+        && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase()))) return true;
   if (toks.some((t) => t.length >= 6 && /^[A-Z]+$/.test(t)
       && !LEAGUE_ABBREV.has(t.toLowerCase())
       && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
@@ -590,7 +663,7 @@ const shortFragment = (tok) => tok.length >= 1 && tok.length <= 5
   && ((/[A-Za-z]/.test(tok) && tok.length >= 2)
     || (tok.length === 1 && /^\d$/.test(tok)));
 const longSpaceCode = (text, leg = false, field = '') => {
-  const folded = foldConfusables(String(text));
+  const folded = foldConfusables(String(text)).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2');
   const toks = [...folded.matchAll(/[A-Za-z0-9]+/g)]
     .map((m) => [m[0], m.index, m.index + m[0].length]);
   for (let i = 0; i + 1 < toks.length; i++) {
@@ -707,6 +780,12 @@ const pairCode = (text) => {
     || (q.length >= 6 && /^[A-Za-z]+$/.test(q))
     || (q.length >= 4 && isTitleWord(q));
   const short = (q) => !/^[A-Z]\d{2}$/.test(q)
+    && !(q.length >= 2 && q.length <= 4 && /^[A-Z]+$/.test(q)
+      && !sequenceWord(q)
+      && !['qwerty', 'asdfgh', 'zxcvbn'].includes(q.toLowerCase()))
+    && !['of', 'the', 'and', 'for', 'de', 'da', 'do', 'la', 'le',
+      'el', 'van', 'von', 'der', 'den', 'ter', 'ten']
+      .includes(q.toLowerCase())
     && q.length >= 2 && q.length <= 5
     && !FRAGMENT_WORDS.has(q.toLowerCase())
     && !HONEST_LONG.has(q.toLowerCase())
@@ -842,13 +921,16 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
   const toks = rawToks.filter((t) => t.length <= 5
     && !/^(v|vs)$/i.test(t)
     && !(titleExempt && /^\d$/.test(t)));
+  const allAbbrev = rawToks.length >= 3 && rawToks.every((t) =>
+    /^(v|vs)$/i.test(t) || CLUB_ABBREV.has(t.toLowerCase())
+    || (t.length >= 2 && t.length <= 4 && /^[A-Z]+$/.test(t)));
   const row = String(rowCode || '').toUpperCase();
   for (let i = 0; i < toks.length; i++) {
-    const stack = [[i, '', 0, false, 0, 0, false, false]];
+    const stack = [[i, '', 0, false, 0, 0, false, false, 0, 0]];
     while (stack.length) {
-      const [j, joined, count, exempt, abbrev, letterDigit, paddedExempt, honestAny] = stack.pop();
+      const [j, joined, count, exempt, abbrev, letterDigit, paddedExempt, honestAny, substantive, capsAbbrev] = stack.pop();
       if (j >= toks.length || j > i + 7) continue;
-      stack.push([j + 1, joined, count, exempt, abbrev, letterDigit, paddedExempt, honestAny]);
+      stack.push([j + 1, joined, count, exempt, abbrev, letterDigit, paddedExempt, honestAny, substantive, capsAbbrev]);
       const frag = toks[j];
       if (frag.length > 5 || joined.length + frag.length > (padded ? 12 : 6)) {
         continue;
@@ -909,17 +991,44 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
         || HONEST_LONG.has(frag.toLowerCase())
         || HONEST_SIX.has(frag.toLowerCase())
         || (frag.length >= 4 && isTitleWord(frag));
+      const fragSubstantive = frag.length >= 3
+        && /^[A-Za-z]+$/.test(frag) && hasVowel(frag)
+        && !sequenceWord(frag)
+        && !['qwerty', 'asdfgh', 'zxcvbn']
+          .includes(frag.toLowerCase())
+        && (frag === frag.toLowerCase() || isTitleWord(frag)
+          || FRAGMENT_WORDS.has(frag.toLowerCase())
+          || HONEST_LONG.has(frag.toLowerCase())
+          || HONEST_SIX.has(frag.toLowerCase()));
+      const nextSubstantive = substantive + (fragSubstantive ? 1 : 0);
+      const fragCapsAbbrev = (frag.length >= 2 && frag.length <= 4
+          && /^[A-Z]+$/.test(frag))
+        || CLUB_ABBREV.has(frag.toLowerCase());
+      const nextCapsAbbrev = capsAbbrev + (fragCapsAbbrev ? 1 : 0);
+      const honestJoin = titleExempt && nextSubstantive >= 1
+        && nextSubstantive + nextCapsAbbrev >= count + 1
+        && nextCapsAbbrev !== count + 1;
       if ((next.length === 6 || (padded && next.length >= 7 && (count === 1 || !nextHonest))) && count >= 1
         && (!pairOnly || count === 1)
         && !HONEST_SIX.has(next.toLowerCase())
         && !HONEST_JOINS.has(next.toLowerCase())
         && !HONEST_PADDED_JOINS.has(next.toLowerCase())
-        && !(next.length === 6 ? nextExempt : paddedNextExempt) && nextAbbrev !== count + 1
+        && !honestJoin
+        && (!(next.length === 6 ? nextExempt : paddedNextExempt)
+          || (titleExempt && allAbbrev && count + 1 >= 3
+            && nextSubstantive === 0
+            && nextCapsAbbrev === count + 1))
+        && (nextAbbrev !== count + 1
+          || (titleExempt && allAbbrev && count + 1 >= 3
+            && nextSubstantive === 0))
         && !(titleExempt && !unknown
-          && nextAbbrev + nextLetterDigit === count + 1)) return true;
+          && nextAbbrev + nextLetterDigit === count + 1
+          && !(allAbbrev && count + 1 >= 3
+            && nextSubstantive === 0))) return true;
       if (next.length < (padded ? 12 : 6)) {
         stack.push([j + 1, next, count + 1, nextExempt, nextAbbrev,
-          nextLetterDigit, paddedNextExempt, nextHonest]);
+          nextLetterDigit, paddedNextExempt, nextHonest,
+          nextSubstantive, nextCapsAbbrev]);
       }
     }
   }
@@ -939,8 +1048,13 @@ const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
         || !HONEST_SIX.has(tok.toLowerCase()))
       : !HONEST_SIX.has(tok.toLowerCase())
         && !HONEST_LONG.has(tok.toLowerCase())
-        && (!titleExempt || /\d/.test(tok) || !isTitleWord(tok)
-          || !hasVowel(tok) || sequenceWord(tok))));
+        && (!titleExempt || /\d/.test(tok)
+          || !/^[A-Za-z]+$/.test(tok) || !hasVowel(tok)
+          || sequenceWord(tok)
+          || ['qwerty', 'asdfgh', 'zxcvbn']
+            .includes(tok.toLowerCase())
+          || !(tok === tok.toUpperCase()
+            || tok === tok.toLowerCase() || isTitleWord(tok)))));
 };
 const TOP_KNOWN = new Set(['key', 'category', 'name', 'status',
   'type', 'section', 'slot', 'source_key', 'sourceKey', 'row_id',
@@ -1205,6 +1319,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
   for (const entry of freeTexts) {
     if (entry.reason && builderShortfall(entry.text)) continue;
     if (entry.reason && entry.text.length > 500) return true;
+    if (entry.text.length > 5000) return true;
     if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
     if (digitSequenceCode(entry.text, entry.field)) return true;
     entry.text = scrubDigitSequences(entry.text, entry.field);
@@ -1226,7 +1341,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
       if (/[A-Za-z]/.test(tok) && /\d/.test(tok)
           && tok.toLowerCase() !== 'alert1'
           && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(tok)
-          && !(entry.field === 'league' && /^[A-Za-z]\d{1,3}$/.test(tok))
+          && !(entry.field === 'league' && /^([A-Za-z]\d{1,3}|\d{1,3}[A-Za-z])$/.test(tok))
           && !(['fixture', 'home', 'away'].includes(entry.field)
             && /^[A-Z]\d{2}$/.test(tok))
           && !(['fixture', 'home', 'away', 'league'].includes(entry.field)
@@ -1243,9 +1358,12 @@ const classifyCodeRefuse = (slip, rowCode) => {
       if (/^\d+$/.test(tok) && entry.field === 'league'
           && tok.length >= 2
           && !/^(18|19|20)\d{2}$/.test(tok)
-          && !(ti > 0 && tok.length <= 3
+          && !(ti > 0 && (tok.length <= 3
+            || (tok.length <= 4 && tok.startsWith('0')
+              && Number(tok) <= 99))
             && ['under', 'league', 'division', 'group', 'round',
-              'tier', 'level'].includes(
+              'tier', 'level', 'of', 'last', 'stage', 'phase',
+              'class'].includes(
               toks[ti - 1].toLowerCase()))) return true;
     }
     if (toks.length === 1 && !(entry.field === 'specifier'
@@ -1289,7 +1407,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
   && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
-    .test(foldConfusables(v))
+    .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
 ;
 const bookingCodesRefuse = (slip, rowCode) => {
   const snake = slip.booking_codes;
@@ -1353,12 +1471,28 @@ const structuralRefuse = (slip) => {
         const x = v[k];
         if (containers.has(k) && x !== undefined && x !== null
           && (typeof x !== 'object' || Array.isArray(x))) return true;
+        if (typeof x === 'string' && x.length > 5000
+          && !['presentation_html', 'presentationHtml'].includes(k)) {
+          return true;
+        }
+        if (['generation_id', 'generationId'].includes(k)
+          && typeof x === 'string' && x
+          && !/^(g1|\d{4}-\d{2}-\d{2}-(early|main|late)-\d{6}-[0-9a-f]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})$/.test(x)
+          && (x.length > 64 || x.trim().split(/\s+/).length > 8)) {
+          return true;
+        }
         if (typeof x === 'string' && !codeKeys.has(k)
           && !codeKeys.has(parent)
           && !(k === 'league' && honestLeague(x))) {
           const folded = foldConfusables(x).toUpperCase();
           if (/^[A-Z0-9]{6}$/.test(folded)
-            && (/\d/.test(folded) || !honestUpper.has(folded))) {
+            && (/\d/.test(folded) || !honestUpper.has(folded))
+            && !(['fixture', 'home', 'away', 'league', 'market',
+              'outcome', 'selection'].includes(k)
+              && /^[A-Za-z]+$/.test(x) && hasVowel(x)
+              && !sequenceWord(x)
+              && !['qwerty', 'asdfgh', 'zxcvbn']
+                .includes(x.toLowerCase()))) {
             return true;
           }
           const compact = folded.replace(/[^A-Z0-9]/g, '');
@@ -1475,7 +1609,7 @@ const fragmentMatches = (word, part) => word === part
   || (word.length >= 3 && part.startsWith(word))
   || (part === 'app' && word === 'ap')
   || (word.length >= 3 && editWithin(word, part, 1));
-const IDENTITY_TARGETS_JOINED = ['whatsapp', 'slottwelve',
+const IDENTITY_TARGETS_JOINED = ['whatsapp', 'slottwelve', 'slot12',
   'namedexception', 'externaldispatch', 'feelinglucky',
   'sharecode', 'sportybet'];
 // Collapse repeated letters: whaaaats and appp read as
@@ -1515,6 +1649,12 @@ const isIdentityFragment = (word) => {
       || (word.length === 1 && target.includes(word)));
 };
 const fragmentPairClaim = (a, b) => {
+  for (const [p1, p2] of IDENTITY_FRAGMENT_PAIRS) {
+    for (const [x, y] of [[a, b], [b, a]]) {
+      if (x.length + y.length >= 3 && p1.startsWith(x)
+          && p2.startsWith(y)) return true;
+    }
+  }
   const ca = collapseRepeats(a);
   const cb = collapseRepeats(b);
   // A single letter piece must join exactly: x beside a
@@ -1630,12 +1770,12 @@ const fragmentSequenceRowsOrdered = (fragments) => {
 const fragmentSequenceRows = (fragments) => new Set([
   ...fragmentSequenceRowsOrdered(fragments),
   ...fragmentSequenceRowsOrdered([...fragments].reverse())]);
-const shuffledPaths = (counts) => {
-  const paths = [];
-  const words = [...counts.keys()].filter((w) => w.length <= 17);
+const shuffledDp = (words) => {
+  let claim = false; const witnesses = new Set();
   for (const target of IDENTITY_TARGETS_COLLAPSED) {
     const transitions = new Map();
     for (const word of words) {
+      if (word.length > target.length + 1) continue;
       for (let pos = 0; pos < target.length; pos++) {
         for (const k of [word.length - 1, word.length,
             word.length + 1]) {
@@ -1651,32 +1791,36 @@ const shuffledPaths = (counts) => {
         }
       }
     }
-    const failed = new Set();
-    const search = (pos, edits, pieces, used) => {
-      if (pieces >= 2 && edits + (target.length - pos) <= 1) {
-        paths.push([...used.keys()]);
-        return true;
-      }
-      const key = [pos, edits, Math.min(2, pieces),
-        ...[...used.entries()].sort().flat()].join(',');
-      if (failed.has(key)) return false;
-      let found = false;
-      for (const [k, word, cost] of transitions.get(pos) || []) {
-        if (edits + cost > 1) continue;
-        if ((used.get(word) || 0) >= counts.get(word)) continue;
-        used.set(word, (used.get(word) || 0) + 1);
-        if (search(pos + k, edits + cost, pieces + 1, used)) {
-          found = true;
+    const states = new Map([['0,0,0', new Set([''])]]);
+    for (let pos = 0; pos <= target.length; pos++) {
+      for (const [state, wits] of [...states]) {
+        const [p, edits, pieces] = state.split(',').map(Number);
+        if (p !== pos) continue;
+        if (pieces >= 2 && edits + (target.length - pos) <= 1) {
+          claim = true; wits.forEach((w) => witnesses.add(w));
         }
-        used.set(word, used.get(word) - 1);
-        if (!used.get(word)) used.delete(word);
+        for (const [k, word, cost] of transitions.get(pos) || []) {
+          if (edits + cost > 1) continue;
+          const nextState = [pos + k, edits + cost,
+            Math.min(2, pieces + 1)].join(',');
+          if (!states.has(nextState)) states.set(nextState, new Set());
+          const bucket = states.get(nextState);
+          for (const wit of wits) {
+            if (bucket.size < 64) {
+              bucket.add(wit ? wit + ',' + word : word);
+            }
+          }
+        }
       }
-      if (!found) failed.add(key);
-      return found;
-    };
-    search(0, 0, 0, new Map());
+    }
+    for (const [state, wits] of states) {
+      const [p, edits, pieces] = state.split(',').map(Number);
+      if (pieces >= 2 && edits + (target.length - p) <= 1) {
+        claim = true; wits.forEach((w) => witnesses.add(w));
+      }
+    }
   }
-  return paths;
+  return [claim, witnesses];
 };
 const fragmentShuffledClaim = (fragments) => {
   const counts = new Map();
@@ -1684,7 +1828,9 @@ const fragmentShuffledClaim = (fragments) => {
     const word = collapseRepeats(frag);
     counts.set(word, (counts.get(word) || 0) + 1);
   }
-  return shuffledPaths(counts).length > 0;
+  const [claim, witnesses] = shuffledDp([...counts.keys()]);
+  return claim && [...witnesses].some((wit) =>
+    wit.split(',').every((w) => counts.get(w) >= 1));
 };
 const fragmentShuffledRows = (fragments) => {
   const counts = new Map();
@@ -1697,10 +1843,13 @@ const fragmentShuffledRows = (fragments) => {
     }
     rowsByWord.get(collapsed).add(key);
   }
+  const [claim, witnesses] = shuffledDp([...counts.keys()]);
   const marked = new Set();
-  for (const path of shuffledPaths(counts)) {
-    for (const word of path) {
-      (rowsByWord.get(word) || []).forEach((k) => marked.add(k));
+  if (claim) {
+    for (const wit of witnesses) {
+      for (const word of wit.split(',')) {
+        (rowsByWord.get(word) || []).forEach((k) => marked.add(k));
+      }
     }
   }
   return marked;
@@ -1715,9 +1864,22 @@ const crossSegmentIdentity = (slip) => {
     if (depth > 20 || overCap) return;
     if (typeof v === 'string') {
       if (v.length > 20000) { overCap = true; return; }
+      if (['narrative_summary', 'shortfall_reason',
+          'shortfallReason', 'reason', 'name', 'title', 'label']
+          .includes(parent)) {
+        for (const d of v.match(/(?<![A-Za-z0-9])[12](?![A-Za-z0-9])/g) || []) {
+          fragments.push(d);
+        }
+      }
       for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
         wordsSeen += 1;
         if (wordsSeen > 10000) { overCap = true; return; }
+        if (w.length === 1 && !['narrative_summary',
+            'shortfall_reason', 'shortfallReason', 'reason', 'name',
+            'title', 'label', 'fixture', 'home', 'away', 'league',
+            'market', 'outcome', 'selection'].includes(parent)) {
+          continue;
+        }
         if (isIdentityFragment(w.toLowerCase())) {
           uniqueFragments.add(w.toLowerCase());
           if (fragments.length >= 200
@@ -1737,6 +1899,15 @@ const crossSegmentIdentity = (slip) => {
           const compact = foldConfusables(k).toLowerCase()
             .replace(/[^a-z0-9]/g, '');
           const folded = collapseRepeats(compact);
+          if (['code', 'link', 'url', 'href', 'bookingcode',
+              'bookingcodes', 'loadurl', 'sharecode', 'shareurl',
+              'bookinglink', 'sportybetlink', 'codeshare']
+              .includes(compact)
+              || ['sharecode', 'sportybet', 'bookingcode',
+                'loadurl', 'bookinglink', 'shareurl']
+                .some((alias) => compact.includes(alias))) {
+            overCap = true; return;
+          }
           if (IDENTITY_TARGETS_JOINED.some((target, ti) =>
               (Math.abs(compact.length - target.length) <= 1
                 && editWithin(compact, target, 1))
@@ -1777,20 +1948,34 @@ const crossRowIdentityKeys = (rows) => {
   (rows || []).forEach((slip, index) => {
     if (!slip || typeof slip !== 'object') return;
     const key = slip.key ?? slip.category;
-    if (key === 'slot12_pending_category'
-      && !slip.booking_code && !slip.code
-      && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)) return;
     const collect = (v, depth = 0, parent = null) => {
       if (depth > 20 || overCap) return;
       if (typeof v === 'string') {
+        if (['shortfall_reason', 'shortfallReason'].includes(parent)
+            && builderShortfall(v)) return;
         if (v.length > 20000) { overCap = true; return; }
+        if (['narrative_summary', 'shortfall_reason',
+            'shortfallReason', 'reason'].includes(parent)) {
+          for (const d of v.match(/(?<![A-Za-z0-9])[12](?![A-Za-z0-9])/g) || []) {
+            fragments.push([d, index,
+              typeof key === 'string'
+                ? key.toLowerCase().replace(/^featured12[:_]/, '')
+                : key]);
+          }
+        }
         for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
           wordsSeen += 1;
           if (wordsSeen > 20000) { overCap = true; return; }
+          if (w.length === 1 && !['narrative_summary',
+              'shortfall_reason', 'shortfallReason', 'reason', 'name',
+              'title', 'label', 'fixture', 'home', 'away', 'league',
+              'market', 'outcome', 'selection'].includes(parent)) {
+            continue;
+          }
           if (isIdentityFragment(w.toLowerCase())) {
             uniqueFragments.add(w.toLowerCase());
             if (fragments.length >= 2000
-                || uniqueFragments.size > 128) {
+                || uniqueFragments.size > 64) {
               overCap = true; return;
             }
             fragments.push([w.toLowerCase(), index,
@@ -1819,10 +2004,7 @@ const crossRowIdentityKeys = (rows) => {
   });
   if (overCap) {
     return new Set((rows || []).filter((slip) => slip
-      && typeof slip === 'object'
-      && !((slip.key ?? slip.category) === 'slot12_pending_category'
-        && !slip.booking_code && !slip.code
-        && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)))
+      && typeof slip === 'object')
       .map((slip) => {
         const key = slip.key ?? slip.category;
         return typeof key === 'string'
@@ -1854,6 +2036,7 @@ const crossRowIdentityKeys = (rows) => {
     .forEach((k) => marked.add(k));
   fragmentShuffledRows(fragments)
     .forEach((k) => marked.add(k));
+  marked.delete('slot12_pending_category');
   return marked;
 };
 const forbiddenIdentity = (row) => {

@@ -2108,3 +2108,142 @@ test('round54 distinct fragment cap timing receipts', () => {
   assert.ok(Date.now() - start < 5000, 'timing');
   assert.equal(out.ok, false);
 });
+
+test('round55 alias key filler scheme smallcaps honest receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const [fixture, league] of [["Club Brugge KV v RSC Anderlecht", "ENG Premier League"], ["Hamburger SV v FC St. Pauli", "ENG Premier League"], ["Wydad AC v Raja CA", "ENG Premier League"], ["RS Berkane v AS FAR", "ENG Premier League"], ["FUS Rabat v Maghreb Fes", "ENG Premier League"], ["Sekhukhune United v TS Galaxy", "ENG Premier League"], ["Cape Town City v Royal AM", "ENG Premier League"], ["Botafogo v Fortaleza EC", "ENG Premier League"], ["San Diego FC v D.C. United", "ENG Premier League"], ["KCB FC v Police FC", "ENG Premier League"], ["Riga FC v RFS Riga", "ENG Premier League"], ["Petrojet v ZED FC", "ENG Premier League"], ["KMC FC v Mashujaa FC", "ENG Premier League"], ["JKT Tanzania v KenGold FC", "ENG Premier League"], ["Cusco FC v ADT Tarma", "ENG Premier League"], ["UTC Cajamarca v Juan Pablo II", "ENG Premier League"], ["Yokohama F. Marinos v Kawasaki Frontale", "ENG Premier League"], ["Sporting Kansas City v St. Louis City", "ENG Premier League"], ["Arsenal v Chelsea", "POR Taca de Portugal"], ["Arsenal v Chelsea", "POR Taça de Portugal"], ["Arsenal v Chelsea", "THA Thai League 1"], ["Arsenal v Chelsea", "LTU A Lyga"], ["Arsenal v Chelsea", "SVK Nike Liga"], ["Arsenal v Chelsea", "HRV SuperSport HNL"], ["Arsenal v Chelsea", "UKR Persha Liha"], ["Arsenal v Chelsea", "ROU Liga II"], ["Arsenal v Chelsea", "HRV Prva NL"], ["Arsenal v Chelsea", "UGA FUFA Big League"], ["Arsenal v Chelsea", "MWI Super League"], ["Arsenal v Chelsea", "MDG Pro League"], ["Arsenal v Chelsea", "CAN League1 Canada"]]) {
+    assert.equal(ok(row({ legs: [leg({ fixture, league })] })),
+      true, fixture + ' ' + league);
+  }
+  for (const [fixture, league] of [["Arsenal v Chelsea", "Qwerty League"], ["Arsenal v Chelsea", "Asdfgh League"], ["Arsenal v Chelsea", "Foo Bar League"], ["Arsenal v Chelsea", "Foo Bar Premier League"], ["Arsenal v Chelsea", "Premier Foo Bar League"], ["Arsenal v Chelsea", "Premier Foo League"], ["Arsenal v Chelsea", "Foo League"], ["Arsenal v Chelsea", "Bar League"], ["Arsenal v Chelsea", "Foo Premier League"], ["Arsenal v Chelsea", "Tes League"], ["Arsenal v Chelsea", "T09 League"], ["Arsenal v Chelsea", "javascript:alert(1)"], ["Arsenal v Chelsea", "javascript:alert(1) League"], ["Arsenal v Chelsea", "data:text League"], ["Arsenal v Chelsea", "Evil:Code League"], ["Arsenal v Chelsea", "vbscript:msgbox League"], ["Arsenal v Chelsea", "chrome://settings League"], ["Arsenal v Chelsea", "about:blank League"], ["Arsenal v Chelsea", "intent://x League"], ["Arsenal v Chelsea", "market://details League"], ["Arsenal v Chelsea", "geo:0,0 League"], ["Arsenal v Chelsea", "alert(1) League"], ["Arsenal v Chelsea", "javascript League"], ["javascript:alert(1)", "ENG Premier League"]]) {
+    assert.equal(ok(row({ legs: [leg({ fixture, league })] })),
+      false, fixture + ' ' + league);
+  }
+  for (const [key, value] of [["code", 'FOR' + 'GE1'], ["code", "TES T09"], ["booking_code", 'FOR' + 'GE1'], ["bookingCodes", 'FOR' + 'GE1'], ["myShareCode", 1.8], ["shareCodeValue", 1.8], ["shareCodeUrl", 1.8], ["codeShare", 1.8], ["bookingcode", 1.8], ["loadurl", 1.8], ["sportybetlink", 1.8], ["bookingCode", 1.8], ["loadUrl", 1.8]]) {
+    for (const field of ['sharp_odds', 'sharp_market_odds']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: { [key]: value } })] })),
+        false, key);
+    }
+  }
+  for (const field of ['name', 'source_key', 'sourceKey', 'row_id',
+      'rowId', 'section']) {
+    for (const value of ['ꜰᴇᴇʟɪɴɢ ʟᴜᴄᴋʏ',
+        '🇫🇪🇪🇱🇮🇳🇬 🇱🇺🇨🇰🇾']) {
+      assert.equal(ok(row({ [field]: value })), false, field);
+    }
+  }
+});
+
+test('round56 caps six country stage fragments timing receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  for (const fixture of ['Real Betis v Getafe', 'Napoli v Torino', 'Go Ahead Eagles v PEC Zwolle', 'Queen of the South v Ayr United', 'Coastal Union v KMC', 'JKT Tanzania v Dodoma Jiji', 'BORUSSIA DORTMUND v BAYERN MUNICH', 'CELTIC v RANGERS', 'AJAX v PSV EINDHOVEN', 'PORTO v BENFICA', 'GALATASARAY v FENERBAHCE', 'LIVERPOOL v EVERTON', 'JUVENTUS v NAPOLI', 'AFC Wimbledon v MK Dons', 'ŁKS Łódź v Widzew Łódź', 'LKS Lodz v Widzew Lodz', 'Valur v KR Reykjavik', 'FC St. Pauli v 1. FC Köln', 'MSV Duisburg v KF Tirana']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), true, fixture);
+  }
+  for (const league of ['ZAF Betway Premiership', 'TZA NBC Premier League', 'ZWE Castle Lager Premier Soccer League', 'NER Super Ligue', 'TGO Championnat National', 'ZAF Premiership', 'VNM V.League 1', 'PHL Philippines Football League', 'BRN Brunei Super League', 'LAO Lao League 1', 'MMR Myanmar National League', 'BGD Bangladesh Premier League', 'LKA Sri Lanka Super League', 'BTN Bhutan Premier League', 'HRV Croatian Football League', 'BGR Bulgarian First League', 'ESP La Liga 2', 'Round of 16', 'Last 32', 'Last 16', 'Stage 10', 'Phase 10', 'Class 10', 'League_10', 'League 10A', 'League 0010']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+  for (const club of ['Getafe', 'Girona', 'Napoli', 'Torino', 'Zwolle', 'Vipers', 'Exeter', 'Burton', 'Bolton', 'Oxford']) {
+    for (const field of ['home', 'away']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: club })] })),
+        true, club);
+    }
+  }
+  for (const fixture of ['KF HSV SSV BSV v FCU SCP SLB FCP',
+      'FC AC SV CD v US AZ ST']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), false, fixture);
+  }
+  for (const league of ['ESP La Liga MSV KF HSV SSV',
+      'ENG Premier League MSV KF HSV', 'esp la liga msv kf']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
+  }
+  for (const cp of [0xFFFC, 0x0640, 0x2065, 0x1F3FB, 0xE0100]) {
+    const ch = String.fromCodePoint(cp);
+    for (const league of [`USA${ch}MLS League`,
+        `ENG${ch}Premier League`, `ENG${ch}FA Cup`]) {
+      assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
+    }
+  }
+  for (const [a, b] of [['Fe', 'Lucky'], ['F', 'Lucky'], ['W', 'App'], ['Fe', 'Luck'], ['W', 'Ap'], ['External', 'Di'], ['Named', 'Ex'], ['Na', 'Exception']]) {
+    assert.equal(ok([row({ narrative_summary: a }),
+      row({ key: 'double_pick', name: 'Double Pick', code: 'TEST66',
+        narrative_summary: b })]), false, a + b);
+    assert.equal(ok(row({ narrative_summary: a + ' ' + b })),
+      false, a + b);
+  }
+  const perms = (arr) => arr.length < 2 ? [arr]
+    : arr.flatMap((v, i) => perms([...arr.slice(0, i),
+      ...arr.slice(i + 1)]).map((p) => [v, ...p]));
+  for (const perm of perms(['sl', 'ot', '1', '2'])) {
+    assert.equal(ok([row({ narrative_summary: perm.slice(0, 2).join(' ') }),
+      row({ key: 'double_pick', name: 'Double Pick', code: 'TEST66',
+        narrative_summary: perm.slice(2).join(' ') })]),
+      false, perm.join());
+  }
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0, code: null,
+    shortfall_reason: 'ing cky lu' };
+  assert.equal(ok([row({ shortfall_reason: 'fe el' }), slot12]), false);
+  assert.equal(ok([row({ narrative_summary: 'lucky' }),
+    { ...slot12, shortfall_reason: 'feeling' }]), false);
+  assert.equal(ok([row(), { ...slot12,
+    shortfall_reason: 'Featured slot 12 category not named yet; '
+      + 'named exception row, never padded' }]), true);
+  const words = [];
+  for (const half of ['slot', 'named']) {
+    for (let i = 0; i < half.length; i++) {
+      for (const r of 'abcdefghijklmnopqrstuvwxyz') {
+        if (r !== half[i]) words.push(half.slice(0, i) + r + half.slice(i + 1));
+      }
+    }
+  }
+  const uniq = [...new Set(words)].slice(0, 128);
+  const keys = [['single_pick', 'Single Pick (Anchor)'],
+    ['singles_basket', 'Singles Basket'],
+    ['three_odds', '3 Odds (Priority)'],
+    ['double_pick', 'Double Pick'], ['steady_5', 'Steady 5'],
+    ['consensus_8', 'Consensus 8'], ['value_six', 'Value Six (EV+)'],
+    ['goal_rush', 'Goal Rush'], ['xg_edge_6', 'xG Edge 6'],
+    ['halves_tempo_6', 'Halves and Tempo 6'],
+    ['lottery_ticket', 'Lottery Ticket (Priority)']];
+  for (const ws of [uniq, uniq.slice(0, 64)]) {
+    let idx = 0;
+    const rows = keys.map(([k, n], i) => {
+      const toks = Array.from({ length: 182 },
+        (_, j) => ws[(idx + j) % ws.length]);
+      idx += 182;
+      return row({ key: k, name: n,
+        code: i === 0 ? 'TEST09' : 'TEST66',
+        generation_id: toks.join(' ') });
+    });
+    const start = Date.now();
+    assert.equal(ok(rows), false);
+    assert.ok(Date.now() - start < 2000, 'admin timing');
+  }
+});

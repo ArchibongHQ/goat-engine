@@ -2750,3 +2750,180 @@ class ReviewRound12(unittest.TestCase):
         html = f.render_featured12_html({"slips": rows})
         self.assertLess(time.time() - start, 5)
         self.assertNotIn("TEST09", html)
+
+    def test_round55_alias_key_filler_scheme_smallcaps_honest(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def shown(r):
+            return "TEST09" in f.render_featured12_html({"slips": [r]})
+
+        for league in ['POR Taca de Portugal', 'POR Taça de Portugal', 'THA Thai League 1', 'LTU A Lyga', 'SVK Nike Liga', 'HRV SuperSport HNL', 'UKR Persha Liha', 'ROU Liga II', 'HRV Prva NL', 'UGA FUFA Big League', 'MWI Super League', 'MDG Pro League', 'CAN League1 Canada']:
+            with self.subTest(honest_league=league):
+                self.assertTrue(shown(row(legs=[leg(league=league)])))
+        for fixture in ['Club Brugge KV v RSC Anderlecht', 'Hamburger SV v FC St. Pauli', 'Wydad AC v Raja CA', 'RS Berkane v AS FAR', 'FUS Rabat v Maghreb Fes', 'Sekhukhune United v TS Galaxy', 'Cape Town City v Royal AM', 'Botafogo v Fortaleza EC', 'San Diego FC v D.C. United', 'KCB FC v Police FC', 'Riga FC v RFS Riga', 'Petrojet v ZED FC', 'KMC FC v Mashujaa FC', 'JKT Tanzania v KenGold FC', 'Cusco FC v ADT Tarma', 'UTC Cajamarca v Juan Pablo II', 'Yokohama F. Marinos v Kawasaki Frontale', 'Sporting Kansas City v St. Louis City']:
+            with self.subTest(honest_fixture=fixture):
+                self.assertTrue(shown(row(legs=[leg(fixture=fixture)])))
+        for league in ['Qwerty League', 'Asdfgh League', 'Foo Bar League', 'Foo Bar Premier League', 'Premier Foo Bar League', 'Premier Foo League', 'Foo League', 'Bar League', 'Foo Premier League', 'Tes League', 'T09 League', 'javascript:alert(1)', 'javascript:alert(1) League', 'data:text League', 'Evil:Code League', 'vbscript:msgbox League', 'chrome://settings League', 'about:blank League', 'intent://x League', 'market://details League', 'geo:0,0 League', 'alert(1) League', 'javascript League']:
+            with self.subTest(forged_league=league):
+                self.assertFalse(shown(row(legs=[leg(league=league)])))
+        self.assertFalse(shown(row(legs=[leg(
+            fixture="javascript:alert(1)")])) )
+        for key, value in [('code', 'FORGE1'), ('code', 'TES T09'), ('booking_code', 'FORGE1'), ('bookingCodes', 'FORGE1'), ('myShareCode', 1.8), ('shareCodeValue', 1.8), ('shareCodeUrl', 1.8), ('codeShare', 1.8), ('bookingcode', 1.8), ('loadurl', 1.8), ('sportybetlink', 1.8), ('bookingCode', 1.8), ('loadUrl', 1.8)]:
+            with self.subTest(key=key):
+                self.assertFalse(shown(row(legs=[leg(
+                    sharp_odds={key: value})])))
+                self.assertFalse(shown(row(legs=[leg(
+                    sharp_market_odds={key: value})])))
+        self.assertFalse(shown(row(legs=[leg(
+            sharp_odds={"code": ["FOR", "GE1"]})])))
+        self.assertFalse(shown(row(legs=[leg(
+            sharp_odds={"booking_code": ["FORGE1"]})])))
+        for field in ("name", "source_key", "sourceKey", "row_id",
+                      "rowId", "section"):
+            for value in ("ꜰᴇᴇʟɪɴɢ ʟᴜᴄᴋʏ",
+                          "🇫🇪🇪🇱🇮🇳🇬 🇱🇺🇨🇰🇾"):
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(shown(row(**{field: value})))
+
+    def test_round56_caps_six_country_stage_fragments_timing(self):
+        # Round 56: six-letter and all-caps club class, ISO
+        # country leagues, stage labels, shortened fragment
+        # pairs, digit split, slot 12 hiding and timing caps.
+        import itertools, time
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(key="single_pick", name="Single Pick (Anchor)",
+                slot=1, code="TEST09", **over):
+            base = {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key, "type": "single",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            if isinstance(rows, dict):
+                rows = [rows]
+            html = f.render_featured12_html({"slips": rows})
+            return ("TEST09" in html, "TEST66" in html)
+        for fixture in ['Real Betis v Getafe', 'Napoli v Torino', 'Go Ahead Eagles v PEC Zwolle', 'Queen of the South v Ayr United', 'Coastal Union v KMC', 'JKT Tanzania v Dodoma Jiji', 'BORUSSIA DORTMUND v BAYERN MUNICH', 'CELTIC v RANGERS', 'AJAX v PSV EINDHOVEN', 'PORTO v BENFICA', 'GALATASARAY v FENERBAHCE', 'LIVERPOOL v EVERTON', 'JUVENTUS v NAPOLI', 'AFC Wimbledon v MK Dons', 'ŁKS Łódź v Widzew Łódź', 'LKS Lodz v Widzew Lodz', 'Valur v KR Reykjavik', 'FC St. Pauli v 1. FC Köln', 'MSV Duisburg v KF Tirana']:
+            with self.subTest(honest_fixture=fixture):
+                self.assertTrue(shown(row(legs=[leg(
+                    fixture=fixture)]))[0])
+        for league in ['ZAF Betway Premiership', 'TZA NBC Premier League', 'ZWE Castle Lager Premier Soccer League', 'NER Super Ligue', 'TGO Championnat National', 'ZAF Premiership', 'VNM V.League 1', 'PHL Philippines Football League', 'BRN Brunei Super League', 'LAO Lao League 1', 'MMR Myanmar National League', 'BGD Bangladesh Premier League', 'LKA Sri Lanka Super League', 'BTN Bhutan Premier League', 'HRV Croatian Football League', 'BGR Bulgarian First League', 'ESP La Liga 2', 'Round of 16', 'Last 32', 'Last 16', 'Stage 10', 'Phase 10', 'Class 10', 'League_10', 'League 10A', 'League 0010']:
+            with self.subTest(honest_league=league):
+                self.assertTrue(shown(row(legs=[leg(
+                    league=league)]))[0])
+        for club in ['Getafe', 'Girona', 'Napoli', 'Torino', 'Zwolle', 'Vipers', 'Exeter', 'Burton', 'Bolton', 'Oxford']:
+            for field in ("home", "away"):
+                with self.subTest(club=club, field=field):
+                    self.assertTrue(shown(row(legs=[leg(
+                        **{field: club})]))[0])
+        for fixture in ("KF HSV SSV BSV v FCU SCP SLB FCP",
+                        "FC AC SV CD v US AZ ST"):
+            with self.subTest(forged_fixture=fixture):
+                self.assertFalse(shown(row(legs=[leg(
+                    fixture=fixture)]))[0])
+        for league in ("ESP La Liga MSV KF HSV SSV",
+                       "ENG Premier League MSV KF HSV",
+                       "esp la liga msv kf"):
+            with self.subTest(forged_league=league):
+                self.assertFalse(shown(row(legs=[leg(
+                    league=league)]))[0])
+        for cp in (0xFFFC, 0x0640, 0x2065, 0x1F3FB, 0xE0100):
+            ch = chr(cp)
+            for league in (f"USA{ch}MLS League",
+                           f"ENG{ch}Premier League",
+                           f"ENG{ch}FA Cup"):
+                with self.subTest(joiner=hex(cp), league=league):
+                    self.assertFalse(shown(row(legs=[leg(
+                        league=league)]))[0])
+        for a, b in [('Fe', 'Lucky'), ('F', 'Lucky'), ('W', 'App'), ('Fe', 'Luck'), ('W', 'Ap'), ('External', 'Di'), ('Named', 'Ex'), ('Na', 'Exception')]:
+            with self.subTest(pair=(a, b)):
+                self.assertEqual(shown([
+                    row(narrative_summary=a),
+                    row("double_pick", "Double Pick", 4, "TEST66",
+                        narrative_summary=b)]), (False, False))
+                self.assertFalse(shown(row(
+                    narrative_summary=a + " " + b))[0])
+        for perm in itertools.permutations(["sl", "ot", "1", "2"]):
+            with self.subTest(digit_split=perm):
+                self.assertEqual(shown([
+                    row(narrative_summary=" ".join(perm[:2])),
+                    row("double_pick", "Double Pick", 4, "TEST66",
+                        narrative_summary=" ".join(perm[2:]))]),
+                    (False, False))
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0, "booking_code": None,
+                  "shortfall_reason": "ing cky lu"}
+        self.assertEqual(shown([row(shortfall_reason="fe el"),
+                                slot12]), (False, False))
+        self.assertEqual(shown([
+            row(narrative_summary="lucky"),
+            dict(slot12, shortfall_reason="feeling")]),
+            (False, False))
+        self.assertTrue(shown([row(), dict(
+            slot12, shortfall_reason="Featured slot 12 category "
+            "not named yet; named exception row, never padded")])[0])
+        words = []
+        for half in ("slot", "named"):
+            for i, c in enumerate(half):
+                for r in "abcdefghijklmnopqrstuvwxyz":
+                    if r != c:
+                        words.append(half[:i] + r + half[i + 1:])
+        words = list(dict.fromkeys(words))[:128]
+        keys = [("single_pick", "Single Pick (Anchor)"),
+                ("singles_basket", "Singles Basket"),
+                ("three_odds", "3 Odds (Priority)"),
+                ("double_pick", "Double Pick"),
+                ("steady_5", "Steady 5"),
+                ("consensus_8", "Consensus 8"),
+                ("value_six", "Value Six (EV+)"),
+                ("goal_rush", "Goal Rush"),
+                ("xg_edge_6", "xG Edge 6"),
+                ("halves_tempo_6", "Halves and Tempo 6"),
+                ("lottery_ticket", "Lottery Ticket (Priority)")]
+        for ws in (words, words[:64]):
+            rows = []
+            idx = 0
+            for i, (k, n) in enumerate(keys):
+                toks = [ws[(idx + j) % len(ws)] for j in range(182)]
+                idx += 182
+                rows.append(row(k, n, i + 1,
+                                "TEST09" if i == 0 else "TEST66",
+                                generation_id=" ".join(toks)))
+            start = time.time()
+            self.assertEqual(shown(rows), (False, False))
+            self.assertLess(time.time() - start, 2)
+        start = time.time()
+        self.assertFalse(shown(row(legs=[leg(
+            fixture="A" * 400000 + " v B")]))[0])
+        self.assertLess(time.time() - start, 2)
