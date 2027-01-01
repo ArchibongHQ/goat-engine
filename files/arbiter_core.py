@@ -8334,6 +8334,19 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
                         or (_clean_pacing["cooldown_waits"] > 0 \
                             and _clean_pacing["pacing_seconds"] \
                             <= 0) \
+                        or _clean_pacing["spacing_waits"] \
+                        > census["triggered"] \
+                        or _clean_pacing[
+                            "circuit_open_after_budget"] \
+                        > census["triggered"] \
+                        or _clean_pacing["spacing_seconds"] > 30.0 \
+                        or (_clean_pacing["pacing_seconds"] > 0 \
+                            and not _clean_pacing["cooldown_waits"] \
+                            and not _clean_pacing["spacing_waits"]) \
+                        or (census["triggered"] == 0 and (
+                            _clean_pacing["pacing_seconds"] > 0
+                            or _clean_pacing[
+                                "retry_after_seconds"] > 0)) \
                         or abs(_clean_pacing[
                             "total_supply_wait_seconds"]
                             - _clean_pacing["pacing_seconds"]

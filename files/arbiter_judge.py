@@ -1351,8 +1351,9 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     if next_allowed is not None and now < next_allowed:
                         wait = next_allowed - now
                         if pacing["spacing_seconds"] + wait > 30.0 \
-                                or pacing["pacing_seconds"] + wait \
-                                > 150.0:
+                                or pacing["pacing_seconds"]
+                                + pacing["retry_after_seconds"]
+                                + wait > 150.0:
                             # Aggregate spacing budget spent: proceed
                             # unspaced rather than degrade a lawful
                             # call or wait without bound.
@@ -1391,7 +1392,9 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     return token
                 wait = open_until - now + 0.001
                 if pacing["cooldown_waits"] >= max_waits or (
-                        pacing["pacing_seconds"] + wait > 150.0) or (
+                        pacing["pacing_seconds"]
+                        + pacing["retry_after_seconds"] + wait
+                        > 150.0) or (
                         deadline is not None
                         and now + wait > deadline):
                     pacing["circuit_open_after_budget"] += 1
@@ -1550,19 +1553,21 @@ def _sender_checker(sender, provider, route_name, intended_model,
                     with pacing_lock:
                         supply_wait = (pacing["pacing_seconds"]
                                        + pacing["retry_after_seconds"])
-                    if supply_wait + waited > 150.0 or (
-                            deadline is not None
-                            and clock() + waited > deadline):
-                        # Supply waiting is bounded in aggregate
-                        # and by the board deadline. Degrade by
-                        # the exact kind instead of sleeping past
-                        # either bound.
-                        pass
-                    else:
-                        sleep(waited)
-                        with pacing_lock:
+                        reserved = not (
+                            supply_wait + waited > 150.0 or (
+                                deadline is not None
+                                and clock() + waited > deadline))
+                        if reserved:
+                            # Reserve before sleeping so concurrent
+                            # callers check against the true total,
+                            # never a stale one.
                             pacing["retry_after_seconds"] += waited
+                    if reserved:
+                        sleep(waited)
                         continue
+                    # Supply waiting is bounded in aggregate and
+                    # by the board deadline. Degrade by the exact
+                    # kind instead of sleeping past either bound.
                 if error.kind in latch_kinds:
                     with latch_lock:
                         latch["kind"] = error.kind

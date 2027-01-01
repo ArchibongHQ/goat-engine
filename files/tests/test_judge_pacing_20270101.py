@@ -399,3 +399,71 @@ class JudgePacingReReviewRepairTest(unittest.TestCase):
             circuit_failure_threshold=None)
         self.assertIn(harness.call_kind(),
                       ("ok", "rate_limited", "unavailable"))
+
+
+class JudgePacingReservationRepairTest(unittest.TestCase):
+    def test_retry_then_cooldown_shares_total_cap(self):
+        outcomes = []
+        for _ in range(6):
+            outcomes.append(arbiter_judge.JudgeUnavailable(
+                "rate_limited", retryable=True, retry_after_s=25.0))
+            outcomes.append("ok")
+        outcomes += ["provider_unavailable"] * 4
+        harness = Harness(outcomes, max_transport_attempts=2)
+        for _ in range(9):
+            harness.call_kind()
+        self.assertLessEqual(
+            harness.census()["total_supply_wait_seconds"], 150.0)
+
+    def test_concurrent_retry_after_reserves_before_sleep(self):
+        now = [1000.0]
+        entered = []
+        release = threading.Event()
+        lock = threading.Lock()
+
+        def sender(request):
+            with lock:
+                entered.append(1)
+                count = len(entered)
+            if count <= 8:
+                raise arbiter_judge.JudgeUnavailable(
+                    "rate_limited", retryable=True,
+                    retry_after_s=999.0)
+            return ok_reply()
+
+        def sleep(seconds):
+            release.wait(5)
+            with lock:
+                now[0] += seconds
+
+        checker = arbiter_judge.make_judge_checker(
+            sender=sender, max_transport_attempts=2,
+            circuit_failure_threshold=99,
+            clock=lambda: now[0], sleep=sleep)
+        made = packet()
+        threads = [threading.Thread(
+            target=lambda: checker(
+                made, route={"triggers": ["disagreement"]}))
+            for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        release.set()
+        for thread in threads:
+            thread.join(5)
+        census = checker.judge_pacing_census()
+        self.assertLessEqual(
+            census["total_supply_wait_seconds"], 150.0)
+
+    def test_forged_census_empty_board_all_zero(self):
+        forged = {"cooldown_waits": 0, "pacing_seconds": 150.0,
+                  "retry_after_seconds": 0.0,
+                  "total_supply_wait_seconds": 150.0,
+                  "half_open_trials": 0, "half_open_successes": 0,
+                  "half_open_failures": 0,
+                  "circuit_open_after_budget": 999,
+                  "spacing_waits": 999, "spacing_seconds": 1.0,
+                  "max_cooldown_waits": 2}
+        checker = lambda packet, feedback=None, route=None: {}
+        checker.judge_pacing_census = lambda: dict(forged)
+        result = arb.arbitrate_board([], checker=checker)
+        self.assertIsNone(result["judge_pacing_census"])
