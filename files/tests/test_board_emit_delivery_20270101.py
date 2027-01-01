@@ -129,7 +129,7 @@ class ProducerTest(unittest.TestCase):
         doc = self.produce()
         self.assertEqual(doc["codes_map"], {"3 odds": "XYZ789"})
         self.assertEqual(doc["slips"],
-                         [{"category": "three_odds"}])
+                         [{"category": "three_odds", "code": "XYZ789"}])
         self.assertEqual(len(doc["codes"]), 63)
 
 

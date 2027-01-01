@@ -308,7 +308,9 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                     if value is not None and (
                             not isinstance(value, int)
                             or isinstance(value, bool)
-                            or value != owner["leg_count"]):
+                            or value != (owner.get("reload_leg_count")
+                                 if owner.get("code") else
+                                 len(owner.get("legs") or []))):
                         _refuse("preserved slip leg count forged; "
                                 "emit refused")
                 odds = slip.get("combined_odds")
