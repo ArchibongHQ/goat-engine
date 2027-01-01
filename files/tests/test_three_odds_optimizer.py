@@ -66,11 +66,14 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result["would_be"]), 3)
 
     def test_agreement_ranking_breaks_tie(self):
-        # Test-change-reason: booked minimum 3, Option A.
+        # Test-change-reason: booked minimum 3, Option A. Clean legs
+        # carry 72.0 confidence so the triple clears the 25 percent
+        # joint floor; 62.0 cubed is 23.8 percent and correctly
+        # refuses to book.
         # Two identical triples reach the band; agreement picks
         # its triple and the chosen slip carries the badge.
-        pool = [leg("x%d" % i, 1.45, 62.0) for i in range(3)]
-        pool += [leg("y%d" % i, 1.45, 62.0) for i in range(3)]
+        pool = [leg("x%d" % i, 1.45, 72.0) for i in range(3)]
+        pool += [leg("y%d" % i, 1.45, 72.0) for i in range(3)]
         result = opt.optimize(pool, BUILD,
                               agreement_ids={"y0", "y1", "y2"})
         self.assertTrue(result["book"], result)
@@ -110,9 +113,11 @@ class OptimizerTests(unittest.TestCase):
                          {row["eventId"] for row in result["legs"]})
 
     def test_goal_rich_priority_inside_clean_pool(self):
-        # Test-change-reason: booked minimum 3, Option A.
-        pool = [leg("low%d" % i, 1.45, 62.0) for i in range(3)]
-        pool += [leg("rich%d" % i, 1.45, 62.0) for i in range(3)]
+        # Test-change-reason: booked minimum 3, Option A. Clean
+        # legs carry 72.0 confidence for the joint floor reason
+        # stated in the agreement test above.
+        pool = [leg("low%d" % i, 1.45, 72.0) for i in range(3)]
+        pool += [leg("rich%d" % i, 1.45, 72.0) for i in range(3)]
         pool += [leg("thinrich", 1.74, 99.0, thin_data=True)]
         priority = lambda row: (0, "tier_a", "") if row[
             "eventId"].startswith("rich") else (4, "low", "")
