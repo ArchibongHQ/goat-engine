@@ -513,7 +513,8 @@ def _banned_text(text):
             or "gg/ng" in low or "gg / ng" in low) and (
             " no " in low or " ng " in low):
         return True
-    if "correct score" in low:
+    compact = "".join(low.split()).replace("-", "")
+    if "correctscore" in compact:
         compact = "".join(low.split())
         if any(t in compact for t in (
                 "0:0", "0-0", "00:00", "0/0",

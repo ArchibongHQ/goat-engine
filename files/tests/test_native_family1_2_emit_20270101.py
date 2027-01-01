@@ -417,5 +417,16 @@ class ReviewRepairSixTest(unittest.TestCase):
                             "bookable")
 
 
+class ReviewRepairSevenTest(unittest.TestCase):
+    def test_correct_score_name_spacing_refused(self):
+        for text in ("Correct  Score 0-0", "Correct\tScore 0-0",
+                     "Correct-Score 0-0"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
