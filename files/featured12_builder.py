@@ -320,7 +320,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","dc","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc","ado","ldu","hd","lask","bsc","agf","ob","aab","kfum","aif","gais","sjk","vps","eif","gks","mfk","dac","kfc","vsc","mtk","te","vtk","eto","osk","uta","csm","tsc","imt","ofk","ofi","nfc","apoel","ael","en","paeek","lnz","belaz","bate","agmk","psm","psis","pss","psbs","bg","pdrm","dpmm","hkfc"}
+ "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","dc","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc","ado","ldu","hd","lask","bsc","agf","ob","aab","kfum","aif","gais","sjk","vps","eif","gks","mfk","dac","kfc","vsc","mtk","te","vtk","eto","osk","uta","csm","tsc","imt","ofk","ofi","nfc","apoel","ael","en","paeek","lnz","belaz","bate","agmk","psm","psis","pss","psbs","bg","pdrm","dpmm","hkfc","msv","kf","hsv","ssv","bsv","fcu","scp","slb","fcp","kvc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -618,6 +618,9 @@ def _honest_league(text):
                and not re.fullmatch(r"[Uu](1[3-9]|2[0-4])",t)
                for t in toks):
         return False
+    if [t.lower() for t in toks] in (["esp","la","liga"],
+                                     ["es","la","liga"]):
+        return True
     coded=[t.lower() for i,t in enumerate(toks)
            if _league_coded_token(t)
            or (t.lower()=="abc" and i+1<len(toks)
@@ -1739,8 +1742,14 @@ _IDENTITY_TARGETS_JOINED=("whatsapp","slottwelve","namedexception",
     "externaldispatch","feelinglucky","sharecode","sportybet")
 def _collapse_repeats(word):
     """Collapse repeated letters: whaaaats and appp read as
-    whats and ap, so extra repeats cannot break a fragment."""
-    return re.sub(r"(.)\1+",r"\1",word)
+    whats and ap, so extra repeats cannot break a fragment.
+    Iterative, so one very long word cannot stall or throw
+    in a backtracking repeat pattern."""
+    out=[]
+    for c in word:
+        if not out or out[-1]!=c:
+            out.append(c)
+    return "".join(out)
 _IDENTITY_TARGETS_COLLAPSED=tuple(
     _collapse_repeats(t) for t in _IDENTITY_TARGETS_JOINED)
 _IDENTITY_PAIRS_COLLAPSED=tuple(
@@ -1877,6 +1886,77 @@ def _fragment_sequence_rows(fragments):
     return _fragment_sequence_rows_ordered(fragments) | \
         _fragment_sequence_rows_ordered(
             list(reversed(fragments)))
+def _shuffled_paths(counts):
+    """Used-word sets partitioning a target in any order.
+
+    Pair claims are order-insensitive, so many-piece splits
+    must be too: fe el beside ing cky lu spells the same
+    forbidden identity shuffled. Bounded search over target
+    position, edits used and pieces used, with fragment
+    counts honoured so one piece cannot be spent twice.
+    One edit total, single letters exact, as in the
+    ordered sequence claim.
+    """
+    words=[w for w in counts if len(w)<=17]
+    for target in _IDENTITY_TARGETS_COLLAPSED:
+        transitions={}
+        for word in words:
+            for pos in range(len(target)):
+                for k in (len(word)-1,len(word),len(word)+1):
+                    if k<1 or pos+k>len(target):
+                        continue
+                    sub=target[pos:pos+k]
+                    if sub==word:
+                        cost=0
+                    elif len(word)>=2 and _edit_within(word,sub,1):
+                        cost=1
+                    else:
+                        continue
+                    transitions.setdefault(pos,[]).append(
+                        (k,word,cost))
+        failed=set()
+        def search(pos,edits,pieces,used):
+            if pieces>=2 and edits+(len(target)-pos)<=1:
+                yield tuple(sorted(used))
+                return
+            key=(pos,edits,min(2,pieces),
+                 tuple(sorted(used.items())))
+            if key in failed:
+                return
+            found=False
+            for k,word,cost in transitions.get(pos,()):
+                if edits+cost>1:
+                    continue
+                if used.get(word,0)>=counts[word]:
+                    continue
+                used[word]=used.get(word,0)+1
+                for path in search(pos+k,edits+cost,
+                                   pieces+1,used):
+                    found=True
+                    yield path
+                used[word]-=1
+                if not used[word]:
+                    del used[word]
+            if not found:
+                failed.add(key)
+        yield from search(0,0,0,{})
+def _fragment_shuffled_claim(fragments):
+    counts={}
+    for frag in fragments:
+        word=_collapse_repeats(frag)
+        counts[word]=counts.get(word,0)+1
+    return any(True for _ in _shuffled_paths(counts))
+def _fragment_shuffled_rows(fragments):
+    counts={}; rows_by_word={}
+    for word,index in fragments:
+        collapsed=_collapse_repeats(word)
+        counts[collapsed]=counts.get(collapsed,0)+1
+        rows_by_word.setdefault(collapsed,set()).add(index)
+    marked=set()
+    for path in _shuffled_paths(counts):
+        for word in path:
+            marked.update(rows_by_word.get(word,()))
+    return marked
 
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
@@ -2000,11 +2080,16 @@ def _forbidden_identity(slip,kind="feeling"):
         return True
     if slip.get("key")=="slot12_pending_category":
         return False
-    fragments=[]; over_cap=[False]
+    fragments=[]; over_cap=[False]; words_seen=[0]
     def collect(v,depth=0,parent=None):
         if depth>20 or over_cap[0]: return
         if isinstance(v,str):
+            if len(v)>20000:
+                over_cap[0]=True; return
             for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
+                words_seen[0]+=1
+                if words_seen[0]>10000:
+                    over_cap[0]=True; return
                 if _is_identity_fragment(w.lower()):
                     if len(fragments)>=200:
                         over_cap[0]=True; return
@@ -2032,6 +2117,8 @@ def _forbidden_identity(slip,kind="feeling"):
            for j in range(i+1,len(unique))):
         return True
     if _fragment_sequence_claim(fragments):
+        return True
+    if _fragment_shuffled_claim(fragments):
         return True
     return False
 
@@ -2751,7 +2838,7 @@ def _cross_row_fragment_indexes(slips):
     forbidden identity on the rendered board, so both rows lose
     their code. The lawful slot 12 named-exception row is exempt.
     """
-    fragments=[]; over_cap=[False]
+    fragments=[]; over_cap=[False]; words_seen=[0]
     for index,slip in enumerate(slips or []):
         if not isinstance(slip,dict): continue
         if slip.get("key")=="slot12_pending_category" and not (
@@ -2761,8 +2848,13 @@ def _cross_row_fragment_indexes(slips):
         def collect(v,depth=0,parent=None):
             if depth>20 or over_cap[0]: return
             if isinstance(v,str):
+                if len(v)>20000:
+                    over_cap[0]=True; return
                 for w in re.findall(r"[A-Za-z]+",
                                     _fold_confusables(v)):
+                    words_seen[0]+=1
+                    if words_seen[0]>20000:
+                        over_cap[0]=True; return
                     if _is_identity_fragment(w.lower()):
                         if len(fragments)>=2000:
                             over_cap[0]=True; return
@@ -2803,6 +2895,7 @@ def _cross_row_fragment_indexes(slips):
                 marked.update(rows_by_word[a])
                 marked.update(rows_by_word[b])
     marked.update(_fragment_sequence_rows(fragments))
+    marked.update(_fragment_shuffled_rows(fragments))
     return marked
 
 def render_featured12_html(board):

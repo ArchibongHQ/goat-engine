@@ -105,7 +105,13 @@ function featured12Cards(featured){
   'sharecode', 'sportybet'];
  // Collapse repeated letters: whaaaats and appp read as
  // whats and ap, so extra repeats cannot break a fragment.
- const collapseRepeats = (word) => word.replace(/(.)\1+/g, '$1');
+ const collapseRepeats = (word) => {
+  let out = '';
+  for (const c of word) {
+    if (!out || out[out.length - 1] !== c) out += c;
+  }
+  return out;
+};
  const IDENTITY_TARGETS_COLLAPSED = IDENTITY_TARGETS_JOINED
    .map(collapseRepeats);
  const IDENTITY_PAIRS_COLLAPSED = IDENTITY_FRAGMENT_PAIRS
@@ -247,14 +253,93 @@ function featured12Cards(featured){
  const fragmentSequenceRows = (fragments) => new Set([
    ...fragmentSequenceRowsOrdered(fragments),
    ...fragmentSequenceRowsOrdered([...fragments].reverse())]);
- const crossSegmentIdentity = (slip) => {
+ const shuffledPaths = (counts) => {
+  const paths = [];
+  const words = [...counts.keys()].filter((w) => w.length <= 17);
+  for (const target of IDENTITY_TARGETS_COLLAPSED) {
+    const transitions = new Map();
+    for (const word of words) {
+      for (let pos = 0; pos < target.length; pos++) {
+        for (const k of [word.length - 1, word.length,
+            word.length + 1]) {
+          if (k < 1 || pos + k > target.length) continue;
+          const sub = target.slice(pos, pos + k);
+          let cost;
+          if (sub === word) cost = 0;
+          else if (word.length >= 2
+              && editWithin(word, sub, 1)) cost = 1;
+          else continue;
+          if (!transitions.has(pos)) transitions.set(pos, []);
+          transitions.get(pos).push([k, word, cost]);
+        }
+      }
+    }
+    const failed = new Set();
+    const search = (pos, edits, pieces, used) => {
+      if (pieces >= 2 && edits + (target.length - pos) <= 1) {
+        paths.push([...used.keys()]);
+        return true;
+      }
+      const key = [pos, edits, Math.min(2, pieces),
+        ...[...used.entries()].sort().flat()].join(',');
+      if (failed.has(key)) return false;
+      let found = false;
+      for (const [k, word, cost] of transitions.get(pos) || []) {
+        if (edits + cost > 1) continue;
+        if ((used.get(word) || 0) >= counts.get(word)) continue;
+        used.set(word, (used.get(word) || 0) + 1);
+        if (search(pos + k, edits + cost, pieces + 1, used)) {
+          found = true;
+        }
+        used.set(word, used.get(word) - 1);
+        if (!used.get(word)) used.delete(word);
+      }
+      if (!found) failed.add(key);
+      return found;
+    };
+    search(0, 0, 0, new Map());
+  }
+  return paths;
+};
+const fragmentShuffledClaim = (fragments) => {
+  const counts = new Map();
+  for (const frag of fragments) {
+    const word = collapseRepeats(frag);
+    counts.set(word, (counts.get(word) || 0) + 1);
+  }
+  return shuffledPaths(counts).length > 0;
+};
+const fragmentShuffledRows = (fragments) => {
+  const counts = new Map();
+  const rowsByWord = new Map();
+  for (const [word, , key] of fragments) {
+    const collapsed = collapseRepeats(word);
+    counts.set(collapsed, (counts.get(collapsed) || 0) + 1);
+    if (!rowsByWord.has(collapsed)) {
+      rowsByWord.set(collapsed, new Set());
+    }
+    rowsByWord.get(collapsed).add(key);
+  }
+  const marked = new Set();
+  for (const path of shuffledPaths(counts)) {
+    for (const word of path) {
+      (rowsByWord.get(word) || []).forEach((k) => marked.add(k));
+    }
+  }
+  return marked;
+};
+const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
   let overCap = false;
+  let wordsSeen = 0;
   const collect = (v, depth = 0, parent = null) => {
     if (depth > 20 || overCap) return;
     if (typeof v === 'string') {
+      if (v.length > 20000) { overCap = true; return; }
       for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
+        wordsSeen += 1;
+        if (wordsSeen > 10000) { overCap = true; return; }
         if (isIdentityFragment(w.toLowerCase())) {
           if (fragments.length >= 200) { overCap = true; return; }
           fragments.push(w.toLowerCase());
@@ -282,12 +367,14 @@ function featured12Cards(featured){
       && fragmentPairClaim(w, w))
     || unique.some((a, i) => unique.slice(i + 1)
       .some((b) => fragmentPairClaim(a, b)))
-    || fragmentSequenceClaim(fragments);
+    || fragmentSequenceClaim(fragments)
+    || fragmentShuffledClaim(fragments);
 };
 
 const crossRowIdentityKeys = (rows) => {
   const fragments = [];
   let overCap = false;
+  let wordsSeen = 0;
   (rows || []).forEach((slip, index) => {
     if (!slip || typeof slip !== 'object') return;
     const key = slip.key ?? slip.category;
@@ -297,7 +384,10 @@ const crossRowIdentityKeys = (rows) => {
     const collect = (v, depth = 0, parent = null) => {
       if (depth > 20 || overCap) return;
       if (typeof v === 'string') {
+        if (v.length > 20000) { overCap = true; return; }
         for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
+          wordsSeen += 1;
+          if (wordsSeen > 20000) { overCap = true; return; }
           if (isIdentityFragment(w.toLowerCase())) {
             if (fragments.length >= 2000) {
               overCap = true; return;
@@ -360,6 +450,8 @@ const crossRowIdentityKeys = (rows) => {
     });
   });
   fragmentSequenceRows(fragments)
+    .forEach((k) => marked.add(k));
+  fragmentShuffledRows(fragments)
     .forEach((k) => marked.add(k));
   return marked;
 };
@@ -729,7 +821,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
    'active', 'weakly', 'result', 'second', 'alert', 'and']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc', 'ado', 'ldu', 'hd', 'lask', 'bsc', 'agf', 'ob', 'aab', 'kfum', 'aif', 'gais', 'sjk', 'vps', 'eif', 'gks', 'mfk', 'dac', 'kfc', 'vsc', 'mtk', 'te', 'vtk', 'eto', 'osk', 'uta', 'csm', 'tsc', 'imt', 'ofk', 'ofi', 'nfc', 'apoel', 'ael', 'en', 'paeek', 'lnz', 'belaz', 'bate', 'agmk', 'psm', 'psis', 'pss', 'psbs', 'bg', 'pdrm', 'dpmm', 'hkfc']);
+   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc', 'ado', 'ldu', 'hd', 'lask', 'bsc', 'agf', 'ob', 'aab', 'kfum', 'aif', 'gais', 'sjk', 'vps', 'eif', 'gks', 'mfk', 'dac', 'kfc', 'vsc', 'mtk', 'te', 'vtk', 'eto', 'osk', 'uta', 'csm', 'tsc', 'imt', 'ofk', 'ofi', 'nfc', 'apoel', 'ael', 'en', 'paeek', 'lnz', 'belaz', 'bate', 'agmk', 'psm', 'psis', 'pss', 'psbs', 'bg', 'pdrm', 'dpmm', 'hkfc', 'msv', 'kf', 'hsv', 'ssv', 'bsv', 'fcu', 'scp', 'slb', 'fcp', 'kvc']);
  const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
    'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
    'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -906,6 +998,9 @@ const honestLeague = (text) => {
       && (!LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
         || ['isl', 'mtn', 'usa', 'uae'].includes(t.toLowerCase()))
       && !/^[Uu](1[3-9]|2[0-4])$/.test(t))) return false;
+  if ([['esp', 'la', 'liga'], ['es', 'la', 'liga']]
+      .some((x) => x.every((v, i) =>
+        v === (toks[i] || '').toLowerCase()))) return true;
   let coded = toks.filter((t, i) => leagueCodedToken(t)
       || (t.toLowerCase() === 'abc' && i + 1 < toks.length
         && toks[i + 1].toLowerCase() === 'motsepe'))

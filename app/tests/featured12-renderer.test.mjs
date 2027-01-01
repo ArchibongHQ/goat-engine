@@ -2910,3 +2910,40 @@ test('round50 sharecode invisible honest leagues', () => {
     assert.equal(client(rows).includes('TEST66'), false, b);
   }
 });
+
+test('round51 shuffled split club league long token', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const client = (rows) => clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: r.key === 'single_pick'
+      ? 'Single Pick (Anchor)' : 'Double Pick',
+    code: r.booking_code, legs: r.legs,
+    narrative_summary: r.narrative_summary,
+    generation_id: r.generation_id })));
+  const shuffled = [row({ narrative_summary: 'fe el' }),
+    row({ key: 'double_pick', booking_code: 'TEST66',
+      narrative_summary: 'ing cky lu' })];
+  assert.equal(served(shuffled).includes('TEST09'), false);
+  assert.equal(served(shuffled).includes('TEST66'), false);
+  assert.equal(client(shuffled).includes('TEST09'), false);
+  assert.equal(client(shuffled).includes('TEST66'), false);
+  for (const [fixture, league] of [
+      ['MSV Duisburg v Arsenal', 'GER Bundesliga'],
+      ['KF Tirana v Arsenal', 'ALB Superliga'],
+      ['Arsenal v Chelsea', 'ESP La Liga'],
+      ['KFC Uerdingen v MSV Duisburg', 'GER Regionalliga'],
+      ['CD Leganes v UD Las Palmas', 'ESP La Liga'],
+      ['Teuta Durres v KF Tirana', 'ALB Superliga']]) {
+    const rows = [row({ legs: [leg({ fixture, league })] })];
+    assert.equal(served(rows).includes('TEST09'), true, fixture);
+    assert.equal(client(rows).includes('TEST09'), true, fixture);
+  }
+  const longRows = [row({ generation_id: 'z'.repeat(400000) })];
+  assert.equal(served(longRows).includes('TEST09'), false);
+  assert.equal(client(longRows).includes('TEST09'), false);
+});

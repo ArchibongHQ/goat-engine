@@ -1996,3 +1996,36 @@ test('round50 sharecode invisible honest leagues receipts', () => {
     assert.equal(out.ok, false, a + ' ' + b);
   }
 });
+
+test('round51 shuffled split club league long token receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  const shuffled = produceBookingReceipts(mk([
+    row({ narrative_summary: 'fe el' }),
+    row({ key: 'double_pick', code: 'TEST66',
+      narrative_summary: 'ing cky lu' })]), [
+    ...reloadRow,
+    { category: 'featured12:double_pick', code: 'TEST66',
+      generation_id: 'g1', booking_reload_exact: true }]);
+  assert.equal(shuffled.ok, false);
+  for (const [fixture, league] of [
+      ['MSV Duisburg v Arsenal', 'GER Bundesliga'],
+      ['KF Tirana v Arsenal', 'ALB Superliga'],
+      ['Arsenal v Chelsea', 'ESP La Liga'],
+      ['KFC Uerdingen v MSV Duisburg', 'GER Regionalliga'],
+      ['CD Leganes v UD Las Palmas', 'ESP La Liga'],
+      ['Teuta Durres v KF Tirana', 'ALB Superliga']]) {
+    assert.equal(ok(row({ legs: [leg({ fixture, league })] })),
+      true, fixture);
+  }
+  assert.equal(ok(row({ generation_id: 'z'.repeat(400000) })), false);
+});

@@ -2599,3 +2599,48 @@ class ReviewRound12(unittest.TestCase):
                 legs=[leg(league="Bet League")])]})
         self.assertNotIn("TEST09", html)
         self.assertNotIn("TEST66", html)
+
+    def test_round51_shuffled_split_club_league_long_token(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(key="single_pick", name="Single Pick (Anchor)",
+                slot=1, code="TEST09", **over):
+            base = {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key,
+                    "type": "single" if key == "single_pick"
+                    else "accumulator",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        # Shuffled many-piece split across rows refuses both.
+        html = f.render_featured12_html({"slips": [
+            row(narrative_summary="fe el"),
+            row("double_pick", "Double Pick", 4, "TEST66",
+                narrative_summary="ing cky lu")]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)
+        # Honest club abbreviations and spaced La Liga serve.
+        for fixture, league in (
+                ("MSV Duisburg v Arsenal", "GER Bundesliga"),
+                ("KF Tirana v Arsenal", "ALB Superliga"),
+                ("Arsenal v Chelsea", "ESP La Liga"),
+                ("KFC Uerdingen v MSV Duisburg", "GER Regionalliga"),
+                ("CD Leganes v UD Las Palmas", "ESP La Liga"),
+                ("Teuta Durres v KF Tirana", "ALB Superliga")):
+            with self.subTest(fixture=fixture, league=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(fixture=fixture, league=league)])]})
+                self.assertIn("TEST09", html)
+        # One very long word refuses cleanly, never throws or stalls.
+        html = f.render_featured12_html({"slips": [row(
+            generation_id="z" * 400000)]})
+        self.assertNotIn("TEST09", html)
