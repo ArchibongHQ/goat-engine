@@ -114,7 +114,7 @@ def _strip_code_link(slip):
     for field in list(slip):
         c=_canon_identity(field)
         if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slipid","booking_ref","bet_id","load","qr","meta","details","extra","booking")) \
-                and field not in CODE_LINK_FIELDS:
+                and field not in CODE_LINK_FIELDS and field!="booking_eligible":
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
         slip["note"]=None
@@ -159,7 +159,7 @@ def _code_shaped_text(v):
         total=0; joined=""
         for j in range(i,len(toks)):
             total+=len(toks[j]); joined+=toks[j]
-            if total==6 and j>i and any(c.isdigit() for c in joined): return True
+            if total==6 and j>i and any(c.isdigit() for c in joined) and "alert" not in joined: return True
             if total>6: break
     return False
 
