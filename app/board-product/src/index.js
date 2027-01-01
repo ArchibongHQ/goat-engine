@@ -148,7 +148,7 @@ function snapRow(entry) {
 export function resolveDef(entry) {
   const snap = snapRow(entry);
   const raw = `${snap.category ?? ''} ${snap.display_name ?? snap.name ?? ''}`;
-  if (/feeling.?lucky/i.test(raw)) return null;
+  if (/feeling.?lucky/i.test(raw) || rowFeelingClaim(entry)) return null;
   // Contract first with exact case, so NONSENIOR (Oracle native)
   // and nonsenior (optional) stay two different served rows.
   const def51 = resolve51(entry);
@@ -272,22 +272,112 @@ const foldConfusables = (v) => typeof v === 'string'
 // published blocks serving. Absent status is the boardFromCodes
 // case and keeps serving.
 export const boardStatusBlocked = (board) => {
-  const status = readField(board, 'status');
+  let status;
+  try {
+    status = board && typeof board === 'object' ? board.status : null;
+  } catch { return true; }
   return status != null && !(typeof status === 'string'
     && status.trim().toLowerCase() === 'published');
 };
 // Shared Feeling Lucky identity claim: confusable folded,
 // separator tolerant, across every identity field a row carries.
-export const feelingClaimText = (value) => {
-  if (Array.isArray(value)) return value.some(feelingClaimText);
-  if (typeof value !== 'string') return false;
-  return foldConfusables(value).toLowerCase()
-    .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
+const collectIdentityText = (values) => {
+  const parts = [];
+  const keyParts = [];
+  const stack = values.map((v) => [v, 0]).reverse();
+  let budget = 512;
+  while (stack.length) {
+    const [value, depth] = stack.pop();
+    if (budget-- <= 0 || depth > 32) return null;
+    if (typeof value === 'string') { parts.push(value); continue; }
+    if (!value || typeof value !== 'object') continue;
+    try {
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i -= 1) {
+          stack.push([value[i], depth + 1]);
+        }
+      } else {
+        const keys = Object.keys(value);
+        for (const k of keys) keyParts.push(k);
+        for (let i = keys.length - 1; i >= 0; i -= 1) {
+          stack.push([value[keys[i]], depth + 1]);
+        }
+      }
+    } catch { return null; }
+  }
+  const valuesText = parts.join(' ');
+  const keysText = keyParts.join(' ');
+  return [valuesText, keysText, keysText + valuesText,
+    valuesText + keysText];
 };
-export const rowFeelingClaim = (row) => [
-  'category', 'key', 'id', 'slug', 'name', 'display_name',
-  'displayName', 'label'].some(
-  (f) => feelingClaimText(readField(row, f)));
+export const feelingClaimText = (value) => {
+  const text = collectIdentityText([value]);
+  return text === null || text.some((t) => foldConfusables(t)
+    .toLowerCase().replace(/[^a-z]/g, '')
+    .includes('feelinglucky'));
+};
+export const rowFeelingClaim = (row) => {
+  const fields = ['category', 'key', 'id', 'slug', 'name',
+    'display_name', 'displayName', 'label', 'row_id', 'rowId',
+    'source_key', 'sourceKey', 'section', 'type', 'title',
+    'heading', 'alias', 'kind', 'displayTitle', 'display_title',
+    'source_id', 'row_key', 'category_key', 'slip_id', 'group',
+    'variant', 'caption'];
+  const perField = [];
+  for (const f of fields) {
+    let value;
+    try {
+      value = row && typeof row === 'object' ? row[f] : null;
+    } catch {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(row, f);
+        if (!desc || desc.enumerable) return true;
+      } catch { return true; }
+      value = null;
+    }
+    const texts = collectIdentityText([value]);
+    if (texts === null) return true;
+    perField.push(texts);
+  }
+  const squash = (t) => foldConfusables(t).toLowerCase()
+    .replace(/[^a-z]/g, '');
+  const squashed = perField.map((texts) => texts.map(squash));
+  const claim = (t) => t.includes('feelinglucky');
+  if (squashed.some((texts) => texts.some(claim))) return true;
+  for (let i = 0; i < squashed.length; i += 1) {
+    for (let j = 0; j < squashed.length; j += 1) {
+      if (i === j) continue;
+      for (const a of squashed[i]) {
+        for (const b of squashed[j]) {
+          if (claim(a + b)) return true;
+        }
+      }
+    }
+  }
+  const fragments = squashed.flatMap((texts) => texts)
+    .filter((t) => t && t.length <= 12);
+  const target = 'feelinglucky';
+  const segment = (pos, used) => {
+    if (pos === target.length) return true;
+    for (let i = 0; i < fragments.length; i += 1) {
+      if (used.has(i)) continue;
+      const f = fragments[i];
+      if (target.startsWith(f, pos)
+        || f.startsWith(target.slice(pos))) {
+        used.add(i);
+        if (segment(Math.min(target.length, pos + f.length),
+          used)) return true;
+        used.delete(i);
+      }
+    }
+    return false;
+  };
+  if (segment(0, new Set())) return true;
+  const joined = squashed.map((texts) => texts[0]).join('');
+  const joinedKeys = squashed.map((texts) => texts[1]).join('');
+  return claim(joined) || claim(joinedKeys)
+    || claim(joinedKeys + joined);
+};
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -771,6 +861,12 @@ export const protectedShapeOk = (key, value) => {
       return /^\d+(\.\d+){0,3}$/.test(value)
         || /^\d{4}-\d{2}-\d{2}(-[a-z]+)?$/.test(value);
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(value);
+    // The mint stamp is honest metadata a paid tier is entitled
+    // to see. It is protected only in exact ISO timestamp shape,
+    // so a code-shaped value under the stamp key still scrubs.
+    case 'codeIssuedAt':
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
+        .test(value) && !Number.isNaN(Date.parse(value));
     case 'code': return validBookingCode(value);
     case 'loadUrl':
       return /^https:\/\/www\.sportybet\.com\/ng\/\?shareCode=[A-Z0-9]{6}$/.test(value);
@@ -805,7 +901,7 @@ export const scrubServedPayload = (root, codes) => {
     'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
     'bookingCodes', 'booking_codes', 'reload_code',
     'categoryVersion', 'version', 'generation_id', 'tier',
-    'access', 'section']);
+    'access', 'section', 'codeIssuedAt']);
   const fixed = new Set(['Booked.',
     'Lottery ticket: long slip, honest hit rate is low.',
     'Empty today: no clean legs qualified. Ships empty, never padded.',
@@ -894,10 +990,17 @@ export const scrubServedPayload = (root, codes) => {
       && squashConfusable(e.text).length > 6) ? '' : e.text),
     targets);
   entries.forEach((e, i) => {
-    const whole = carriesBoardCode(e.text, codes)
+    const whole = (codes?.has('\u0000collect-loss')
+      && squashConfusable(e.text).length >= 1)
+      || carriesBoardCode(e.text, codes)
       || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
         .includes('FEELINGLUCKY')
         && !e.text.includes('Feeling Lucky is sent on WhatsApp'));
+    if (e.key === 'codeIssuedAt'
+      && !protectedShapeOk(e.key, e.text)) {
+      e.parent[e.key] = null;
+      return;
+    }
     if (!whole && !scrubbed.has(i)) return;
     if (['status', 'linkStatus', 'bookmaker', 'date',
       'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
@@ -918,37 +1021,134 @@ export const scrubServedPayload = (root, codes) => {
   return root;
 };
 export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
-  const CODE_KEYS = new Set(['code', 'bookingCode', 'booking_code',
-    'shareCode', 'share_code', 'reload_code', 'bookingCodes',
-    'booking_codes']);
-  const LINK_KEYS = new Set(['loadUrl', 'load_url', 'loadURL', 'url',
-    'link', 'href', 'booking_link', 'share_url', 'sportybet_link',
-    'sportyBetLink', 'booking_url', 'shareUrl', 'bookingUrl']);
-  const walk = (value, key, d) => {
-    if (d > 16 || value == null) return;
-    if (typeof value === 'string') {
-      if (CODE_KEYS.has(key)) {
-        const valid = validBookingCode(value);
-        if (valid) out.add(valid);
-      }
-      if (LINK_KEYS.has(key) || CODE_KEYS.has(key)) {
-        const m = value.match(/sharecode=([A-Z0-9]{6})/i);
-        if (m) out.add(m[1].toUpperCase());
-      }
-      return;
-    }
-    if (typeof value !== 'object') return;
-    if (Array.isArray(value)) {
-      for (const item of snapshotRows(value, 512)) walk(item, key, d + 1);
-      return;
-    }
-    let pairs = [];
-    try { pairs = Object.entries(value); } catch { return; }
-    for (const [k, v] of pairs) {
-      walk(v, CODE_KEYS.has(key) && !LINK_KEYS.has(k) ? 'code' : k, d + 1);
+  const loss = () => out.add('\u0000collect-loss');
+  const normKey = (k) => foldConfusables(String(k ?? ''))
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Stamp and expiry fields name the code without carrying one.
+  // Treating them as code carriers window-scans the honest mint
+  // timestamp into spurious codes and scrubs the stamp itself.
+  const isCodeKey = (nk) => ['share', 'booking', 'coupon']
+    .includes(nk)
+    || (!['codelabel', 'linkstatus', 'codeissuedat',
+      'codeexpired'].includes(nk)
+    && (nk.startsWith('code')
+    || nk.startsWith('codes') || nk.endsWith('code')
+    || nk.endsWith('codes') || nk.includes('sharecode')
+    || nk.includes('bookingcode')));
+  const isLinkKey = (nk) => nk !== 'linkstatus'
+    && ['link', 'url', 'href'].some(
+    (w) => nk.startsWith(w) || nk.endsWith(w));
+  const addSquashed = (text) => {
+    const sq = foldConfusables(text).toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (sq.length === 6 && validBookingCode(sq)) out.add(sq);
+    if (sq.length > 12) return;
+    for (let i = 0; i + 6 <= sq.length; i += 1) {
+      const win = sq.slice(i, i + 6);
+      if (/[0-9]/.test(win) && /[A-Z]/.test(win)
+        && validBookingCode(win)) out.add(win);
     }
   };
-  walk(root, '', depth);
+  const fromLink = (value) => {
+    let text = value;
+    for (let i = 0; i < 3; i += 1) {
+      try {
+        const decoded = decodeURIComponent(text);
+        if (decoded === text) break;
+        text = decoded;
+      } catch { break; }
+    }
+    const folded = foldConfusables(text).toUpperCase();
+    if (/^[A-Z0-9]{6}$/.test(folded.trim())) addSquashed(folded);
+    for (const m of folded.matchAll(
+      /(?:SHARECODE|CODE)[^A-Z0-9]*((?:[A-Z0-9][^A-Z0-9]*){6})/g)) {
+      addSquashed(m[1]);
+    }
+    for (const segment of folded.split(/[/#]/)) {
+      for (const tok of segment.split(/[^A-Z0-9]+/)) {
+        if (tok.length === 6 && segment !== folded) addSquashed(tok);
+      }
+    }
+  };
+  const visited = new Map();
+  let budget = 100000;
+  let rootContext = null;
+  try {
+    rootContext = Array.isArray(root) || typeof root === 'string'
+      ? 'code' : null;
+  } catch { loss(); return out; }
+  const stack = [[root, rootContext, depth, 8]];
+  while (stack.length) {
+    const [value, context, d, inherit] = stack.pop();
+    if (budget-- <= 0) { loss(); break; }
+    if (value == null) continue;
+    if (d > 64) { loss(); continue; }
+    if (typeof value === 'string') {
+      // An exact ISO timestamp is date metadata, never a padded
+      // code, wherever it sits. Its six-character windows are
+      // date fragments and must not enter the collected set.
+      const isTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
+        .test(value.trim());
+      if (!isTimestamp && context?.endsWith('code')) {
+        addSquashed(value);
+      }
+      if (!isTimestamp && context) fromLink(value);
+      continue;
+    }
+    if (typeof value !== 'object') continue;
+    try {
+      const seenContexts = visited.get(value) ?? new Set();
+      if (seenContexts.has(context)) continue;
+      seenContexts.add(context);
+      visited.set(value, seenContexts);
+      if (Array.isArray(value)) {
+        const len = value.length;
+        if (len > 512) loss();
+        for (let i = Math.min(len, 512) - 1; i >= 0; i -= 1) {
+          stack.push([value[i], context, d + 1, inherit]);
+        }
+        continue;
+      }
+      const names = Object.getOwnPropertyNames(value);
+      const symbols = Object.getOwnPropertySymbols(value);
+      if (symbols.some((sym) => isCodeKey(normKey(sym.description))
+        || isLinkKey(normKey(sym.description)))) loss();
+      const keys = [];
+      for (const k in value) keys.push(k);
+      if (names.some((n) => !keys.includes(n)
+        && (isCodeKey(normKey(n)) || isLinkKey(normKey(n))))) loss();
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const k = keys[i];
+        let v;
+        try { v = value[k]; } catch { loss(); continue; }
+        const nk = normKey(k).replace(/0/g, 'o')
+          .replace(/1/g, 'l');
+        let child = null;
+        let childInherit = 8;
+        if (isCodeKey(nk)) {
+          child = nk === 'codes' || nk.endsWith('codes')
+            ? 'code' : 'strong-code';
+        } else if (isLinkKey(nk)) child = 'strong-link';
+        else if (context && inherit > 0
+          && (keys.length === 1
+            || ['value', 'text', 'primary', 'href', 'target']
+              .includes(nk))) {
+          child = context;
+          childInherit = inherit - 1;
+        } else if (context && v != null && v !== ''
+          && (inherit === 0 || context.startsWith('strong'))) {
+          loss();
+        }
+        if (context?.endsWith('code')
+          && /^[A-Za-z0-9]{6}$/.test(foldConfusables(k))) {
+          addSquashed(k);
+        } else if (context?.endsWith('link') && k.includes('/')) {
+          stack.push([k, context, d + 1, 0]);
+        }
+        stack.push([v, child, d + 1, childInherit]);
+      }
+    } catch { loss(); }
+  }
   return out;
 };
 const mixedCodeToken = (t) => typeof t === 'string'
@@ -1189,7 +1389,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     return raw.map((sub) => {
       const subCode = validBookingCode(readField(sub, 'code'));
       const state = readField(sub, 'state');
+      // Feeling Lucky is WhatsApp only, subentries included: a
+      // claiming subentry serves no code or link, siblings do.
       const served = readField(sub, 'codeExpired') !== true
+        && !rowFeelingClaim(sub)
         && subCode && (state == null
           || ['bookable', 'alias'].includes(state)) ? subCode : null;
       const rawIdx = readField(sub, 'subentry_index') ?? readField(sub, 'subentryIndex');
@@ -1707,9 +1910,7 @@ const FEATURED_IDENTITY_FIELDS = ['row_id', 'rowId', 'source_key',
 const isFeelingLuckyClaim = (value) => typeof value === 'string'
   && foldConfusables(value).toLowerCase()
     .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
-const slipHasFeelingLuckyClaim = (slip) =>
-  FEATURED_IDENTITY_FIELDS.some(
-    (f) => isFeelingLuckyClaim(readField(slip, f)));
+const slipHasFeelingLuckyClaim = (slip) => rowFeelingClaim(slip);
 const canonClaim = (v) => typeof v === 'string'
   ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
@@ -2096,6 +2297,7 @@ export function cleanFeatured12(raw, reloadRecords) {
           const rawSubCode = readField(entry, 'code');
           const subCode = !expired
             && readField(entry, 'codeExpired') !== true
+            && !rowFeelingClaim(entry)
             && (subState == null
               || ['bookable', 'alias'].includes(subState))
             ? validBookingCode(rawSubCode) : null;
@@ -2268,14 +2470,29 @@ export function cleanFeatured12(raw, reloadRecords) {
     });
     if (bad) refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
     else {
+      // A refused single stays as a codeless named exception in
+      // leg order, so honest siblings keep serving and the
+      // parent code is the first live subentry code, never a
+      // refused subentry code.
       row.subentries = row.subentries.filter(
-        (entry) => entry.booking_reload_exact);
-      row.bookingCodes = [row.code,
-        ...row.subentries.slice(1).map((entry) => entry.code)]
+        (entry) => entry.booking_reload_exact || !entry.code);
+      const liveCodes = row.subentries.map((entry) => entry.code)
         .filter(Boolean);
-      if (row.subentries.length !== row.legs.length) {
+      if ((row.subentries.length !== row.legs.length
+          || !liveCodes.length) && liveCodes.includes(row.code)) {
         row.subentries = [];
         row.bookingCodes = [row.code];
+      } else if (row.subentries.length !== row.legs.length
+          || !liveCodes.length) {
+        // Fallback never prints a parent code that is not
+        // itself a proved live subentry code: a Feeling Lucky
+        // claiming single code cannot survive here beside
+        // unproved honest siblings.
+        refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
+      } else {
+        row.code = liveCodes[0];
+        row.loadUrl = sportyBetLoadUrl(row.code);
+        row.bookingCodes = liveCodes;
       }
     }
   }
@@ -2373,9 +2590,21 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
           booking_reload_exact: proved,
           reload_code: proved ? subCode : null };
       });
+    // Basket parent code is the first live subentry code. When
+    // an earlier single was refused, that subentry exact reload
+    // record proves the parent code at its own leg.
+    const firstLive = subentries.findIndex((sub) =>
+      validBookingCode(readField(sub, 'code'))
+      && !rowFeelingClaim(sub));
+    const basketParentProved = rowId === 'featured12_singles_basket'
+      && firstLive >= 0
+      && validBookingCode(readField(subentries[firstLive], 'code'))
+        === code
+      && subentries[firstLive].booking_reload_exact === true;
     return { ...r, subentries,
-      booking_reload_exact: Boolean(code && entry
-        && entry.code === code && legsExact) };
+      booking_reload_exact: Boolean(code && ((entry
+        && entry.code === code && legsExact)
+        || basketParentProved)) };
   });
 }
 // Producer: attach exact reload records from a receipts artefact
@@ -2597,8 +2826,24 @@ function cleanCodesDoc(doc) {
       const featuredUnproved = rawCodes.length === 63 && i < 12
         && ['booked', 'short', 'alias'].includes(state)
         && readField(entry, 'booking_reload_exact') !== true;
-      const validCode = codeless || featuredUnproved ? null
+      let validCode = codeless || featuredUnproved ? null
         : validBookingCode(readField(entry, 'code'));
+      // Basket parent code is the first live subentry code: a
+      // Feeling Lucky claiming subentry code never prints as
+      // the parent code in the codes list either.
+      const entrySubs = snapshotRows(readField(entry, 'subentries'), 50);
+      if (validCode && entrySubs.length
+          && (readField(entry, 'category') === 'singles_basket'
+            || readField(entry, 'key') === 'singles_basket')) {
+        const liveSubCodes = entrySubs
+          .filter((sub) => !rowFeelingClaim(sub)
+            && readField(sub, 'codeExpired') !== true)
+          .map((sub) => validBookingCode(readField(sub, 'code')))
+          .filter(Boolean);
+        if (!liveSubCodes.includes(validCode)) {
+          validCode = liveSubCodes[0] ?? null;
+        }
+      }
       const downgraded = !codeless && !validCode;
       return {
         section: rawCodes.length === 63 && i < 12 ? 'featured12' : 'adopted51',
@@ -2770,7 +3015,11 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
-  const rawBoardStatus = readField(payload, 'status');
+  let rawBoardStatus;
+  try {
+    rawBoardStatus = payload && typeof payload === 'object'
+      ? payload.status : null;
+  } catch { rawBoardStatus = 'unreadable'; }
   const boardStatus = typeof rawBoardStatus === 'string'
     ? rawBoardStatus.trim().toLowerCase() : null;
   if (boardStatus === 'published') out.status = 'published';
@@ -2906,6 +3155,8 @@ export function sanitizeBoardPayload(payload) {
   // A preexisting early or trial row gets the same allowlist
   // rebuild as a category row, so a hostile code or alias
   // field cannot ride in beside them.
+  if (early && rowFeelingClaim(early)) early = null;
+  if (trial && rowFeelingClaim(trial)) trial = null;
   out.earlyOvernight = early && typeof early === 'object'
     ? cleanServedRow(early, { category: 'overnight', name: 'Overnight' })
     : null;
@@ -2989,7 +3240,9 @@ export function sanitizeBoardPayload(payload) {
   const squash = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const scrubPaths = new Set();
   for (const e of entries) {
-    if (carriesBoardCode(e.value, boardCodes)
+    if ((boardCodes.has('\u0000collect-loss')
+        && squashConfusable(e.value).length >= 1)
+      || carriesBoardCode(e.value, boardCodes)
       || squash(e.value).includes('FEELINGLUCKY')) {
       scrubPaths.add(e.path.join('.'));
     }
@@ -3711,6 +3964,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         codeExpired: readField(freeTrialSlip, 'codeExpired'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
     const revealed = !boardStatusBlocked(board)
+      && !rowFeelingClaim(freeTrialSlip)
       && !trialSnap?.aliasOf
       && ![trialSnap?.status, trialSnap?.state].map(normaliseRowState)
         .some((x) => ['alias', 'locked', 'lawful-empty',
