@@ -569,10 +569,10 @@ test('guidance, alias, generation and category identity refuse', () => {
   const gen = { ...featuredRow({}), generationId: 'feeling_lucky_whatsapp' };
   assert.equal(produceBookingReceipts(gen, reloadRow).ok, false);
   const adopted = { ...board,
-    slips: [{ category: 'fee11ng lucky', code: 'DEF456' }],
+    slips: [{ category: 'fee11ng lucky', code: 'TEST02' }],
     board51: [], featured12: { slips: [] } };
   const produced = produceBookingReceipts(adopted, [{
-    category: 'fee11ng lucky', code: 'DEF456', generation_id: 'g1',
+    category: 'fee11ng lucky', code: 'TEST02', generation_id: 'g1',
     booking_reload_exact: true }]);
   assert.equal(produced.ok, false);
   assert.notEqual(produced.reason, 'booking_receipts_incomplete');
@@ -611,10 +611,10 @@ test('split and drop-letter identity, date and selection refuse', () => {
   }
   for (const category of ['feelin_lucky', 'watsapp']) {
     const adopted = { ...board,
-      slips: [{ category, code: 'DEF456' }],
+      slips: [{ category, code: 'TEST02' }],
       board51: [], featured12: { slips: [] } };
     assert.equal(produceBookingReceipts(adopted, [{
-      category, code: 'DEF456', generation_id: 'g1',
+      category, code: 'TEST02', generation_id: 'g1',
       booking_reload_exact: true }]).ok, false, category);
   }
 });
@@ -638,7 +638,7 @@ test('impossible dates refuse, reason and basket handled', () => {
       { ...featuredRow({}), date }, reloadRow).ok, false, date);
   }
   assert.equal(produceBookingReceipts(
-    featuredRow({ shortfall_reason: 'feeling lucky whatsapp XYZ789' }),
+    featuredRow({ shortfall_reason: 'feeling lucky whatsapp TEST09' }),
     reloadRow).ok, false);
   assert.equal(produceBookingReceipts(
     featuredRow({ guidance: { a: 'feel', b: 'pool', c: 'ing' } }),
@@ -661,12 +661,12 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
   for (const patch of [
     { guidance: { a: 12, b: 34, c: 56 } },
     { guidance: { XYZ: '789' } },
-    { guidance: { XYZ789: 'x' } },
+    { guidance: { TEST09: 'x' } },
     { guidance: { channel: 'feel today ing lucky' } },
     { guidance: { note: 'XYZ today 789' } },
     { shortfall_reason: 'XYZ 789' },
     { shortfall_reason: 'AB CD EF' },
-    { legs: [{ fixture: 'XYZ789 v Bolton', market: 'Over 1.5' }] },
+    { legs: [{ fixture: 'TEST09 v Bolton', market: 'Over 1.5' }] },
     { legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
       oracle_pick: { a: 'XYZ', b: '789' } }] },
   ]) {
@@ -683,7 +683,7 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
     ...board, slips: [], board51: [],
     featured12: { slips: [
       { key: 'singles_basket', status: 'BOOKED', code: 'ABC123',
-        booking_codes: ['ABC123', 'DEF456', 'GHI789'],
+        booking_codes: ['ABC123', 'TEST02', 'TEST03'],
         legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5' },
           { fixture: 'Hull v York', market: 'Over 1.5' },
           { fixture: 'Bari v Como', market: 'Over 1.5' }] },
@@ -693,8 +693,8 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
   };
   const basketReload = [
     ['featured12:singles_basket', 'ABC123'],
-    ['featured12:singles_basket_2', 'DEF456'],
-    ['featured12:singles_basket_3', 'GHI789'],
+    ['featured12:singles_basket_2', 'TEST02'],
+    ['featured12:singles_basket_3', 'TEST03'],
   ].map(([category, code]) => ({
     category, code, generation_id: 'g1', booking_reload_exact: true,
   }));
@@ -712,4 +712,62 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
   assert.equal(produceBookingReceipts(dupBoard, reloadRow).ok, false);
   assert.equal(produceBookingReceipts(
     { ...featuredRow({}), date: '0000-01-01' }, reloadRow).ok, false);
+});
+
+test('review round 10 camel basket and nested honest legs', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', specifier: '1.5', bookie_odds: 1.8 };
+  const basketBoard = { ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'singles_basket', status: 'BOOKED', code: 'ABC123',
+        bookingCodes: ['ABC123', 'TEST02', 'TEST03'],
+        legs: [leg, leg, leg] },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] } };
+  const basketReload = [
+    ['featured12:singles_basket', 'ABC123'],
+    ['featured12:singles_basket_2', 'TEST02'],
+    ['featured12:singles_basket_3', 'TEST03'],
+  ].map(([category, code]) => ({
+    category, code, generation_id: 'g1', booking_reload_exact: true,
+  }));
+  const basket = produceBookingReceipts(basketBoard, basketReload);
+  assert.equal(basket.ok, true, JSON.stringify(basket));
+  assert.equal(basket.artefact.receipts.length, 3);
+  const featuredRow = (patch) => ({
+    ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'single_pick', status: 'BOOKED', code: 'ABC123', ...patch },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] },
+  });
+  const reloadRow = [{
+    category: 'featured12:single_pick', code: 'ABC123',
+    generation_id: 'g1', booking_reload_exact: true,
+  }];
+  for (const extra of [
+    { evidence_audit: { verdict: 'SUPPORTED' } },
+    { engine_selfcheck: { evidence_audit: { verdict: 'SUPPORTED' } } },
+    { reason: 'strong home form' },
+    { repetition_rate: 0.2 },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      featuredRow({ legs: [{ ...leg, ...extra }] }), reloadRow).ok,
+    true, JSON.stringify(extra));
+  }
+  for (const patch of [
+    { legs: [{ ...leg,
+      oracle_pick: { ...leg, fixture: 'Feel v Bolton' },
+      goat_pick: { ...leg, fixture: 'ing Lucky v Oxford' } }] },
+    { guidance: { singles_stake_pct: 987, accumulator_stake_pct: 654 },
+      legs: [leg] },
+    { legs: [{ ...leg, event_id: 'TEST09' }] },
+    { legs: [{ ...leg, sharp_captured_at: 'XYZ market today 789' }] },
+    { legs: [{ ...leg, fixture: 'ᖴᖽᖺᖽᖻ Lucky v Bolton' }] },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      featuredRow(patch), reloadRow).ok, false, JSON.stringify(patch));
+  }
 });

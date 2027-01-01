@@ -99,6 +99,7 @@ function featured12Cards(featured){
  // only on a booked or short-shipped canonical row; free text
  // that carries a code or link shape is dropped, never echoed.
  const defs=[['single_pick','Single Pick (Anchor)'],['singles_basket','Singles Basket'],['3_odds','3 Odds (Priority)'],['double_pick','Double Pick'],['steady_5','Steady 5'],['consensus_8','Consensus 8'],['value_six','Value Six (EV+)'],['goal_rush','Goal Rush'],['xg_edge_6','xG Edge 6'],['halves_tempo_6','Halves & Tempo 6'],['lottery_ticket','Lottery Ticket (Priority)'],['slot12_pending_category','Featured Slot 12']];
+ const structuralRefuse=(slip)=>{try{const g=slip&&slip.guidance;if(g&&typeof g==='object')for(const k of['singles_stake_pct','accumulator_stake_pct']){const v=g[k];if(v!==undefined&&v!==null&&(Array.isArray(v)?v:[v]).some(x=>!Number.isFinite(x)||x<0||x>100))return true}const seen=new Set();const walk=(v,d)=>{if(!v||typeof v!=='object'||d>20||seen.has(v))return false;seen.add(v);for(const k in v){if(!Object.prototype.hasOwnProperty.call(v,k))continue;const x=v[k];if((k==='event_id'||k==='eventId')&&typeof x==='string'&&((/^[A-Z0-9]{6}$/.test(x)&&/\d/.test(x)&&/[A-Z]/.test(x))||/^[A-Z]{3}$/.test(x)||/^\d{3}$/.test(x)))return true;if((k==='sharp_captured_at'||k==='captured_at')&&typeof x==='string'&&!/^\d{4}-\d{2}-\d{2}/.test(x))return true;if(['fixture','market','outcome','selection'].includes(k)&&typeof x==='string'&&/[\u13A0-\u13FF\uAB70-\uABBF\u1400-\u167F]/.test(x))return true;if(walk(x,d+1))return true}return false};return walk(slip,0)}catch{return true}};
  const fold=v=>String(v).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
  const foldConfusables=(v)=>fold(v);
  const IDENTITY_TARGETS=[['feeling',1],['whatsapp',2],['slottwelve',2],['twelfthslot',2],['externaldispatch',2],['namedexception',2]];
@@ -167,7 +168,7 @@ function featured12Cards(featured){
      const stack = [[i, '', 0]];
      while (stack.length) {
        const [j, joined, count] = stack.pop();
-       if (j >= words.length || j > i + 7) continue;
+       if (j >= words.length || j > i + 12) continue;
        const next = joined + words[j];
        if (next.length > 18) continue;
        if (hit(next)) return true;
@@ -177,7 +178,7 @@ function featured12Cards(featured){
      const slotStack = [[i, '']];
      while (slotStack.length) {
        const [j, joined] = slotStack.pop();
-       if (j >= slotWords.length || j > i + 7) continue;
+       if (j >= slotWords.length || j > i + 12) continue;
        const next = joined + slotWords[j];
        if (next.length > 8) continue;
        if (next.includes('slot12') || next.includes('510t12')
@@ -195,7 +196,7 @@ function featured12Cards(featured){
    };
    for (let i = 0; i < words.length; i++) {
      const feelingLike = editWithin(words[i], 'feeling', 2)
-       || (words[i].length >= 4 && isSubsequence(words[i], 'feeling'));
+       || (words[i].length >= 3 && isSubsequence(words[i], 'feeling'));
      if (!feelingLike) continue;
      for (let j = Math.max(0, i - 3); j <= i + 3; j++) {
        if (j !== i && words[j] && editWithin(words[j], 'lucky', 1)) {
@@ -215,7 +216,7 @@ function featured12Cards(featured){
    'united', 'madrid', 'celtic', 'wolves', 'forest', 'hearts',
    'galaxy', 'munich', 'market', 'closed', 'before', 'single',
    'double', 'chance', 'steady', 'basket', 'lawful', 'strict',
-   'filled', 'target', 'source', 'within', 'padded', 'rebind',
+   'filled', 'target', 'source', 'within', 'padded', 'rebind', 'strong',
    'county', 'albion', 'dundee', 'mirren', 'pinnacle', 'sharp',
    'oracle', 'arbiter', 'guidance', 'booking', 'script', 'supported',
    'identity', 'completeness', 'strength', 'fotmob', 'totals',
@@ -308,7 +309,8 @@ function featured12Cards(featured){
   '_main_stamp_present', '_thin_stamp_present', 'devig_method',
   'devig_valid', 'fair_odds', 'historical_repetition_frequency',
   'literal_tier', 'motivation_signal', 'narrative_summary',
-  'probability_label', 'sharp_reason', 'streak_priced_in',]);
+  'probability_label', 'sharp_reason', 'streak_priced_in',
+  'reason', 'repetition_rate', 'repetition_frequency',]);
  const SHARP_KNOWN = new Set(['event_id', 'eventId', 'provider',
    'bookmaker', 'captured_at', 'kickoff', 'market', 'specifier',
    'active', 'outcomes', 'declared_partition', 'target_outcome',
@@ -334,7 +336,7 @@ function featured12Cards(featured){
    declared_partition: 'freeArray' };
  const LEG_FREE = new Set(['fixture', 'market', 'outcome',
    'selection', 'specifier', 'home', 'away', 'league',
-   'target_outcome']);
+   'target_outcome', 'reason']);
  const STRICT_FREE = new Set(['family', 'source', 'audit_status',
    'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
    'xg_source', 'sharp_source', 'level', 'arbiter_winner',
@@ -371,7 +373,7 @@ function featured12Cards(featured){
            if (walk(x, 'unknown', depth + 1)) return true;
            continue;
          }
-         if (ctx === 'outcomes') {
+         if (ctx === 'outcomes' || ctx === 'odds') {
            freeTexts.push({ text: k, leg: true });
            if (walk(x, 'structural', depth + 1)) return true;
            continue;
@@ -455,7 +457,7 @@ function featured12Cards(featured){
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];
  const dupKeys=new Set();const firstByKey={};
- for(let n=0;n<Math.min(slips.length,32);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=JSON.stringify(firstByKey[x.key])===JSON.stringify(x)}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
+ for(let n=0;n<Math.min(slips.length,32);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
@@ -486,7 +488,7 @@ function featured12Cards(featured){
    // before scanning so breadth cannot stall the render.
    if(Array.isArray(s.legs)&&s.legs.length>50)return unavailable;
    for(const[k,v]of Object.entries(s))if(k!=='legs'&&k!=='booking_codes'&&k!=='bookingCodes'&&k!=='guidance'&&v&&typeof v==='object')return unavailable;
-   if(Array.isArray(s.legs))for(const l of s.legs)if(l&&typeof l==='object')for(const[k,v]of Object.entries(l))if(!['sharp_record','oracle_pick','goat_pick','arbiter_scores','goal_verifier','sharp_market_odds'].includes(k)&&v&&typeof v==='object')return unavailable;
+   if(Array.isArray(s.legs))for(const l of s.legs)if(l&&typeof l==='object')for(const[k,v]of Object.entries(l))if(!['sharp_record','oracle_pick','goat_pick','arbiter_scores','goal_verifier','sharp_market_odds','sharp_odds','evidence_audit','engine_selfcheck'].includes(k)&&v&&typeof v==='object')return unavailable;
    const legText=Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?[l.fixture,l.market,l.outcome,l.specifier,l.selection].filter(x=>typeof x==='string').join(' '):'').join(' '):'';
    if(legText.length>5000)return unavailable;
    if(Array.isArray(s.legs)&&s.legs.some(l=>l&&typeof l==='object'&&['fixture','market','outcome','specifier','selection'].some(f=>typeof l[f]==='string'&&l[f].length>240)))return unavailable;
@@ -503,7 +505,7 @@ function featured12Cards(featured){
    walk(s,0,true,false,false);
    const joined=values.join(' ');const joinedKeys=keysOnly.join(' ');
    if(budget<0||/%[0-9a-f]{2}/i.test(joined+joinedKeys)||/[^\x00-\x7f]/.test(fold(joined+joinedKeys)))return unavailable;
-   if(bookingCodesRefuse(s,rowCode)||classifyCodeRefuse(s,rowCode))return unavailable;
+   if(structuralRefuse(s)||bookingCodesRefuse(s,rowCode)||classifyCodeRefuse(s,rowCode))return unavailable;
    if(forbiddenText(joined)||forbiddenText(joinedKeys)||forbiddenText(sequence.join(' ')))return unavailable;
    const validCode=(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
    const legRows=validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[];

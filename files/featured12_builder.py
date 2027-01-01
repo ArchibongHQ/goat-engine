@@ -226,10 +226,8 @@ def _forbidden_text_inner(text):
             for target,_ in _IDENTITY_TARGETS)
     for i,word in enumerate(words):
         if len(word)>10: continue
-        if word[0] not in "fwsten" and not any(
+        if not prefix_close(word) and not hit(word) and not any(
                 _edit_within(word,target,limit+1)
-                or _edit_within(word,target[:len(word)],2)
-                or _edit_within(word,target[:len(word)+1],2)
                 for target,limit in _IDENTITY_TARGETS) \
                 and not _edit_within(word,"slot",1) \
                 and not _edit_within(word,"twelve",2):
@@ -237,7 +235,7 @@ def _forbidden_text_inner(text):
         stack=[(i,"")]
         while stack:
             j,joined=stack.pop()
-            if j>=len(words) or j>i+7: continue
+            if j>=len(words) or j>i+12: continue
             nxt=joined+words[j]
             if len(nxt)>18: continue
             if hit(nxt): return True
@@ -265,7 +263,7 @@ def _forbidden_text_inner(text):
         return k>=len(small)
     for i,word in enumerate(words):
         if not (_edit_within(word,"feeling",2) or (
-                len(word)>=4 and subsequence(word,"feeling"))):
+                len(word)>=3 and subsequence(word,"feeling"))):
             continue
         for j in range(max(0,i-3),min(len(words),i+4)):
             if j!=i and _edit_within(words[j],"lucky",1):
@@ -275,7 +273,7 @@ _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "celtic","wolves","forest","hearts","galaxy","munich","market",
  "closed","before","single","double","chance","steady","basket",
  "lawful","strict","filled","target","source","within","padded",
- "rebind","county","albion","dundee","mirren","pinnacle","sharp",
+ "rebind","strong","county","albion","dundee","mirren","pinnacle","sharp",
  "oracle","arbiter","guidance","booking","script","supported",
  "identity","completeness","strength","fotmob","totals","league",
  "senior","junior","signed","halves","winner","reason","family",
@@ -360,7 +358,8 @@ _LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
  "_main_stamp_present","_thin_stamp_present","devig_method",
  "devig_valid","fair_odds","historical_repetition_frequency",
  "literal_tier","motivation_signal","narrative_summary",
- "probability_label","sharp_reason","streak_priced_in",}
+ "probability_label","sharp_reason","streak_priced_in",
+ "reason","repetition_rate","repetition_frequency",}
 _SHARP_KNOWN={"event_id","eventId","provider","bookmaker",
  "captured_at","kickoff","market","specifier","active","outcomes",
  "declared_partition","target_outcome","source","captured",
@@ -384,7 +383,7 @@ _CONTAINER_CTX={"legs":"leg","guidance":"guidance",
  "parts":"scores","outcomes":"outcomes",
  "declared_partition":"freeArray"}
 _LEG_FREE={"fixture","market","outcome","selection","specifier",
- "home","away","league","target_outcome"}
+ "home","away","league","target_outcome","reason"}
 _STRICT_FREE={"family","source","audit_status","audit_verdict",
  "evidence_verdict","provider","bookmaker","xg_source",
  "sharp_source","level","arbiter_winner","arbiter_reason",
@@ -418,7 +417,7 @@ def _classify_code_refuse(slip):
                     unknown_toks.extend(_code_tokens(k))
                     if walk(x,"unknown",depth+1): return True
                     continue
-                if ctx=="outcomes":
+                if ctx in ("outcomes","odds"):
                     free_texts.append((k,True,False))
                     if walk(x,"structural",depth+1): return True
                     continue
@@ -476,6 +475,49 @@ def _booking_codes_refuse(slip,row_code):
     if slip.get("key")=="singles_basket":
         return bool(row_code and codes and row_code not in codes)
     return any(c!=row_code for c in codes)
+def _structural_refuse(slip):
+    """Stake bounds, event identity shape, capture stamp shape and
+    Cherokee lookalike script refuse. Known fields hide no alias."""
+    try:
+        g=slip.get("guidance") if isinstance(slip,dict) else None
+        if isinstance(g,dict):
+            for k in ("singles_stake_pct","accumulator_stake_pct"):
+                v=g.get(k)
+                vals=v if isinstance(v,(list,tuple)) else [v]
+                if v is not None and any(
+                        isinstance(x,bool)
+                        or not isinstance(x,(int,float))
+                        or x<0 or x>100 for x in vals):
+                    return True
+        seen=set()
+        def walk(v,depth):
+            if not isinstance(v,(dict,list,tuple)) or depth>20 \
+                    or id(v) in seen:
+                return False
+            seen.add(id(v))
+            items=v.items() if isinstance(v,dict) else enumerate(v)
+            for k,x in items:
+                if k in ("event_id","eventId") and isinstance(x,str) \
+                        and ((re.fullmatch(r"[A-Z0-9]{6}",x)
+                              and any(c.isdigit() for c in x)
+                              and any(c.isalpha() for c in x))
+                             or re.fullmatch(r"[A-Z]{3}",x)
+                             or re.fullmatch(r"\d{3}",x)):
+                    return True
+                if k in ("sharp_captured_at","captured_at") \
+                        and isinstance(x,str) \
+                        and not re.match(r"\d{4}-\d{2}-\d{2}",x):
+                    return True
+                if k in ("fixture","market","outcome","selection") \
+                        and isinstance(x,str) \
+                        and re.search(r"[\u13a0-\u13ff\uab70-\uabbf\u1400-\u167f]",x):
+                    return True
+                if walk(x,depth+1): return True
+            return False
+        return walk(slip,0)
+    except Exception:
+        return True
+
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
 
@@ -485,6 +527,7 @@ def _forbidden_identity(slip,kind="feeling"):
     refused, caps applied before scanning.
     """
     if not isinstance(slip,dict): return False
+    if _structural_refuse(slip): return True
     legs=slip.get("legs")
     if isinstance(legs,list) and len(legs)>50: return True
     for k,v in slip.items():
@@ -497,7 +540,8 @@ def _forbidden_identity(slip,kind="feeling"):
                 for k,v in leg.items():
                     if k not in ("sharp_record","oracle_pick","goat_pick",
                                  "arbiter_scores","goal_verifier",
-                                 "sharp_market_odds") \
+                                 "sharp_market_odds","sharp_odds",
+                                 "evidence_audit","engine_selfcheck") \
                             and isinstance(v,(dict,list,tuple)):
                         return True
         leg_text=" ".join(str(leg.get(f) or "") for leg in legs
@@ -677,7 +721,7 @@ def _code_shaped_text(v,reason=False,leg=False):
     for tok in re.findall(r"\b[A-Za-z]{6}\b",v) if not leg else []:
         if tok.lower() not in ("market","closed","before","booking",
                        "lawful","strict","filled","target","source",
-                       "within","padded","rebind","county","albion",
+                       "within","padded","rebind","strong","county","albion",
                        "dundee","mirren","single","double","chance",
                        "steady","basket","script") and tok not in ("Bolton","Oxford","Fulham","Palace","United",
                        "Madrid","Celtic","Wolves","Forest","Hearts",

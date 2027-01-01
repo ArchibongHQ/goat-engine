@@ -141,11 +141,9 @@ const forbiddenText = (text) => {
       joined.length >= 6 ? 3 : 2));
   for (let i = 0; i < words.length; i++) {
     if (words[i].length > 10) continue;
-    if (!'fwsten'.includes(words[i][0])
+    if (!prefixClose(words[i]) && !hit(words[i])
       && !targets.some(([target, limit]) =>
-        editWithin(words[i], target, limit + 1)
-        || editWithin(words[i], target.slice(0, words[i].length), 2)
-        || editWithin(words[i], target.slice(0, words[i].length + 1), 2))
+        editWithin(words[i], target, limit + 1))
       && editWithin(words[i], 'slot', 1) === false
       && editWithin(words[i], 'twelve', 2) === false) {
       continue;
@@ -153,7 +151,7 @@ const forbiddenText = (text) => {
     const stack = [[i, '', 0]];
     while (stack.length) {
       const [j, joined, count] = stack.pop();
-      if (j >= words.length || j > i + 7) continue;
+      if (j >= words.length || j > i + 12) continue;
       const next = joined + words[j];
       if (next.length > 18) continue;
       if (hit(next)) return true;
@@ -163,7 +161,7 @@ const forbiddenText = (text) => {
     const slotStack = [[i, '']];
     while (slotStack.length) {
       const [j, joined] = slotStack.pop();
-      if (j >= slotWords.length || j > i + 7) continue;
+      if (j >= slotWords.length || j > i + 12) continue;
       const next = joined + slotWords[j];
       if (next.length > 8) continue;
       if (next.includes('slot12') || next.includes('510t12')
@@ -184,7 +182,7 @@ const forbiddenText = (text) => {
   };
   for (let i = 0; i < words.length; i++) {
     const feelingLike = editWithin(words[i], 'feeling', 2)
-      || (words[i].length >= 4 && isSubsequence(words[i], 'feeling'));
+      || (words[i].length >= 3 && isSubsequence(words[i], 'feeling'));
     if (!feelingLike) continue;
     for (let j = Math.max(0, i - 3); j <= i + 3; j++) {
       if (j !== i && words[j] && editWithin(words[j], 'lucky', 1)) {
@@ -204,7 +202,7 @@ const HONEST_SIX = new Set(['bolton', 'oxford', 'fulham', 'palace',
   'united', 'madrid', 'celtic', 'wolves', 'forest', 'hearts',
   'galaxy', 'munich', 'market', 'closed', 'before', 'single',
   'double', 'chance', 'steady', 'basket', 'lawful', 'strict',
-  'filled', 'target', 'source', 'within', 'padded', 'rebind',
+  'filled', 'target', 'source', 'within', 'padded', 'rebind', 'strong',
   'county', 'albion', 'dundee', 'mirren', 'pinnacle', 'sharp',
   'oracle', 'arbiter', 'guidance', 'booking', 'script', 'supported',
   'identity', 'completeness', 'strength', 'fotmob', 'totals',
@@ -297,7 +295,8 @@ const LEG_KNOWN = new Set(['event_id', 'eventId', 'fixture', 'home',
   '_main_stamp_present', '_thin_stamp_present', 'devig_method',
   'devig_valid', 'fair_odds', 'historical_repetition_frequency',
   'literal_tier', 'motivation_signal', 'narrative_summary',
-  'probability_label', 'sharp_reason', 'streak_priced_in',]);
+  'probability_label', 'sharp_reason', 'streak_priced_in',
+  'reason', 'repetition_rate', 'repetition_frequency',]);
 const SHARP_KNOWN = new Set(['event_id', 'eventId', 'provider',
   'bookmaker', 'captured_at', 'kickoff', 'market', 'specifier',
   'active', 'outcomes', 'declared_partition', 'target_outcome',
@@ -323,7 +322,7 @@ const CONTAINER_CTX = { legs: 'leg', guidance: 'guidance',
   declared_partition: 'freeArray' };
 const LEG_FREE = new Set(['fixture', 'market', 'outcome',
   'selection', 'specifier', 'home', 'away', 'league',
-  'target_outcome']);
+  'target_outcome', 'reason']);
 const STRICT_FREE = new Set(['family', 'source', 'audit_status',
   'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
   'xg_source', 'sharp_source', 'level', 'arbiter_winner',
@@ -360,7 +359,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
           if (walk(x, 'unknown', depth + 1)) return true;
           continue;
         }
-        if (ctx === 'outcomes') {
+        if (ctx === 'outcomes' || ctx === 'odds') {
           freeTexts.push({ text: k, leg: true });
           if (walk(x, 'structural', depth + 1)) return true;
           continue;
@@ -419,6 +418,49 @@ const bookingCodesRefuse = (slip, rowCode) => {
   }
   return codes.some((c) => c !== rowCode);
 };
+// Structural field validation: stake percentages are bounded,
+// event identity and capture stamps carry their honest shapes,
+// and Cherokee lookalike script in leg text refuses. A known
+// field is not a hiding place for an alias code.
+const structuralRefuse = (slip) => {
+  try {
+    const g = slip && slip.guidance;
+    if (g && typeof g === 'object') {
+      for (const k of ['singles_stake_pct', 'accumulator_stake_pct']) {
+        const v = g[k];
+        const vals = Array.isArray(v) ? v : [v];
+        if (v !== undefined && v !== null
+          && vals.some((x) => !Number.isFinite(x) || x < 0 || x > 100)) {
+          return true;
+        }
+      }
+    }
+    const seen = new Set();
+    const walk = (v, depth) => {
+      if (!v || typeof v !== 'object' || depth > 20 || seen.has(v)) {
+        return false;
+      }
+      seen.add(v);
+      for (const k in v) {
+        if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+        const x = v[k];
+        if ((k === 'event_id' || k === 'eventId')
+          && typeof x === 'string'
+          && ((/^[A-Z0-9]{6}$/.test(x) && /\d/.test(x) && /[A-Z]/.test(x))
+            || /^[A-Z]{3}$/.test(x) || /^\d{3}$/.test(x))) return true;
+        if ((k === 'sharp_captured_at' || k === 'captured_at')
+          && typeof x === 'string'
+          && !/^\d{4}-\d{2}-\d{2}/.test(x)) return true;
+        if (['fixture', 'market', 'outcome', 'selection'].includes(k)
+          && typeof x === 'string'
+          && /[\u13A0-\u13FF\uAB70-\uABBF\u1400-\u167F]/.test(x)) return true;
+        if (walk(x, depth + 1)) return true;
+      }
+      return false;
+    };
+    return walk(slip, 0);
+  } catch { return true; }
+};
 const forbiddenIdentity = (row) => {
   try {
     if (!row || typeof row !== 'object') return true;
@@ -433,7 +475,8 @@ const forbiddenIdentity = (row) => {
         if (leg && typeof leg === 'object') {
           for (const [k, v] of Object.entries(leg)) {
             if (!['sharp_record', 'oracle_pick', 'goat_pick', 'arbiter_scores',
-              'goal_verifier', 'sharp_market_odds'].includes(k)
+              'goal_verifier', 'sharp_market_odds', 'sharp_odds',
+              'evidence_audit', 'engine_selfcheck'].includes(k)
               && v && typeof v === 'object') {
               return true;
             }
@@ -527,7 +570,7 @@ const forbiddenIdentity = (row) => {
       || classifyCodeRefuse(row, rowCode)) {
       return true;
     }
-    return forbiddenText(joined) || forbiddenText(joinedKeys)
+    return structuralRefuse(row) || forbiddenText(joined) || forbiddenText(joinedKeys)
       || forbiddenText(sequence.join(' '));
   } catch { return true; }
 };
@@ -837,8 +880,8 @@ function bookedPopulationInner(board) {
             && (hasAlias || r?.status !== 'NAMED_EXCEPTION'))
           || (EMPTY_ROW_STATUSES.has(r?.status) && hasAlias)));
       const basketCodes = key === 'singles_basket' && !forged
-        && Array.isArray(r?.booking_codes)
-        ? [...new Set(r.booking_codes.filter(
+        && Array.isArray(r?.booking_codes ?? r?.bookingCodes)
+        ? [...new Set((r.booking_codes ?? r.bookingCodes).filter(
             (c) => typeof c === 'string' && BOOKING_CODE.test(c)))]
         : [];
       const extra = basketCodes

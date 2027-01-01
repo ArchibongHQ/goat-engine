@@ -431,3 +431,58 @@ class ReviewRound9(unittest.TestCase):
         html = f.render_featured12_html({"slips": [basket]})
         for code in ("ABC123", "DEF456", "GHI789"):
             self.assertIn(code, html)
+
+
+class ReviewRound10(unittest.TestCase):
+    def leg(self, **extra):
+        leg = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+               "outcome": "Over 1.5", "specifier": "1.5",
+               "bookie_odds": 1.8, "event_id": "sr:match:1234567"}
+        leg.update(extra)
+        return leg
+
+    def row(self, **extra):
+        row = {"key": "single_pick", "status": "BOOKED",
+               "booking_eligible": True,
+               "booking_code": "ABC123", "legs": [self.leg()]}
+        row.update(extra)
+        return row
+
+    def test_honest_nested_leg_blocks(self):
+        for extra in (
+                {"evidence_audit": {"verdict": "SUPPORTED"}},
+                {"engine_selfcheck": {
+                    "evidence_audit": {"verdict": "SUPPORTED"}}},
+                {"arbiter_scores": {"parts": {"oracle": .7, "goat": .69}}},
+                {"sharp_market_odds": {"Over 1.5": 1.8, "Under 1.5": 2.0}},
+                {"reason": "strong home form"},
+                {"repetition_rate": .2}):
+            row = self.row(legs=[self.leg(**extra)])
+            html = f.render_featured12_html({"slips": [row]})
+            self.assertIn("ABC123", html, extra)
+            self.assertFalse(f._forbidden_identity(row), extra)
+            self.assertFalse(f._is_feeling_lucky(row), extra)
+
+    def test_split_identity_and_structural_alias_refuse(self):
+        split = self.row(legs=[self.leg(
+            oracle_pick=self.leg(fixture="Feel v Bolton"),
+            goat_pick=self.leg(fixture="ing Lucky v Oxford"))])
+        bad_rows = [
+            split,
+            self.row(guidance={"singles_stake_pct": 987,
+                               "accumulator_stake_pct": 654}),
+            self.row(legs=[self.leg(event_id="XYZ789")]),
+            self.row(legs=[self.leg(
+                sharp_captured_at="XYZ market today 789")]),
+            self.row(legs=[self.leg(
+                fixture="ᖴᖽᖺᖽᖻ Lucky v Bolton")]),
+        ]
+        for row in bad_rows:
+            html = f.render_featured12_html({"slips": [row]})
+            self.assertNotIn("ABC123", html, row)
+            calls = []
+            f.book_featured12(
+                {"slips": [row]}, lambda l: {"odds": 1.8},
+                lambda chunk: calls.append(chunk) or "ABC123",
+                now=NOW, link_builder=lambda c: "https://x/" + c)
+            self.assertEqual(calls, [], row)
