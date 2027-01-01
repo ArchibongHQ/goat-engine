@@ -312,7 +312,8 @@ def parse_marker(raw, mutant, phase, nonce, returncode):
     if set(marker) != {"schema", "mutant", "phase", "outcome", "label",
                        "exception", "nonce"}:
         return None
-    if (marker["schema"] != 1 or marker["mutant"] != mutant
+    if (type(marker["schema"]) is not int or marker["schema"] != 1
+            or marker["mutant"] != mutant
             or marker["phase"] != phase or marker["nonce"] != nonce):
         return None
     outcome = marker["outcome"]
@@ -431,7 +432,8 @@ def _run_probe(tree, mutant, phase, probe, timeout=120.0):
     payload = json.dumps({"mutant": mutant, "phase": phase,
                           "nonce": nonce, "probe": probe}).encode()
     marker_r, marker_w = os.pipe()
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env = {"PATH": os.environ.get("PATH", ""),
+           "PYTHONDONTWRITEBYTECODE": "1"}
 
     def pin_marker():
         os.dup2(marker_w, 3)
@@ -583,11 +585,10 @@ def _run_probe(tree, mutant, phase, probe, timeout=120.0):
                     cursor = "marker"
     finally:
         selector.close()
-        if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
         returncode = proc.wait()
         for fd in fds.values():
             try:
