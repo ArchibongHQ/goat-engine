@@ -421,11 +421,14 @@ def semantic_checks_for(run_dir, run_date, delivery_ledger_path=None,
             and isinstance(codes_doc, dict) and loadable:
         try:
             import delivery_ledger
+            import pipeline_health as _health
             verdict = delivery_ledger.delivery_completeness(
                 delivery_ledger_path, run_date,
                 board_generated_at=codes_doc.get("generated_at_utc"),
-                expected_channel_kinds=("telegram", "whatsapp",
-                                        "main"))
+                expected_fingerprints=_health._expected_fingerprints(
+                    run_dir, run_date),
+                expected_channel_kinds=("dashboard", "telegram",
+                                        "whatsapp", "main"))
             missing = verdict.get("missing") or []
             named = sorted({
                 "%s/%s (%s)" % (
@@ -434,7 +437,7 @@ def semantic_checks_for(run_dir, run_date, delivery_ledger_path=None,
                     item.get("family"), item.get("status"))
                 for item in missing if isinstance(item, dict)})
             check("delivery_complete", bool(verdict.get("ok")),
-                  "Telegram, WhatsApp, main and Feeling Lucky "
+                  "Dashboard, Telegram, WhatsApp, main and Feeling Lucky "
                   "receipts complete" if verdict.get("ok") else
                   "missing delivery receipts: %s"
                   % (", ".join(named) or "unnamed"))
