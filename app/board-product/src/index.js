@@ -269,6 +269,26 @@ const foldConfusables = (v) => typeof v === 'string'
     (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g, '').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '')
   : v;
+// Shared fail-closed board status: present status that is not
+// published blocks serving. Absent status is the boardFromCodes
+// case and keeps serving.
+export const boardStatusBlocked = (board) => {
+  const status = readField(board, 'status');
+  return status != null && !(typeof status === 'string'
+    && status.trim().toLowerCase() === 'published');
+};
+// Shared Feeling Lucky identity claim: confusable folded,
+// separator tolerant, across every identity field a row carries.
+export const feelingClaimText = (value) => {
+  if (Array.isArray(value)) return value.some(feelingClaimText);
+  if (typeof value !== 'string') return false;
+  return foldConfusables(value).toLowerCase()
+    .replace(/[^a-z0-9]/g, '').includes('feelinglucky');
+};
+export const rowFeelingClaim = (row) => [
+  'category', 'key', 'id', 'slug', 'name', 'display_name',
+  'displayName', 'label'].some(
+  (f) => feelingClaimText(readField(row, f)));
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -899,34 +919,37 @@ export const scrubServedPayload = (root, codes) => {
   return root;
 };
 export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
-  if (!root || typeof root !== 'object' || depth > 12) return out;
-  if (Array.isArray(root)) {
-    for (const v of snapshotRows(root, 512)) {
-      collectBoardCodes(v, depth + 1, out);
-    }
-    return out;
-  }
-  let pairs = [];
-  try { pairs = Object.entries(root); } catch { return out; }
-  for (const [k, v] of pairs) {
-    if (['code', 'bookingCode', 'booking_code', 'shareCode',
-      'share_code', 'reload_code'].includes(k)) {
-      const valid = validBookingCode(v);
-      if (valid) out.add(valid);
-    } else if (['bookingCodes', 'booking_codes'].includes(k)
-        && Array.isArray(v)) {
-      for (const item of snapshotRows(v, 64)) {
-        const valid = validBookingCode(item);
+  const CODE_KEYS = new Set(['code', 'bookingCode', 'booking_code',
+    'shareCode', 'share_code', 'reload_code', 'bookingCodes',
+    'booking_codes']);
+  const LINK_KEYS = new Set(['loadUrl', 'load_url', 'loadURL', 'url',
+    'link', 'href', 'booking_link', 'share_url', 'sportybet_link',
+    'sportyBetLink', 'booking_url', 'shareUrl', 'bookingUrl']);
+  const walk = (value, key, d) => {
+    if (d > 16 || value == null) return;
+    if (typeof value === 'string') {
+      if (CODE_KEYS.has(key)) {
+        const valid = validBookingCode(value);
         if (valid) out.add(valid);
       }
-    } else if (['loadUrl', 'load_url'].includes(k)
-        && typeof v === 'string') {
-      const m = v.match(/shareCode=([A-Z0-9]{6})/);
-      if (m) out.add(m[1]);
-    } else if (v && typeof v === 'object') {
-      collectBoardCodes(v, depth + 1, out);
+      if (LINK_KEYS.has(key) || CODE_KEYS.has(key)) {
+        const m = value.match(/sharecode=([A-Z0-9]{6})/i);
+        if (m) out.add(m[1].toUpperCase());
+      }
+      return;
     }
-  }
+    if (typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const item of snapshotRows(value, 512)) walk(item, key, d + 1);
+      return;
+    }
+    let pairs = [];
+    try { pairs = Object.entries(value); } catch { return; }
+    for (const [k, v] of pairs) {
+      walk(v, CODE_KEYS.has(key) && !LINK_KEYS.has(k) ? 'code' : k, d + 1);
+    }
+  };
+  walk(root, '', depth);
   return out;
 };
 const mixedCodeToken = (t) => typeof t === 'string'
@@ -2467,10 +2490,15 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
-  const boardStatus = typeof readField(payload, 'status') === 'string'
-    ? readField(payload, 'status').trim().toLowerCase() : null;
-  if (['published', 'withheld', 'empty', 'unknown'].includes(boardStatus)) {
-    out.status = boardStatus;
+  const rawBoardStatus = readField(payload, 'status');
+  const boardStatus = typeof rawBoardStatus === 'string'
+    ? rawBoardStatus.trim().toLowerCase() : null;
+  if (boardStatus === 'published') out.status = 'published';
+  else if (rawBoardStatus != null) {
+    // Present status that is not published, including non-string
+    // shapes, fails closed as withheld. Absent status keeps
+    // serving for boardFromCodes boards, which carry no status.
+    out.status = 'withheld';
   }
   const codesDocRaw = readField(payload, 'codes');
   const verdictsDocRaw = readField(payload, 'verdicts');
@@ -2937,18 +2965,20 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 // revealed 3 odds slip; Overnight Odogwu only.
 const SHADOW_IDS = new Set(SHADOW_DEFS.map(([id]) => id));
 export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null } = {}) {
-  const rawStatus = readField(board, 'status');
-  const withheld = rawStatus != null && (typeof rawStatus !== 'string'
-    || rawStatus.trim().toLowerCase() === 'withheld');
+  const withheld = boardStatusBlocked(board);
   const knownTier = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
     && !withheld ? tier : 'free-trial';
-  if (withheld || knownTier !== tier) freeTrialSlip = null;
+  if (withheld || knownTier !== tier
+      || (freeTrialSlip && rowFeelingClaim(freeTrialSlip))) {
+    freeTrialSlip = null;
+  }
   tier = knownTier;
   const rowsOf = (value) => snapshotRows(value, 512);
   const live = new Map();
   for (const row of [...rowsOf(readField(board, 'categories')),
     ...rowsOf(readField(board, 'slips'))]) {
     const category = readField(row, 'category');
+    if (rowFeelingClaim(row)) continue;
     if (typeof category === 'string' && !live.has(category)) live.set(category, row);
   }
   const named = (value) => new Map(rowsOf(value)
@@ -2958,6 +2988,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   const shadow = named(readField(board, 'shadowStripped'));
   const retired = named(readField(board, 'retiredStripped'));
   const preferBooked = (special, liveRow) => {
+    if (special && rowFeelingClaim(special)) special = null;
     if (!special) return liveRow;
     if (validBookingCode(readField(special, 'code'))) return special;
     return validBookingCode(readField(liveRow, 'code')) ? liveRow : special;
@@ -3074,9 +3105,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
 export function dashboard63Surface(board,
   { tier = 'jjc', freeTrialSlip = null } = {}) {
   const known = ['free-trial', 'jjc', 'obong-owo', 'odogwu'].includes(tier)
-    && (readField(board, 'status') == null
-      || (typeof readField(board, 'status') === 'string'
-        && readField(board, 'status').trim().toLowerCase() !== 'withheld'));
+    && !boardStatusBlocked(board);
   const featured = !known || tier === 'free-trial'
     ? emptyFeatured12('free_trial_summary')
     : cleanFeatured12(readField(board, 'featured12'));
@@ -3285,9 +3314,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
           ?? readField(freeTrialSlip, 'aliasTarget') ?? readField(freeTrialSlip, 'alias_target'),
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
-    const revealed = (readField(board, 'status') == null
-      || (typeof readField(board, 'status') === 'string'
-        && readField(board, 'status').trim().toLowerCase() !== 'withheld'))
+    const revealed = !boardStatusBlocked(board)
       && !trialSnap?.aliasOf
       && ![trialSnap?.status, trialSnap?.state].map(normaliseRowState)
         .some((x) => ['alias', 'locked', 'lawful-empty',
@@ -3350,9 +3377,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         ? `${boundLabel(c.label, 'Booked.')} Synthetic fixture code, not bookable.`
         : boundLabel(c.label, 'Booked.'),
     })),
-    selections: (readField(board, 'status') != null
-        && (typeof readField(board, 'status') !== 'string'
-          || readField(board, 'status').trim().toLowerCase() === 'withheld')) ? []
+    selections: boardStatusBlocked(board) ? []
       : snapshotRows(readField(board, 'selections'), 2000)
         .map(publicSelection).filter(Boolean)
         .map((sel) => ({ ...sel,

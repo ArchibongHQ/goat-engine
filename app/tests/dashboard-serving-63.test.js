@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import {
-  BOARD_51_DEFS, FEATURED12_DEFS, boardFromCodes, dashboard51Surface,
+  BOARD_51_DEFS, FEATURED12_DEFS, boardFromCodes, collectBoardCodes,
+  dashboard51Surface, scrubServedPayload,
   dashboard63Surface, sanitizeBoardPayload, signBundle, tierReadModel,
 } from '../board-product/src/index.js';
 import { boardForTier } from '../public-app/board-feed.mjs';
@@ -2114,4 +2115,59 @@ test('130 loadBoard codes list serves all 63, slot 12 booked', async () => {
   assert.equal(rows.filter((r) => r.code).length, 63);
   assert.equal(rows[11].category, 'signed_final_4');
   assert.ok(rows[11].code && rows[11].loadUrl);
+});
+
+test('131 fence variants: status, trial, collect, feeling name', () => {
+  const board = boardFromCodes(codes63());
+  for (const status of [123, true, ['withheld'], {}, 'unknown',
+    'empty']) {
+    const clean = sanitizeBoardPayload({ ...board, status });
+    assert.ok(clean.categories.every((c) => !c.code),
+      JSON.stringify(status));
+    const rm = tierReadModel({ ...board, status }, 'jjc');
+    assert.ok(!rm.slips.some((s) => s.code), JSON.stringify(status));
+  }
+  const feeling = dashboard51Surface({ status: 'published',
+    categories: [{ category: 'goal_rush', name: 'Feeling Lucky',
+      status: 'booked', code: 'TEST08', legs: 3 }] }, { tier: 'jjc' });
+  assert.ok(!feeling.some((r) => r.code === 'TEST08'));
+  for (const shape of [{ bookingCodes: 'TEST09' },
+    { booking_codes: [['TEST09']] },
+    { url: 'https://x.example/?sharecode=TEST09' },
+    { booking_link: 'https://x.example/?shareCode=TEST09' }]) {
+    const codes = collectBoardCodes(shape);
+    assert.ok(codes.has('TEST09'), JSON.stringify(shape));
+    const served = scrubServedPayload(
+      { note: 'hint TEST09 here' }, codes);
+    assert.ok(!JSON.stringify(served).includes('TEST09'));
+  }
+});
+
+test('132 shared status feeling and collect variants', () => {
+  const board = boardFromCodes(codes63());
+  for (const status of ['unknown', 'empty', 'draft']) {
+    const trial = tierReadModel({ ...board, status }, 'free-trial',
+      { freeTrialSlip: { category: 'three_odds', code: 'TEST03',
+        legs: 3 } });
+    assert.ok(!JSON.stringify(trial).includes('TEST03'), status);
+    assert.ok(dashboard51Surface({ ...board, status },
+      { tier: 'jjc' }).every((r) => !r.code), status);
+    assert.ok(dashboard63Surface({ ...board, status },
+      { tier: 'odogwu' }).every((r) => !r.code), status);
+  }
+  for (const shape of [
+    { sportybet_link: 'https://x/?shareCode=TEST09' },
+    { shareUrl: 'https://x/?shareCode=TEST09' },
+    { bookingCodes: { primary: 'TEST09' } },
+    { bookingCodes: [{ code: 'TEST09' }] },
+    { bookingCodes: [[[[['TEST09']]]]] },
+    { code: ['TEST09'] },
+    { url: ['https://x/?shareCode=TEST09'] }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const labelClaim = dashboard51Surface({ status: 'published',
+    categories: [{ category: 'goal_rush', label: 'Feeling Lucky',
+      status: 'booked', code: 'TEST08', legs: 3 }] }, { tier: 'jjc' });
+  assert.ok(!labelClaim.some((r) => r.code === 'TEST08'));
 });
