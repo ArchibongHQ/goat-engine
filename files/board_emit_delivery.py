@@ -21,6 +21,7 @@ import math
 import os
 import re
 import stat
+import unicodedata
 
 import board_emit63
 import board_owner_freeze
@@ -202,18 +203,32 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             "code": entry.get("code"), "link": entry.get("link"),
             "reason": entry.get("reason"),
             "leg_count": row["leg_count"]})
+    claims = {}
+    for row in out_rows:
+        if row["state"] == "booked":
+            if row["code"] in claims:
+                _refuse("duplicate canonical claim for one code; "
+                        "emit refused")
+            claims[row["code"]] = row
+    for row in out_rows:
+        if row["state"] == "alias":
+            target = [r for r in out_rows
+                      if r["row_id"] == row["canonical_row_id"]]
+            if not target or target[0].get("code") != row["code"]:
+                _refuse("alias code disagrees with canonical "
+                        "claim; emit refused")
     doc = {}
     if isinstance(existing, dict) and existing:
         if existing.get("generation_id") != generation_id:
             _refuse("existing codes generation mismatch; "
                     "emit refused")
-        # Allowlist only. Stale or forged fields never ride into
-        # the current generation beside clean 63 rows.
-        keep = ("slips", "booking_manifest", "drop_summary",
-                "drops", "fixture_universe_event_ids",
-                "generated_at_utc")
-        doc = {key: existing[key] for key in keep
-               if key in existing}
+        # Allowlist only, claim surfaces validated. Manifest,
+        # drops and other preserved claim fields drop here;
+        # stale or forged fields never ride into the current
+        # generation beside clean 63 rows.
+        doc = {}
+        if "slips" in existing:
+            doc["slips"] = existing["slips"]
         if isinstance(existing.get("codes"), dict):
             doc["codes_map"] = existing["codes"]
         elif "codes" in existing and not isinstance(
@@ -221,28 +236,61 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             _refuse("existing codes map malformed; emit refused")
         booked_codes = {row["code"] for row in out_rows
                         if row.get("code")}
-        folded = re.sub(r"[^a-z]", "", json.dumps(
-            doc, ensure_ascii=False, default=str).lower())
+        folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
+            "NFKD", json.dumps(doc, ensure_ascii=False,
+                               default=str).lower()).encode(
+                "ascii", "ignore").decode())
         if "feelinglucky" in folded:
             _refuse("preserved codes carry Feeling Lucky; "
                     "emit refused")
+        by_code = {}
+        for row in out_rows:
+            if row.get("code"):
+                by_code.setdefault(row["code"], []).append(row)
+        displays = {row["display_name"] for row in out_rows}
         slips = doc.get("slips")
-        if slips is not None and (
-                not isinstance(slips, list) or any(
-                    not isinstance(slip, dict)
-                    or (slip.get("code")
-                        and slip["code"] not in booked_codes)
-                    for slip in slips)):
-            _refuse("preserved slips disagree with booked rows; "
-                    "emit refused")
+        if slips is not None:
+            if not isinstance(slips, list):
+                _refuse("preserved slips malformed; emit refused")
+            for slip in slips:
+                if not isinstance(slip, dict):
+                    _refuse("preserved slips malformed; "
+                            "emit refused")
+                code = slip.get("code")
+                if code is not None and not isinstance(code, str):
+                    _refuse("preserved slip code malformed; "
+                            "emit refused")
+                if code and code not in booked_codes:
+                    _refuse("preserved slips disagree with "
+                            "booked rows; emit refused")
+                link = slip.get("loadUrl") or slip.get("link")
+                if link and (not code or link !=
+                             booking_links.load_url(code)):
+                    _refuse("preserved slip link forged; "
+                            "emit refused")
+                name = slip.get("display_name")
+                if name is not None and name not in displays:
+                    _refuse("preserved slip name forged; "
+                            "emit refused")
+                if code and name is not None and name not in {
+                        row["display_name"]
+                        for row in by_code.get(code, [])}:
+                    _refuse("preserved slip name disagrees with "
+                            "code owner; emit refused")
         codes_map = doc.get("codes_map")
-        if codes_map is not None and any(
-                not isinstance(key, str)
-                or not isinstance(value, str)
-                or (value and value not in booked_codes)
-                for key, value in codes_map.items()):
-            _refuse("preserved codes map disagrees with booked "
-                    "rows; emit refused")
+        if codes_map is not None:
+            for key, value in codes_map.items():
+                if not isinstance(key, str) \
+                        or not isinstance(value, str) \
+                        or (value and value not in booked_codes):
+                    _refuse("preserved codes map disagrees with "
+                            "booked rows; emit refused")
+                owners = {row["display_name"] for row in
+                          by_code.get(value, [])} if value \
+                    else displays
+                if key not in owners:
+                    _refuse("preserved codes map key forged; "
+                            "emit refused")
     doc.update({"date": board_date, "generation_id": generation_id,
                 "rows": out_rows, "codes": codes})
     return doc
@@ -253,7 +301,13 @@ MAX_ARTEFACT_BYTES = 64 * 1024 * 1024
 
 def _run_dir_ok(run_dir):
     if not isinstance(run_dir, str) or not run_dir.strip() \
-            or "\x00" in run_dir or os.path.islink(run_dir):
+            or "\x00" in run_dir:
+        _refuse("run folder malformed or symlink; refused")
+    # Trailing slash, dot component and symlinked parent
+    # spellings all refuse: normalised absolute path must equal
+    # the real path, same rule the frozen receipt applies.
+    if os.path.normpath(os.path.abspath(run_dir)) != \
+            os.path.realpath(run_dir):
         _refuse("run folder malformed or symlink; refused")
 
 

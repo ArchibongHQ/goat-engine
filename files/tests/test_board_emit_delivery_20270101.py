@@ -154,6 +154,42 @@ class ProducerTest(unittest.TestCase):
                 emit_doc=emit_doc(), booked_rows=booked_rows())
 
 
+    def test_06d_symlink_spellings_and_forged_preserved(self):
+        link = os.path.join(self.dir, "link")
+        os.symlink(self.dir, link)
+        for spelling in (link + "/", link + "/.",
+                         os.path.join(link, "sub")):
+            with self.assertRaises(emit_delivery.EmitRefused):
+                emit_delivery.produce_codes(
+                    spelling, board_date=DATE, generation_id=GEN,
+                    emit_doc=emit_doc(),
+                    booked_rows=booked_rows())
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN, "codes": {},
+                       "slips": [],
+                       "booking_manifest": {
+                           "code": "FORGED1"}}, fh)
+        doc = self.produce()
+        self.assertNotIn("booking_manifest", doc)
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN,
+                       "codes": {"Featured 1": "XYZ789"},
+                       "slips": []}, fh)
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.produce()
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN,
+                       "codes": {"Feeling Lucky": "ABC123"},
+                       "slips": []}, fh)
+        # Diacritic spelling folds to the same refusal.
+        doc = json.load(open(os.path.join(self.dir, "codes.json")))
+        doc["codes"] = {"Féeling Lucky": "ABC123"}
+        json.dump(doc, open(os.path.join(
+            self.dir, "codes.json"), "w"))
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.produce()
+
+
 class DeliveryCallerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
