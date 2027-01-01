@@ -462,5 +462,25 @@ class D37SyntheticOnlyTests(unittest.TestCase):
             for r in reasons))
 
 
+    def test_census_generation_absence_withholds(self):
+        doc = acr.fresh_census(
+            [row("sr:1", covered=True, exact_covered=True)],
+            None, HASHES, True, True)
+        self.assertTrue(doc["withheld"])
+        self.assertIn("generation_missing",
+                      doc["withholding_reasons"])
+        self.assertIn("generation_missing",
+                      acr.withholding_reasons(doc))
+
+    def test_unhashable_forged_reasons_fail_closed(self):
+        import arbiter_producer as producer
+        exc = copy.deepcopy(self.EXCEPTION)
+        exc["reasons"] = [{"x": 1}]
+        self.assertFalse(producer._d37_exception_valid(
+            exc, {"eventId": self.EVENT, "market": "Multiscores",
+                  "outcome": "0:1, 0:2 or 0:3", "odds": 4.91,
+                  "confidence": 16.631, "lb_ev": -0.6166}))
+
+
 if __name__ == "__main__":
     unittest.main()

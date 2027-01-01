@@ -224,7 +224,9 @@ def _valid_named_exception_row(row):
     return bool(isinstance(row, dict) and row.get("event_id")
                 and row.get("exception_code") ==
                 "signed_final_lottery_fence_exception"
-                and reasons and set(reasons) <= _LOTTERY_FENCE_REASONS
+                and isinstance(reasons, list) and reasons
+                and all(isinstance(r, str) for r in reasons)
+                and set(reasons) <= _LOTTERY_FENCE_REASONS
                 and isinstance(ident, dict)
                 and str(ident.get("event_id") or "")
                 == str(row["event_id"]))

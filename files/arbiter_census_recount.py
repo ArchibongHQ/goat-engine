@@ -109,13 +109,10 @@ def fresh_census(final_rows, generation_id, artefact_hashes,
         "rows": rows,
         "counts": counts,
         "exceptions": [r["exception"] for r in rows if r["exception"]],
-        "withheld": bool(
-            booking_allowed is not True or canonical_promoted is not True
-            or any(counts[key] for key in (
-                "uncovered", "unstamped", "mismatched", "synthetic_only",
-                "no_lawful_home"))),
+        "withheld": False,
         "faults": _faults(counts),
     }
+    document["withheld"] = _expected_withheld(document, counts)
     document["withholding_reasons"] = _reasons(document, counts)
     document["census_hash"] = census_hash(document)
     return document
@@ -214,8 +211,10 @@ def recount_census(document):
 
 
 def _expected_withheld(document, counts):
+    generation = document.get("generation_id")
     return bool(
-        document.get("booking_allowed") is not True
+        not isinstance(generation, str) or not generation.strip()
+        or document.get("booking_allowed") is not True
         or document.get("canonical_promoted") is not True
         or any(counts[key] for key in (
             "uncovered", "unstamped", "mismatched", "synthetic_only",
@@ -224,6 +223,9 @@ def _expected_withheld(document, counts):
 
 def _reasons(document, counts):
     reasons = []
+    generation = document.get("generation_id")
+    if not isinstance(generation, str) or not generation.strip():
+        reasons.append("generation_missing")
     if document.get("booking_allowed") is not True:
         reasons.append("booking_allowed_false")
     if document.get("canonical_promoted") is not True:
