@@ -106,7 +106,8 @@ FAMILY12_ROWS = {
 # Peter Stats Best decision, 1 Jan 2027: step floor 1.19, no
 # 5.00 ceiling. Plumbing passes this band to the imported
 # builder for the Stats Best pool only. Family 1 story rows
-# keep the imported band until its conflict is ruled.
+# pass a ruled band with no floor or ceiling under adopted
+# 51 law. Other story families keep the imported band.
 STATS_BEST_STEP_FLOOR = 1.19
 
 _FAMILY_TO_STORY = {
@@ -495,9 +496,32 @@ def _identity(legs):
                      for leg in legs)
 
 
+def _family_leg_lawful(leg):
+    """Bookable recheck: stamps alone never grant eligibility."""
+    if not isinstance(leg, dict):
+        return False
+    if not str(leg.get("eventId") or "").strip():
+        return False
+    odds = _num(leg.get("odds"))
+    chance = _num(leg.get("p_stats"))
+    if odds is None or odds <= 1.0 or chance is None \
+            or not 0.0 < chance <= 1.0:
+        return False
+    book = leg.get("book_as")
+    if not isinstance(book, dict):
+        book = {}
+    return not banned_direction(
+        book.get("market_name") or leg.get("market") or "",
+        book.get("selection_desc") or leg.get("outcome")
+        or leg.get("selection") or "",
+        book.get("specifier") or leg.get("specifier") or "")
+
+
 def _line_record(leg):
     """Printed line identity for the Stats Best step pair."""
-    book = leg.get("book_as") or {}
+    book = leg.get("book_as")
+    if not isinstance(book, dict):
+        book = {}
     return {
         "eventId": str(leg.get("eventId")),
         "fixture": leg.get("fixture"),
@@ -538,16 +562,22 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
                 continue
             if leg.get("story") not in populate or leg.get("thin"):
                 continue
-            if leg.get("senior") is False:
+            if leg.get("senior") is not True:
                 continue
-            if leg.get("p_stats") is None \
-                    or leg.get("p_stats_win") is None:
+            chance = _num(leg.get("p_stats"))
+            win = _num(leg.get("p_stats_win"))
+            if chance is None or win is None \
+                    or not 0.0 < chance <= 1.0 \
+                    or not 0.0 < win <= 1.0:
                 continue
-            book = leg.get("book_as") or {}
+            book = leg.get("book_as")
+            if not isinstance(book, dict):
+                book = {}
             if banned_direction(
                     book.get("market_name") or leg.get("market") or "",
                     book.get("selection_desc")
-                    or leg.get("outcome") or "",
+                    or leg.get("outcome")
+                    or leg.get("selection") or "",
                     book.get("specifier")
                     or leg.get("specifier") or ""):
                 continue
@@ -652,13 +682,26 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                      "grants nothing" if ruling else None)
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
     band = dict(DEFAULT_BAND, **(cfg.pop("band", None) or {}))
-    chosen = list(chosen or [])
+    # Hostile shapes hold by name downstream, never crash the
+    # builder: non-record legs carry no identity and drop here.
+    def _record(leg):
+        leg = dict(leg)
+        if not isinstance(leg.get("book_as"), dict):
+            leg["book_as"] = {}
+        leg["odds"] = _num(leg.get("odds"))
+        return leg
+    chosen = [_record(c) for c in (chosen or [])
+              if isinstance(c, dict)]
+    if legs_all is not None:
+        legs_all = [_record(l) for l in legs_all
+                    if isinstance(l, dict)]
     senior_all = [c for c in chosen if c.get("senior")]
     senior = [c for c in senior_all if not c.get("thin")]
     if nonsenior_chosen is None:
         nonsenior_all = [c for c in chosen if not c.get("senior")]
     else:
-        nonsenior_all = list(nonsenior_chosen)
+        nonsenior_all = [_record(c) for c in nonsenior_chosen
+                         if isinstance(c, dict)]
     nonsenior = [c for c in nonsenior_all if not c.get("thin")]
     exclusion_records = _pool_exclusion_records(
         senior_all, cfg, band)
@@ -863,6 +906,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     # alias the earliest row. Empty with a reason is lawful
     # empty. Mapped population legs are a named exception,
     # never bookable from mapped confidence.
+    seen_family_sets = {}
     for entry in entries:
         row = FAMILY12_ROWS.get(entry["category"])
         if row is None:
@@ -872,6 +916,22 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         entry["board_position"] = position
         entry["section"] = "oracle_native"
         entry["cap"] = cap
+        # Identical leg sets alias one code, earliest row wins,
+        # across every family row, not only the rungs.
+        if entry["legs"] and native_population \
+                and not entry.get("alias_of"):
+            identity = _identity(entry["legs"])
+            if identity in seen_family_sets:
+                entry["alias_of"] = seen_family_sets[identity]
+                entry["empty_reason"] = (
+                    "%d qualified leg(s) but 0 shipped: "
+                    "identical leg set to %s, not booked "
+                    "separately"
+                    % (len(entry["legs"]), entry["alias_of"]))
+                entry["legs"] = []
+                entry["combined_odds"] = None
+            else:
+                seen_family_sets[identity] = entry["category"]
         entry["achieved_count"] = len(entry["legs"])
         entry["shortfall"] = max(0, cap - len(entry["legs"]))
         if entry["category"] == "TOP39_PRICE_ONLY":
@@ -886,10 +946,18 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         elif entry.get("alias_of"):
             entry["state"] = "named_exception"
             entry["booking_eligible"] = False
-        elif entry["legs"] and native_population:
+        elif entry["legs"] and native_population and all(
+                _family_leg_lawful(leg) for leg in entry["legs"]):
             entry["state"] = "bookable"
             entry["booking_eligible"] = True
             entry["booked_surface"] = True
+        elif entry["legs"] and native_population:
+            entry["state"] = "named_exception"
+            entry["booking_eligible"] = False
+            entry["empty_reason"] = (
+                "a leg fails identity, chance or banned "
+                "direction recheck; row held as named "
+                "exception, never bookable on stamps alone")
         elif entry["legs"]:
             entry["state"] = "named_exception"
             entry["booking_eligible"] = False

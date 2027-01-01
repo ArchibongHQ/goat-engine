@@ -195,5 +195,38 @@ class StatsBestStepTest(unittest.TestCase):
                          entry["ranking_basis"].lower())
 
 
+class SecurityBlockRepairTest(unittest.TestCase):
+    def test_identical_set_aliases_across_family_rows(self):
+        entries = by_kind(build([leg("e1", "GOALS", 1.80)]))
+        self.assertEqual(entries["STATS_BEST"]["state"], "bookable")
+        for kind in ("STATS_GOALS", "TOP39_PRICE_ONLY"):
+            self.assertEqual(entries[kind]["state"], "alias", kind)
+            self.assertEqual(entries[kind]["alias_of"],
+                             "STATS_BEST", kind)
+            self.assertFalse(entries[kind]["booking_eligible"],
+                             kind)
+
+    def test_banned_or_unproven_leg_never_bookable(self):
+        banned = leg("e1", "GOALS", 1.90, outcome="Under 2.5")
+        entries = by_kind(build([banned]))
+        self.assertNotEqual(entries["STATS_GOALS"]["state"],
+                            "bookable")
+        no_id = leg(None, "GOALS", 1.80)
+        entries = by_kind(build([no_id]))
+        self.assertNotEqual(entries["STATS_GOALS"]["state"],
+                            "bookable")
+        bad_chance = leg("e2", "GOALS", 1.80, chance=99)
+        entries = by_kind(build([bad_chance]))
+        self.assertNotEqual(entries["STATS_GOALS"]["state"],
+                            "bookable")
+
+    def test_hostile_shapes_do_not_crash(self):
+        chosen = [leg("e1", "GOALS", "1.80"), "junk", None]
+        chosen[0]["book_as"] = "junk"
+        entries = build(chosen, legs_all=["junk", None,
+                                          leg("e1", "BTTS", 1.45)])
+        self.assertTrue(entries)
+
+
 if __name__ == "__main__":
     unittest.main()
