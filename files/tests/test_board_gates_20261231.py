@@ -158,6 +158,26 @@ class BoardGatesTest(unittest.TestCase):
         self.assertNotIn("odds_snapshot_id", rows[0])
         self.assertNotIn("snapshot_id", rows[0]["odds_check"])
 
+    def test_stamp_success_with_arbiter_and_malformed_refused(self):
+        import arbiter_producer as ap
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 31, 21, 45, tzinfo=timezone.utc)
+        rows = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                 "market": "Handicap", "outcome": "Home",
+                 "odds": 1.14,
+                 "odds_retrieved_at": "2026-12-31T21:17:45Z",
+                 "arbiter": {"final_pick": {},
+                             "arbiter_odds_refresh": {}}}]
+        ap.stamp_board_provenance(rows, now=now)
+        self.assertTrue(rows[0]["odds_snapshot_id"].startswith(
+            "acquisition:"))
+        self.assertEqual(
+            rows[0]["arbiter"]["arbiter_odds_refresh"][
+                "snapshot_id"], rows[0]["odds_snapshot_id"])
+        rows[0]["odds_snapshot_id"] = ["forged"]
+        ap.stamp_board_provenance(rows, now=now)
+        self.assertNotIn("odds_snapshot_id", rows[0])
+
     def test_checklist_sha_missing_path_is_none(self):
         import tempfile
         import run_checklist
