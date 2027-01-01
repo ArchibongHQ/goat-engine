@@ -78,6 +78,7 @@ def _is_feeling_lucky(slip):
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
     vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
+    vals+= [_canon_identity(x) for x in str(slip).split() ]
     return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
                for v in vals)
 
@@ -87,6 +88,7 @@ def _identity_conflict(slip):
     key=slip.get("key")
     if not isinstance(key,str) or key not in SLOT: return True
     for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source","channel","product","origin","title","kind","delivery","label"):
+        if f in slip and slip.get(f) is not None and not isinstance(slip.get(f),str): return True
         v=_canon_identity(slip.get(f))
         if v and v!=_canon_identity(key): return True
     section=_canon_identity(slip.get("section"))

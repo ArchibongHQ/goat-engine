@@ -814,7 +814,7 @@ export function cleanFeatured12(raw) {
         const v = canonFeaturedIdentity(readField(slip, f));
         return v.includes('feeling_lucky') || v.includes('whatsapp')
           || (f !== 'name' && v && v !== canonFeaturedIdentity(key))
-          || (f === 'name' && v && !['single_pick_anchor','singles_basket','3_odds_priority','double_pick','steady_5','consensus_8','value_six_ev','goal_rush','xg_edge_6','halves_tempo_6','lottery_ticket_priority','featured_slot_12'].includes(v));
+          || (f === 'name' && v && v !== {single_pick:'single_pick_anchor',singles_basket:'singles_basket','3_odds':'3_odds_priority',double_pick:'double_pick',steady_5:'steady_5',consensus_8:'consensus_8',value_six:'value_six_ev',goal_rush:'goal_rush',xg_edge_6:'xg_edge_6',halves_tempo_6:'halves_tempo_6',lottery_ticket:'lottery_ticket_priority',slot12_pending_category:'featured_slot_12'}[key]);
       })
       || (canonFeaturedIdentity(readField(slip, 'section'))
         && canonFeaturedIdentity(readField(slip, 'section'))
