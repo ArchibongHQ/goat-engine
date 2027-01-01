@@ -197,7 +197,7 @@ class BookerRefuseIfWithheld(unittest.TestCase):
             "board_verification": {
                 "ok": True, "withheld": False,
                 "booking_allowed": True, "failures": []}}
-        arbiter.update(passing_authority_fields())
+        arbiter.update(passing_authority_fields(gen))
         write("arbiter_record.json", arbiter)
         write("suite_result.json", {
             "generation_id": gen, "status": "PASS",

@@ -4731,6 +4731,34 @@ def main(argv=None):
         if isinstance(result.get("repository_slips"), dict):
             result["repository_slips"]["generation_conflict"] = \
                 generation_conflict
+    # The census was first built before generation promotion.
+    # Rebuild it bound to the resolved governing generation so
+    # a promoted board never carries a provisional census.
+    result["generation_id"] = generation_id
+    result["run_dir"] = args.run_dir
+    slips_document["generation_id"] = generation_id
+    result["_canonical_slips_document"] = slips_document
+    try:
+        result["arbiter_fresh_census"] = fresh_census_from_result(
+            result, applied=apply_to_verdicts(result, rows, now=now),
+            now=now, early=args.early)
+        _fresh_reasons = result["arbiter_fresh_census"].get(
+            "withholding_reasons") or []
+        result["arbiter_fresh_census_blocked"] = list(_fresh_reasons)
+        if _fresh_reasons:
+            result["booking_allowed"] = False
+            result["withheld"] = True
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        result["arbiter_fresh_census"] = {
+            "withheld": True,
+            "withholding_reasons": [
+                "census_build_failed:%s" % type(exc).__name__],
+            "rows": [], "counts": {}}
+        result["arbiter_fresh_census_blocked"] = list(
+            result["arbiter_fresh_census"]["withholding_reasons"])
+        result["booking_allowed"] = False
+        result["withheld"] = True
+    result.pop("_canonical_slips_document", None)
     _promotion = promotion_contract(
         result, slips_built,
         generation_conflict if not will_promote or generation_conflict
