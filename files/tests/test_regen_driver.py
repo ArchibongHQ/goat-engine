@@ -155,6 +155,12 @@ class TestRegenDriverWiring(unittest.TestCase):
                         "board_generation.py",
                         "claimed_probability.py", "best40_builder.py",
                         "booking_journal.py",
+                        # Test-change-reason: slip_builder hard
+                        # imports board_emit63 since the exactly
+                        # 63 ordered board rows landed 1 Jan
+                        # 2027, so the fake live dir stages it
+                        # too or the run-folder import dies.
+                        "board_emit63.py",
                         "booking_links.py"):
                 shutil.copy(os.path.join(STAGE, mod),
                             os.path.join(live, mod))
