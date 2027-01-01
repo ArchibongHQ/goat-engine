@@ -1055,9 +1055,6 @@ def _output_row(entry, resolved_row, journal, reload_errors,
                 row["reason"] = record["error"]
         else:
             row["bookable"] = True
-    elif state == "print_only":
-        if row.get("category") == "TOP39_PRICE_ONLY":
-            decision = "benchmark"
     elif state == "held":
         kind = row.get("category")
         slips = journal.get("slips") if type(journal) is dict else None

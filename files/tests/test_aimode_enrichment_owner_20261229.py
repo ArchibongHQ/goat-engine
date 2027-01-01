@@ -416,7 +416,14 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(score_notes)
         self.assertIn("852 import closure", score_notes[-1])
         self.assertIn("916 unique names", score_notes[-1])
-        self.assertEqual(manifest["notes"][-1], score_notes[-1])
+        # Test-change-reason: print-only correction note appended
+        # 1 Jan 2027 after the score matrix note, membership
+        # unchanged, same recount; it is now the last manifest note
+        # and the score matrix note keeps its historical recount.
+        self.assertTrue(manifest["notes"][-1].startswith(
+            "Oracle native booking resolver correction"))
+        self.assertIn("852 import closure", manifest["notes"][-1])
+        self.assertIn("916 unique names", manifest["notes"][-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
