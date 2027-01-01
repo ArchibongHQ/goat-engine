@@ -507,7 +507,7 @@ test('paren field, comment terminator, keyword name leak nothing',
 
 test('primary state and alias survive the served allowlist', () => {
   const legs = [0, 1, 2, 3].map((i) => ({
-    fixture: 'A' + i + ' v B' + i, market: 'Over', bookie_odds: 1.9 }));
+    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }));
   const featured = cleanFeatured12({ slips: [
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
@@ -530,7 +530,7 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
     section: 'featured12', slot: 1, source_key: 'single_pick',
     name: 'Single Pick (Anchor)', status: 'BOOKED',
     booking_code: 'ABC123', booking_reload_exact: true,
-    legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] };
+    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }] };
   const dup = cleanFeatured12({ slips: [claim,
     { ...claim, status: 'EMPTY', booking_code: null, legs: [] }] });
   assert.equal(dup.slips[0].status, 'NAMED_EXCEPTION');
@@ -553,7 +553,7 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
 
 test('alias pointer must name earlier row with same code', () => {
   const legsFor = (n) => [0, 1, 2, 3].slice(0, n).map((i) => ({
-    fixture: 'A' + i + ' v B' + i, market: 'Over', bookie_odds: 1.9 }));
+    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }));
   const claim = (key, slot, name, n, extra = {}) => ({
     key, row_id: 'featured12_' + key, section: 'featured12', slot,
     source_key: key, name, status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,

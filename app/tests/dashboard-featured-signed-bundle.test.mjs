@@ -267,7 +267,7 @@ test('dashboard unknown entitlement tier serves empty featured by name', () => {
       featured12: { slips: [
         { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
           sportybet_link: 'https://evil.example/ABC123',
-          legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
+          legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }] },
       ] } };
     // Unknown, empty and non-string tiers never throw and never
     // unlock: free summary, featured empty named unknown_tier at
