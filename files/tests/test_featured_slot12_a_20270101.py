@@ -871,3 +871,69 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 self.assertIn("TEST09", f.render_featured12_html(
                     {"slips": [row(legs=[leg(**{field: value})])]}))
+
+    def test_round20_split_padded_strict_and_link(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("narrative_summary", "family", "channel", "source",
+                      "sharp_reason", "motivation_signal"):
+            for value in ("AB-CDEFG", "ABCDE-FG", "ABCD-EFG", "ABC-DEFG",
+                          "abc-defg", "Abc-Defg", "ABC.DEFG", "ABC_DEFG",
+                          "abc defg", "abcd efg", "abcde fg", "ab cdefg",
+                          "ABC-DEFg"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for value in ("https://x.example/ABC-DEFg",
+                      "https://x.example/ABC_DEFG"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(
+                    row(sportybet_link=value)))
+
+    def test_round21_link_title_six_folded_level_senior(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for value in ("https://x.example/Abcdef",
+                      "https://x.example/?shareCode=Xyzabc",
+                      "https://x.example/?shareCode=Qwerty",
+                      "Abcdef-g", "Abcdef_g", "Abcdef.g",
+                      "Abcdéfg", "Ａｂｃｄｅｆｇ", "Abc\u200bdefg"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(link=value)))
+        for level in ("Senior", "senior", "Junior", "junior"):
+            with self.subTest(level=level):
+                self.assertIn("TEST09", render(row(legs=[leg(level=level)])))

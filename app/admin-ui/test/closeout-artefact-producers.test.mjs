@@ -1071,3 +1071,48 @@ test('round19 admin honest narrative motivation sharp serve', () => {
       field + ' ' + value);
   }
 });
+
+test('round20 admin split padded strict and link refused', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const field of ['narrative_summary', 'family', 'channel', 'source',
+      'sharp_reason', 'motivation_signal']) {
+    for (const value of ['AB-CDEFG', 'ABC-DEFG', 'abc defg', 'ABC-DEFg']) {
+      assert.equal(produceBookingReceipts(mk([row({
+        legs: [leg({ [field]: value })] })]), reloadRow).ok, false,
+        field + ' ' + value);
+    }
+  }
+  for (const value of ['https://x.example/ABC-DEFg',
+      'https://x.example/ABC_DEFG']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      sportybet_link: value })]), reloadRow).ok, false, value);
+  }
+});
+
+test('round21 admin link title six folded level senior', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const value of ['https://x.example/Abcdef',
+      'https://x.example/?shareCode=Xyzabc', 'Abcdef-g', 'Abcdéfg',
+      'Ａｂｃｄｅｆｇ', 'Abc\u200bdefg']) {
+    assert.equal(produceBookingReceipts(mk([row({ link: value })]),
+      reloadRow).ok, false, value);
+  }
+  for (const level of ['Senior', 'senior', 'Junior', 'junior']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ level })] })]), reloadRow).ok, true, level);
+  }
+});

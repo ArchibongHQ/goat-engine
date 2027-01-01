@@ -168,7 +168,8 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "support","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible"}
-_FRAGMENT_HONEST={"not","proof","bonus","terms","pool","at","and","live","left","legs","only","three",
+_FRAGMENT_HONEST={"not","proof","bonus","terms","empty","today",
+ "shown","ships","code","link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
  "market","single","double","chance","steady","basket","filled",
@@ -321,7 +322,7 @@ def _is_title_word(w):
 def _code_tokens(text):
     return [w for w in re.split(r"[^A-Za-z0-9]+",
             _fold_confusables(str(text))) if w]
-def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
+def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
     """Split alias code among fragments, filler word or not."""
     toks=[t for t in raw_toks if len(t)<=5
           and t.lower() not in ("v","vs")
@@ -333,7 +334,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
             if j>=len(toks) or j>i+7: continue
             stack.append((j+1,joined,count,exempt,abbrev,letter_digit))
             frag=toks[j]
-            if len(frag)>5 or len(joined)+len(frag)>6: continue
+            if len(frag)>5 or len(joined)+len(frag)>(12 if padded else 6): continue
             nxt=joined+frag
             nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
             nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]{1,2}|[0-9]{2,4}",frag) else 0)
@@ -341,7 +342,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
                 (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
                 or frag.lower() in _FRAGMENT_WORDS))
-            if len(nxt)==6 and count>=1 \
+            if (len(nxt)==6 or (padded and len(nxt)>=7)) and count>=1 \
                     and (not pair_only or count==1) \
                     and nxt.lower() not in _HONEST_SIX \
                     and nxt.lower() not in _HONEST_JOINS \
@@ -349,7 +350,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
                     and not (title_exempt and not unknown
                              and nxt_abbrev+nxt_letter_digit==count+1):
                 return True
-            if len(nxt)<6:
+            if len(nxt)<(12 if padded else 6):
                 stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit))
     return False
 def _whole_code_in(toks,unknown,title_exempt):
@@ -379,7 +380,7 @@ _TOP_KNOWN={"key","category","name","status","type","section",
  "product","origin","title","kind","delivery","label",
  "presentation_html"}
 _LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
- "kickoff_iso","kickoff_wat","kickoff","level","family",
+ "kickoff_iso","kickoff_wat","kickoff","level","family","channel",
  "market_family","market","outcome","selection","specifier",
  "bookie_odds","odds","model_prob","confidence",
  "confidence_calibrated","c_hat","raw_prob","p_model",
@@ -505,7 +506,7 @@ def _classify_code_refuse(slip):
         toks=_code_tokens(text)
         if len(toks)>200: return True
         if _whole_code_in(toks,False,is_leg) \
-                or _split_code_in(toks,False,is_leg):
+                or _split_code_in(toks,False,is_leg,False,not is_leg):
             return True
         if is_leg: leg_toks.extend(toks)
     return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
@@ -569,7 +570,8 @@ def _structural_refuse(slip):
             "section","source_key","sourceKey","row_id","rowId"}
         honest_upper={"SUPPORTED","WEAKLY","STRONG","BOLTON",
             "OXFORD","FULHAM","PALACE","UNITED","MADRID","CELTIC",
-            "WOLVES","FOREST","HEARTS","GALAXY","MUNICH","FOTMOB","ORACLE"}
+            "WOLVES","FOREST","HEARTS","GALAXY","MUNICH","FOTMOB","ORACLE",
+            "SENIOR","JUNIOR","TOTALS"}
         seen=set()
         def walk(v,depth,parent=None):
             if not isinstance(v,(dict,list,tuple)) or depth>20 \
@@ -750,15 +752,18 @@ def _forbidden_identity(slip,kind="feeling"):
               "share_url","booking_url"):
         v=slip.get(k)
         if isinstance(v,str):
-            for tok in re.findall(r"\b[A-Za-z0-9]{6,}\b",v):
+            for tok in re.findall(r"[A-Za-z0-9]{6,}",_fold_confusables(v)):
                 if tok.upper()!=str(row_code or "").upper() \
                         and tok.lower() not in _HONEST_SIX \
                         and tok.lower() not in ("sportybet","sharecode") \
-                        and tok.lower() not in _HONEST_LONG \
-                        and (any(c.isdigit() for c in tok)
-                             or len(tok)>6
-                             or not _is_title_word(tok)):
+                        and tok.lower() not in _HONEST_LONG:
                     return True
+            if _split_code_in([t for t in _code_tokens(v)
+                    if t.lower() not in ("https","www","com","ng",
+                    "sportybet","sharecode","example","evil","dashboard",
+                    "featured","booking","slip","load","code","share",
+                    "link","href","url")],False,False,False,True):
+                return True
     keys=[]; budget=[80000,0]; sequence=[]
     values=_identity_region_strings(slip,budget=budget,keys=keys,
                                      sequence=sequence)
