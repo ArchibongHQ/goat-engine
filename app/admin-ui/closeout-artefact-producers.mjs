@@ -264,7 +264,9 @@ function bookedPopulation(board) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
         if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr|pin|ref|info|note)/.test(c)) continue;
         const walk = (x) => {
-          if (typeof x === 'string') {
+          if (typeof x === 'number' && /^[0-9]{6}$/.test(String(x))) {
+            aliasCodes.add(String(x));
+          } else if (typeof x === 'string') {
             for (const m of x.matchAll(/(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])/g)) {
               aliasCodes.add(m[0].toUpperCase());
             }
@@ -273,7 +275,9 @@ function bookedPopulation(board) {
         };
         walk(v);
       }
-      const forged = identityConflict || aliasCodes.size > 1
+      const malformedLegs = Array.isArray(r?.legs)
+        && r.legs.some((l) => !l || typeof l !== 'object');
+      const forged = identityConflict || aliasCodes.size > 1 || malformedLegs
         || (!nonEmpty(key) && hasAlias)
         || (nonEmpty(key) && (!FEATURED12_KEYS.has(key)
           || (key === 'slot12_pending_category'
