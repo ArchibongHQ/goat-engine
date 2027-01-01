@@ -213,13 +213,7 @@ const isFeelingLuckyClaim = (row) => {
     const value = stack.pop();
     nodes += 1;
     if (nodes > 100000) return true;
-    if (typeof value === 'number') {
-      const token = String(value);
-      if (key && /code|share|link|url|href/i.test(key)
-          && /^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
-        return true;
-      }
-    } else if (typeof value === 'string') {
+    if (typeof value === 'string') {
       const text = value.toLowerCase().normalize('NFKD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
@@ -257,7 +251,13 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
     const [value, key] = stack.pop();
     nodes += 1;
     if (nodes > 100000) return true;
-    if (typeof value === 'string') {
+    if (typeof value === 'number') {
+      const token = String(value);
+      if (key && /code|share|link|url|href/i.test(key)
+          && /^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
+        return true;
+      }
+    } else if (typeof value === 'string') {
       for (const match of value.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
         if (!allowed.has(match[1])) return true;
       }
