@@ -164,3 +164,17 @@ class ResidualProbes(unittest.TestCase):
             "legs": []}]})
         self.assertNotIn("ABC123", html)
         self.assertNotIn("Feeling Lucky", html)
+
+class SecurityRereview20270101(unittest.TestCase):
+    def test_render_and_book_alias_refusal(self):
+        forged = {"key": "slot12_pending_category", "name": "Featured Slot 12",
+                  "status": "NAMED_EXCEPTION", "legs": [], "legs_count": 0,
+                  "shortfall_reason": "Code ABC123 https://sportybet.example/ABC123"}
+        html = f.render_featured12_html({"slips": [forged]})
+        self.assertNotIn("ABC123", html)
+        empty = {"key": "goal_rush", "name": "Goal Rush", "status": "EMPTY",
+                 "legs": [], "legs_count": 0, "booking_code": "ABC123",
+                 "sportybet_link": "https://evil.example/ABC123"}
+        html = f.render_featured12_html({"slips": [empty]})
+        self.assertNotIn("ABC123", html)
+        self.assertNotIn("evil.example", html)

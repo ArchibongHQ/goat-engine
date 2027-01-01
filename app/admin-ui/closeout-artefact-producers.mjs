@@ -214,7 +214,8 @@ function bookedPopulation(board) {
       // featured row.
       const aliasFields = ['code', 'booking_code', 'bookingCode',
         'booking_codes', 'bookingCodes', 'loadUrl', 'load_url',
-        'link', 'href', 'url', 'sportybet_link', 'shareCode'];
+        'loadURL', 'link', 'href', 'url', 'sportybet_link',
+        'sportybetLink', 'booking_link', 'shareCode', 'share_code'];
       const hasAlias = aliasFields.some((f) => {
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
@@ -225,13 +226,20 @@ function bookedPopulation(board) {
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
           .toLowerCase().replace('feelinglucky', 'feeling_lucky')
           .replace(/^featured12_/, '') : '';
+      const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
       const identityConflict = ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name'].some((f) => {
           const v = canon(r?.[f]);
           return v.startsWith('feeling_lucky')
             || (f !== 'name' && v && v !== key);
-        });
+        })
+        || (canon(r?.section) && canon(r?.section) !== 'featured12')
+        || (r?.slot !== undefined && r?.slot !== null
+          && r?.slot !== registrySlot)
+        || ['external_dispatch', 'named_exception'].includes(
+          canon(r?.type));
       const forged = identityConflict
+        || (!nonEmpty(key) && hasAlias)
         || (nonEmpty(key) && (!FEATURED12_KEYS.has(key)
           || (key === 'slot12_pending_category'
             && (hasAlias || r?.status !== 'NAMED_EXCEPTION'))

@@ -600,14 +600,14 @@ def rebind_featured(slip,live,now=None):
     elif spec[9] is not None and comb>spec[9]: reason="live rebind combined odds above maximum"
     elif x.get("joint") and joint<x["joint"]: reason="live rebind joint probability below floor"
     if reason:
-        return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
+        return _strip_code_link({**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
-                "booking_eligible":False,"shortfall_reason":reason}
+                "booking_eligible":False,"shortfall_reason":reason})
     status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
-    return {**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
+    return _strip_code_link({**slip,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
             "joint_hit_prob":joint,"slip_ev":sev,"booking_eligible":True,
             "status":status,
-            "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
+            "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])})
 
 def _esc(v):
     return html.escape("" if v is None else str(v))
@@ -623,7 +623,6 @@ def render_featured12_html(board):
             continue
         if _is_named_exception_row(slip):
             slip=_refuse_row(dict(slip),
-              slip.get("shortfall_reason") or
               "Featured slot 12 category not named yet; named exception row, never padded")
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
@@ -633,9 +632,11 @@ def render_featured12_html(board):
           _esc(slip.get("status")),slip.get("legs_count",0),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
-        if slip.get("booking_code"): out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
-        link=str(slip.get("sportybet_link") or "")
-        if link.lower().startswith(("http://","https://")):
+        code=slip.get("booking_code")
+        if slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
+                and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code):
+            out.append('<p>Code %s</p>'%_esc(code))
+            link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:

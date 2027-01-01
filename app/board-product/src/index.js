@@ -729,11 +729,21 @@ export const FEATURED12_DEFS = Object.freeze([
 ].map((row) => Object.freeze(row)));
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
-const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
+const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
-  // Free text must not smuggle a code or link past the allowlist.
-  return t && !codeShaped(t) ? boundText(t, max) : null;
+  // Free text must not smuggle a code or link past the allowlist,
+  // lowercase codes and bare domains included.
+  const lowerCode = (reason
+      ? /\b(code|link|sharecode|url|http|www)\b/.test(t)
+        || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]*(?:$|[^a-z0-9])/.test(t)
+          && /(?:^|[^a-z0-9])[a-z0-9]{6}(?:$|[^a-z0-9])/.test(t)
+      : /^[a-z0-9]{6}$/.test(t)
+        || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
+    || /(?:^|[^a-z0-9])[a-z](?: [a-z]){5}(?:$|[^a-z0-9])/.test(t)
+    || /[a-z]{3}-[a-z]{3}/.test(t)
+    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/.test(t);
+  return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
   ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
@@ -773,12 +783,20 @@ export function cleanFeatured12(raw) {
         combinedOdds: null,
         shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
+    const slotClaim = readField(slip, 'slot');
     const identityConflict = ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
         return v.startsWith('feeling_lucky')
           || (f !== 'name' && v && v !== key);
-      });
+      })
+      || (canonFeaturedIdentity(readField(slip, 'section'))
+        && canonFeaturedIdentity(readField(slip, 'section'))
+          !== 'featured12')
+      || (slotClaim !== undefined && slotClaim !== null
+        && slotClaim !== identity.slot)
+      || ['external_dispatch', 'named_exception'].includes(
+        canonFeaturedIdentity(readField(slip, 'type')));
     const statusRaw = identityConflict ? 'EMPTY'
       : readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
