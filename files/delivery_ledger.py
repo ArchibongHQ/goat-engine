@@ -409,6 +409,13 @@ def _normalise_content(content, source_file=None):
     if raw_hash is not None and canonical is None:
         raise ValueError("malformed content_sha256 %r" % (raw_hash,))
     out["content_sha256"] = canonical
+    raw_source0 = out.get("source_sha256")
+    if raw_source0 is not None:
+        source0 = _canonical_hash(raw_source0)
+        if source0 is None:
+            raise ValueError(
+                "malformed source_sha256 %r" % (raw_source0,))
+        out["source_sha256"] = source0
     if source_file is not None:
         file_hash = proof_for_file(source_file)["content_sha256"]
         raw_source = out.get("source_sha256")
@@ -693,6 +700,37 @@ def init_ledger(path=DEFAULT_LEDGER_PATH):
     return ledger
 
 
+def _entry_identity(key, entry):
+    """(run_date, artifact, label, attempt) when key and present
+    fields agree, else None. Absent fields fall back to the key;
+    present contradictory fields make the entry not count."""
+    try:
+        k_date, k_artifact, k_chat, k_attempt = parse_key(key)
+    except (ValueError, IndexError, TypeError):
+        k_date = k_artifact = k_chat = None
+        k_attempt = 1
+    if entry.get("run_date") and k_date \
+            and entry["run_date"] != k_date:
+        return None
+    if entry.get("artifact") and k_artifact and \
+            _canonical_artifact(entry["artifact"]) \
+            != _canonical_artifact(k_artifact):
+        return None
+    label = entry.get("channel") or entry.get("chat_id")
+    if label and k_chat and _canonical_label(label) \
+            != _canonical_label(k_chat):
+        return None
+    if entry.get("attempt_number") is not None and k_chat:
+        try:
+            if int(entry["attempt_number"]) != k_attempt:
+                return None
+        except (TypeError, ValueError):
+            return None
+    return (entry.get("run_date") or k_date,
+            entry.get("artifact") or k_artifact,
+            label or k_chat, k_attempt)
+
+
 def _family_entries(ledger, run_date, artifact, chat_id):
     """All entries of one send family, oldest first (D-30).
 
@@ -707,7 +745,9 @@ def _family_entries(ledger, run_date, artifact, chat_id):
     for key, entry in entries.items():
         if key == base or key.startswith(base + "|"):
             family.append((key, entry))
-    family.sort(key=lambda kv: kv[1].get("attempt_number", 1))
+    family = [(k, e) for k, e in family
+              if _entry_identity(k, e) is not None]
+    family.sort(key=lambda kv: parse_key(kv[0])[3])
     return family
 
 
@@ -759,7 +799,8 @@ def _later_settled_attempt(ledger, entry_key):
 def _payload_claim_entry(ledger, run_date, artifact, chat_id,
                          payload_hash, generation=None,
                          statuses=(SENT, INTENDED, AMBIGUOUS),
-                         require_artifact=False, prefer_label=None):
+                         require_artifact=False, prefer_label=None,
+                         source_sha256=None):
     """Existing claim for this payload on this channel kind.
 
     Identity is run date, generation, channel kind and payload hash.
@@ -773,6 +814,8 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
     prove it carried different bytes.
     """
     payload_hash = _canonical_hash(payload_hash)
+    source_hash = _canonical_hash(source_sha256)
+    new_identity = {h for h in (payload_hash, source_hash) if h}
     generation = _canonical_generation(generation)
     kind = channel_kind(chat_id)
     family = artifact_family(artifact)
@@ -781,19 +824,18 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
     for key, entry in ledger.get("entries", {}).items():
         if not isinstance(entry, dict):
             continue
-        try:
-            key_date, key_artifact, key_chat, _attempt = parse_key(key)
-        except (ValueError, IndexError):
-            key_date = key_artifact = key_chat = None
-        if (entry.get("run_date") or key_date) != run_date:
+        identity = _entry_identity(key, entry)
+        if identity is None:
             continue
-        entry_artifact = entry.get("artifact") or key_artifact
+        key_date, key_artifact, key_chat, _attempt = identity
+        if key_date != run_date:
+            continue
+        entry_artifact = key_artifact
         if require_artifact and not (
                 _is_withheld_artifact(entry_artifact)
                 and _is_withheld_artifact(artifact)):
             continue
-        entry_channel = entry.get("channel") \
-            or entry.get("chat_id") or key_chat
+        entry_channel = key_chat
         if channel_kind(entry_channel) != kind:
             continue
         entry_generation = _canonical_generation(
@@ -804,8 +846,11 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if entry.get("status") not in statuses:
             continue
         entry_hash = _canonical_hash(entry.get("content_sha256"))
+        entry_identity = {h for h in (
+            entry_hash,
+            _canonical_hash(entry.get("source_sha256"))) if h}
         matched = (
-            (payload_hash and entry_hash == payload_hash)
+            bool(new_identity & entry_identity)
             or (entry_hash is None and family is not None
                 and artifact_family(entry_artifact) == family
                 and not _later_settled_attempt(ledger, key)))
@@ -834,7 +879,8 @@ def _withheld_page_hash_entry(ledger, run_date, artifact,
         require_artifact=True)
 
 def check_before_send(ledger, run_date, artifact, chat_id,
-                      content_sha256=None, generation=None):
+                      content_sha256=None, generation=None,
+                      source_sha256=None):
     """Pre-send dedupe check. Returns (allowed, reason, existing_status).
 
     The check resolves the send family and applies the rules to the
@@ -849,7 +895,7 @@ def check_before_send(ledger, run_date, artifact, chat_id,
     generation = _canonical_generation(generation)
     page_key, page_entry = _payload_claim_entry(
         ledger, run_date, artifact, chat_id, content_sha256,
-        generation=generation,
+        generation=generation, source_sha256=source_sha256,
         statuses=(SENT, INTENDED, AMBIGUOUS, FAILED_TERMINAL)
         if _is_withheld_artifact(artifact) else (SENT, INTENDED, AMBIGUOUS),
         require_artifact=_is_withheld_artifact(artifact))
@@ -935,7 +981,8 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
     allowed, reason, _ = check_before_send(
         ledger, run_date, artifact, chat_id,
         content_sha256=(content or {}).get("content_sha256"),
-        generation=generation)
+        generation=generation,
+        source_sha256=(content or {}).get("source_sha256"))
     if not allowed:
         _, entry = _latest_entry(ledger, run_date, artifact, chat_id)
         _, page_entry = _payload_claim_entry(
@@ -1765,15 +1812,15 @@ def _sent_families(ledger, run_date):
     One named surface must carry every family; split labels never
     union into a complete channel."""
     sent, presentations = {}, {}
-    for entry in (ledger.get("entries") or {}).values():
-        if entry.get("run_date") != run_date \
+    for key, entry in (ledger.get("entries") or {}).items():
+        identity = _entry_identity(key, entry)
+        if identity is None or identity[0] != run_date \
                 or entry.get("status") != SENT:
             continue
-        family = artifact_family(entry.get("artifact"))
+        family = artifact_family(identity[1])
         if family is None:
             continue
-        label = _canonical_label(
-            entry.get("channel") or entry.get("chat_id") or "")
+        label = _canonical_label(identity[2] or "")
         kind = channel_kind(label)
         sent.setdefault(kind, {}).setdefault(label, set()).add(family)
         if kind == "main":
@@ -1909,7 +1956,8 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         if _is_withheld_artifact(artifact)
         else (SENT, INTENDED, AMBIGUOUS),
         require_artifact=_is_withheld_artifact(artifact),
-        prefer_label=channel)
+        prefer_label=channel,
+        source_sha256=(content or {}).get("source_sha256"))
     if page_entry is not None and page_entry.get("status") in (
             INTENDED, AMBIGUOUS):
         raise UnresolvedAttemptError(
@@ -2157,17 +2205,13 @@ def delivery_completeness(ledger_or_path, run_date,
     channels = {}
     for key in sorted(ledger.get("entries", {})):
         entry = ledger["entries"][key]
-        if entry.get("run_date") != run_date:
+        identity = _entry_identity(key, entry)
+        if identity is None or identity[0] != run_date:
             continue
-        try:
-            _date, _artifact, key_chat, attempt = parse_key(key)
-        except (ValueError, IndexError):
-            key_chat = None
-            attempt = 1
-        # Entry fields win over the key: a crafted key must not
-        # union receipts recorded under distinct labels.
-        chat_id = str(entry.get("channel") or entry.get("chat_id")
-                      or key_chat or "unknown")
+        _date, _artifact, key_chat, attempt = identity
+        # Key and present fields must agree: neither a crafted key
+        # nor crafted fields may union distinct surfaces.
+        chat_id = str(key_chat or "unknown")
         chat_id = _canonical_label(chat_id)
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
@@ -2176,8 +2220,8 @@ def delivery_completeness(ledger_or_path, run_date,
                                              "fingerprint_bad": {},
                                              "latest_sent": {},
                                              "withheld_sent": False})
-        family = artifact_family(entry.get("artifact"))
-        if _is_withheld_artifact(entry.get("artifact")) \
+        family = artifact_family(_artifact)
+        if _is_withheld_artifact(_artifact) \
                 and entry.get("status") == SENT:
             when = _parse_time(_entry_time(entry))
             board_at = _parse_time(board_generated_at)
