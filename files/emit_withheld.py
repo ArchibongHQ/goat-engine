@@ -177,7 +177,8 @@ def _record_notice_best_effort(ledger_path, run_date, event_file, note,
         return "deduplicated" if notice.get("deduplicated") else "recorded"
     except Exception as exc:  # noqa: BLE001 - ledger must never lose a WITHHELD
         print("WARNING: could not record WITHHELD notice in ledger %s: %s"
-              % (ledger_path, exc), file=sys.stderr)
+              % (_strip_lowercase_codes(ledger_path),
+                 _strip_lowercase_codes(exc)), file=sys.stderr)
         return "failed: %s" % exc
 
 
@@ -443,6 +444,11 @@ _CODE_WORD_ALLOWLIST = frozenset({
     "oracle", "market", "closed", "during", "season", "window",
     "before", "within", "across", "behind", "around",
     "source", "method", "detail", "counts", "latest",
+    "engine", "bundle", "halves", "scored", "design",
+    "merged", "proven", "remain", "stands", "yields",
+    "aimode", "funnel", "share", "score", "fresh",
+    "priced", "corners", "under", "validate",
+    "cannot", "fields", "wiring", "signed", "verdict",
     "second", "minute", "league", "player", "season"})
 
 
@@ -472,6 +478,8 @@ def _strip_lowercase_codes(text):
         if unescaped == decoded:
             break
         decoded = unescaped
+    decoded = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]",
+                     "", decoded)
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
                   r"(?![A-Za-z0-9])", replace, decoded)
 
@@ -504,6 +512,59 @@ def _sanitise_summary(summary):
         return value
     return {_strip_lowercase_codes(k): clean(v)
             for k, v in summary.items()}
+
+
+def _assert_dynamic_code_free(failing, summary, *texts):
+    """Refuse the page when a dynamic field carries a code shape.
+
+    Stripping evidence would change the pinned unsafe page
+    contract: a code in a dynamic field escalates as
+    WITHHELD_PAGE_UNSAFE with no page sent. Plain gate words and
+    rule references are exempt. The run folder name is stripped
+    separately because a folder segment is not a code.
+    """
+    found = []
+
+    def scan(value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                scan(k)
+                scan(v)
+        elif isinstance(value, (list, tuple)):
+            for v in value:
+                scan(v)
+        elif isinstance(value, str):
+            decoded = value
+            for _ in range(4):
+                unescaped = html.unescape(decoded)
+                if unescaped == decoded:
+                    break
+                decoded = unescaped
+            decoded = re.sub(
+                r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]",
+                "", decoded)
+            for token in re.findall(
+                    r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
+                    r"(?![A-Za-z0-9])", decoded):
+                if token.lower() in _CODE_WORD_ALLOWLIST \
+                        or re.fullmatch(r"rule\d+", token):
+                    continue
+                if any(c.isalpha() for c in token):
+                    found.append(token)
+
+    # Evidence prose is stripped for the page instead of refused,
+    # because plain six letter words are ordinary evidence. The
+    # identifier fields below refuse, so a code there escalates.
+    for item in failing or []:
+        if isinstance(item, dict):
+            scan(item.get("id"))
+    scan(summary)
+    for text in texts:
+        scan(text)
+    if found:
+        raise WithheldPageUnsafeError(
+            "WITHHELD page carries code-like content",
+            tokens=sorted(set(found)))
 
 
 def _fingerprint_files(checklist):
@@ -1064,9 +1125,13 @@ def _withheld_event_state(run_dir, run_date):
             event.get("status") == "fixed":
         return None
     raw = event.get("failing_checks") or []
+    if not isinstance(raw, list):
+        return None
     items = []
     for entry in raw:
-        if isinstance(entry, dict) and entry.get("id"):
+        if isinstance(entry, dict) \
+                and isinstance(entry.get("id"), str) \
+                and entry["id"]:
             items.append(entry)
         elif str(entry).strip():
             items.extend(_code_items([str(entry)],
@@ -1501,7 +1566,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                           "clean verifier record %s does not prove "
                           "an empty no-code board; cannot certify "
                           "what shipped"
-                          % (run_dir, verifier["name"]),
+                          % (_strip_lowercase_codes(run_dir),
+                             _strip_lowercase_codes(verifier["name"])),
                           file=sys.stderr)
                     return 1
         elif (event_state := _withheld_event_state(
@@ -1526,7 +1592,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                 if source is not None]
             if not sources and preflight is None:
                 print("ERROR: no checklist.json in %s; cannot tell "
-                      "what failed" % run_dir, file=sys.stderr)
+                      "what failed" % _strip_lowercase_codes(run_dir),
+                      file=sys.stderr)
                 return 1
             failing = []
             verdict_file = "completeness_coverage_record.json"
@@ -1663,7 +1730,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         failing = [it for it in failing
                    if not _is_booking_pending(it)]
     if not failing:
-        print("no gate failure in %s; nothing withheld" % run_dir)
+        print("no gate failure in %s; nothing withheld"
+          % _strip_lowercase_codes(run_dir))
         return 2
     generation_id, generation_conflict = _generation_state(
         run_dir, run_date, verdict_file)
@@ -1793,16 +1861,21 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         page_path = os.path.join(run_dir, "withheld.html")
         # Render before opening the file: an unsafe page must
         # leave no withheld.html behind for a later send to pick up.
+        _assert_dynamic_code_free(
+            failing, checklist_summary, artifact, fix_note,
+            verdict_file, generation_id)
+        _assert_dynamic_code_free(
+            explicit, None, artifact, fix_note, generation_id)
         page_html = build_withheld_html(
             run_date=run_date,
             run_dir_name=_strip_lowercase_codes(
                 os.path.basename(os.path.abspath(run_dir))),
-            artifact=_strip_lowercase_codes(artifact),
+            artifact=artifact,
             failing=_sanitise_failing(failing),
-            summary=_sanitise_summary(checklist_summary),
-            checklist_path=_strip_lowercase_codes(verdict_file),
-            fix_note=_strip_lowercase_codes(fix_note),
-            generation_id=_strip_lowercase_codes(generation_id) if generation_id else generation_id)
+            summary=checklist_summary,
+            checklist_path=verdict_file,
+            fix_note=fix_note,
+            generation_id=generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
@@ -2003,11 +2076,11 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             run_date=run_date,
             run_dir_name=_strip_lowercase_codes(
                 os.path.basename(os.path.abspath(run_dir))),
-            artifact=_strip_lowercase_codes(artifact),
+            artifact=artifact,
             failing=_sanitise_failing(explicit), summary=None,
             checklist_path="hard_blockers.json",
-            fix_note=_strip_lowercase_codes(fix_note),
-            generation_id=_strip_lowercase_codes(generation_id) if generation_id else generation_id)
+            fix_note=fix_note,
+            generation_id=generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
@@ -2089,7 +2162,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
 def cmd_resolve(run_dir, run_date, superseded_by):
     event_file = _event_path(run_dir, run_date)
     if not os.path.exists(event_file):
-        print("ERROR: no withheld event %s to resolve" % event_file,
+        print("ERROR: no withheld event %s to resolve" % _strip_lowercase_codes(event_file),
               file=sys.stderr)
         return 1
     try:

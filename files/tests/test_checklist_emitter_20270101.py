@@ -480,10 +480,9 @@ class ReviewRound3Tests(unittest.TestCase):
         doc["summary"] = {"abcdef": 1, "FAIL": "abcdef"}
         with open(path, "w") as fh:
             json.dump(doc, fh)
-        self.assertEqual(self._emit(tmp), 0)
-        page = open(os.path.join(tmp, "withheld.html"),
-                    encoding="utf-8").read()
-        self.assertNotIn("abcdef", page)
+        self.assertEqual(self._emit(tmp), 3)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
 
     def test_resolve_early_proof_refused_for_blocker_event(self):
         event = {"verdict_file": "hard_blockers.json",
