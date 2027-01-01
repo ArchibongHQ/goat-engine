@@ -201,7 +201,12 @@ function bookedPopulation(board) {
       const cat = typeof r?.category === 'string'
         ? r.category.toLowerCase().replace(/[^a-z0-9]+/g, '_') : '';
       const forged = cat.includes('feeling_lucky')
-        || cat.includes('feelinglucky');
+        || cat.includes('feelinglucky')
+        || cat.includes('slot12_pending_category')
+        || cat.includes('slot_12_pending_category')
+        || ['name', 'sourceKey', 'source_key', 'channel', 'product',
+          'origin'].some((f) => typeof r?.[f] === 'string'
+          && /feeling|whatsapp|whats_app/i.test(r[f]));
       return [forged ? `forged:${r?.category}` : r?.category,
         r?.code, r?.status, r !== null, r?.legs];
     })),

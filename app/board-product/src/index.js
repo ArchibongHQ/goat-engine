@@ -807,7 +807,8 @@ export function cleanFeatured12(raw) {
     }
     const slotClaim = readField(slip, 'slot');
     const identityConflict = ['source_key', 'sourceKey', 'row_id',
-      'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
+      'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
+      'product', 'origin'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
         return v.includes('feeling_lucky') || v.includes('whatsapp')
           || (f !== 'name' && v && v !== canonFeaturedIdentity(key));

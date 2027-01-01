@@ -68,7 +68,7 @@ def _canon_identity(v):
 
 def _identity_values(slip):
     return [_canon_identity(slip.get(f)) for f in
-      ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source")]
+      ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin")]
 
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
@@ -83,7 +83,7 @@ def _identity_conflict(slip):
     if not isinstance(slip,dict): return True
     key=slip.get("key")
     if not isinstance(key,str) or key not in SLOT: return True
-    for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source"):
+    for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source","channel","product","origin"):
         v=_canon_identity(slip.get(f))
         if v and v!=_canon_identity(key): return True
     section=_canon_identity(slip.get("section"))
@@ -727,7 +727,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             _strip_code_link(slip)
             continue
-        rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
+        legs=[l for l in slip.get("legs") if isinstance(l,dict)] if isinstance(slip.get("legs"),list) else []
+        rebound=rebind_featured({**slip,"legs":legs},{l.get("event_id"):(live_lookup(l) or {}) for l in legs},now=now)
         slip.update(rebound)
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             _strip_code_link(slip)
