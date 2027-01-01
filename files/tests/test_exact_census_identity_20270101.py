@@ -332,7 +332,9 @@ class ReviewBlockTests(unittest.TestCase):
             [census_row(variant_identities=[
                 dict(VARIANT, identity_hash="sha256:" + "e" * 64)])],
             "gen-1", HASHES, True, True)
-        self.assertFalse(acr.recount_census(doc)["ok"])
+        self.assertEqual(doc["counts"]["mismatched"], 1)
+        self.assertTrue(doc["withheld"])
+        self.assertTrue(acr.withholding_reasons(doc))
 
 
 if __name__ == "__main__":

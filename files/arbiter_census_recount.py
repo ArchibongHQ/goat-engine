@@ -510,19 +510,17 @@ def _row_identity_mismatches(row):
             or (row.get("exact_covered")
                 and claim_count < len(claiming)):
         out.append("claiming_categories:%s" % event_id)
-    # Variant-only coverage is synthetic-only by definition.
-    # The flag is re-derived here, never trusted.
-    expected_synthetic = bool(
-        row.get("covered") and not row.get("exact_covered")
-        and row.get("exception") not in CLOSED_EXCEPTIONS)
-    if bool(row.get("synthetic_only")) != expected_synthetic \
-            and not (row.get("synthetic_only")
-                     and row.get("exception") in CLOSED_EXCEPTIONS):
-        # Producer may carry synthetic beside a valid D37
-        # exception only when mismatched also faults; the
-        # lawful D37 row clears synthetic at build.
-        if not row.get("mismatched"):
-            out.append("synthetic_only:%s" % event_id)
+    # Variant-only coverage is synthetic-only by definition,
+    # and exact coverage is never synthetic-only. Those two
+    # directions are re-derived here, never trusted. A
+    # synthetic flag beside no derived coverage is producer
+    # judgement from the population census and stands.
+    if row.get("covered") and not row.get("exact_covered") \
+            and row.get("exception") not in CLOSED_EXCEPTIONS \
+            and not row.get("synthetic_only"):
+        out.append("synthetic_only:%s" % event_id)
+    if row.get("exact_covered") and row.get("synthetic_only"):
+        out.append("synthetic_only:%s" % event_id)
     variant_hashes = []
     for variant in variants:
         if not isinstance(variant, dict):
@@ -667,6 +665,8 @@ def _expected_withheld(document, counts):
         or document.get("canonical_promoted") is not True
         or counts.get("duplicate_finals")
         or not counts.get("finals")
+        or any(_row_identity_mismatches(row)
+               for row in document.get("rows") or [])
         or any(counts[key] for key in (
             "uncovered", "unstamped", "mismatched", "synthetic_only",
             "no_lawful_home")))
@@ -682,6 +682,11 @@ def _reasons(document, counts):
     if document.get("canonical_promoted") is not True:
         reasons.append("canonical_promoted_false")
     reasons.extend(_faults(counts, document.get("rows") or []))
+    for row in document.get("rows") or []:
+        for mismatch in _row_identity_mismatches(row):
+            reason = "census_recount_mismatch:%s" % mismatch
+            if reason not in reasons:
+                reasons.append(reason)
     return reasons
 
 

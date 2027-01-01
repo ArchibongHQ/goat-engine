@@ -4800,6 +4800,9 @@ def fresh_census_from_result(result, applied=None, now=None,
             "census_recount_mismatch:%s" % item
             for item in census["recount"].get("mismatches") or []]
     reasons = list(reasons) + [
+        fault for fault in census.get("faults") or []
+        if fault not in reasons]
+    reasons = list(reasons) + [
         reason for reason in identity_reasons
         if reason not in reasons]
     if generation_mismatch:
