@@ -128,7 +128,10 @@ def _arbiter_and_coverage(run_dir, generation_id):
         "routed": summary.get("judge_routed"),
         "degraded_count": summary.get("deterministic_fallbacks"),
         "judge_claim_allowed": gate.get("judge_claim_allowed"),
-        "label": gate.get("degraded_label") or gate.get("label"),
+        "label": gate.get("degraded_label")
+        or gate.get("label")
+        or ("degraded deterministic Arbiter, no judge claim"
+            if gate.get("degraded") else "Arbiter judge decided"),
     }
     census = doc.get("arbiter_fresh_census")
     if not isinstance(census, dict):
