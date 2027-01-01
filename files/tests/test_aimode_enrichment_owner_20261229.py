@@ -431,7 +431,15 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(freeze_notes)
         self.assertIn("854 import closure", freeze_notes[-1])
         self.assertIn("918 unique names", freeze_notes[-1])
-        self.assertEqual(manifest["notes"][-1], freeze_notes[-1])
+        # Test-change-reason: board emit delivery caller note is
+        # the latest manifest note from 1 Jan 2027 PR 1325.
+        emit_notes = [note for note in manifest["notes"]
+                      if note.startswith(
+                          "Board emit delivery caller")]
+        self.assertTrue(emit_notes)
+        self.assertIn("856 import closure", emit_notes[-1])
+        self.assertIn("920 unique names", emit_notes[-1])
+        self.assertEqual(manifest["notes"][-1], emit_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
