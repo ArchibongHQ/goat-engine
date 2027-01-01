@@ -146,7 +146,7 @@ function featured12Cards(featured){
            }
            const compact = folded.replace(/[^A-Z0-9]/g, '');
            if (compact.length >= 6 && compact.length <= 8
-             && /\d/.test(compact) && /[A-Z]/.test(compact)
+             && /\d/.test(compact) && (/[A-Z]/.test(compact) || /^\d{6}$/.test(compact))
              && !['declared_partition', 'partition', 'outcomes', 'markets']
             .includes(parent)
           && !['fixture', 'market', 'outcome', 'selection',
@@ -157,7 +157,17 @@ function featured12Cards(featured){
                'kickoff_wat', 'board_date', 'date', 'generation_id',
                'generationId'].includes(k)) return true;
          }
-         if (k === 'section' && x !== undefined && x !== null
+         if (depth === 0 && ['id', 'slug', 'source', 'channel', 'product',
+          'origin', 'title', 'kind', 'delivery', 'label', 'name',
+          'category', 'key', 'status', 'type', 'section', 'source_key',
+          'sourceKey', 'row_id', 'rowId'].includes(k)
+          && x !== undefined && x !== null && typeof x !== 'string') return true;
+        if (['presentation_html', 'presentationHtml', 'presentation',
+          'html', 'render_html', 'markup', 'display_html'].includes(k)
+          && x !== undefined && x !== null
+          && (typeof x !== 'string'
+            || /&#x?[0-9a-f]+;/i.test(x))) return true;
+        if (k === 'section' && x !== undefined && x !== null
           && typeof x !== 'string') return true;
         if ((k === 'event_id' || k === 'eventId') && x !== undefined
           && x !== null && typeof x !== 'string') return true;
@@ -209,7 +219,7 @@ function featured12Cards(featured){
            }
          }
          if (['confidence', 'c_hat', 'oracle_prob', 'combined_odds',
-           'legs_count', 'target_legs', 'slip_ev'].includes(k)
+           'legs_count', 'target_legs', 'slip_ev', 'joint_hit_prob', 'jointHitProb', 'combined_xg', 'ev', 'p_win', 'raw_prob', 'fair_odds'].includes(k)
            && x !== undefined && x !== null
            && typeof x !== 'number') return true;
          if (walk(x, depth + 1, k)) return true;
@@ -592,7 +602,12 @@ function featured12Cards(featured){
        .flatMap((e) => codeTokens(e.text))]
     .filter((t) => !/^\d$/.test(t) && !/^(v|vs)$/i.test(t)), rowCode, false, true);
  };
- const bookingCodesRefuse = (slip, rowCode) => {
+ const legTextValid = (v) => typeof v === 'string' && v.trim()
+  && v.length <= 240
+  && !/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/i
+    .test(foldConfusables(v))
+;
+const bookingCodesRefuse = (slip, rowCode) => {
    const snake = slip.booking_codes;
    const camel = slip.bookingCodes;
    if (snake !== undefined && snake !== null
@@ -606,8 +621,7 @@ function featured12Cards(featured){
    if (slip.key === 'singles_basket') {
      const legCount = Array.isArray(slip.legs)
       ? slip.legs.filter((l) => l && typeof l === 'object'
-        && typeof l.fixture === 'string' && l.fixture
-        && typeof l.market === 'string' && l.market
+        && legTextValid(l.fixture) && legTextValid(l.market)
         && Number.isFinite(l.bookie_odds ?? l.odds)
         && (l.bookie_odds ?? l.odds) > 1).length : 0;
      if (codes.length > legCount) return true;
@@ -636,12 +650,12 @@ function featured12Cards(featured){
   if(wholeCodeIn(safeToks,null,false,!reason)||splitCodeIn(safeToks,null,false,!reason))return null;
   return v.trim()||null;
  };
- let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'XYZ789'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
  const dupKeys=new Set();const firstByKey={};
- for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
+ for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category)){const dk=x.key??x.category;if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);

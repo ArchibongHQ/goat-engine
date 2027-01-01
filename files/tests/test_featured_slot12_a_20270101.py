@@ -623,3 +623,48 @@ class ReviewRound12(unittest.TestCase):
             text = render(row(**over))
             self.assertNotIn("TEST09", text)
             self.assertNotIn("123456", text)
+
+    def test_round14_basket_presentation_identity_category(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(rows):
+            return f.render_featured12_html({"slips": rows})
+
+        basket = {"key": "singles_basket", "name": "Singles Basket",
+                  "row_id": "featured12_singles_basket",
+                  "section": "featured12", "slot": 2,
+                  "source_key": "singles_basket",
+                  "type": "individual_codes", "status": "BOOKED",
+                  "booking_code": "TEST09",
+                  "booking_codes": ["TEST09", "TEST08"]}
+        for bad in (leg(fixture="evil.example v Bolton"),
+                    leg(fixture=" ", market=" ")):
+            text = render([dict(basket, legs=[leg(), bad])])
+            self.assertNotIn("TEST08", text)
+        for over in ({"presentation_html": 123456},
+                     {"presentation_html": "&#84;EST09"},
+                     {"joint_hit_prob": "123 456"},
+                     {"section": True}, {"name": 123456},
+                     {"channel": 123456}, {"combined_odds": -123456},
+                     {"legs": [leg(goat_tier_preference=123456)]}):
+            with self.subTest(over=over):
+                self.assertNotIn("TEST09", render([row(**over)]))
+        dup = [row(), {"category": "single_pick", "status": "BOOKED",
+                       "code": "TEST08", "legs": [leg()]}]
+        self.assertNotIn("TEST09", render(dup))
+        many = [row() for _ in range(20000)]
+        self.assertNotIn("TEST09", render(many))

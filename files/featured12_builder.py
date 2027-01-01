@@ -485,6 +485,14 @@ def _classify_code_refuse(slip):
             return True
         if is_leg: leg_toks.extend(toks)
     return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
+def _leg_text_valid(v):
+    """A served leg text: non-blank, bounded, no link or code shape."""
+    if not isinstance(v,str) or not v.strip() or len(v)>240:
+        return False
+    if re.search(r"https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)",
+                 _fold_confusables(v),re.I):
+        return False
+    return True
 def _valid_leg_count(slip):
     legs=slip.get("legs") if isinstance(slip,dict) else None
     if not isinstance(legs,list): return 0
@@ -492,8 +500,8 @@ def _valid_leg_count(slip):
     for leg in legs:
         if not isinstance(leg,dict): continue
         odds=leg.get("bookie_odds",leg.get("odds"))
-        if isinstance(leg.get("fixture"),str) and leg["fixture"] \
-                and isinstance(leg.get("market"),str) and leg["market"] \
+        if _leg_text_valid(leg.get("fixture")) \
+                and _leg_text_valid(leg.get("market")) \
                 and isinstance(odds,(int,float)) \
                 and not isinstance(odds,bool) and odds>1:
             count+=1
@@ -558,7 +566,7 @@ def _structural_refuse(slip):
                         return True
                     compact=re.sub(r"[^A-Z0-9]","",folded)
                     if 6<=len(compact)<=8 and any(c.isdigit() for c in compact) \
-                            and any(c.isalpha() for c in compact) and parent not in (
+                            and (any(c.isalpha() for c in compact) or compact.isdigit() and len(compact)==6) and parent not in (
                             "declared_partition","partition","outcomes","markets") and k not in (
                             "fixture","market","outcome","selection",
                             "shortfall_reason","shortfallReason",
@@ -568,6 +576,19 @@ def _structural_refuse(slip):
                             "captured_at","kickoff_iso","kickoff_wat",
                             "board_date","date","generation_id","generationId"):
                         return True
+                if depth==0 and k in ("id","slug","source","channel",
+                        "product","origin","title","kind","delivery",
+                        "label","name","category","key","status","type",
+                        "section","source_key","sourceKey","row_id",
+                        "rowId") and x is not None \
+                        and not isinstance(x,str):
+                    return True
+                if k in ("presentation_html","presentationHtml",
+                        "presentation","html","render_html","markup",
+                        "display_html") and x is not None and (
+                        not isinstance(x,str)
+                        or re.search(r"&#x?[0-9a-f]+;",x,re.I)):
+                    return True
                 if k=="section" and x is not None \
                         and not isinstance(x,str):
                     return True
@@ -623,7 +644,10 @@ def _structural_refuse(slip):
                         return True
                 if k in ("confidence","c_hat","oracle_prob",
                          "combined_odds","legs_count","target_legs",
-                         "slip_ev") and x is not None \
+                         "slip_ev","joint_hit_prob","jointHitProb",
+                         "combined_xg","ev","p_win","raw_prob",
+                         "fair_odds") \
+                        and x is not None \
                         and not isinstance(x,(int,float)):
                     return True
                 if walk(x,depth+1,k): return True
@@ -1396,7 +1420,7 @@ def _duplicate_disagree_keys(slips):
     first={}; dup=set()
     for slip in slips or []:
         if not isinstance(slip,dict): continue
-        key=slip.get("key")
+        key=slip.get("key") or slip.get("category")
         if key not in SLOT: continue
         if key in first:
             try:
@@ -1411,6 +1435,9 @@ def _duplicate_disagree_keys(slips):
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
+    if not isinstance(slips,list) or len(slips)>256:
+        return ('<section class="featured12"><h2>Featured 12</h2>'
+                '<p>Unavailable. No code.</p></section>')
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen_keys=set(); dup_keys=_duplicate_disagree_keys(slips)
     for slip in slips:

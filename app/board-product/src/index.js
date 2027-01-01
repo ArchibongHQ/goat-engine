@@ -1141,6 +1141,11 @@ const classifyCodeRefuse = (slip, rowCode) => {
       .flatMap((e) => codeTokens(e.text))]
     .filter((t) => !/^\d$/.test(t) && !/^(v|vs)$/i.test(t)), rowCode, false, true);
 };
+const legTextValid = (v) => typeof v === 'string' && v.trim()
+  && v.length <= 240
+  && !/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/i
+    .test(foldConfusables(v))
+;
 const bookingCodesRefuse = (slip, rowCode) => {
   const snake = slip.booking_codes;
   const camel = slip.bookingCodes;
@@ -1155,8 +1160,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
   if (slip.key === 'singles_basket') {
     const legCount = Array.isArray(slip.legs)
       ? slip.legs.filter((l) => l && typeof l === 'object'
-        && typeof l.fixture === 'string' && l.fixture
-        && typeof l.market === 'string' && l.market
+        && legTextValid(l.fixture) && legTextValid(l.market)
         && Number.isFinite(l.bookie_odds ?? l.odds)
         && (l.bookie_odds ?? l.odds) > 1).length : 0;
     if (codes.length > legCount) return true;
@@ -1212,7 +1216,7 @@ const structuralRefuse = (slip) => {
           }
           const compact = folded.replace(/[^A-Z0-9]/g, '');
           if (compact.length >= 6 && compact.length <= 8
-            && /\d/.test(compact) && /[A-Z]/.test(compact)
+            && /\d/.test(compact) && (/[A-Z]/.test(compact) || /^\d{6}$/.test(compact))
             && !['declared_partition', 'partition', 'outcomes', 'markets']
             .includes(parent)
           && !['fixture', 'market', 'outcome', 'selection',
@@ -1223,6 +1227,16 @@ const structuralRefuse = (slip) => {
               'kickoff_wat', 'board_date', 'date', 'generation_id',
               'generationId'].includes(k)) return true;
         }
+        if (depth === 0 && ['id', 'slug', 'source', 'channel', 'product',
+          'origin', 'title', 'kind', 'delivery', 'label', 'name',
+          'category', 'key', 'status', 'type', 'section', 'source_key',
+          'sourceKey', 'row_id', 'rowId'].includes(k)
+          && x !== undefined && x !== null && typeof x !== 'string') return true;
+        if (['presentation_html', 'presentationHtml', 'presentation',
+          'html', 'render_html', 'markup', 'display_html'].includes(k)
+          && x !== undefined && x !== null
+          && (typeof x !== 'string'
+            || /&#x?[0-9a-f]+;/i.test(x))) return true;
         if (k === 'section' && x !== undefined && x !== null
           && typeof x !== 'string') return true;
         if ((k === 'event_id' || k === 'eventId') && x !== undefined
@@ -1275,7 +1289,9 @@ const structuralRefuse = (slip) => {
           }
         }
         if (['confidence', 'c_hat', 'oracle_prob', 'combined_odds',
-          'legs_count', 'target_legs', 'slip_ev'].includes(k)
+          'legs_count', 'target_legs', 'slip_ev', 'joint_hit_prob',
+          'jointHitProb', 'combined_xg', 'ev', 'p_win', 'raw_prob',
+          'fair_odds'].includes(k)
           && x !== undefined && x !== null
           && typeof x !== 'number') return true;
         if (walk(x, depth + 1, k)) return true;
@@ -1513,7 +1529,17 @@ export function cleanFeatured12(raw) {
   }
   for (const rawSlip of snapshotRows(rawSlips, 256)) {
     let slip;
-    try { slip = JSON.parse(JSON.stringify(rawSlip)); }
+    try {
+      if (rawSlip && typeof rawSlip === 'object'
+        && (Object.keys(rawSlip).length > 100
+          || (() => { const d = Object.getOwnPropertyDescriptor(
+            rawSlip, 'guidance');
+            return d && d.value && typeof d.value === 'object'
+              && Object.keys(d.value).length > 50; })())) {
+        slip = { key: readField(rawSlip, 'key')
+          ?? readField(rawSlip, 'category'), note: 'XYZ789' };
+      } else slip = JSON.parse(JSON.stringify(rawSlip));
+    }
     catch {
       const badKey = readField(rawSlip, 'key')
         ?? readField(rawSlip, 'category');
