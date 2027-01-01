@@ -514,7 +514,7 @@ def _banned_text(text):
             " no " in low or " ng " in low):
         return True
     if "correct score" in low:
-        compact = low.replace(" ", "")
+        compact = "".join(low.split())
         if any(t in compact for t in (
                 "0:0", "0-0", "00:00", "0/0",
                 "nil-nil", "nilnil")):
@@ -580,6 +580,9 @@ def _family_leg_lawful(leg):
     if lawful_exception:
         fields = [(m, strip_exception(o), sp)
                   for m, o, sp in fields]
+        fields += [(m, o.lower().replace(
+            "both halves under 1.5", " "), sp)
+            for m, o, sp in fields]
     if any(banned_direction(m, o, sp)
            for m, o, sp in fields if m or o):
         return False
@@ -588,7 +591,9 @@ def _family_leg_lawful(leg):
              str(leg.get("outcome") or ""),
              str(leg.get("selection") or "")]
     if lawful_exception:
-        texts = [strip_exception(t) for t in texts]
+        texts = [strip_exception(t) for t in texts] + [
+            t.lower().replace("both halves under 1.5", " ")
+            for t in texts]
     return not any(_banned_text(t) for t in texts if t)
 
 

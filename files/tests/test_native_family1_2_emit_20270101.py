@@ -388,5 +388,34 @@ class ReviewRepairFiveTest(unittest.TestCase):
                                 "bookable", text)
 
 
+class ReviewRepairSixTest(unittest.TestCase):
+    def test_banned_split_around_exception_refused(self):
+        base = leg("e1", "HALVES", 1.80,
+                   market="Both Halves Under 1.5",
+                   outcome="No", specifier="")
+        for field, text in (
+                ("selection",
+                 "Both Teams To Score Both Halves Under 1.5 No"),
+                ("outcome",
+                 "Both Teams To Score Both Halves Under 1.5 No"),
+                ("key",
+                 "Both Teams To Score|Both Halves Under 1.5|No")):
+            bad = dict(base)
+            bad[field] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", field)
+        entries = by_kind(build([base]))
+        self.assertEqual(entries["STATS_BEST"]["state"],
+                         "bookable")
+
+    def test_correct_score_tab_spelling_refused(self):
+        bad = leg("e1", "GOALS", 1.80)
+        bad["selection"] = "Correct Score 0\t-\t0"
+        entries = by_kind(build([bad]))
+        self.assertNotEqual(entries["STATS_BEST"]["state"],
+                            "bookable")
+
+
 if __name__ == "__main__":
     unittest.main()
