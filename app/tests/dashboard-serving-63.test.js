@@ -1818,14 +1818,14 @@ test('122 fused middle pieces and final served payload split scrub', () => {
       explanation: { story: 'ABC', missing: ['123'] } }],
     slips: [{ category: 'steady_2', status: 'booked', code: 'ABC123',
       legs: 3, label: 'Booked.' },
-    { category: 'three_odds', status: 'booked', code: 'XYZ789',
+    { category: 'three_odds', status: 'booked', code: 'TEST06',
       legs: 3, label: 'ABC', shortfall: '123' }],
     freeTrialSlip: { category: 'three_odds', status: 'booked',
-      code: 'XYZ789', legs: 3, label: 'ABC', shortfall: '123' },
+      code: 'TEST06', legs: 3, label: 'ABC', shortfall: '123' },
     earlyOvernight: { category: 'overnight', status: 'booked',
       code: 'ABC123', legs: 3, label: 'ABC', shortfall: '123' } },
   'odogwu', { freeTrialSlip: { category: 'three_odds',
-    status: 'booked', code: 'XYZ789', legs: 3, label: 'ABC' } });
+    status: 'booked', code: 'TEST06', legs: 3, label: 'ABC' } });
   const text = JSON.stringify(view);
   assert.ok(!text.includes('form ABC today'));
   assert.ok(!text.includes('form 123 today'));
