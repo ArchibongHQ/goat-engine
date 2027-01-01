@@ -179,7 +179,7 @@ def _record_notice_best_effort(ledger_path, run_date, event_file, note,
         print("WARNING: could not record WITHHELD notice in ledger %s: %s"
               % (_strip_lowercase_codes(ledger_path),
                  _strip_lowercase_codes(exc)), file=sys.stderr)
-        return "failed: %s" % exc
+        return "failed: %s" % _strip_lowercase_codes(exc)
 
 
 def _now_iso():
@@ -478,7 +478,7 @@ def _strip_lowercase_codes(text):
         if unescaped == decoded:
             break
         decoded = unescaped
-    decoded = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]",
+    decoded = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]",
                      "", decoded)
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
                   r"(?![A-Za-z0-9])", replace, decoded)
@@ -541,7 +541,7 @@ def _assert_dynamic_code_free(failing, summary, *texts):
                     break
                 decoded = unescaped
             decoded = re.sub(
-                r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]",
+                r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]",
                 "", decoded)
             for token in re.findall(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
@@ -1864,8 +1864,6 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         _assert_dynamic_code_free(
             failing, checklist_summary, artifact, fix_note,
             verdict_file, generation_id)
-        _assert_dynamic_code_free(
-            explicit, None, artifact, fix_note, generation_id)
         page_html = build_withheld_html(
             run_date=run_date,
             run_dir_name=_strip_lowercase_codes(
@@ -2072,6 +2070,9 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     }
     _atomic_write_json(event_file, event)
     try:
+        _assert_dynamic_code_free(
+            explicit, None, artifact, fix_note,
+            "hard_blockers.json", generation_id)
         page_html = build_withheld_html(
             run_date=run_date,
             run_dir_name=_strip_lowercase_codes(
@@ -2254,7 +2255,8 @@ def cmd_record_attempt(run_dir, run_date, note):
     event_file = _event_path(run_dir, run_date)
     if not os.path.exists(event_file):
         print("ERROR: no withheld event %s to record an attempt on"
-              % event_file, file=sys.stderr)
+              % _strip_lowercase_codes(event_file),
+              file=sys.stderr)
         return 1
     try:
         event = _load_event(event_file)
