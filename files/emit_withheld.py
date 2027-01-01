@@ -55,6 +55,7 @@ recorded in the event's ``ledger_notice`` field instead.
 import argparse
 import hashlib
 import html
+import unicodedata
 import json
 import os
 import re
@@ -349,6 +350,28 @@ def _booking_record_names(run_dir):
                  or name.startswith("early_booking"))]
 
 
+def _normalise_scan_text(text):
+    """Decode entities and remove invisible format characters.
+
+    A code split by a zero width, bidi, tag, selector or other
+    format character renders as one readable token, so scan and
+    strip copies remove every Unicode format character plus the
+    default ignorable selectors and joiners before matching.
+    """
+    decoded = str(text or "")
+    for _ in range(4):
+        unescaped = html.unescape(decoded)
+        if unescaped == decoded:
+            break
+        decoded = unescaped
+    return "".join(
+        ch for ch in decoded
+        if unicodedata.category(ch) != "Cf"
+        and not (0xFE00 <= ord(ch) <= 0xFE0F)
+        and not (0xE0100 <= ord(ch) <= 0xE01EF)
+        and ord(ch) not in (0x034F, 0x061C, 0x180E))
+
+
 def _assert_page_code_free(page_html):
     """Refuse a withheld page carrying a code or slip link.
 
@@ -363,6 +386,7 @@ def _assert_page_code_free(page_html):
     text = re.sub(r"<(style|script)\b.*?</\1>", " ", page_html,
                   flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<[^>]+>", " ", text)
+    text = _normalise_scan_text(text)
     if "sportybet" in page_html.lower():
         found.append("sportybet-link")
     if re.search(r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])"
@@ -472,14 +496,7 @@ def _strip_lowercase_codes(text):
     # Underscore counts as a separator here because the page
     # builder renders it as a space, which would otherwise
     # expose a six character folder-name segment as a token.
-    decoded = str(text or "")
-    for _ in range(4):
-        unescaped = html.unescape(decoded)
-        if unescaped == decoded:
-            break
-        decoded = unescaped
-    decoded = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]",
-                     "", decoded)
+    decoded = _normalise_scan_text(text)
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
                   r"(?![A-Za-z0-9])", replace, decoded)
 
@@ -534,15 +551,7 @@ def _assert_dynamic_code_free(failing, summary, *texts):
             for v in value:
                 scan(v)
         elif isinstance(value, str):
-            decoded = value
-            for _ in range(4):
-                unescaped = html.unescape(decoded)
-                if unescaped == decoded:
-                    break
-                decoded = unescaped
-            decoded = re.sub(
-                r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]",
-                "", decoded)
+            decoded = _normalise_scan_text(value)
             for token in re.findall(
                     r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
                     r"(?![A-Za-z0-9])", decoded):

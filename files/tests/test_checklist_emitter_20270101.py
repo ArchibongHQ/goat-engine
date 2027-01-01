@@ -580,6 +580,13 @@ class ReviewRound3Tests(unittest.TestCase):
             self.assertEqual(emit_withheld.main(
                 [tmp, "--run-date", "abcdef"]), 1)
 
+    def test_invisible_split_code_stripped(self):
+        for splitter in ("\u061c", "\U000e0020", "\u034f",
+                         "\ufe0f"):
+            cleaned = emit_withheld._strip_lowercase_codes(
+                "abc" + splitter + "def")
+            self.assertNotIn("abcdef", cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()
