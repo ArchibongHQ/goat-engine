@@ -1556,3 +1556,43 @@ test('105 board split trimmer coverage event provenance', () => {
   'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('106 split cue any pieces duplicates order', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'ion',
+      shortfall: 'cat' }],
+    selections: [{ story: 'ver' }, { pick: 'ifi' }, { pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const dup = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'k',
+      shortfall: 'o' }],
+    selections: [{ story: 'b' }, { story: 'o' }, { pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(dup)));
+});
+
+test('107 synonyms embedded orphan punctuation', () => {
+  for (const cue of ['locator', 'qr', 'handle', 'tag', 'badge', 'cipher',
+    'combination', 'wallet', 'account', 'parlay', 'accumulator', 'totp',
+    'magiclink', 'gift-card', 'pass.', 'xvoucher', 'vouc0her']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('108 board split cue after many filler words', () => {
+  const fixtures = [];
+  for (let i = 0; i < 66; i += 1) {
+    const w = `q${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + (Math.floor(i / 26) % 26))}x`;
+    fixtures.push({ eventId: `sr:match:${i + 1}`, home: w, away: `${w}y`,
+      league: `${w}z`, rationale: 'plain' });
+  }
+  fixtures.push({ eventId: 'sr:match:99', home: 'her', away: 'vouc',
+    league: 'teston', rationale: 'plain' });
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures,
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});

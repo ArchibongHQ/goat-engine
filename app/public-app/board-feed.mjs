@@ -996,8 +996,12 @@ const codePhrasing = (t) => {
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
     'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment'];
+    'activation', 'giftcard', 'wager', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
+    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
+    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
+    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
+    'biometric', 'acknowledgement'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -1173,7 +1177,11 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const splitPieces = splitTexts
     .filter((t) => typeof t === 'string')
     .flatMap((t) => t.toLowerCase().split(/[^a-z]+/).filter(Boolean))
-    .filter((w) => w.length <= 11);
+    .filter((w) => w.length <= 11
+      && !['empty', 'today', 'clean', 'legs', 'qualified', 'ships',
+        'never', 'padded', 'booked', 'lottery', 'ticket', 'long', 'slip',
+        'honest', 'hit', 'rate', 'low', 'plain', 'strong', 'home', 'form']
+        .includes(w));
   let boardSplitCue = false;
   for (let i = 0; i < splitPieces.length; i += 1) {
     let acc = '';
@@ -1190,8 +1198,13 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
       'number', 'digits', 'sequence', 'link', 'confirmation',
       'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice',
-      'transaction', 'activation', 'giftcard', 'wager', 'bet', 'stake',
-      'permit', 'admission', 'boarding', 'checkout', 'payment', 'id'];
+      'transaction', 'activation', 'giftcard', 'wager', 'stake',
+      'permit', 'admission', 'boarding', 'checkout', 'payment', 'locator',
+      'qr', 'handle', 'tag', 'badge', 'stamp', 'seal', 'cipher',
+      'combination', 'combo', 'wallet', 'account', 'member', 'guest',
+      'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
+      'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
+      'biometric', 'acknowledgement', 'id'];
     let partials = new Set(['']);
     for (const w of splitPieces) {
       const next = new Set(partials);
@@ -1202,15 +1215,22 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       }
       partials = next;
     }
-    const uniq = [...new Set(splitPieces)].slice(0, 200);
-    for (const a of uniq) for (const b of uniq) {
-      if (a !== b && stemList.includes(a + b)) boardSplitCue = true;
-      for (const c of uniq) {
-        if (c !== a && c !== b && stemList.includes(a + b + c)) {
-          boardSplitCue = true;
+    const counts = new Map();
+    for (const w of splitPieces) counts.set(w, (counts.get(w) ?? 0) + 1);
+    const canSegment = (stem) => {
+      const go = (pos, used) => {
+        if (pos === stem.length) return used.length > 1;
+        for (let end = pos + 1; end <= stem.length; end += 1) {
+          const piece = stem.slice(pos, end);
+          const have = counts.get(piece) ?? 0;
+          const taken = used.filter((x) => x === piece).length;
+          if (have > taken && go(end, [...used, piece])) return true;
         }
-      }
-    }
+        return false;
+      };
+      return go(0, []);
+    };
+    if (stemList.some(canSegment)) boardSplitCue = true;
   }
   if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'
       && /[a-z]{6,}/i.test(t)))

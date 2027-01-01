@@ -453,8 +453,12 @@ const codePhrasing = (t) => {
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
     'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment'];
+    'activation', 'giftcard', 'wager', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
+    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
+    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
+    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
+    'biometric', 'acknowledgement'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -875,8 +879,12 @@ const cleanAliasTarget = (value) => {
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
     'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment'];
+    'activation', 'giftcard', 'wager', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
+    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
+    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
+    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
+    'biometric', 'acknowledgement'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1548,7 +1556,8 @@ export function sanitizeBoardPayload(payload) {
     ...FEATURED12_DEFS.map(([, n]) => n)]);
   const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is (a strict positive-value view\. Empty stays empty, never padded\. Chance is judgement until calibration proof|not served on this tier or board state\. Nothing is padded)\.|Feeling Lucky is sent on WhatsApp once daily\. It is never served in the app or dashboard\.|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract \([a-z0-9-]+\)\. Reported here with code stripped because this copy did not arrive as a served row\.|Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it\. It stays visible for 24 hours, then disappears\.)$/;
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
-    'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId']);
+    'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
+    'aliasOf', 'alias_of', 'aliasTarget', 'alias_target']);
   const entries = [];
   const collect = (value, key = '', parent = null, path = []) => {
     if (typeof value === 'string') {
@@ -1586,13 +1595,21 @@ export function sanitizeBoardPayload(payload) {
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
     'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment'];
+    'activation', 'giftcard', 'wager', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
+    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
+    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
+    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
+    'biometric', 'acknowledgement'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
     .some((w) => w.includes('code') || w.includes('book')
-      || stems.some((stem) => w.startsWith(stem)));
+      || stems.some((stem) => w.startsWith(stem)
+        || (stem.length >= 4 && w.includes(stem))
+        || w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? d))
+          .includes(stem)
+        || w.replace(/[0-9]/g, '').includes(stem)));
   const isPayload = (value) => wordsOf(value)
     .some((w) => w.length >= 6
       && !stems.some((stem) => w.startsWith(stem)));
@@ -1629,7 +1646,7 @@ export function sanitizeBoardPayload(payload) {
       if (contributors.length && (stems.includes(joined) || joined === 'id')) {
         splitCue = true;
         for (const c of [...contributors, e]) {
-          if (!c.path.some((x) => ['rationale', 'name', 'display_name'].includes(x))) {
+          if (!c.path.some((x) => ['rationale', 'name', 'display_name', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target'].includes(x))) {
             splitContributors.add(c);
           }
         }
@@ -1641,30 +1658,31 @@ export function sanitizeBoardPayload(payload) {
     partials = next;
   }
   {
-    const words = [...new Set(allWords.map((x) => x.w))].slice(0, 200);
-    const checkJoin = (joined, contributors) => {
-      if (stems.includes(joined) || joined === 'id') {
-        splitCue = true;
-        for (const c of contributors) {
-          if (!c.path.some((x) => ['rationale', 'name', 'display_name'].includes(x))) {
-            splitContributors.add(c);
-          }
+    const counts = new Map();
+    for (const { w } of allWords) counts.set(w, (counts.get(w) ?? 0) + 1);
+    const canSegment = (stem) => {
+      const memo = new Map();
+      const go = (pos, used) => {
+        if (pos === stem.length) return used.length > 1;
+        const key = `${pos}|${[...used].sort().join(',')}`;
+        if (memo.has(key)) return memo.get(key);
+        let ok = false;
+        for (let end = pos + 1; end <= stem.length && !ok; end += 1) {
+          const piece = stem.slice(pos, end);
+          const have = counts.get(piece) ?? 0;
+          const taken = used.filter((x) => x === piece).length;
+          if (have > taken) ok = go(end, [...used, piece]);
         }
-      }
+        memo.set(key, ok);
+        return ok;
+      };
+      return go(0, []);
     };
-    for (const a of allWords) for (const b of allWords) {
-      if (a !== b) checkJoin(a.w + b.w, [a.e, b.e]);
-    }
-    for (const a of allWords) for (const b of allWords) {
-      if (a === b) continue;
-      for (const c of allWords) {
-        if (c !== a && c !== b) checkJoin(a.w + b.w + c.w, [a.e, b.e, c.e]);
-      }
-    }
+    if ([...stems, 'id'].some(canSegment)) splitCue = true;
   }
   const rawTexts = [];
   const walkRaw = (value, depth = 0) => {
-    if (depth > 6 || rawTexts.length > 500) return;
+    if (depth > 12 || rawTexts.length > 5000) return;
     if (typeof value === 'string') { rawTexts.push(value); return; }
     if (Array.isArray(value)) { value.forEach((v) => walkRaw(v, depth + 1)); return; }
     if (value && typeof value === 'object') {
@@ -1672,8 +1690,21 @@ export function sanitizeBoardPayload(payload) {
     }
   };
   try { walkRaw(payload); } catch { /* hostile getter fails closed elsewhere */ }
-  const rawCue = rawTexts.some((t) => /^(link|confirmation|verification|receipt|identity|identifier|serial|number|digits|sequence|reference|credential|passphrase|pass|reservation|order|invoice|transaction|activation|giftcard|wager|bet|stake|permit|admission|boarding|checkout|payment|[a-z]+code)$/i
-    .test(t.trim()));
+  const rawCue = rawTexts.some((t) => {
+    const norm = t.trim().toLowerCase().replace(/[^a-z]/g, '');
+    return ['link', 'confirmation', 'verification', 'receipt', 'identity',
+      'identifier', 'serial', 'number', 'digits', 'sequence', 'reference',
+      'credential', 'passphrase', 'pass', 'reservation', 'order', 'invoice',
+      'transaction', 'activation', 'giftcard', 'wager', 'stake', 'permit',
+      'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr',
+      'handle', 'tag', 'badge', 'stamp', 'seal', 'cipher', 'combination',
+      'combo', 'wallet', 'account', 'member', 'guest', 'attendee',
+      'entrant', 'parlay', 'accumulator', 'acca', 'authenticator', 'totp',
+      'faceid', 'touchid', 'fingerprint', 'biometric', 'acknowledgement']
+      .includes(norm) || norm === 'id'
+      || /^[a-z]+(code|link|pass)$/.test(norm)
+      || norm === 'confirmationnumber' || norm === 'bookinglocator';
+  });
   const wholeJoin = (rawCue && payloadEntries.length > 0)
     || entries.some((e) => codePhrasing(e.value))
     || ((cueEntries.length || splitCue)
