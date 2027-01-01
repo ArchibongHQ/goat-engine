@@ -549,29 +549,16 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                 "ledger_entries": [{"key": "k1", "status": "sent",
                                     "message_id": 7}]})
 
-    def test_no_actual_receipt_fails_delivery(self):
-        out = self._run_delivery(mode="no_receipt")
-        self.assertEqual(out["receipts"], [])
-        self.assertTrue(any("no actual sent receipt" in p
-                            for p in out["receipt_problems"]))
-        self.assertTrue(out["delivery"]["failed"])
-        self.assertTrue(out["delivery"]["refused"])
-
-    def test_tampered_recorded_message_id_fails(self):
-        out = self._run_delivery(mode="tamper")
-        self.assertEqual(out["receipts"][0]["message_id"], "501")
-        self.assertTrue(any("disagrees with ledger" in p
-                            for p in out["receipt_problems"]),
-                        out["receipt_problems"])
-        self.assertTrue(out["delivery"]["failed"])
-        self.assertTrue(out["delivery"]["refused"])
-
-    def test_real_send_no_ledger_supplied_passes(self):
+    def test_delivery_refuses_without_frozen_receipt(self):
+        # Frozen receipt law, 1 Jan 2027: reload-verified rows
+        # alone never deliver. This same-call route runs before
+        # codes and final report freeze, so it refuses by name
+        # and the sender is never invoked. Ledger reconciliation
+        # coverage lives at send_board_once with a frozen receipt.
         out = self._run_delivery()
-        self.assertEqual(out["receipt_problems"], [],
-                         out["receipt_problems"])
-        self.assertTrue(out["delivery"]["sent"], out["delivery"])
-        self.assertEqual(out["receipts"][0]["message_id"], "501")
+        self.assertTrue(out["delivery"]["refused"], out["delivery"])
+        self.assertTrue(any("frozen booking receipt absent" in p
+                            for p in out["reasons"]), out["reasons"])
 
 
 if __name__ == "__main__":

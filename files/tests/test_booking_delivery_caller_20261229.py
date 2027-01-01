@@ -34,11 +34,60 @@ import booking_delivery_caller as caller  # noqa: E402
 import booking_journal  # noqa: E402
 import booking_links  # noqa: E402
 import delivery_receipts  # noqa: E402
+import frozen_booking_receipt  # noqa: E402
 import oracle_native_booking as native_booking  # noqa: E402
 import oracle_native_slips as native  # noqa: E402
 
 GEN = "2026-12-29-main-000001-abcd1234"
 DATE = "2026-12-29"
+
+def freeze_test_receipt(run_dir):
+    """Frozen receipt fixture: board sends refuse without one."""
+    files = {"journal": "booking_%s_journal.json" % DATE,
+             "booking_file": "booking_%s.json" % DATE,
+             "codes": "codes.json", "slips": "slips.json",
+             "report": "report.html", "verdicts": "verdicts.json",
+             "enrichment_census": "aimode_enrichment_census.json",
+             "checklist": "checklist.json"}
+    paths = {}
+    for name, filename in files.items():
+        path = os.path.join(run_dir, filename)
+        if not os.path.exists(path):
+            with open(path, "wb") as fh:
+                fh.write((filename + " bytes\n").encode())
+        paths[name] = path
+    rows = []
+    for slot in range(1, 13):
+        rows.append({"section": "featured12", "slot": slot,
+                     "source_key": "featured12_%d" % slot,
+                     "display_name": "Featured %d" % slot,
+                     "state": "lawful_empty",
+                     "reason": "no lawful sharp source named"})
+    for order in range(1, 52):
+        rows.append({"section": "adopted", "slot": order,
+                     "source_key": "adopted_%d" % order,
+                     "display_name": "Adopted %d" % order,
+                     "state": "lawful_empty",
+                     "reason": "thin pool, ships short"})
+    head = "a" * 40
+    doc = frozen_booking_receipt.build_receipt(
+        board_date=DATE, generation_id=GEN, settled_head=head,
+        live_head=head, manifest_digest="d" * 64,
+        owner_claim="test-board-owner",
+        created_at="2026-12-29T10:30:00+01:00", rows=rows,
+        artefact_paths=paths, reload_calls=0,
+        signed_final_coverage={"signed_finals": 0,
+                               "exact_covered": 0,
+                               "exact_exceptions": 0,
+                               "uncovered": 0, "recount_ok": True},
+        arbiter={"degraded": True, "decided": 0, "routed": 0,
+                 "degraded_count": 0, "judge_claim_allowed": False,
+                 "label": "degraded deterministic Arbiter, "
+                          "no judge claim"},
+        enrichment={"generation_id": GEN, "queried": 0,
+                    "answered": 0, "consumed": 0, "pending": 0,
+                    "unavailable": 0})
+    return frozen_booking_receipt.freeze_receipt(run_dir, doc)
 
 
 def leg(i=1, market="Draw No Bet", spec="", outcome="Home",
@@ -1181,6 +1230,7 @@ class DeliveryCallerTest(TempDirCase):
 
     def test_send_board_once_records_once_and_never_resends(self):
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1223,6 +1273,7 @@ class DeliveryCallerTest(TempDirCase):
         self.assertEqual(len(delivery_receipts.load_delivery_receipts(
             run_dir)["receipts"]), 1)
         guarded_run = self.ready_run()
+        freeze_test_receipt(guarded_run)
         delivery_receipts.declare_correction(
             guarded_run, correction_id="board-2026-12-29",
             generation_id=GEN)
@@ -1593,6 +1644,7 @@ class ReviewFixesTest(TempDirCase):
         import threading
         import time
         run_dir = self.ready_run()
+        freeze_test_receipt(run_dir)
         delivery_receipts.declare_correction(
             run_dir, correction_id="board-2026-12-29",
             generation_id=GEN)

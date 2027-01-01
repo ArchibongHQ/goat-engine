@@ -1,0 +1,356 @@
+"""Frozen booking receipt contract tests, 1 January 2027.
+
+Failing-first for the packet in FROZEN-RECEIPT-CLAIM-1029.md:
+delivery must refuse without a frozen receipt, and one immutable
+artefact binds date, generation, heads, 63 ordered rows, unique
+codes, alias groups, exact reload proof and raw artefact hashes
+before any send. Fake codes only; nothing books or sends.
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import frozen_booking_receipt as receipt_mod
+
+DATE = "2027-01-01"
+GEN = "2027-01-01-main-103000-abcdef01"
+HEAD = "76d3313454df73d76b6f69f6a04f6a184971038b"
+LEG = {"eventId": "sr:match:1", "market": "1X2",
+       "specifier": "", "outcome": "Home", "odds": 1.8}
+LEG2 = {"eventId": "sr:match:2", "market": "Over/Under",
+        "specifier": "total=2.5", "outcome": "Over", "odds": 1.9}
+
+
+def rows63():
+    """63 ordered rows: one booked, one alias, rest lawful empty."""
+    rows = []
+    for slot in range(1, 13):
+        rows.append({
+            "section": "featured12", "slot": slot,
+            "source_key": "featured12_row%d" % slot,
+            "display_name": "Featured %d" % slot,
+            "state": "lawful_empty",
+            "reason": "no lawful sharp source named"})
+    rows[11] = {
+        "section": "featured12", "slot": 12,
+        "source_key": "slot12_pending_category",
+        "display_name": "Featured Slot 12",
+        "state": "named_exception",
+        "reason": "slot12_pending_category"}
+    for order in range(1, 52):
+        rows.append({
+            "section": "adopted", "slot": order,
+            "source_key": "adopted_%d" % order,
+            "display_name": "Adopted %d" % order,
+            "state": "lawful_empty", "reason": "thin pool, ships short"})
+    rows[12] = {
+        "section": "adopted", "slot": 1, "source_key": "adopted_1",
+        "display_name": "Adopted 1", "state": "booked",
+        "code": "ABC123", "legs": [LEG, LEG2],
+        "combined_odds": 3.42, "reload_verified": True,
+        "reload_leg_count": 2, "reload_drift": [],
+        "journal_entry_id": "journal:adopted_1"}
+    rows[13] = {
+        "section": "adopted", "slot": 2, "source_key": "adopted_2",
+        "display_name": "Adopted 2", "state": "alias",
+        "code": "ABC123", "legs": [LEG, LEG2],
+        "canonical_row_id": "adopted:1:adopted_1",
+        "combined_odds": 3.42, "reload_verified": True,
+        "reload_leg_count": 2, "reload_drift": [],
+        "journal_entry_id": "journal:adopted_1"}
+    return rows
+
+
+def artefacts(run_dir):
+    out = {}
+    files = {"journal": "booking_%s_journal.json" % DATE,
+             "booking_file": "booking_%s.json" % DATE,
+             "codes": "codes.json", "slips": "slips.json",
+             "report": "report.html", "verdicts": "verdicts.json",
+             "enrichment_census": "aimode_enrichment_census.json",
+             "checklist": "checklist.json"}
+    for name, filename in files.items():
+        path = os.path.join(run_dir, filename)
+        with open(path, "wb") as fh:
+            fh.write((name + " bytes\n").encode())
+        out[name] = path
+    return out
+
+
+def build(run_dir, **over):
+    kw = dict(
+        board_date=DATE, generation_id=GEN, settled_head=HEAD,
+        live_head=HEAD, manifest_digest="d" * 64,
+        owner_claim="board-owner-2027-01-01",
+        created_at="2027-01-01T10:30:00+01:00",
+        rows=rows63(), artefact_paths=artefacts(run_dir),
+        reload_calls=1,
+        signed_final_coverage={
+            "signed_finals": 2, "exact_covered": 2,
+            "exact_exceptions": 0, "uncovered": 0, "recount_ok": True},
+        arbiter={"degraded": True, "decided": 0, "routed": 70,
+                 "degraded_count": 70, "judge_claim_allowed": False,
+                 "label": "degraded deterministic Arbiter, no judge claim"},
+        enrichment={"generation_id": GEN, "queried": 10,
+                    "answered": 4, "consumed": 2, "pending": 6,
+                    "unavailable": 4})
+    kw.update(over)
+    return receipt_mod.build_receipt(**kw)
+
+
+class FrozenReceiptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_01_delivery_refuses_without_receipt(self):
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("absent" in p for p in problems), problems)
+
+    def test_02_mismatches_named(self):
+        receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        for kw, word in [
+                (dict(generation_id="other-gen"), "generation"),
+                (dict(board_date="2027-01-02"), "board date"),
+                (dict(settled_head="a" * 40), "settled head"),
+                (dict(live_head="b" * 40), "live head")]:
+            base = dict(board_date=DATE, generation_id=GEN)
+            base.update(kw)
+            problems = receipt_mod.delivery_receipt_problems(
+                self.dir, **base)
+            self.assertTrue(any(word in p for p in problems),
+                            (word, problems))
+        with open(os.path.join(self.dir, "codes.json"), "ab") as fh:
+            fh.write(b"tamper")
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("codes" in p for p in problems),
+                        problems)
+
+    def test_03_identical_freeze_zero_writes(self):
+        first = receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        before = open(path, "rb").read()
+        again = receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        self.assertEqual(first["content_hash"], again["content_hash"])
+        self.assertEqual(before, open(path, "rb").read())
+
+    def test_04_different_content_refuses_old_byte_identical(self):
+        receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        before = open(path, "rb").read()
+        changed = build(self.dir, owner_claim="another-owner")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(self.dir, changed)
+        self.assertEqual(before, open(path, "rb").read())
+
+    def test_05_concurrent_freeze_one_winner(self):
+        one, two = build(self.dir), build(
+            self.dir, owner_claim="second-owner")
+        results = []
+
+        def attempt(doc):
+            try:
+                receipt_mod.freeze_receipt(self.dir, doc)
+                results.append("ok")
+            except receipt_mod.ReceiptRefused:
+                results.append("refused")
+        threads = [threading.Thread(target=attempt, args=(d,))
+                   for d in (one, two)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(results), ["ok", "refused"])
+
+    def test_06_torn_staging_never_accepted(self):
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        with open(path + ".staging", "w") as fh:
+            fh.write("{partial")
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("absent" in p for p in problems), problems)
+
+    def test_07_rows_reconcile_63(self):
+        doc = build(self.dir)
+        self.assertEqual(len(doc["rows"]), 63)
+        self.assertEqual(sum(doc["state_counts"].values()), 63)
+        self.assertEqual(doc["rows"][0]["section"], "featured12")
+        self.assertEqual(doc["rows"][12]["section"], "adopted")
+        rows = rows63()
+        rows[1] = dict(rows[0])
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows63()[:62])
+
+    def test_08_alias_one_code_one_reload(self):
+        doc = build(self.dir)
+        self.assertEqual(doc["unique_codes"], ["ABC123"])
+        self.assertEqual(doc["reload_calls"], 1)
+        self.assertEqual(len(doc["alias_groups"]), 1)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, reload_calls=2)
+        rows = rows63()
+        rows[13] = dict(rows[13], legs=[])
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_09_codeless_rows_carry_no_code_or_link(self):
+        doc = build(self.dir)
+        for row in doc["rows"]:
+            if row["state"] in ("lawful_empty", "named_exception"):
+                self.assertNotIn("code", row)
+                self.assertNotIn("link", row)
+                self.assertTrue(row["reason"])
+        rows = rows63()
+        rows[0] = dict(rows[0], code="XYZ789")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_10_reload_identity_mismatch_refuses(self):
+        rows = rows63()
+        rows[12] = dict(rows[12], reload_verified=False)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+        rows = rows63()
+        rows[12] = dict(rows[12], reload_leg_count=1)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+        # Odds drift alone records, never blocks exact identity.
+        rows = rows63()
+        rows[12] = dict(rows[12], reload_drift=[{"leg": 0}])
+        self.assertEqual(build(self.dir, rows=rows)["unique_codes"],
+                         ["ABC123"])
+
+    def test_11_early_carried_provenance_kept(self):
+        doc = build(self.dir, early_carried=[{
+            "code": "EARLY1", "source_generation": "early-gen",
+            "reason": "never rebook", "reload_verified": True}])
+        self.assertEqual(doc["early_carried"][0]["source_generation"],
+                         "early-gen")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, early_carried=[{
+                "code": "EARLY1", "source_generation": GEN,
+                "reason": "restamped", "reload_verified": True}])
+
+    def test_12_degraded_forged_judge_claim_refuses(self):
+        doc = build(self.dir)
+        self.assertFalse(doc["arbiter"]["judge_claim_allowed"])
+        forged = dict(doc["arbiter"], judge_claim_allowed=True)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, arbiter=forged)
+
+    def test_13_enrichment_generation_and_gaps(self):
+        doc = build(self.dir)
+        self.assertEqual(doc["enrichment"]["pending"], 6)
+        bad = dict(doc["enrichment"], generation_id="other")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, enrichment=bad)
+
+    def test_14_malformed_and_unsafe_refuse_by_name(self):
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        with open(path, "w") as fh:
+            fh.write('{"a": 1, "a": 2}')
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("duplicate" in p for p in problems),
+                        problems)
+        os.unlink(path)
+        os.symlink("/etc/passwd", path)
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("symlink" in p for p in problems), problems)
+        rows = rows63()
+        rows[0] = dict(rows[0], state="mystery")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_15_crash_resume_never_remints_or_resends(self):
+        state = receipt_mod.resume_state(
+            self.dir, board_date=DATE, journal_exists=True,
+            codes_exists=False, report_exists=False,
+            sent_unrecorded_channels=())
+        self.assertEqual(state["action"], "resume_from_journal")
+        self.assertFalse(state["remint"])
+        state = receipt_mod.resume_state(
+            self.dir, board_date=DATE, journal_exists=True,
+            codes_exists=True, report_exists=True,
+            sent_unrecorded_channels=())
+        self.assertEqual(state["action"], "freeze_from_same_bytes")
+        receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        state = receipt_mod.resume_state(
+            self.dir, board_date=DATE, journal_exists=True,
+            codes_exists=True, report_exists=True,
+            sent_unrecorded_channels=("telegram",))
+        self.assertEqual(state["action"], "unknown_channel_stop")
+        self.assertFalse(state["resend"])
+
+    def test_16_withheld_no_receipt(self):
+        state = receipt_mod.resume_state(
+            self.dir, board_date=DATE, journal_exists=False,
+            codes_exists=False, report_exists=False,
+            sent_unrecorded_channels=(), withheld=True)
+        self.assertEqual(state["action"], "withheld_no_receipt")
+        self.assertFalse(os.path.exists(
+            receipt_mod.receipt_path(self.dir, DATE)))
+
+    def test_17_parity_pass_and_partial_incomplete(self):
+        doc = receipt_mod.freeze_receipt(self.dir, build(self.dir))
+        channels = ("dashboard", "telegram", "whatsapp", "main_chat")
+        full = {c: {"ABC123"} for c in channels}
+        self.assertEqual(receipt_mod.parity_problems(
+            doc, full, expected_channels=channels), [])
+        partial = dict(full)
+        del partial["whatsapp"]
+        problems = receipt_mod.parity_problems(
+            doc, partial, expected_channels=channels)
+        self.assertTrue(any("incomplete" in p for p in problems),
+                        problems)
+        wrong = dict(full, telegram={"ZZZ999"})
+        problems = receipt_mod.parity_problems(
+            doc, wrong, expected_channels=channels)
+        self.assertTrue(any("telegram" in p for p in problems),
+                        problems)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.parity_problems(doc, full,
+                                        expected_channels=())
+
+    def test_18_feeling_lucky_never_a_row(self):
+        doc = build(self.dir)
+        blob = json.dumps(doc).lower()
+        self.assertNotIn("feeling", blob)
+        rows = rows63()
+        rows[0] = dict(rows[0], source_key="feeling_lucky",
+                       display_name="Feeling Lucky")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_19_content_hash_and_raw_artefact_hashes(self):
+        doc = build(self.dir)
+        self.assertEqual(
+            doc["content_hash"],
+            receipt_mod.content_hash(doc))
+        entry = doc["artefacts"]["codes"]
+        raw = open(os.path.join(self.dir, "codes.json"), "rb").read()
+        self.assertEqual(entry["sha256"],
+                         hashlib.sha256(raw).hexdigest())
+        self.assertEqual(entry["bytes"], len(raw))
+
+    def test_20_heads_must_agree(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, live_head="a" * 40)
+
+
+if __name__ == "__main__":
+    unittest.main()

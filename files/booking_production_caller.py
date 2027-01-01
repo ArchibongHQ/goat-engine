@@ -68,6 +68,7 @@ import board_generation
 import run_date
 import booking_delivery_caller as caller
 import delivery_receipts
+import frozen_booking_receipt
 
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
@@ -724,6 +725,15 @@ def run_production_booking(run_dir, *, board_date, generation_id,
            "delivery": None, "receipt_problems": []}
     if delivery is not None and not out["refused"]:
         gate = delivery_gate(out["rows"])
+        # Frozen receipt gate: reload-verified rows alone never
+        # deliver. The receipt freezes after codes and final
+        # report exist and before any send; this route refuses
+        # by name until a verified receipt stands in the run
+        # folder for this board date and generation.
+        gate = gate + frozen_booking_receipt.\
+            delivery_receipt_problems(
+                run_dir, board_date=board_date,
+                generation_id=generation_id)
         if gate:
             out["reasons"].extend(gate)
             out["delivery"] = {"refused": True, "reasons": gate}
