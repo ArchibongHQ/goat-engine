@@ -168,7 +168,7 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
         for chat_id, artifacts in families.items():
             for artifact in artifacts:
                 n += 1
-                entries["k%d" % n] = {
+                entries["2026-12-19|%s|%s" % (artifact, chat_id)] = {
                     "run_date": "2026-12-19", "status": "SENT",
                     "artifact": artifact, "chat_id": chat_id,
                     "message_id": "msg-%d" % n,
@@ -178,7 +178,7 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                         and artifact == "codes_text"
                         else hashes[artifact]),
                     "updated_at_utc": sent_at}
-        entries["old"] = {"run_date": "2026-12-18",
+        entries["2026-12-18|codes_text|secret-chat"] = {"run_date": "2026-12-18",
                           "status": "FAILED_TERMINAL",
                           "artifact": "codes_text",
                           "chat_id": "secret-chat",
