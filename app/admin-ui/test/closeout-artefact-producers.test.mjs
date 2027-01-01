@@ -1515,3 +1515,33 @@ test('round32 admin honest clubs leagues markets generation', () => {
     assert.equal(ok(row({ generationId: value })), false, value);
   }
 });
+
+test('round33 separator fragment known nested keys receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const market of ['Over 12+34', 'Over 12..34', 'Over 12 . 34',
+      '1st ab12', 'Over 1.5 ab12', 'ab 123']) {
+    assert.equal(ok(row({ legs: [leg({ market, outcome: market })] })),
+      false, market);
+  }
+  for (const patch of [
+      { legs: [leg({ narrative_summary: '12 and 34' })] },
+      { legs: [leg({ family: 'ab12' })] },
+      { family: 'ab12' }, { fixture_: 'ab12' },
+      { guidance: { market: 'a' } },
+      { legs: [leg({ sharp_record: { x: 'ab12' } })] },
+      { href: 'https://evil.example/ab12' }]) {
+    assert.equal(ok(row(patch)), false, JSON.stringify(patch));
+  }
+  assert.equal(ok(row({ legs: [leg({
+    narrative_summary: 'season 2026-27 form' })] })), true);
+  assert.equal(ok(row({ legs: [leg({
+    fixture: 'B36 Torshavn v HB Torshavn' })] })), true);
+});

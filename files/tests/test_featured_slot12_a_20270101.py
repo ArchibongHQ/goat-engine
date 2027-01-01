@@ -1523,3 +1523,76 @@ class ReviewRound12(unittest.TestCase):
                     generation_id=value)))
                 self.assertNotIn("TEST09", render(row(
                     generationId=value)))
+
+    def test_round33_separator_fragment_known_nested_keys(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for market in ("Over 12+34", "Over 12=34", "Over 1+234",
+                       "Over 12..34", "Over 12--34", "Over 12 . 34",
+                       "Over 12 - 34", "Over 1234-56", "1st ab12",
+                       "U21 ab12", "1X2 ab12", "1X ab12",
+                       "Over 1.5 ab12", "a b12", "ab 123"):
+            with self.subTest(market=market):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(market=market, outcome=market)])))
+        for patch in (
+                {"legs": [leg(fixture="Arsenal 12+34 v Chelsea")]},
+                {"legs": [leg(narrative_summary="12 and 34")]},
+                {"legs": [leg(reason="12 and 34")]},
+                {"legs": [leg(home="Arsenal 12", away="Chelsea 34")]},
+                {"legs": [leg(specifier="12", outcome="Over 34")]},
+                {"legs": [leg(family="12", level="34")]},
+                {"legs": [leg(fixture="Arsenal a b12 v Chelsea")]},
+                {"legs": [leg(family="ab12")]},
+                {"legs": [leg(level="ab12")]},
+                {"legs": [leg(provider="ab12")]},
+                {"family": "a"}, {"family": "ab12"}, {"family": 1234},
+                {"market": "ab12"}, {"home": "ab12"}, {"home": 1234},
+                {"source": "ab12"}, {"channel": "a"},
+                {"fixture_code": "a"}, {"fixture-code": "a"},
+                {"identity_code": "a"}, {"fixture_": "ab12"},
+                {"_fixture": "12"},
+                {"guidance": {"market": "a"}},
+                {"guidance": {"market": "ab12"}},
+                {"guidance": {"fixture": {"y": "ab12"}}},
+                {"legs": [leg(sharp_record={"market": "a"})]},
+                {"legs": [leg(sharp_record={"x": "ab12"})]},
+                {"legs": [leg(oracle_pick={"fixture": "a"})]},
+                {"legs": [leg(arbiter_scores={"x": "ab12"})]},
+                {"href": "https://evil.example/ab12"},
+                {"url": "https://evil.example/12.34"}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for value in ("win probability 62.55 percent",
+                      "probability 99.99 percent",
+                      "date 01/01/2027 today", "season 2026-27 form",
+                      "season 2026/27 form", "season 26/27 form",
+                      "range 1.5-2.5 today",
+                      "odds range 1.50-1.80 today", "form 3/5 wins"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(fixture="Schalke 04 v Hannover 96")])))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(fixture="B36 Torshavn v HB Torshavn")])))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(market="Corners Over 12", outcome="Over 12",
+                specifier="12")])))

@@ -2157,3 +2157,66 @@ test('round32 honest clubs leagues markets generation', () => {
     assert.equal(served(row({ generationId: value })), null, value);
   }
 });
+
+test('round33 separator fragment known nested keys', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const market of ['Over 12+34', 'Over 1+234', 'Over 12..34',
+      'Over 12 . 34', 'Over 1234-56', '1st ab12', 'U21 ab12',
+      '1X2 ab12', '1X ab12', 'Over 1.5 ab12', 'a b12', 'ab 123']) {
+    assert.equal(served(row({ legs: [leg({ market, outcome: market })] })),
+      null, market);
+    assert.equal(client({ legs: [leg({ market, outcome: market })] }),
+      false, market);
+  }
+  for (const patch of [
+      { legs: [leg({ fixture: 'Arsenal 12+34 v Chelsea' })] },
+      { legs: [leg({ narrative_summary: '12 and 34' })] },
+      { legs: [leg({ reason: '12 and 34' })] },
+      { legs: [leg({ home: 'Arsenal 12', away: 'Chelsea 34' })] },
+      { legs: [leg({ specifier: '12', outcome: 'Over 34' })] },
+      { legs: [leg({ family: '12', level: '34' })] },
+      { legs: [leg({ family: 'ab12' })] },
+      { legs: [leg({ level: 'ab12' })] },
+      { legs: [leg({ provider: 'ab12' })] },
+      { family: 'a' }, { family: 'ab12' }, { family: 1234 },
+      { market: 'ab12' }, { home: 'ab12' }, { home: 1234 },
+      { source: 'ab12' }, { channel: 'a' },
+      { fixture_code: 'a' }, { fixture_: 'ab12' }, { _fixture: '12' },
+      { guidance: { market: 'a' } },
+      { guidance: { fixture: { y: 'ab12' } } },
+      { legs: [leg({ sharp_record: { market: 'a' } })] },
+      { legs: [leg({ sharp_record: { x: 'ab12' } })] },
+      { legs: [leg({ oracle_pick: { fixture: 'a' } })] },
+      { legs: [leg({ arbiter_scores: { x: 'ab12' } })] },
+      { href: 'https://evil.example/ab12' },
+      { url: 'https://evil.example/12.34' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const value of ['win probability 62.55 percent',
+      'date 01/01/2027 today', 'season 2026-27 form',
+      'season 2026/27 form', 'season 26/27 form',
+      'range 1.5-2.5 today', 'odds range 1.50-1.80 today',
+      'form 3/5 wins']) {
+    assert.equal(served(row({ legs: [leg({ narrative_summary: value })] })),
+      'TEST09', value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] }),
+      true, value);
+  }
+  for (const legs of [
+      [leg({ fixture: 'Schalke 04 v Hannover 96' })],
+      [leg({ fixture: 'B36 Torshavn v HB Torshavn' })],
+      [leg({ market: 'Corners Over 12', outcome: 'Over 12',
+        specifier: '12' })]]) {
+    assert.equal(served(row({ legs })), 'TEST09', JSON.stringify(legs));
+    assert.equal(client({ legs }), true, JSON.stringify(legs));
+  }
+});

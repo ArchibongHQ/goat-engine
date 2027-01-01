@@ -799,7 +799,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
-  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'county', 'albion', 'wanderers', 'athletic', 'rovers', 'county',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint', 'gent', 'koln', 'ajax', 'ahli', 'mainz', 'genk', 'sofia', 'ahly', 'lech', 'nassr', 'zenit', 'legia']);
 const fragmentPair = (text) => {
@@ -932,7 +932,7 @@ const HONEST_SIX = new Set(['bolton', 'oxford', 'fulham', 'palace',
   'identity', 'completeness', 'strength', 'fotmob', 'totals',
   'league', 'senior', 'junior', 'signed', 'halves', 'winner',
   'reason', 'family', 'final', 'other', 'active', 'weakly',
-  'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1']);
+  'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1', 'season']);
 const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', 'available',
   'judgement', 'calibration', 'multiplicative', 'pinnacle', 'supported',
   'arbiter', 'guidance', 'booking', 'identity', 'completeness',
@@ -961,7 +961,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert', 'and']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc']);
+  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -1025,13 +1025,40 @@ const longSpaceCode = (text, leg = false, field = '') => {
           && !HONEST_LONG.has(shortText.toLowerCase())
           && !HONEST_SIX.has(shortText.toLowerCase())
           && !CLUB_ABBREV.has(shortText.toLowerCase())
-          && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(shortText)
-          && (FRAGMENT_WORDS.has(longTok.toLowerCase())
+          && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2|[A-Z]\d{2})$/i.test(shortText)
+          && (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(longTok)
+            || FRAGMENT_WORDS.has(longTok.toLowerCase())
             || HONEST_LONG.has(longTok.toLowerCase())
             || HONEST_SIX.has(longTok.toLowerCase())
             || CLUB_ABBREV.has(longTok.toLowerCase())
             || (longTok.length >= 4 && isTitleWord(longTok))
             || /^[A-Za-z]{3,}$/.test(longTok))) {
+        return true;
+      }
+    }
+  }
+  if (leg) {
+    const fragShape = (q) => q.length >= 1 && q.length <= 5
+      && !['v', 'vs'].includes(q.toLowerCase())
+      && !FRAGMENT_WORDS.has(q.toLowerCase())
+      && !HONEST_LONG.has(q.toLowerCase())
+      && !HONEST_SIX.has(q.toLowerCase())
+      && !CLUB_ABBREV.has(q.toLowerCase())
+      && !(q.length >= 4 && isTitleWord(q) && hasVowel(q)
+        && !sequenceWord(q))
+      && !(q.length >= 3 && isTitleWord(q) && hasVowel(q)
+        && !sequenceWord(q))
+      && !(q.length >= 4 && /^[A-Za-z]+$/.test(q) && hasVowel(q)
+        && !sequenceWord(q))
+      && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(q);
+    const words = toks.map((t) => t[0]);
+    for (let i = 0; i + 1 < words.length; i++) {
+      const a = words[i]; const b = words[i + 1];
+      if (field === 'league' && (/^[A-Za-z]\d$/.test(a)
+          || /^[A-Za-z]\d$/.test(b))) continue;
+      if (fragShape(a) && fragShape(b)
+          && (/\d/.test(a + b)
+            || (/^[A-Za-z]+$/.test(a) && /^[A-Za-z]+$/.test(b)))) {
         return true;
       }
     }
@@ -1073,7 +1100,8 @@ const pairCode = (text) => {
     || CLUB_ABBREV.has(q.toLowerCase())
     || (q.length >= 6 && /^[A-Za-z]+$/.test(q))
     || (q.length >= 4 && isTitleWord(q));
-  const short = (q) => q.length >= 2 && q.length <= 5
+  const short = (q) => !/^[A-Z]\d{2}$/.test(q)
+    && q.length >= 2 && q.length <= 5
     && !FRAGMENT_WORDS.has(q.toLowerCase())
     && !HONEST_LONG.has(q.toLowerCase())
     && !HONEST_SIX.has(q.toLowerCase())
@@ -1091,43 +1119,51 @@ const builderShortfall = (text) => /^(pool exhausted at \d{1,3} lawful legs, nev
 const LEG_STRUCT_FIELDS = new Set(['fixture', 'home', 'away', 'market',
   'league', 'outcome', 'selection', 'target_outcome', 'specifier']);
 const digitSequenceLawful = (match, field) => {
-  const groups = match.split(/[.,:;/_-]/);
-  const seps = match.match(/[.,:;/_-]/g) || [];
+  const groups = match.match(/\d+/g) || [];
+  const chunks = match.match(/\D+/g) || [];
   const total = groups.reduce((n, g) => n + g.length, 0);
-  if (LEG_STRUCT_FIELDS.has(field) && seps.length === 1
-      && (seps[0] === '.' || seps[0] === ',')) {
-    const [whole, frac] = groups;
-    return ['0', '00', '25', '5', '50', '75'].includes(frac)
-      && (whole.length <= 2 || (whole === '100'
-        && (frac === '0' || frac === '00')));
-  }
-  if (total < 4) return true;
-  if (/^\d{4}-\d{2}(-\d{2})?$/.test(match)) return true;
-  if (LEG_STRUCT_FIELDS.has(field)) return false;
-  if (seps.length === 1 && seps[0] === '.') {
+  const struct = LEG_STRUCT_FIELDS.has(field);
+  if (chunks.length === 1 && (chunks[0] === '.' || chunks[0] === ',')) {
     const [whole, frac] = groups;
     if (['0', '00', '25', '5', '50', '75'].includes(frac)
         && (whole.length <= 2 || (whole === '100'
           && (frac === '0' || frac === '00')))) return true;
-    return !LEG_STRUCT_FIELDS.has(field)
-      && whole.length === 1 && frac.length === 2;
+    return !struct && whole.length === 1 && frac.length === 2;
   }
-  if (new Set(seps).size === 1 && [':', '/', '-'].includes(seps[0])
+  if (struct) {
+    if (field === 'league' && chunks.length === 1
+        && (chunks[0] === '-' || chunks[0] === '/')
+        && ((groups[0].length === 4 && groups[1].length === 2)
+          || (groups[0].length === 2 && groups[1].length === 2
+            && Number(groups[0]) >= 20))) return true;
+    return chunks.length === 1 && (chunks[0] === '-' || chunks[0] === '/')
+      && groups.every((g) => g.length === 1);
+  }
+  if (total < 4) return chunks.every((c) => c.length === 1);
+  if (/^\d{4}-\d{2}(-\d{2})?$/.test(match)) return true;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(match)) return true;
+  if (/^\d+\.\d+-\d+\.\d+$/.test(match)) return true;
+  if (new Set(chunks).size === 1 && [':', '/', '-'].includes(chunks[0])
       && groups.every((g) => g.length <= 2)) return true;
+  if (chunks.length === 1 && (chunks[0] === '-' || chunks[0] === '/')
+      && groups[0].length === 4 && groups[1].length === 2) return true;
   return false;
 };
 const digitSequenceCode = (text, field) => {
-  const folded = foldConfusables(String(text));
-  return [...folded.matchAll(/(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])/g)]
+  let folded = foldConfusables(String(text));
+  if (!LEG_STRUCT_FIELDS.has(field)) {
+    folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
+  }
+  return [...folded.matchAll(/(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~'|\\]+\s*\d+)+(?![A-Za-z0-9])/g)]
     .some((m) => !digitSequenceLawful(m[0], field));
 };
 const scrubDigitSequences = (text, field) => {
   let folded = foldConfusables(String(text));
   if (!LEG_STRUCT_FIELDS.has(field)) {
-    folded = folded.replace(/\b\d+(?:\.\d+)?%|\b\d+ percent\b/g, ' v ');
+    folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
   }
-  return folded.replace(/(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])/g,
-    (m) => (digitSequenceLawful(m, field) ? ' v ' : m));
+  return folded.replace(/(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~'|\\]+\s*\d+)+(?![A-Za-z0-9])/g,
+    (m) => (digitSequenceLawful(m, field) ? ' odds ' : m));
 };
 const longSuffixCode = (text, underscore = false) => {
   const re = underscore ? /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+/g
@@ -1147,6 +1183,14 @@ const longSuffixCode = (text, underscore = false) => {
   }
   return false;
 };
+const honestSide = (w) => FRAGMENT_WORDS.has(w.toLowerCase())
+  || HONEST_LONG.has(w.toLowerCase()) || HONEST_SIX.has(w.toLowerCase())
+  || CLUB_ABBREV.has(w.toLowerCase())
+  || (w.length >= 4 && isTitleWord(w) && hasVowel(w)
+    && !sequenceWord(w))
+  || (w.length >= 4 && /^[A-Za-z]+$/.test(w) && hasVowel(w)
+    && !sequenceWord(w))
+  || /^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(w);
 const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
   pairOnly = false, padded = false) => {
   const toks = rawToks.filter((t) => t.length <= 5
@@ -1188,8 +1232,8 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
             && joined.length >= 4 && isTitleWord(joined))
           || (/^\d{2}$/.test(joined)
             && frag.length >= 4 && isTitleWord(frag))
-          || /^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(frag)
-          || /^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(joined)))
+          || (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(frag) && honestSide(joined))
+          || (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(joined) && honestSide(frag))))
         || (titleExempt && isTitleWord(frag)
           && (FRAGMENT_WORDS.has(frag.toLowerCase())
             || HONEST_LONG.has(frag.toLowerCase())
@@ -1206,8 +1250,8 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
               && !sequenceWord(frag) && joined.length >= 3
               && isTitleWord(joined) && hasVowel(joined)
               && !sequenceWord(joined))))
-          || /^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(frag)
-          || /^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(joined)
+          || (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(frag) && honestSide(joined))
+          || (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(joined) && honestSide(frag))
           || (titleExempt && frag.length >= 4 && isTitleWord(frag))
           || (FRAGMENT_WORDS.has(frag.toLowerCase())
             && !(padded && ['not', 'race', 'title', 'sharp', 'event',
@@ -1363,6 +1407,27 @@ const classifyCodeRefuse = (slip, rowCode) => {
               || codeTokens(x).some((tok) => tok.length >= 6
                 && /\d/.test(tok) && /[A-Z]/.test(tok)))) return true;
         const known0 = KNOWN_BY_CTX[ctx];
+        const shortToks = typeof x === 'string' ? codeTokens(x) : [];
+        const shortVal = typeof x === 'number'
+          || (shortToks.length === 1 && shortToks[0].length >= 1
+            && shortToks[0].length <= 5
+            && !FRAGMENT_WORDS.has(shortToks[0].toLowerCase())
+            && !HONEST_LONG.has(shortToks[0].toLowerCase())
+            && !HONEST_SIX.has(shortToks[0].toLowerCase())
+            && !CLUB_ABBREV.has(shortToks[0].toLowerCase())
+            && !titleHonest(shortToks[0])
+            && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2|alert1)$/i.test(shortToks[0]));
+        if (shortVal && (['fixture', 'market', 'outcome', 'selection',
+              'target_outcome', 'home', 'away'].includes(k)
+            || (!['structural', 'outcomes', 'odds'].includes(ctx)
+              && (!known0 || !known0.has(k))
+              && !['booking_code', 'code', 'shareCode', 'share_code']
+                .includes(k)))) return true;
+        if (typeof x === 'number' && k !== 'bonus_adjusted_ev'
+            && (STRICT_FREE.has(k)
+              || ['fixture', 'market', 'outcome', 'selection',
+                'target_outcome', 'home', 'away', 'league']
+                .includes(k))) return true;
         if (HONEST_LONG.has(foldConfusables(k).toLowerCase())
             && (!known0 || !known0.has(k))
             && (typeof x === 'number'
@@ -1430,6 +1495,9 @@ const classifyCodeRefuse = (slip, rowCode) => {
     }
   };
   if (walk(slip, 'top', 0)) return true;
+  const unknownDigits = unknownToks.filter((t) => /^\d+$/.test(t));
+  if (unknownDigits.length >= 2
+      && unknownDigits.reduce((n, t) => n + t.length, 0) >= 4) return true;
   if (wholeCodeIn(unknownToks, rowCode, true, false)
     || splitCodeIn(unknownToks, rowCode, true, false, false, true)) return true;
   const legToks = [];
@@ -1447,6 +1515,46 @@ const classifyCodeRefuse = (slip, rowCode) => {
         && pairCode(entry.text)) return true;
     const toks = codeTokens(entry.text);
     if (toks.length > 200) return true;
+    for (const tok of toks) {
+      if (/[A-Za-z]/.test(tok) && /\d/.test(tok)
+          && tok.toLowerCase() !== 'alert1'
+          && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2)$/i.test(tok)
+          && !(entry.field === 'league' && /^[A-Za-z]\d$/.test(tok))
+          && !(['fixture', 'home', 'away'].includes(entry.field)
+            && /^[A-Z]\d{2}$/.test(tok))
+          && !(['fixture', 'home', 'away', 'league'].includes(entry.field)
+            && /^[A-Za-z]\d$/.test(tok))) return true;
+      if (/^\d+$/.test(tok)
+          && ['market', 'outcome', 'selection', 'target_outcome']
+            .includes(entry.field) && Number(tok) > 20) return true;
+      if (/^\d+$/.test(tok)
+          && ['fixture', 'home', 'away'].includes(entry.field)
+          && tok.length >= 2
+          && !/^(0\d|96|(18|19|20)\d{2})$/.test(tok)) return true;
+      if (/^\d+$/.test(tok) && entry.field === 'league'
+          && tok.length >= 2
+          && !/^(18|19|20)\d{2}$/.test(tok)) return true;
+    }
+    if (toks.length === 1 && entry.field !== 'specifier'
+        && toks[0].length >= 1 && toks[0].length <= 5
+        && !FRAGMENT_WORDS.has(toks[0].toLowerCase())
+        && !HONEST_LONG.has(toks[0].toLowerCase())
+        && !HONEST_SIX.has(toks[0].toLowerCase())
+        && !CLUB_ABBREV.has(toks[0].toLowerCase())
+        && !titleHonest(toks[0])
+        && !/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2|alert1)$/i.test(toks[0])
+        && !(entry.field === 'literal_tier' && ['A', 'B'].includes(toks[0]))
+        && !(['fixture', 'home', 'away', 'league'].includes(entry.field)
+          && /^([A-Za-z]\d|[A-Z]\d{2})$/.test(toks[0]))) {
+      return true;
+    }
+    if (!entry.leg || entry.field === 'reason') {
+      const digitToks = toks.filter((t) => /^\d+$/.test(t));
+      if (digitToks.length >= 2
+          && digitToks.reduce((n, t) => n + t.length, 0) >= 4) {
+        return true;
+      }
+    }
     if (wholeCodeIn(toks, rowCode, false, entry.leg)
       || splitCodeIn(toks, rowCode, false, entry.leg, false, true)) return true;
     if (entry.leg) legToks.push(...toks);
@@ -1695,6 +1803,10 @@ const forbiddenIdentity = (slip) => {
             && !HONEST_LONG.has(tok.toLowerCase())
             ) return true;
         }
+        if (codeTokens(v).some((tok) => /[A-Za-z]/.test(tok)
+              && /\d/.test(tok)
+              && tok.toUpperCase() !== String(rowCode || '').toUpperCase())
+            || digitSequenceCode(v, '')) return true;
         if (splitCodeIn(codeTokens(v).filter((t) => !['https', 'www',
             'com', 'ng', 'sportybet', 'sharecode', 'example', 'evil',
             'dashboard', 'featured', 'booking', 'load', 'href', 'url'].includes(t.toLowerCase())),

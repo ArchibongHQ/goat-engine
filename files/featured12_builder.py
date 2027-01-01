@@ -171,7 +171,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -311,13 +311,13 @@ _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "identity","completeness","strength","fotmob","totals","league",
  "senior","junior","signed","halves","winner","reason","family",
  "final","other","active","weakly","result","second","exceed",
- "demand","supply","rushes","zvezda","poznan","alert1"}
+ "demand","supply","rushes","zvezda","poznan","alert1","season"}
 _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "cd","us","az","st","ain"})|{"no","bet","yes","btts","final",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
+ "ain","al","hb","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -408,16 +408,46 @@ def _long_space_code(text,leg=False,field=""):
                     and short_tok.lower() not in _CLUB_ABBREV \
                     and not re.fullmatch(
                         r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
-                        r"|1[xX]2|1[xX]|[xX]2",short_tok,re.I) \
+                        r"|1[xX]2|1[xX]|[xX]2|[A-Z]\d{2}",
+                        short_tok,re.I) \
                     and not (field=="league" and re.fullmatch(
                         r"[A-Za-z]\d",short_tok)) \
-                    and (long_tok.lower() in _FRAGMENT_WORDS
+                    and (re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                             r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
+                             long_tok,re.I)
+                         or long_tok.lower() in _FRAGMENT_WORDS
                          or long_tok.lower() in _HONEST_LONG
                          or long_tok.lower() in _HONEST_SIX
                          or long_tok.lower() in _CLUB_ABBREV
                          or (len(long_tok)>=4
                              and _is_title_word(long_tok))
                          or re.fullmatch(r"[A-Za-z]{3,}",long_tok)):
+                return True
+    if leg:
+        def frag_shape(q):
+            return 1<=len(q)<=5 and q.lower() not in ("v","vs") \
+                and q.lower() not in _FRAGMENT_WORDS \
+                and q.lower() not in _HONEST_LONG \
+                and q.lower() not in _HONEST_SIX \
+                and q.lower() not in _CLUB_ABBREV \
+                and not _title_honest(q) \
+                and not (len(q)>=3 and _is_title_word(q)
+                         and _has_vowel(q)
+                         and not _sequence_word(q)) \
+                and not (len(q)>=4 and q.isalpha()
+                         and _has_vowel(q)
+                         and not _sequence_word(q)) \
+                and not re.fullmatch(
+                    r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                    r"|1[xX]2|1[xX]|[xX]2",q,re.I)
+        words=[t for t,_,_ in toks]
+        for a,b in zip(words,words[1:]):
+            if field=="league" and (re.fullmatch(r"[A-Za-z]\d",a)
+                    or re.fullmatch(r"[A-Za-z]\d",b)):
+                continue
+            if frag_shape(a) and frag_shape(b) and (
+                    any(c.isdigit() for c in a+b)
+                    or (a.isalpha() and b.isalpha())):
                 return True
     return False
 def _hyphen_pair_code(text):
@@ -465,6 +495,7 @@ def _pair_code(text):
             or (len(q)>=6 and q.isalpha()) \
             or (len(q)>=4 and _is_title_word(q))
     def short(q):
+        if re.fullmatch(r"[A-Z]\d{2}",q): return False
         return 2<=len(q)<=5 and q.lower() not in _FRAGMENT_WORDS \
             and q.lower() not in _HONEST_LONG \
             and q.lower() not in _HONEST_SIX \
@@ -486,52 +517,73 @@ _LEG_STRUCT_FIELDS={"fixture","home","away","market","league",
 def _digit_sequence_lawful(match,field):
     """Lawful line, odds, probability, date, time or range shape.
 
-    A digit sequence joined by separators is an alias fragment
-    carrier once it holds four or more digits, unless it is a
-    lawful market line fraction, an odds-shaped decimal in prose
-    fields, a date, a time, or a short-group range or fraction.
+    Separators may be doubled or spaced in hostile text, so the
+    separator chunks are judged as well as the digit groups. A
+    lawful shape uses one single separator of the right kind:
+    a market line fraction in structural fields, a season in a
+    league field, and a date, time, range, fraction or odds
+    decimal in prose fields.
     """
-    groups=re.split(r"[.,:;/_-]",match)
-    seps=re.findall(r"[.,:;/_-]",match)
+    groups=re.findall(r"\d+",match)
+    chunks=re.findall(r"\D+",match)
     total=sum(len(g) for g in groups)
-    if field in _LEG_STRUCT_FIELDS and len(seps)==1 \
-            and seps[0] in (".",","):
-        whole,frac=groups
-        return frac in ("0","00","25","5","50","75") and (
-            len(whole)<=2 or (whole=="100" and frac in ("0","00")))
-    if total<4: return True
-    if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
-    if field in _LEG_STRUCT_FIELDS:
-        return False
-    if len(seps)==1 and seps[0]==".":
+    struct=field in _LEG_STRUCT_FIELDS
+    if len(chunks)==1 and chunks[0] in (".",","):
         whole,frac=groups
         if frac in ("0","00","25","5","50","75") and (
                 len(whole)<=2 or (whole=="100"
                                   and frac in ("0","00"))):
             return True
-        return field not in _LEG_STRUCT_FIELDS \
-            and len(whole)==1 and len(frac)==2
-    if len(set(seps))==1 and seps[0] in (":","/","-") \
+        return not struct and len(whole)==1 and len(frac)==2
+    if struct:
+        if field=="league" and len(chunks)==1 \
+                and chunks[0] in ("-","/") \
+                and ((len(groups[0])==4 and len(groups[1])==2)
+                     or (len(groups[0])==2 and len(groups[1])==2
+                         and int(groups[0])>=20)):
+            return True
+        return len(chunks)==1 and chunks[0] in ("-","/") \
+            and all(len(g)==1 for g in groups)
+    if total<4:
+        return all(len(c)==1 for c in chunks)
+    if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
+    if re.fullmatch(r"\d{2}/\d{2}/\d{4}",match): return True
+    if re.fullmatch(r"\d+\.\d+-\d+\.\d+",match): return True
+    if len(set(chunks))==1 and chunks[0] in (":","/","-") \
             and all(len(g)<=2 for g in groups):
+        return True
+    if len(chunks)==1 and chunks[0] in ("-","/") \
+            and len(groups[0])==4 and len(groups[1])==2:
         return True
     return False
 def _digit_sequence_code(text,field):
     folded=_fold_confusables(str(text))
+    if field not in _LEG_STRUCT_FIELDS:
+        folded=re.sub(r"\b\d+(?:\.\d+)?\s*(?:%|percent\b)",
+                      " odds ",folded,flags=re.I)
     return any(not _digit_sequence_lawful(m.group(0),field)
         for m in re.finditer(
-            r"(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])",
+            r"(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~\'|\\]+\s*\d+)+(?![A-Za-z0-9])",
             folded))
 def _scrub_digit_sequences(text,field):
     """Replace lawful digit sequences with one honest word so
     their parts cannot join split-code fragments."""
     folded=_fold_confusables(str(text))
     if field not in _LEG_STRUCT_FIELDS:
-        folded=re.sub(r"\b\d+(?:\.\d+)?%|\b\d+ percent\b",
-                      " v ",folded)
+        folded=re.sub(r"\b\d+(?:\.\d+)?\s*(?:%|percent\b)",
+                      " odds ",folded,flags=re.I)
     return re.sub(
-        r"(?<![A-Za-z0-9])\d+(?:[.,:;/_-]\d+)+(?![A-Za-z0-9])",
-        lambda m: " v " if _digit_sequence_lawful(
+        r"(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~\'|\\]+\s*\d+)+(?![A-Za-z0-9])",
+        lambda m: " odds " if _digit_sequence_lawful(
             m.group(0),field) else m.group(0),folded)
+def _honest_side(w):
+    return w.lower() in _FRAGMENT_WORDS \
+        or w.lower() in _HONEST_LONG or w.lower() in _HONEST_SIX \
+        or w.lower() in _CLUB_ABBREV or _title_honest(w) \
+        or (len(w)>=4 and w.isalpha() and _has_vowel(w)
+            and not _sequence_word(w)) \
+        or bool(re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+            r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",w,re.I))
 def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
     """Split alias code among fragments, filler word or not."""
     toks=[t for t in raw_toks if len(t)<=5
@@ -571,12 +623,12 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
                     and len(joined)>=4 and _is_title_word(joined))
                     or (len(joined)==2 and joined.isdigit()
                         and len(frag)>=4 and _is_title_word(frag))
-                    or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                    or (re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
                         r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
-                        frag,re.I)
-                    or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                        frag,re.I) and _honest_side(joined))
+                    or (re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
                         r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",
-                        joined,re.I))) or (title_exempt
+                        joined,re.I) and _honest_side(frag)))) or (title_exempt
                 and _is_title_word(frag) and (
                     frag.lower() in _FRAGMENT_WORDS
                     or frag.lower() in _HONEST_LONG
@@ -596,10 +648,12 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
                         and _is_title_word(joined)
                         and _has_vowel(joined)
                         and not _sequence_word(joined))))
-                or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                or (re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
                     r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",frag,re.I)
-                or re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
+                    and _honest_side(joined))
+                or (re.fullmatch(r"[Uu](1[3-9]|2[0-4])"
                     r"|\d+(st|nd|rd|th)|1[xX]2|1[xX]|[xX]2",joined,re.I)
+                    and _honest_side(frag))
                 or (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
                 or (frag.lower() in _FRAGMENT_WORDS
@@ -752,6 +806,42 @@ def _classify_code_refuse(slip):
                         for tok in _code_tokens(x))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
+                _short_val=(isinstance(x,(int,float))
+                        and not isinstance(x,bool)) or (
+                        isinstance(x,str)
+                        and len(_code_tokens(x))==1
+                        and 1<=len(_code_tokens(x)[0])<=5
+                        and _code_tokens(x)[0].lower()
+                            not in _FRAGMENT_WORDS
+                        and _code_tokens(x)[0].lower()
+                            not in _HONEST_LONG
+                        and _code_tokens(x)[0].lower()
+                            not in _HONEST_SIX
+                        and _code_tokens(x)[0].lower()
+                            not in _CLUB_ABBREV
+                        and not _title_honest(_code_tokens(x)[0])
+                        and not re.fullmatch(
+                            r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                            r"|1[xX]2|1[xX]|[xX]2|alert1",
+                            _code_tokens(x)[0],re.I))
+                if _short_val and (
+                        k in ("fixture","market","outcome",
+                              "selection","target_outcome",
+                              "home","away")
+                        or (ctx not in ("structural","outcomes",
+                                         "odds")
+                            and (_known0 is None
+                                 or k not in _known0)
+                            and k not in ("booking_code","code",
+                                "shareCode","share_code"))):
+                    return True
+                if isinstance(x,(int,float)) \
+                        and not isinstance(x,bool) and (
+                        k in _STRICT_FREE
+                        or k in ("fixture","market","outcome",
+                                 "selection","target_outcome",
+                                 "home","away","league")):
+                    return True
                 if _fold_confusables(k).lower() in _HONEST_LONG \
                         and (_known0 is None or k not in _known0) \
                         and ((isinstance(x,(int,float))
@@ -827,6 +917,10 @@ def _classify_code_refuse(slip):
         finally:
             ancestors.discard(id(v))
     if walk(slip,"top",0): return True
+    _unknown_digits=[t for t in unknown_toks if t.isdigit()]
+    if len(_unknown_digits)>=2 and sum(
+            len(t) for t in _unknown_digits)>=4:
+        return True
     if _whole_code_in(unknown_toks,True,False) \
             or _split_code_in(unknown_toks,True,False,False,True):
         return True
@@ -850,6 +944,57 @@ def _classify_code_refuse(slip):
             return True
         toks=_code_tokens(text)
         if len(toks)>200: return True
+        for tok in toks:
+            if any(c.isalpha() for c in tok) \
+                    and any(c.isdigit() for c in tok) \
+                    and tok.lower()!="alert1" \
+                    and not re.fullmatch(
+                        r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                        r"|1[xX]2|1[xX]|[xX]2",tok,re.I) \
+                    and not (field=="league" and re.fullmatch(
+                        r"[A-Za-z]\d",tok)) \
+                    and not (field in ("fixture","home","away")
+                        and re.fullmatch(r"[A-Z]\d{2}",tok)) \
+                    and not (field in ("fixture","home","away",
+                                       "league")
+                        and re.fullmatch(r"[A-Za-z]\d",tok)):
+                return True
+            if tok.isdigit() and field in (
+                    "market","outcome","selection",
+                    "target_outcome") and int(tok)>20:
+                return True
+            if tok.isdigit() and field in (
+                    "fixture","home","away") \
+                    and len(tok)>=2 \
+                    and not re.fullmatch(
+                        r"0\d|96|(18|19|20)\d{2}",tok):
+                return True
+            if tok.isdigit() and field=="league" \
+                    and len(tok)>=2 \
+                    and not re.fullmatch(r"(18|19|20)\d{2}",tok):
+                return True
+        if len(toks)==1 and field!="specifier" \
+                and 1<=len(toks[0])<=5 \
+                and toks[0].lower() not in _FRAGMENT_WORDS \
+                and toks[0].lower() not in _HONEST_LONG \
+                and toks[0].lower() not in _HONEST_SIX \
+                and toks[0].lower() not in _CLUB_ABBREV \
+                and not _title_honest(toks[0]) \
+                and not re.fullmatch(
+                    r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                    r"|1[xX]2|1[xX]|[xX]2|alert1",toks[0],re.I) \
+                and not (field=="literal_tier"
+                         and toks[0] in ("A","B")) \
+                and not (field in ("fixture","home","away",
+                                   "league")
+                         and re.fullmatch(r"[A-Za-z]\d|[A-Z]\d{2}",
+                                          toks[0])):
+            return True
+        if not is_leg or field=="reason":
+            digit_toks=[t for t in toks if t.isdigit()]
+            if len(digit_toks)>=2 and sum(
+                    len(t) for t in digit_toks)>=4:
+                return True
         if _whole_code_in(toks,False,is_leg) \
                 or _split_code_in(toks,False,is_leg,False,True):
             return True
@@ -1109,6 +1254,12 @@ def _forbidden_identity(slip,kind="feeling"):
                         and tok.lower() not in ("sportybet","sharecode") \
                         and tok.lower() not in _HONEST_LONG:
                     return True
+            if any(any(c.isalpha() for c in tok)
+                    and any(c.isdigit() for c in tok)
+                    and tok.upper()!=str(row_code or "").upper()
+                    for tok in _code_tokens(v)) \
+                    or _digit_sequence_code(v,""):
+                return True
             if _split_code_in([t for t in _code_tokens(v)
                     if t.lower() not in ("https","www","com","ng",
                     "sportybet","sharecode","example","evil","dashboard",
