@@ -732,8 +732,14 @@ const FEATURED_STATUSES = new Set(
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
-  return t ? boundText(t, max) : null;
+  // Free text must not smuggle a code or link past the allowlist.
+  return t && !codeShaped(t) ? boundText(t, max) : null;
 };
+const canonFeaturedIdentity = (v) => typeof v === 'string'
+  ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    .toLowerCase().replace('feelinglucky', 'feeling_lucky')
+    .replace(/^featured12_/, '') : '';
 function cleanFeaturedLeg(leg) {
   const fixture = boundFeaturedText(readField(leg, 'fixture'));
   const market = boundFeaturedText(readField(leg, 'market'));
@@ -767,7 +773,14 @@ export function cleanFeatured12(raw) {
         combinedOdds: null,
         shortfallReason: 'Featured slot 12 category not named yet; named exception row, never padded.' };
     }
-    const statusRaw = readField(slip, 'status');
+    const identityConflict = ['source_key', 'sourceKey', 'row_id',
+      'rowId', 'category', 'name'].some((f) => {
+        const v = canonFeaturedIdentity(readField(slip, f));
+        return v.startsWith('feeling_lucky')
+          || (f !== 'name' && v && v !== key);
+      });
+    const statusRaw = identityConflict ? 'EMPTY'
+      : readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');

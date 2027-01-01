@@ -133,3 +133,34 @@ class ForgedRows(unittest.TestCase):
             self.assertEqual(calls, [], v)
             self.assertNotIn("ABC123", out["presentation_html"], v)
             self.assertNotIn("Feeling Lucky", out["presentation_html"], v)
+
+class ResidualProbes(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def test_identity_conflict_and_concatenated_name_refuse(self):
+        for extra in ({"name": "FeelingLucky"},
+                      {"row_id": "featured12_slot12_pending_category",
+                       "slot": 12, "section": "adopted51"},
+                      {"type": "External_Dispatch"},
+                      {"bookingCode": "ABC123", "href": "https://x/ABC123"}):
+            slip = {"key": "steady_5", "name": "Steady 5",
+                    "status": "BOOKED", "booking_eligible": True,
+                    "legs": [self.LEG], "legs_count": 1,
+                    "target_legs": 5, "combined_odds": 1.7,
+                    "joint_hit_prob": .7, "slip_ev": .19}
+            slip.update(extra)
+            calls = []
+            out = f.book_featured12(
+                {"slips": [slip]}, lambda l: {"odds": 1.7},
+                lambda c: calls.append(c) or "XYZ789", now=NOW,
+                link_builder=lambda c: "https://x/" + c)
+            if "bookingCode" not in extra:
+                self.assertEqual(calls, [], extra)
+            self.assertNotIn("ABC123", out["presentation_html"], extra)
+    def test_non_dict_and_unknown_key_render_omitted(self):
+        html = f.render_featured12_html({"slips": [
+            None, "x", {"key": "feeling-lucky", "name": "Feeling Lucky",
+            "status": "BOOKED", "booking_code": "ABC123",
+            "sportybet_link": "https://sportybet.example/ABC123",
+            "legs": []}]})
+        self.assertNotIn("ABC123", html)
+        self.assertNotIn("Feeling Lucky", html)

@@ -212,12 +212,32 @@ function bookedPopulation(board) {
       // row: mark it so the population refuses by name instead
       // of earning a booking receipt. Feeling Lucky is never a
       // featured row.
-      const forged = nonEmpty(key) && (!FEATURED12_KEYS.has(key)
-        || (EMPTY_ROW_STATUSES.has(r?.status)
-          && r?.code !== null && r?.code !== undefined
-          && r?.code !== ''));
+      const aliasFields = ['code', 'booking_code', 'bookingCode',
+        'booking_codes', 'bookingCodes', 'loadUrl', 'load_url',
+        'link', 'href', 'url', 'sportybet_link', 'shareCode'];
+      const hasAlias = aliasFields.some((f) => {
+        const v = r?.[f];
+        return v !== null && v !== undefined && v !== ''
+          && !(Array.isArray(v) && v.length === 0);
+      });
+      const canon = (v) => typeof v === 'string'
+        ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+          .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+          .toLowerCase().replace('feelinglucky', 'feeling_lucky')
+          .replace(/^featured12_/, '') : '';
+      const identityConflict = ['source_key', 'sourceKey', 'row_id',
+        'rowId', 'category', 'name'].some((f) => {
+          const v = canon(r?.[f]);
+          return v.startsWith('feeling_lucky')
+            || (f !== 'name' && v && v !== key);
+        });
+      const forged = identityConflict
+        || (nonEmpty(key) && (!FEATURED12_KEYS.has(key)
+          || (key === 'slot12_pending_category'
+            && (hasAlias || r?.status !== 'NAMED_EXCEPTION'))
+          || (EMPTY_ROW_STATUSES.has(r?.status) && hasAlias)));
       return [
-        forged ? `featured12:forged:${key}`
+        forged ? `featured12:forged:${key ?? 'unnamed'}`
           : nonEmpty(key) ? `featured12:${key}` : key,
         r?.code, r?.status, r !== null, r?.legs,
       ];

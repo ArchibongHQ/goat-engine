@@ -502,3 +502,21 @@ test('paren field, comment terminator, keyword name leak nothing',
         true, code);
     }
   });
+
+test('identity conflict and smuggled text serve no code', () => {
+  const featured = cleanFeatured12({ slips: [
+    { key: 'steady_5', name: 'Feeling Lucky (WhatsApp)',
+      sourceKey: 'feeling_lucky_whatsapp', status: 'BOOKED',
+      booking_code: 'ABC123', combined_odds: 5,
+      legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
+    { key: 'single_pick', status: 'EMPTY',
+      shortfall_reason: 'Feeling Lucky ABC123 https://sportybet.example/ABC123',
+      legs: [] },
+  ] });
+  const steady = featured.slips.find((x) => x.key === 'steady_5');
+  assert.equal(steady.code, null);
+  assert.equal(steady.loadUrl, null);
+  assert.deepEqual(steady.legs, []);
+  assert.equal(JSON.stringify(featured).includes('ABC123'), false);
+  assert.equal(JSON.stringify(featured).includes('sportybet.example'), false);
+});

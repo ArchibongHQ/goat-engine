@@ -41,8 +41,9 @@ SLOT={c[0]:i for i,c in enumerate(CATS,1)}
 # Option A, 1 Jan 2027). Any of these identities reaching the board
 # path refuses mint, link and code rendering, namespaced or not.
 FEELING_LUCKY_KEYS={"feeling_lucky","feeling_lucky_whatsapp"}
-CODE_LINK_FIELDS=("booking_code","booking_codes","code","loadUrl",
- "load_url","url","link","booking_link","sportybet_link")
+CODE_LINK_FIELDS=("booking_code","booking_codes","bookingCode",
+ "bookingCodes","code","loadUrl","load_url","loadURL","url","link",
+ "href","booking_link","sportybet_link","shareCode","share_code")
 
 def row_identity(key):
     """Namespaced Featured identity: row_id, section, slot, source_key.
@@ -57,7 +58,9 @@ def row_identity(key):
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",v.strip())
+    t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
+    t=t.replace("feelinglucky","feeling_lucky")
     if t.startswith("featured12_"): t=t[len("featured12_"):]
     return t
 
@@ -68,9 +71,23 @@ def _identity_values(slip):
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
     if not isinstance(slip,dict): return False
-    if slip.get("type")=="external_dispatch": return True
+    if _canon_identity(slip.get("type"))=="external_dispatch": return True
     return any(v in FEELING_LUCKY_KEYS or v.startswith("feeling_lucky_")
                for v in _identity_values(slip))
+
+def _identity_conflict(slip):
+    """Claimed identity disagreeing with registry key refuses."""
+    if not isinstance(slip,dict): return True
+    key=slip.get("key")
+    if not isinstance(key,str) or key not in SLOT: return True
+    for f in ("source_key","sourceKey","row_id","rowId","category"):
+        v=_canon_identity(slip.get(f))
+        if v and v!=key: return True
+    section=_canon_identity(slip.get("section"))
+    if section and section!="featured12": return True
+    slot=slip.get("slot")
+    if slot is not None and slot!=SLOT[key]: return True
+    return False
 
 def _is_named_exception_row(slip):
     """True for slot 12 or any row claiming named-exception state.
@@ -79,7 +96,7 @@ def _is_named_exception_row(slip):
     forged or stale board claims about its status or eligibility.
     """
     if not isinstance(slip,dict): return False
-    if slip.get("type")=="named_exception": return True
+    if _canon_identity(slip.get("type"))=="named_exception": return True
     if slip.get("status")=="NAMED_EXCEPTION": return True
     return "slot12_pending_category" in _identity_values(slip)
 
@@ -549,7 +566,7 @@ def build_featured12(raw_legs,now=None):
 def rebind_featured(slip,live,now=None):
     """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
     now=_parse_dt(now) or datetime.now(timezone.utc)
-    if _is_feeling_lucky(slip) or _is_named_exception_row(slip):
+    if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):
         reason=("Feeling Lucky is WhatsApp only and never a board row"
           if _is_feeling_lucky(slip) else
           "Featured slot 12 category not named yet; named exception row, never padded")
@@ -600,8 +617,9 @@ def render_featured12_html(board):
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
     for slip in slips:
-        if _is_feeling_lucky(slip):
-            # Hard render refusal: never a board row, omitted entirely.
+        if not isinstance(slip,dict) or _is_feeling_lucky(slip) \
+                or _identity_conflict(slip):
+            # Hard render refusal: allowlist only, omitted entirely.
             continue
         if _is_named_exception_row(slip):
             slip=_refuse_row(dict(slip),
@@ -635,7 +653,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
-        if _is_feeling_lucky(slip) or _is_named_exception_row(slip):
+        if not isinstance(slip,dict):
+            continue
+        if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):
             # Hard mint and link refusal, zero booking calls.
             _refuse_row(slip,
               "Feeling Lucky is WhatsApp only and never a board row"
@@ -643,14 +663,15 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
               "Featured slot 12 category not named yet; named exception row, never padded")
             continue
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
-            slip["booking_code"]=None; slip["booking_codes"]=[]
-            slip["sportybet_link"]=None
+            _strip_code_link(slip)
             continue
         rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
         slip.update(rebound)
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
-            slip["booking_code"]=None; slip["booking_codes"]=[]
-            slip["sportybet_link"]=None
+            _strip_code_link(slip)
+            continue
+        if not slip.get("legs"):
+            _strip_code_link(slip); slip["booking_eligible"]=False
             continue
         chunks=[[l] for l in slip["legs"]] if slip["key"]=="singles_basket" else [slip["legs"]]
         slip_codes=[]
@@ -662,6 +683,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
                 if code:
                     minted[identity]=code; codes.append(code)
             slip_codes.append(code)
+        _with_identity(slip)
         slip["booking_codes"]=slip_codes
         slip["booking_code"]=next((c for c in slip_codes if c),None)
         if link_builder and slip["booking_code"]:

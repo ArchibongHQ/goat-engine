@@ -467,3 +467,23 @@ test('forged featured rows earn no booking receipt', () => {
       'booking_receipts_board_row_malformed', row.key);
   }
 });
+
+test('forged slot12 booked and alias rows earn no receipt', () => {
+  for (const row of [
+    { key: 'slot12_pending_category', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+    { key: 'slot12_pending_category', status: 'SHORT_SHIPPED',
+      code: 'ABC123', legs: [] },
+    { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      booking_code: 'ABC123', legs: [] },
+    { key: 'goal_rush', status: 'EMPTY',
+      booking_code: 'ABC123', link: 'https://x/ABC123', legs: [] },
+    { sourceKey: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      'booking_receipts_board_row_malformed', JSON.stringify(row));
+  }
+});
