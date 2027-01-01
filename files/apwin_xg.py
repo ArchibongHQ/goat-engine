@@ -9,6 +9,9 @@ Charts). Rules enforced here:
   overwrites FotMob/Football Charts values;
 - identity gate: alias map + seniority match (no senior page for
   youth/reserve, no II/B page for senior), exact slug only, no guessing;
+  strict slug and title proof at acceptance and again at stamp time,
+  wrong-team rows refuse by name (1 Jan 2027: a shared prefix such
+  as Hapoel or Maccabi is never identity proof);
 - freshness gate: current season only, matches played + as-of stored;
 - shadow flag ON: fetch/store/log coverage + would-be lambda diffs;
   selections/probabilities/confidence unchanged. Kill switch in config.
@@ -46,6 +49,9 @@ def norm(name):
         s = s.replace(a, b).replace(a.upper(), b)
     s = unicodedata.normalize("NFKD", s)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    # Apostrophe names join, never split: Ra`anana and Ra'anana are
+    # one token, matching the raanana slug token.
+    s = re.sub(r"['`\u2019]", "", s)
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 def slugify(name):
@@ -188,51 +194,66 @@ def _core_tokens(text):
         if t not in _GENERIC and not t.isdigit() and len(t) > 1:
             out.add(t)
     return out
-def title_ok(team, title, slug=None):
-    """Page title must name this team, allowing the short title form.
-
-    APWin titles use short names (Twente, Casa Pia, Albacete) while
-    fixture names carry city or legal suffixes (FC Twente Enschede,
-    Casa Pia Lisbon, Albacete Balompie). Requiring every fixture
-    token in the title rejected 180 teams on 20 Dec 2026. The gate
-    now requires: title core tokens inside team core tokens (or the
-    reverse), slug core tokens likewise when a slug is given, and
-    no distinctive suffix (Rangers, United, City...) missing from
-    both title and slug. Extra title tokens (Cardiff MU, Royal
-    Antwerp for Charleroi) still reject: wrong team is worse than
-    missing.
-    """
-    if not title:
+def _subset_or_suffix(team_core, other_core):
+    """Other core inside team core, or team core inside other core
+    with only allowed suffix extras (City, United, Town...)."""
+    if not other_core:
+        return False
+    if other_core <= team_core:
         return True
+    return team_core <= other_core and \
+        (other_core - team_core) <= _DISTINCT_SUFFIX
+
+def identity_proof(team, slug, title, aliases=None):
+    """Strict identity proof for one shadow side.
+
+    Returns (ok, reason). The slug core and the page title core
+    must each sit inside the team core, or carry the team core
+    plus only allowed suffix extras. A shared prefix (Hapoel,
+    Maccabi, Ironi) proves nothing: Hapoel Haifa is not Hapoel
+    Afula. A verified alias map entry is proof for spelling
+    variants, provided the title still shares a distinctive
+    token. Missing title is missing proof and refuses.
+    """
+    if not slug:
+        return False, "identity_wrong_team"
+    if not title:
+        return False, "identity_provenance_incomplete"
+    if not identity_ok(team, slug)[0]:
+        return False, "identity_wrong_team"
     team_core = _core_tokens(team)
+    slug_core = _core_tokens(slug)
     title_core = _core_tokens(title)
-    if not team_core or not title_core:
+    if not team_core or not slug_core or not title_core:
+        return False, "identity_wrong_team"
+    aliases = load_aliases() if aliases is None else aliases
+    if aliases.get(norm(team)) == slug:
+        shared = title_core & (team_core | slug_core)
+        if any(len(t) >= 4 for t in shared):
+            return True, "verified_alias"
+        return False, "identity_wrong_team"
+    if not _subset_or_suffix(team_core, slug_core):
+        return False, "identity_wrong_team"
+    if not _subset_or_suffix(team_core, title_core):
+        return False, "identity_wrong_team"
+    return True, "verified"
+
+def title_ok(team, title, slug=None, aliases=None):
+    """Page title must name this team under the strict proof.
+
+    Short title forms pass (Twente for FC Twente Enschede, Norwich
+    City for Norwich). Extra place tokens refuse as an honest
+    miss until a verified alias exists. Missing title refuses:
+    no title means no identity proof.
+    """
+    if slug:
+        return identity_proof(team, slug, title, aliases=aliases)[0]
+    if not title:
         return False
-    slug_core = _core_tokens(slug) if slug else set()
-    if not (title_core <= team_core or team_core <= title_core):
-        # Title may carry a city or full-name token the fixture
-        # abbreviates (Imortal Albufeira for Imortal DC, Etoile du
-        # Sahel for ES Sahel) when that token is in the slug and a
-        # distinctive token is shared. Wrong-team titles fail the
-        # shared-token or distinct-suffix checks below.
-        extra = title_core - team_core
-        shared = title_core & team_core
-        _weak = {"royal", "real", "club", "united", "city",
-                 "athletic", "sporting", "olympic", "national"}
-        if not (extra and extra <= slug_core
-                and any(len(t) >= 4 and t not in _weak
-                        for t in shared)):
-            return False
-    # Slug may carry legal or city tokens the fixture name omits
-    # (alkmaar-zaanstreek, etoile-sportive-du-sahel): it must share
-    # a distinctive token with the team, while the title gate above
-    # carries the strict identity check.
-    if slug_core and not (slug_core & team_core):
-        return False
-    missing = team_core - title_core - slug_core
-    if missing & _DISTINCT_SUFFIX:
-        return False
-    return bool(title_core & team_core)
+    team_core, title_core = _core_tokens(team), _core_tokens(title)
+    return bool(team_core and title_core
+                and _subset_or_suffix(team_core, title_core))
+
 _LEAGUE_CATEGORY_ALIASES = {
     ("turkiye", "super lig"): {"turkish league"},
     ("turkey", "super lig"): {"turkish league"},
@@ -242,10 +263,16 @@ _LEAGUE_CATEGORY_ALIASES = {
     ("switzerland", "super league"): {"swiss super league"},
     ("spain", "laliga 2"): {"la liga 2"},
     ("scotland", "premiership"): {"scottish premiership", "premiership"},
+    ("israel", "national league"): {"liga leumit"},
 }
+_LEAGUE_GENERIC = {"league", "premier", "national", "division",
+                   "cup", "pro", "football"}
 def league_ok(performance, league, category=None):
+    # Missing performance is missing identity evidence and refuses.
+    # Generic words never count as overlap: Israeli Premier League
+    # does not match National League on the word league alone.
     if not performance or not league:
-        return True  # no page league shown: identity slug already gated
+        return False
     perf_key = _league_key(performance)
     cat = norm(category or "")
     # Category-aware aliases from miss-log evidence (20 Dec 2026:
@@ -264,14 +291,16 @@ def league_ok(performance, league, category=None):
         if pk in group and lk in group:
             return True
     perf = re.sub(r"20\d\d(/\d\d)?", "", str(performance))
-    a = re.sub(r"[^a-z0-9]", "", norm(perf))
-    b = re.sub(r"[^a-z0-9]", "", norm(str(league).split(",")[0]))
-    if not a or not b:
-        return True
-    if a in b or b in a:
-        return True
-    at, bt = set(norm(perf).split()), set(norm(str(league)).split())
-    return len(at & bt) >= max(1, len(bt) // 2)
+    at = {t for t in norm(perf).split()
+          if t not in _LEAGUE_GENERIC and not t.isdigit()}
+    bt = {t for t in norm(str(league).split(",")[0]).split()
+          if t not in _LEAGUE_GENERIC and not t.isdigit()}
+    if not at or not bt:
+        # Both sides generic only (Premier League against Premier
+        # League) already passed the alias groups above. Anything
+        # else with no distinctive token is not identity evidence.
+        return pk == lk
+    return len(at & bt) * 2 >= len(bt)
 
 def parse_team_page(md):
     md = md or ""
@@ -435,9 +464,11 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         if c and time.time() - c.get("_fetched_epoch", 0) < ttl:
             row = dict(c)
             if freshness_ok(row, run_date)[0] and row.get("apwin_xg") is not None \
-                    and title_ok(name, row.get("page_title"), slug=slug) \
+                    and identity_proof(name, slug, row.get("page_title"),
+                                       aliases=aliases)[0] \
                     and league_ok(row.get("performance"), league,
                                   category=category):
+                row["identity"] = "verified"
                 results[name] = row
                 continue
         todo.append((name, league, category, cands))
@@ -462,8 +493,10 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
             if row.get("apwin_xg") is None or row.get("apwin_xga") is None:
                 last_status = "page_no_xg"
                 continue
-            if not title_ok(name, row.get("page_title"), slug=slug):
-                last_status = "identity_title_mismatch"
+            proof_ok, proof_reason = identity_proof(
+                name, slug, row.get("page_title"), aliases=aliases)
+            if not proof_ok:
+                last_status = proof_reason
                 continue
             if not league_ok(row.get("performance"), league, category=category):
                 last_status = "identity_league_mismatch"
@@ -472,6 +505,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
             if not ok:
                 last_status = why
                 continue
+            row["identity"] = "verified"
             return name, league, slug, row, "hit"
         return name, league, last_slug, last_row, last_status
     if todo:
@@ -483,7 +517,10 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
                 if status == "hit":
                     results[name] = row
                 elif status.startswith(("stale", "identity")):
-                    rejects.append({"team": name, "league": league, "reason": status})
+                    rejects.append({
+                        "team": name, "league": league,
+                        "reason": status, "slug": slug,
+                        "page_title": (row or {}).get("page_title")})
                 else:
                     misses.append({"team": name, "league": league, "reason": status})
                 time.sleep(cfg.get("pace_seconds", 0.5) / max(1, cfg.get("concurrency", 4)))
@@ -501,6 +538,15 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         _seen_fx.add(_eid)
         eid = f.get("eventId") or f"{f.get('home')} v {f.get('away')}"
         h, a = results.get(f.get("home")), results.get(f.get("away"))
+        if h and a and h.get("slug") and h.get("slug") == a.get("slug") \
+                and norm(f.get("home")) != norm(f.get("away")):
+            rejects.append({
+                "team": f.get("away"), "league": f.get("league"),
+                "reason": "identity_same_slug_both_sides",
+                "slug": h.get("slug"),
+                "page_title": h.get("page_title"),
+                "fixture": "%s v %s" % (f.get("home"), f.get("away"))})
+            h = a = None
         if h and a:
             both += 1
         if h or a:
@@ -586,10 +632,46 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             verdict_ids.append(v.get("eventId"))
     verdict_id_set = {e for e in verdict_ids if e}
     full_ids = set(fixtures)
-    full_both = {e for e, r in fixtures.items() if _shadow_both(r)}
+    shadow_both = {e for e, r in fixtures.items() if _shadow_both(r)}
+    # Identity recheck before printing: a stale or wrong shadow
+    # row refuses by name here even if it entered the shadow file
+    # under older gates. Wrong-team shadow never stamps.
+    verdict_names = {v.get("eventId"): (v.get("home"), v.get("away"))
+                     for v in raw if v.get("eventId")}
+    aliases = load_aliases()
+    refused, full_both = [], set()
+    for eid in sorted(shadow_both, key=str):
+        row = fixtures[eid]
+        names = verdict_names.get(eid) or (row.get("home_team"),
+                                           row.get("away_team"))
+        fixture = "%s v %s" % names
+        home_slug = (row.get("home") or {}).get("slug")
+        away_slug = (row.get("away") or {}).get("slug")
+        row_refused = False
+        if home_slug and home_slug == away_slug \
+                and norm(names[0]) != norm(names[1]):
+            refused.append({
+                "eventId": eid, "fixture": fixture, "side": "both",
+                "team": names[1], "slug": away_slug,
+                "reason": "identity_same_slug_both_sides"})
+            row_refused = True
+        for side, team in (("home", names[0]), ("away", names[1])):
+            block = row.get(side) or {}
+            ok, reason = identity_proof(
+                team, block.get("slug"), block.get("page_title"),
+                aliases=aliases)
+            if not ok:
+                refused.append({
+                    "eventId": eid, "fixture": fixture, "side": side,
+                    "team": team, "slug": block.get("slug"),
+                    "page_title": block.get("page_title"),
+                    "reason": reason})
+                row_refused = True
+        if not row_refused:
+            full_both.add(eid)
     for v in raw:
         row = fixtures.get(v.get("eventId"))
-        if _shadow_both(row):
+        if v.get("eventId") in full_both:
             v["apwin_xg"] = {
                 "home": row["home"]["apwin_xg"],
                 "away": row["away"]["apwin_xg"],
@@ -602,7 +684,8 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
                 "provenance": {
                     side: {k: row[side].get(k) for k in
                            ("slug", "url", "as_of", "source",
-                            "method", "season", "matches_played")}
+                            "method", "season", "matches_played",
+                            "performance", "page_title", "identity")}
                     for side in ("home", "away")}}
             for key in ("shadow_lambda_home", "shadow_lambda_away"):
                 if _valid_shadow_value(row.get(key)):
@@ -630,7 +713,10 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
     return {
         "denominator_basis": "unique_event_id",
         "full_fixtures": len(full_ids),
+        "shadow_both_teams": len(shadow_both),
         "full_both_teams": len(full_both),
+        "refused": refused,
+        "refused_count": len(refused),
         "verdict_fixtures": len(verdict_ids),
         "verdict_rows_raw": len(raw),
         "duplicate_verdict_rows": len(raw) - len(verdict_ids),
@@ -646,7 +732,8 @@ def _public(row):
         return None
     return {k: row.get(k) for k in
             ("apwin_xg", "apwin_xga", "matches_played", "season",
-             "performance", "slug", "url", "as_of", "source", "method")}
+             "performance", "slug", "url", "as_of", "source", "method",
+             "page_title", "identity")}
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="APWin xG shadow fetch (F-355)")

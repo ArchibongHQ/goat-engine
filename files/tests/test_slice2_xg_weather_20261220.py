@@ -39,12 +39,15 @@ def apwin_shadow():
         "apwin_xg": 1.8, "apwin_xga": 1.0, "slug": slug,
         "url": "https://example.invalid/" + slug,
         "as_of": "2026-12-19", "source": "APWin",
-        "method": "APWin season xG/xGA (method unknown, shadow)"}
+        "method": "APWin season xG/xGA (method unknown, shadow)",
+        "page_title": slug.title() + " Standings",
+        "identity": "verified"}
     return {"shadow": True, "affects_selections": False,
             "source": "APWin",
             "coverage": {"fixtures": 1, "fixtures_both_teams": 1,
                          "fixtures_any_team": 1},
             "fixtures": {"sr:match:1": {
+                "home_team": "Arsenal", "away_team": "Chelsea",
                 "home": side("arsenal"), "away": side("chelsea"),
                 "shadow_lambda_home": 1.643,
                 "shadow_lambda_away": 1.095}}}

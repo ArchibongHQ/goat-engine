@@ -25,7 +25,7 @@ import xg_join
 
 
 def _verdict(eid, **kw):
-    v = {"eventId": eid, "home": "A", "away": "B",
+    v = {"eventId": eid, "home": "Alpha", "away": "Beta",
          "verdict": "SELECTION", "previews_found": 0,
          "preview_status": "searched"}
     v.update(kw)
@@ -36,9 +36,16 @@ def _shadow():
     # Prep population: 4 fixtures, 2 with both teams. Verdict
     # population below holds only 2 of them, 1 with both teams.
     def row(both):
-        h = {"apwin_xg": 1.4, "apwin_xga": 1.1, "source": "APWin"}
-        a = {"apwin_xg": 1.0, "apwin_xga": 1.3, "source": "APWin"}
-        r = {"home": h, "away": a if both else None}
+        # Identity provenance rides every shadow side since
+        # 1 Jan 2027: slug and page title must name the team.
+        h = {"apwin_xg": 1.4, "apwin_xga": 1.1, "source": "APWin",
+             "slug": "alpha-fc", "page_title": "Alpha Standings",
+             "identity": "verified"}
+        a = {"apwin_xg": 1.0, "apwin_xga": 1.3, "source": "APWin",
+             "slug": "beta-fc", "page_title": "Beta Standings",
+             "identity": "verified"}
+        r = {"home_team": "Alpha", "away_team": "Beta",
+             "home": h, "away": a if both else None}
         if both:
             r["shadow_lambda_home"] = 1.35
             r["shadow_lambda_away"] = 1.05

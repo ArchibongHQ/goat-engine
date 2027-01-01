@@ -100,11 +100,19 @@ class ApwinIdentity(unittest.TestCase):
         self.assertEqual(cands[0], "casa-pia-ac")
 
     def test_shadow_stamp_logs_lambda_diff(self):
-        verdicts = [{"eventId": "sr:match:1", "lambda_home": 1.4,
+        verdicts = [{"eventId": "sr:match:1", "home": "Alpha",
+                     "away": "Beta", "lambda_home": 1.4,
                      "lambda_away": 1.1}]
         shadow = {"fixtures": {"sr:match:1": {
-            "home": {"apwin_xg": 1.8, "apwin_xga": 1.0},
-            "away": {"apwin_xg": 1.2, "apwin_xga": 1.5},
+            "home_team": "Alpha", "away_team": "Beta",
+            "home": {"apwin_xg": 1.8, "apwin_xga": 1.0,
+                     "slug": "alpha-fc",
+                     "page_title": "Alpha Standings",
+                     "identity": "verified"},
+            "away": {"apwin_xg": 1.2, "apwin_xga": 1.5,
+                     "slug": "beta-fc",
+                     "page_title": "Beta Standings",
+                     "identity": "verified"},
             "shadow_lambda_home": 1.643, "shadow_lambda_away": 1.095}}}
         apwin_xg.stamp_shadow_on_verdicts(verdicts, shadow)
         self.assertAlmostEqual(verdicts[0]["shadow_lambda_diff_home"],

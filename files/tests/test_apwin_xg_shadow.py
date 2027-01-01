@@ -157,6 +157,155 @@ class ShadowClock(unittest.TestCase):
         self.assertFalse(rep["promotion_ready"])
         self.assertTrue(rep["shadow"]); self.assertFalse(rep["affects_selections"])
 
+class WrongTeamRefusal(unittest.TestCase):
+    # 1 Jan 2027: shadow rows named the wrong club on both sides of
+    # four fixtures. A shared prefix (Hapoel, Maccabi, Ironi) is not
+    # identity proof, and a refused row must never print as usable.
+    def test_title_ok_rejects_shared_prefix_wrong_club(self):
+        self.assertFalse(apwin_xg.title_ok(
+            "Hapoel Afula FC", "Hapoel Haifa Standings, Matches",
+            slug="hapoel-haifa-fc"))
+        self.assertFalse(apwin_xg.title_ok(
+            "Maccabi Kabilio Jaffa", "Maccabi Haifa Standings, Matches",
+            slug="maccabi-haifa-fc"))
+        self.assertFalse(apwin_xg.title_ok(
+            "Bnei Yehuda Tel Aviv FC", "Hapoel Tel Aviv Standings",
+            slug="hapoel-tel-aviv-fc"))
+        self.assertFalse(apwin_xg.title_ok(
+            "Ironi Modiin", "Ironi Tiberias Standings",
+            slug="ironi-tiberias"))
+        self.assertFalse(apwin_xg.title_ok("Hapoel Afula FC", None,
+                                           slug="hapoel-afula-fc"))
+        # Honest short and suffix forms still pass.
+        self.assertTrue(apwin_xg.title_ok(
+            "Norwich", "Norwich City Standings", slug="norwich-city-fc"))
+        self.assertTrue(apwin_xg.title_ok(
+            "West Ham", "West Ham United Standings",
+            slug="west-ham-united-fc"))
+
+    def test_league_ok_generic_league_word_is_not_identity(self):
+        self.assertFalse(apwin_xg.league_ok(
+            "Israeli Premier League 2026/27", "National League",
+            category="Israel"))
+        self.assertTrue(apwin_xg.league_ok(
+            "Liga Leumit 2026/27", "National League", category="Israel"))
+        self.assertFalse(apwin_xg.league_ok(None, "National League",
+                                            category="Israel"))
+
+    def test_run_shadow_never_falls_through_to_wrong_club(self):
+        # Afula shape: correct page present, wrong club also present.
+        # The wrong club must not be accepted for either side.
+        fx = [{"eventId": "sr:match:9", "home": "Hapoel Ra`anana FC",
+               "away": "Hapoel Afula FC", "league": "National League",
+               "category_name": "Israel"}]
+        def page(title, league):
+            return ("# %s Standings, Matches, Stats and Results\n\n"
+                    "2026/27 Season\n\n### Performance in %s 2026/27\n\n"
+                    "- **Matches played:** 14\n"
+                    "- **Expected goals (xG):** 1.62\n"
+                    "- **Expected goals against (xGA):** 1.10\n"
+                    % (title, league))
+        pages = {
+            "hapoel-raanana-afc": page("Hapoel Ra'anana", "Liga Leumit"),
+            "hapoel-afula-fc": page("Hapoel Afula", "Liga Leumit"),
+            "hapoel-haifa-fc": page("Hapoel Haifa",
+                                    "Israeli Premier League"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            out = apwin_xg.run_shadow(
+                fx, td, "2027-01-01", slug_index=set(pages),
+                fetch=lambda slug: pages.get(slug), budget_s=60,
+                aliases={})
+            row = out["fixtures"]["sr:match:9"]
+            self.assertEqual(row["home"]["slug"], "hapoel-raanana-afc")
+            self.assertEqual(row["away"]["slug"], "hapoel-afula-fc")
+            self.assertEqual(row["away"]["page_title"],
+                             "Hapoel Afula Standings, Matches, Stats "
+                             "and Results")
+            self.assertEqual(row["away"]["identity"], "verified")
+
+    def _shadow_row(self, home_slug, away_slug, home_title, away_title):
+        side = lambda slug, title: {
+            "apwin_xg": 1.62, "apwin_xga": 1.10, "matches_played": 14,
+            "season": "2026/27", "performance": "Liga Leumit 2026/27",
+            "slug": slug, "url": "https://www.apwin.com/team/%s/" % slug,
+            "as_of": "2027-01-01", "source": "APWin",
+            "method": apwin_xg.METHOD, "page_title": title,
+            "identity": "verified"}
+        return {"home_team": "Hapoel Ra`anana FC",
+                "away_team": "Hapoel Afula FC", "league": "National League",
+                "home": side(home_slug, home_title),
+                "away": side(away_slug, away_title),
+                "shadow_lambda_home": 1.3, "shadow_lambda_away": 1.3}
+
+    def test_stamp_refuses_wrong_team_slug_by_name_and_clears(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC",
+                     "apwin_xg": {"home": 1.62, "away": 1.62},
+                     "shadow_lambda_home": 1.3,
+                     "shadow_lambda_away": 1.3}]
+        shadow = {"fixtures": {"sr:match:9": self._shadow_row(
+            "hapoel-haifa-fc", "hapoel-haifa-fc",
+            "Hapoel Haifa Standings", "Hapoel Haifa Standings")}}
+        rec = apwin_xg.stamp_shadow_on_verdicts(verdicts, shadow)
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertNotIn("shadow_lambda_home", verdicts[0])
+        self.assertEqual(rec["verdict_both_teams"], 0)
+        refused = rec["refused"]
+        self.assertTrue(any(r["reason"] == "identity_wrong_team"
+                            and r["team"] == "Hapoel Afula FC"
+                            for r in refused), refused)
+
+    def test_stamp_refuses_same_slug_both_sides(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC"}]
+        shadow = {"fixtures": {"sr:match:9": self._shadow_row(
+            "hapoel-afula-fc", "hapoel-afula-fc",
+            "Hapoel Afula Standings", "Hapoel Afula Standings")}}
+        rec = apwin_xg.stamp_shadow_on_verdicts(verdicts, shadow)
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertTrue(any(r["reason"] == "identity_same_slug_both_sides"
+                            for r in rec["refused"]), rec)
+
+    def test_stamp_refuses_shadow_row_without_page_title(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC"}]
+        row = self._shadow_row("hapoel-raanana-afc", "hapoel-afula-fc",
+                               None, None)
+        rec = apwin_xg.stamp_shadow_on_verdicts(
+            verdicts, {"fixtures": {"sr:match:9": row}})
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertTrue(any(
+            r["reason"] == "identity_provenance_incomplete"
+            for r in rec["refused"]), rec)
+
+    def test_stamp_accepts_verified_row_and_keeps_provenance(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC"}]
+        row = self._shadow_row(
+            "hapoel-raanana-afc", "hapoel-afula-fc",
+            "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
+        rec = apwin_xg.stamp_shadow_on_verdicts(
+            verdicts, {"fixtures": {"sr:match:9": row}})
+        self.assertEqual(rec["verdict_both_teams"], 1)
+        self.assertEqual(rec["refused"], [])
+        prov = verdicts[0]["apwin_xg"]["provenance"]
+        self.assertEqual(prov["away"]["page_title"],
+                         "Hapoel Afula Standings")
+        self.assertEqual(prov["away"]["identity"], "verified")
+        self.assertFalse(verdicts[0]["apwin_xg"]["affects_selections"])
+
+    def test_alias_verified_slug_still_accepted(self):
+        # Verified alias map entry is identity proof for spelling
+        # variants the subset rule alone would refuse.
+        self.assertTrue(apwin_xg.identity_proof(
+            "Imortal DC", "imortal-dc-albufeira",
+            "Imortal Albufeira Standings")[0])
+
 class CliEntrypoint(unittest.TestCase):
     def test_cli_writes_shadow_clock(self):
         with tempfile.TemporaryDirectory() as td:
