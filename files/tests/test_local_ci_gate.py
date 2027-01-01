@@ -105,6 +105,18 @@ class LocalCiGateTests(unittest.TestCase):
         self.assertIn("local-ci-gate", read("AGENT-QA.md"))
         self.assertIn("local-ci-gate", read("docs/local-ci-gate.md"))
 
+    # rule-map: D36 effect=gate lines=10
+    def test_pr_mode_runs_ci_gates_security_and_baseline(self):
+        script = read("scripts/local-ci-gate.sh")
+        pr_case = script.split("  pr)")[1].split("  nightly|full)")[0]
+        for token in ("ci-gates.mjs q57", "ci-gates.mjs q58",
+                      "ci-gates.mjs q71", "ci-gates.mjs q100",
+                      "ci-gates.mjs q104", "security-scan.mjs",
+                      "--sbom-out", "run baseline-gate",
+                      "ci-gates-u5.test.mjs"):
+            self.assertIn(token, pr_case)
+        self.assertIn("baseline_gate.py", script)
+
 
 class LocalCiGateFailClosedTests(unittest.TestCase):
     def test_no_silent_diff_fallback_or_unlocked_run(self):

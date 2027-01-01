@@ -263,6 +263,14 @@
       "reason": "Confirmed synthetic test fixture. The literal is a synthetic signing value inside this Free Trial kill-case test file only, asserted absent from every surface the harness touches and never printed. It is not a live credential and no production path reads it. Reviewed in the lane3240 independent security review on 26 December 2026, which blocked a rename that would have hidden the finding and named this baseline path instead.",
       "expiry": "2027-03-24",
       "reviewer": "lane3240-review2 independent security review, independent of the candidate author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_regenerate_temp_writers_20261228.py",
+      "fingerprint": "8c10c32f7c5b26ba",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into a separate namespace so one function can be tested without importing the whole module. No external, user or model input reaches it.",
+      "expiry": "2027-03-24",
+      "reviewer": "PR771 lane fresh and security review, 1 January 2027, independent of the test author"
     }
   ]
 }
