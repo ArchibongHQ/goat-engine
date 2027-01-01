@@ -1228,3 +1228,45 @@ test('review round 11 basket bounds structural unicode cross split', () => {
   assert.equal(servedCode(hostile), 'ABC123');
   assert.equal(calls, 1);
 });
+
+test('review round 12 honest clubs valid legs structural', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', specifier: '1.5', bookie_odds: 1.8 };
+  const row = (patch) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'ABC123', legs: [leg], ...patch });
+  const servedCode = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const fixture of ['FC Schalke 04 v Hannover 96',
+    'IFK Göteborg v AIK Stockholm', 'KAA Gent v KRC Genk',
+    '1. FSV Mainz 05 v FC Augsburg',
+    'TSV 1860 Munich v FC Ingolstadt 04']) {
+    assert.equal(servedCode(row({ legs: [{ ...leg, fixture }] })),
+      'ABC123', fixture);
+    assert.ok(clientCards([bookedRow({
+      legs: [{ fixture, market: 'Over 1.5', outcome: 'Over 1.5',
+        odds: 1.8 }] })]).includes('ABC123'), fixture);
+  }
+  for (const bad of [
+    row({ legs: [] }), row({ legs: [{}] }),
+    row({ presentation_html:
+      '<a href="https://evil.example/?shareCode=TEST09">TEST09</a>' }),
+    row({ presentation_html: 'TE ST0 9' }),
+    row({ legs: [{ ...leg, data_tier: 'test09' }] }),
+    row({ joint_hit_prob: 123456 }),
+    row({ legs: [{ ...leg, combined_xg: 123456 }] }),
+    row({ legs: [{ ...leg, ev: 654321 }] }),
+    row({ source_key: 123456 }),
+  ]) {
+    assert.equal(servedCode(bad), null, JSON.stringify(bad));
+  }
+  const basket = { key: 'singles_basket', status: 'BOOKED',
+    booking_code: 'ABC123', booking_codes: ['ABC123', 'TEST02'],
+    legs: [{}, {}] };
+  assert.equal(cleanFeatured12({ slips: [basket] }).slips[1].code, null);
+  const dup = [row(),
+    ...Array(130).fill({ key: 'steady_5', status: 'EMPTY', legs: [] }),
+    row({ booking_code: 'TEST08' })];
+  assert.equal(cleanFeatured12({ slips: dup }).slips[0].code, null);
+  assert.equal(clientCards(dup.map((r) => r.key === 'single_pick'
+    ? bookedRow({ code: r.booking_code }) : r)).includes('ABC123'),
+  false);
+});

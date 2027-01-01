@@ -296,7 +296,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","vfl","rb","tsg","vfb","sc"}
+ "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -308,7 +308,8 @@ def _code_tokens(text):
 def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
     """Split alias code among fragments, filler word or not."""
     toks=[t for t in raw_toks if len(t)<=5
-          and t.lower() not in ("v","vs")]
+          and t.lower() not in ("v","vs")
+          and not (title_exempt and len(t)==1 and t.isdigit())]
     for i in range(len(toks)):
         stack=[(i,"",0,False,0,0)]
         while stack:
@@ -319,7 +320,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
             if len(frag)>5 or len(joined)+len(frag)>6: continue
             nxt=joined+frag
             nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
-            nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]|[0-9]{2}",frag) else 0)
+            nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]|[0-9]{2,4}",frag) else 0)
             nxt_exempt=exempt or (not unknown and (
                 (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
@@ -330,7 +331,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
                     and nxt.lower() not in _HONEST_JOINS \
                     and not nxt_exempt and nxt_abbrev!=count+1 \
                     and not (title_exempt and not unknown
-                             and nxt_letter_digit==count+1):
+                             and nxt_abbrev+nxt_letter_digit==count+1):
                 return True
             if len(nxt)<6:
                 stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit))
@@ -408,7 +409,8 @@ _LEG_FREE={"fixture","market","outcome","selection","specifier",
 _STRICT_FREE={"family","source","audit_status","audit_verdict",
  "evidence_verdict","provider","bookmaker","xg_source",
  "sharp_source","level","arbiter_winner","arbiter_reason",
- "bonus_adjusted_ev","shortfall_reason","shortfallReason",
+ "bonus_adjusted_ev","presentation_html","shortfall_reason",
+ "shortfallReason",
  "shortfall"}
 def _classify_code_refuse(slip):
     """Schema-aware alias scan: unknown and free text only."""
@@ -483,6 +485,19 @@ def _classify_code_refuse(slip):
             return True
         if is_leg: leg_toks.extend(toks)
     return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
+def _valid_leg_count(slip):
+    legs=slip.get("legs") if isinstance(slip,dict) else None
+    if not isinstance(legs,list): return 0
+    count=0
+    for leg in legs:
+        if not isinstance(leg,dict): continue
+        odds=leg.get("bookie_odds",leg.get("odds"))
+        if isinstance(leg.get("fixture"),str) and leg["fixture"] \
+                and isinstance(leg.get("market"),str) and leg["market"] \
+                and isinstance(odds,(int,float)) \
+                and not isinstance(odds,bool) and odds>1:
+            count+=1
+    return count
 def _booking_codes_refuse(slip,row_code):
     snake=slip.get("booking_codes"); camel=slip.get("bookingCodes")
     if snake is not None and camel is not None and snake!=camel:
@@ -495,8 +510,7 @@ def _booking_codes_refuse(slip,row_code):
            or not re.fullmatch(r"[A-Z0-9]{6}",c) for c in codes):
         return True
     if slip.get("key")=="singles_basket":
-        leg_count=len(slip["legs"]) if isinstance(
-            slip.get("legs"),list) else 0
+        leg_count=_valid_leg_count(slip)
         if len(codes)>leg_count: return True
         return bool(row_code and codes and row_code not in codes)
     return any(c!=row_code for c in codes)
@@ -523,7 +537,7 @@ def _structural_refuse(slip):
             "section","source_key","sourceKey","row_id","rowId"}
         honest_upper={"SUPPORTED","WEAKLY","STRONG","BOLTON",
             "OXFORD","FULHAM","PALACE","UNITED","MADRID","CELTIC",
-            "WOLVES","FOREST","HEARTS","GALAXY","MUNICH"}
+            "WOLVES","FOREST","HEARTS","GALAXY","MUNICH","FOTMOB","ORACLE"}
         seen=set()
         def walk(v,depth,parent=None):
             if not isinstance(v,(dict,list,tuple)) or depth>20 \
@@ -537,7 +551,7 @@ def _structural_refuse(slip):
                     return True
                 if isinstance(x,str) and k not in code_keys \
                         and parent not in code_keys:
-                    folded=_fold_confusables(x)
+                    folded=_fold_confusables(x).upper()
                     if re.fullmatch(r"[A-Z0-9]{6}",folded) and (
                             any(c.isdigit() for c in folded)
                             or folded not in honest_upper):
@@ -565,7 +579,12 @@ def _structural_refuse(slip):
                     if k in ("legs_count","legsCount","target_legs",
                              "targetLegs") and (
                             int(x)!=x or x<0 or x>50): return True
-                    if k in ("slip_ev","slipEv") and abs(x)>10:
+                    if k in ("slip_ev","slipEv","ev","calibrated_ev",
+                             "lower_bound_ev","lb_ev") and abs(x)>10:
+                        return True
+                    if k in ("joint_hit_prob","jointHitProb") \
+                            and (x<0 or x>100): return True
+                    if k=="combined_xg" and (x<0 or x>20):
                         return True
                     if k in ("confidence","c_hat","oracle_prob",
                              "goat_prob","model_prob","devig_prob",
@@ -1390,6 +1409,7 @@ def render_featured12_html(board):
             out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
         if slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
+                and _valid_leg_count(slip)>=1 \
                 and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code):
             out.append('<p>Code %s</p>'%_esc(code))
             link="https://www.sportybet.com/ng/?shareCode="+code

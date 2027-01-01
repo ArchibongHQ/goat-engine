@@ -230,7 +230,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'sv', 'fc']);
+  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -240,7 +240,8 @@ const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/
 const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
   pairOnly = false) => {
   const toks = rawToks.filter((t) => t.length <= 5
-    && !/^(v|vs)$/i.test(t));
+    && !/^(v|vs)$/i.test(t)
+    && !(titleExempt && /^\d$/.test(t)));
   const row = String(rowCode || '').toUpperCase();
   for (let i = 0; i < toks.length; i++) {
     const stack = [[i, '', 0, false, 0, 0]];
@@ -256,7 +257,7 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
       const nextAbbrev = abbrev
         + (CLUB_ABBREV.has(frag.toLowerCase()) ? 1 : 0);
       const nextLetterDigit = letterDigit
-        + (/^([A-Za-z][0-9]|[0-9]{2})$/.test(frag) ? 1 : 0);
+        + (/^([A-Za-z][0-9]|[0-9]{2,4})$/.test(frag) ? 1 : 0);
       const nextExempt = exempt || (!unknown
         && ((titleExempt && frag.length >= 4 && isTitleWord(frag))
           || FRAGMENT_WORDS.has(frag.toLowerCase())));
@@ -266,7 +267,7 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
         && !HONEST_JOINS.has(next.toLowerCase())
         && !nextExempt && nextAbbrev !== count + 1
         && !(titleExempt && !unknown
-          && nextLetterDigit === count + 1)) return true;
+          && nextAbbrev + nextLetterDigit === count + 1)) return true;
       if (next.length < 6) {
         stack.push([j + 1, next, count + 1, nextExempt, nextAbbrev,
           nextLetterDigit]);
@@ -352,7 +353,8 @@ const LEG_FREE = new Set(['fixture', 'market', 'outcome',
 const STRICT_FREE = new Set(['family', 'source', 'audit_status',
   'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
   'xg_source', 'sharp_source', 'level', 'arbiter_winner',
-  'arbiter_reason', 'bonus_adjusted_ev', 'shortfall_reason',
+  'arbiter_reason', 'bonus_adjusted_ev', 'presentation_html',
+  'shortfall_reason',
   'shortfallReason', 'shortfall']);
 const classifyCodeRefuse = (slip, rowCode) => {
   const unknownToks = [];
@@ -448,7 +450,12 @@ const bookingCodesRefuse = (slip, rowCode) => {
   if (codes.some((c) => typeof c !== 'string'
     || !/^[A-Z0-9]{6}$/.test(c))) return true;
   if (slip.key === 'singles_basket') {
-    const legCount = Array.isArray(slip.legs) ? slip.legs.length : 0;
+    const legCount = Array.isArray(slip.legs)
+      ? slip.legs.filter((l) => l && typeof l === 'object'
+        && typeof l.fixture === 'string' && l.fixture
+        && typeof l.market === 'string' && l.market
+        && Number.isFinite(l.bookie_odds ?? l.odds)
+        && (l.bookie_odds ?? l.odds) > 1).length : 0;
     if (codes.length > legCount) return true;
     return Boolean(rowCode && codes.length
       && !codes.includes(rowCode));
@@ -481,7 +488,7 @@ const structuralRefuse = (slip) => {
       'section', 'source_key', 'sourceKey', 'row_id', 'rowId']);
     const honestUpper = new Set(['SUPPORTED', 'WEAKLY', 'STRONG',
       'BOLTON', 'OXFORD', 'FULHAM', 'PALACE', 'UNITED', 'MADRID',
-      'CELTIC', 'WOLVES', 'FOREST', 'HEARTS', 'GALAXY', 'MUNICH']);
+      'CELTIC', 'WOLVES', 'FOREST', 'HEARTS', 'GALAXY', 'MUNICH', 'FOTMOB', 'ORACLE']);
     const seen = new Set();
     const walk = (v, depth, parent) => {
       if (!v || typeof v !== 'object' || depth > 20 || seen.has(v)) {
@@ -495,7 +502,7 @@ const structuralRefuse = (slip) => {
           && (typeof x !== 'object' || Array.isArray(x))) return true;
         if (typeof x === 'string' && !codeKeys.has(k)
           && !codeKeys.has(parent)) {
-          const folded = foldConfusables(x);
+          const folded = foldConfusables(x).toUpperCase();
           if (/^[A-Z0-9]{6}$/.test(folded)
             && (/\d/.test(folded) || !honestUpper.has(folded))) {
             return true;
@@ -524,7 +531,12 @@ const structuralRefuse = (slip) => {
           if (['legs_count', 'legsCount', 'target_legs',
             'targetLegs'].includes(k)
             && (!Number.isInteger(x) || x < 0 || x > 50)) return true;
-          if (['slip_ev', 'slipEv'].includes(k) && Math.abs(x) > 10) {
+          if (['slip_ev', 'slipEv', 'ev', 'calibrated_ev',
+            'lower_bound_ev', 'lb_ev'].includes(k)
+            && Math.abs(x) > 10) return true;
+          if (['joint_hit_prob', 'jointHitProb'].includes(k)
+            && (x < 0 || x > 100)) return true;
+          if (k === 'combined_xg' && (x < 0 || x > 20)) {
             return true;
           }
           if (['confidence', 'c_hat', 'oracle_prob', 'goat_prob',
@@ -925,6 +937,8 @@ function bookedPopulationInner(board) {
         || ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
         'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
+          if (r?.[f] !== undefined && r?.[f] !== null
+            && typeof r[f] !== 'string') return true;
           const v = canon(r?.[f]);
           return v.includes('feeling_lucky') || v.includes('whatsapp')
             || (f !== 'name' && v && v !== canon(key))
@@ -971,7 +985,15 @@ function bookedPopulationInner(board) {
       }
       const malformedLegs = Array.isArray(r?.legs)
         && r.legs.some((l) => !l || typeof l !== 'object');
-      const forged = identityConflict || aliasCodes.size > 1 || malformedLegs
+      const validLegCount = Array.isArray(r?.legs)
+        ? r.legs.filter((l) => l && typeof l === 'object'
+          && typeof l.fixture === 'string' && l.fixture
+          && typeof l.market === 'string' && l.market
+          && Number.isFinite(l.bookie_odds ?? l.odds)
+          && (l.bookie_odds ?? l.odds) > 1).length : 0;
+      const codelessValidLegs = ['BOOKED', 'SHORT_SHIPPED']
+        .includes(r?.status) && r?.code && validLegCount < 1;
+      const forged = identityConflict || aliasCodes.size > 1 || malformedLegs || codelessValidLegs
         || (!nonEmpty(key) && hasAlias)
         || (nonEmpty(key) && (!FEATURED12_KEYS.has(key)
           || (key === 'slot12_pending_category'

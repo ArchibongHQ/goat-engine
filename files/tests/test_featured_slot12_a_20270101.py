@@ -535,3 +535,43 @@ class ReviewRound11(unittest.TestCase):
                 self.assertIn("ABC123", html, row)
             else:
                 self.assertNotIn("ABC123", html, row)
+
+
+class ReviewRound12(unittest.TestCase):
+    def leg(self, **extra):
+        leg = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+               "outcome": "Over 1.5", "specifier": "1.5",
+               "bookie_odds": 1.8, "event_id": "sr:match:1234567"}
+        leg.update(extra)
+        return leg
+
+    def row(self, **extra):
+        row = {"key": "single_pick", "status": "BOOKED",
+               "booking_eligible": True,
+               "booking_code": "ABC123", "legs": [self.leg()]}
+        row.update(extra)
+        return row
+
+    def test_honest_clubs_and_valid_leg_gate(self):
+        for fixture in ("FC Schalke 04 v Hannover 96",
+                        "IFK Göteborg v AIK Stockholm",
+                        "KAA Gent v KRC Genk",
+                        "1. FSV Mainz 05 v FC Augsburg",
+                        "TSV 1860 Munich v FC Ingolstadt 04"):
+            row = self.row(legs=[self.leg(fixture=fixture)])
+            self.assertIn("ABC123",
+                          f.render_featured12_html({"slips": [row]}),
+                          fixture)
+        for row in (self.row(legs=[]), self.row(legs=[{}]),
+                    self.row(presentation_html="TEST09"),
+                    self.row(legs=[self.leg(data_tier="test09")]),
+                    self.row(joint_hit_prob=123456),
+                    self.row(legs=[self.leg(combined_xg=123456)])):
+            self.assertNotIn("ABC123",
+                             f.render_featured12_html({"slips": [row]}),
+                             row)
+        basket = self.row(key="singles_basket", name="Singles Basket",
+                          booking_codes=["ABC123", "TEST02"],
+                          legs=[{}, {}])
+        self.assertNotIn("TEST02",
+                         f.render_featured12_html({"slips": [basket]}))

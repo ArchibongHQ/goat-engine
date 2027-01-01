@@ -198,7 +198,9 @@ test('alias codes and featured rows join the booked population', () => {
     board51: [],
     featured12: {
       slips: [
-        { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
+        { key: 'value_six', status: 'BOOKED', code: 'ABC123',
+          legs: [{ fixture: 'Arsenal v Chelsea',
+            market: 'Over 1.5', odds: 1.8 }] },
         { key: 'goal_rush', status: 'EMPTY', code: null },
         {
           key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
@@ -667,14 +669,14 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
     { shortfall_reason: 'XYZ 789' },
     { shortfall_reason: 'AB CD EF' },
     { legs: [{ fixture: 'TEST09 v Bolton', market: 'Over 1.5' }] },
-    { legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
+    { legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5', odds: 1.8,
       oracle_pick: { a: 'XYZ', b: '789' } }] },
   ]) {
     assert.equal(produceBookingReceipts(featuredRow(patch), reloadRow).ok,
       false, JSON.stringify(patch));
   }
   const honest = produceBookingReceipts(featuredRow({
-    legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
+    legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5', odds: 1.8,
       oracle_pick: { market: 'Over 1.5', outcome: 'Over 1.5',
         prob: 0.7 } }],
   }), reloadRow);
@@ -684,9 +686,9 @@ test('review round 9 alias, basket, duplicate and date refuse', () => {
     featured12: { slips: [
       { key: 'singles_basket', status: 'BOOKED', code: 'ABC123',
         booking_codes: ['ABC123', 'TEST02', 'TEST03'],
-        legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5' },
-          { fixture: 'Hull v York', market: 'Over 1.5' },
-          { fixture: 'Bari v Como', market: 'Over 1.5' }] },
+        legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5', odds: 1.8 },
+          { fixture: 'Hull v York', market: 'Over 1.5', odds: 1.8 },
+          { fixture: 'Bari v Como', market: 'Over 1.5', odds: 1.8 }] },
       { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
         code: null },
     ] },
@@ -805,4 +807,32 @@ test('review round 11 admin duplicate basket structural', () => {
       mk([{ ...row, ...patch }]), reloadRow).ok, false,
     JSON.stringify(patch));
   }
+});
+
+test('review round 12 admin valid legs structural honest clubs', () => {
+  const leg = { fixture: 'FC Schalke 04 v Hannover 96',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8 };
+  const row = { key: 'single_pick', status: 'BOOKED', code: 'ABC123',
+    legs: [leg] };
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'ABC123', generation_id: 'g1', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(mk([row]), reloadRow).ok, true);
+  for (const patch of [
+    { legs: [] }, { legs: [{}] },
+    { presentation_html: 'TEST09', legs: [leg] },
+    { source_key: 123456, legs: [leg] },
+    { legs: [{ ...leg, data_tier: 'test09' }] },
+    { joint_hit_prob: 123456, legs: [leg] },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      mk([{ ...row, ...patch }]), reloadRow).ok, false,
+    JSON.stringify(patch));
+  }
+  const basket = { key: 'singles_basket', status: 'BOOKED',
+    code: 'ABC123', booking_codes: ['ABC123', 'TEST02'],
+    legs: [{}, {}] };
+  assert.equal(produceBookingReceipts(mk([basket]), reloadRow).ok,
+    false);
 });

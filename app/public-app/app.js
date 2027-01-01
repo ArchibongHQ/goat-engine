@@ -125,7 +125,7 @@ function featured12Cards(featured){
        'section', 'source_key', 'sourceKey', 'row_id', 'rowId']);
      const honestUpper = new Set(['SUPPORTED', 'WEAKLY', 'STRONG',
        'BOLTON', 'OXFORD', 'FULHAM', 'PALACE', 'UNITED', 'MADRID',
-       'CELTIC', 'WOLVES', 'FOREST', 'HEARTS', 'GALAXY', 'MUNICH']);
+       'CELTIC', 'WOLVES', 'FOREST', 'HEARTS', 'GALAXY', 'MUNICH', 'FOTMOB', 'ORACLE']);
      const seen = new Set();
      const walk = (v, depth, parent) => {
        if (!v || typeof v !== 'object' || depth > 20 || seen.has(v)) {
@@ -168,7 +168,12 @@ function featured12Cards(featured){
            if (['legs_count', 'legsCount', 'target_legs',
              'targetLegs'].includes(k)
              && (!Number.isInteger(x) || x < 0 || x > 50)) return true;
-           if (['slip_ev', 'slipEv'].includes(k) && Math.abs(x) > 10) {
+           if (['slip_ev', 'slipEv', 'ev', 'calibrated_ev',
+             'lower_bound_ev', 'lb_ev'].includes(k)
+             && Math.abs(x) > 10) return true;
+           if (['joint_hit_prob', 'jointHitProb'].includes(k)
+             && (x < 0 || x > 100)) return true;
+           if (k === 'combined_xg' && (x < 0 || x > 20)) {
              return true;
            }
            if (['confidence', 'c_hat', 'oracle_prob', 'goat_prob',
@@ -353,7 +358,7 @@ function featured12Cards(featured){
    'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
    'active', 'weakly', 'result', 'second', 'alert']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'sv', 'fc']);
+   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv']);
  const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
    'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
    'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -363,7 +368,8 @@ function featured12Cards(featured){
  const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
    pairOnly = false) => {
    const toks = rawToks.filter((t) => t.length <= 5
-    && !/^(v|vs)$/i.test(t));
+    && !/^(v|vs)$/i.test(t)
+    && !(titleExempt && /^\d$/.test(t)));
    const row = String(rowCode || '').toUpperCase();
    for (let i = 0; i < toks.length; i++) {
      const stack = [[i, '', 0, false, 0, 0]];
@@ -379,7 +385,7 @@ function featured12Cards(featured){
        const nextAbbrev = abbrev
          + (CLUB_ABBREV.has(frag.toLowerCase()) ? 1 : 0);
       const nextLetterDigit = letterDigit
-        + (/^([A-Za-z][0-9]|[0-9]{2})$/.test(frag) ? 1 : 0);
+        + (/^([A-Za-z][0-9]|[0-9]{2,4})$/.test(frag) ? 1 : 0);
        const nextExempt = exempt || (!unknown
          && ((titleExempt && frag.length >= 4 && isTitleWord(frag))
            || FRAGMENT_WORDS.has(frag.toLowerCase())));
@@ -389,7 +395,7 @@ function featured12Cards(featured){
          && !HONEST_JOINS.has(next.toLowerCase())
          && !nextExempt && nextAbbrev !== count + 1
         && !(titleExempt && !unknown
-          && nextLetterDigit === count + 1)) return true;
+          && nextAbbrev + nextLetterDigit === count + 1)) return true;
        if (next.length < 6) {
          stack.push([j + 1, next, count + 1, nextExempt, nextAbbrev,
           nextLetterDigit]);
@@ -476,7 +482,8 @@ function featured12Cards(featured){
  const STRICT_FREE = new Set(['family', 'source', 'audit_status',
    'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
    'xg_source', 'sharp_source', 'level', 'arbiter_winner',
-   'arbiter_reason', 'bonus_adjusted_ev', 'shortfall_reason',
+   'arbiter_reason', 'bonus_adjusted_ev', 'presentation_html',
+  'shortfall_reason',
    'shortfallReason', 'shortfall']);
  const classifyCodeRefuse = (slip, rowCode) => {
    const unknownToks = [];
@@ -572,7 +579,12 @@ function featured12Cards(featured){
    if (codes.some((c) => typeof c !== 'string'
      || !/^[A-Z0-9]{6}$/.test(c))) return true;
    if (slip.key === 'singles_basket') {
-     const legCount = Array.isArray(slip.legs) ? slip.legs.length : 0;
+     const legCount = Array.isArray(slip.legs)
+      ? slip.legs.filter((l) => l && typeof l === 'object'
+        && typeof l.fixture === 'string' && l.fixture
+        && typeof l.market === 'string' && l.market
+        && Number.isFinite(l.bookie_odds ?? l.odds)
+        && (l.bookie_odds ?? l.odds) > 1).length : 0;
      if (codes.length > legCount) return true;
      return Boolean(rowCode && codes.length
        && !codes.includes(rowCode));
@@ -599,12 +611,12 @@ function featured12Cards(featured){
   if(wholeCodeIn(safeToks,null,false,!reason)||splitCodeIn(safeToks,null,false,!reason))return null;
   return v.trim()||null;
  };
- let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,128).map(x=>{try{return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- const seen=new Set();const rows=[];
+ const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
  const dupKeys=new Set();const firstByKey={};
- for(let n=0;n<Math.min(slips.length,128);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
+ for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
@@ -617,7 +629,7 @@ function featured12Cards(featured){
    const name=defs[idx][1];
    if(s.key==='slot12_pending_category')return slot12;
    const unavailable='<div class="card featured-slip"><b>'+esc(name)+'</b> <small>Unavailable. No code.</small></div>';
-   if(dupKeys.has(s.key))return unavailable;
+   if(overCap||dupKeys.has(s.key))return unavailable;
    if(s.name!==undefined&&s.name!==null&&s.name!==name)return unavailable;
    if(s.rowId!==undefined&&s.rowId!==null&&s.rowId!=='featured12_'+s.key)return unavailable;
    if(s.row_id!==undefined&&s.row_id!==null&&s.row_id!=='featured12_'+s.key)return unavailable;
@@ -672,9 +684,10 @@ function featured12Cards(featured){
    }).filter(Boolean);
    const reason=safeText(s.shortfallReason,true);
    const basketCodes=validCode&&s.key==='singles_basket'&&Array.isArray(s.booking_codes||s.bookingCodes)?[...new Set((s.booking_codes||s.bookingCodes).filter(c=>typeof c==='string'&&/^[A-Z0-9]{6}$/.test(c)))].slice(0,50):[];
-   const coded=validCode?(basketCodes.length?basketCodes:[validCode]).map(c=>'<span class="badge">'+esc(c)+'</span> <button data-copy="'+esc(c)+'">Copy code</button>'+sportyLink({code:c})).join(' '):'<small>'+esc(reason||'No code. Empty today, never padded.')+'</small>';
-   const status=validCode?s.status:(s.status==='UNAVAILABLE'?'UNAVAILABLE':'EMPTY');
-   const odds=validCode&&Number.isFinite(s.combinedOdds)&&s.combinedOdds>1?', '+esc(s.combinedOdds)+' odds':'';
+   const effectiveCode=validCode&&legs.length&&basketCodes.length<=legs.length?validCode:null;
+   const coded=effectiveCode?(basketCodes.length?basketCodes:[effectiveCode]).map(c=>'<span class="badge">'+esc(c)+'</span> <button data-copy="'+esc(c)+'">Copy code</button>'+sportyLink({code:c})).join(' '):'<small>'+esc(reason||'No code. Empty today, never padded.')+'</small>';
+   const status=effectiveCode?s.status:(s.status==='UNAVAILABLE'?'UNAVAILABLE':'EMPTY');
+   const odds=effectiveCode&&Number.isFinite(s.combinedOdds)&&s.combinedOdds>1?', '+esc(s.combinedOdds)+' odds':'';
    return '<div class="card featured-slip"><b>'+esc(name)+'</b> <small>'+esc(status)+' - '+legs.length+' legs'+odds+'</small> '+coded+(legs.length?'<ul>'+legs.join('')+'</ul>':'')+'</div>';
   }catch{return '<div class="card featured-slip"><b>Featured slip</b> <small>Unavailable. No code.</small></div>'}
   })())}
