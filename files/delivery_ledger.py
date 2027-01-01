@@ -707,8 +707,7 @@ def _entry_identity(key, entry):
     try:
         k_date, k_artifact, k_chat, k_attempt = parse_key(key)
     except (ValueError, IndexError, TypeError):
-        k_date = k_artifact = k_chat = None
-        k_attempt = 1
+        return None
     if entry.get("run_date") and k_date \
             and entry["run_date"] != k_date:
         return None
@@ -720,11 +719,9 @@ def _entry_identity(key, entry):
     if label and k_chat and _canonical_label(label) \
             != _canonical_label(k_chat):
         return None
-    if entry.get("attempt_number") is not None and k_chat:
-        try:
-            if int(entry["attempt_number"]) != k_attempt:
-                return None
-        except (TypeError, ValueError):
+    if entry.get("attempt_number") is not None:
+        value = entry["attempt_number"]
+        if type(value) is not int or value != k_attempt:
             return None
     return (entry.get("run_date") or k_date,
             entry.get("artifact") or k_artifact,
@@ -739,16 +736,29 @@ def _family_entries(ledger, run_date, artifact, chat_id):
     by attempt_number. Entries without an attempt_number (written
     before D-30) count as attempt 1.
     """
-    base = make_key(run_date, artifact, chat_id)
-    entries = ledger.get("entries", {})
     family = []
-    for key, entry in entries.items():
-        if key == base or key.startswith(base + "|"):
-            family.append((key, entry))
-    family = [(k, e) for k, e in family
-              if _entry_identity(k, e) is not None]
+    for key, entry in ledger.get("entries", {}).items():
+        if not isinstance(entry, dict):
+            continue
+        identity = _entry_identity(key, entry)
+        if identity is None or identity[0] != run_date:
+            continue
+        if _canonical_artifact(identity[1]) \
+                != _canonical_artifact(artifact):
+            continue
+        if _canonical_label(identity[2]) \
+                != _canonical_label(chat_id):
+            continue
+        family.append((key, entry))
     family.sort(key=lambda kv: parse_key(kv[0])[3])
     return family
+
+
+def _next_attempt(ledger, run_date, artifact, chat_id):
+    family = _family_entries(ledger, run_date, artifact, chat_id)
+    if not family:
+        return 1
+    return max(parse_key(k)[3] for k, _e in family) + 1
 
 
 def _latest_entry(ledger, run_date, artifact, chat_id):
@@ -776,22 +786,15 @@ def _later_settled_attempt(ledger, entry_key):
             continue
         if other.get("status") not in (NOT_SENT, SUPERSEDED):
             continue
-        try:
-            o_date, o_artifact, o_chat, o_attempt = parse_key(other_key)
-        except (ValueError, TypeError):
+        identity = _entry_identity(other_key, other)
+        if identity is None:
             continue
-        if (o_date, o_artifact, o_chat) == (run_date, artifact, chat_id) \
-                and o_attempt > attempt \
-                and other.get("run_date") in (None, run_date) \
-                and (not other.get("artifact")
-                     or _canonical_artifact(other.get("artifact"))
-                     == _canonical_artifact(artifact)) \
-                and (not (other.get("channel")
-                          or other.get("chat_id"))
-                     or _canonical_label(
-                         other.get("channel")
-                         or other.get("chat_id"))
-                     == _canonical_label(chat_id)):
+        o_date, o_artifact, o_chat, o_attempt = identity
+        if o_date == run_date and o_attempt > attempt \
+                and _canonical_artifact(o_artifact) \
+                == _canonical_artifact(artifact) \
+                and _canonical_label(o_chat) \
+                == _canonical_label(chat_id):
             return True
     return False
 
@@ -846,9 +849,15 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         if entry.get("status") not in statuses:
             continue
         entry_hash = _canonical_hash(entry.get("content_sha256"))
+        attempt_sources = [
+            _canonical_hash((a.get("content") or {}).get(
+                "source_sha256"))
+            for a in entry.get("attempts") or []
+            if isinstance(a, dict)]
         entry_identity = {h for h in (
-            entry_hash,
-            _canonical_hash(entry.get("source_sha256"))) if h}
+            [entry_hash,
+             _canonical_hash(entry.get("source_sha256"))]
+            + attempt_sources) if h}
         matched = (
             bool(new_identity & entry_identity)
             or (entry_hash is None and family is not None
@@ -862,8 +871,7 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
             if first_match[0] is None:
                 first_match = (key, entry)
             if prefer_label is not None and same_surface[0] is None:
-                label = entry.get("channel") or entry.get("chat_id")
-                if _canonical_label(label) == _canonical_label(
+                if _canonical_label(key_chat) == _canonical_label(
                         prefer_label):
                     same_surface = (key, entry)
     return same_surface if same_surface[0] is not None else first_match
@@ -1000,7 +1008,8 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
     now = _now_iso()
     latest_key, latest = _latest_entry(ledger, run_date, artifact, chat_id)
     if latest is not None and latest.get("status") in (NOT_SENT, SUPERSEDED):
-        attempt_number = latest.get("attempt_number", 1) + 1
+        attempt_number = _next_attempt(
+            ledger, run_date, artifact, chat_id)
         prior_key = latest_key
     else:
         attempt_number = 1
@@ -1043,6 +1052,8 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         "source_file": os.path.basename(source_file) if source_file else None,
         "artifact_label_derived": source_file is not None,
         "content_sha256": content.get("content_sha256") if content else None,
+        "source_sha256": content.get("source_sha256") if content else None,
+        "disclosure": content.get("disclosure") if content else None,
         "byte_length": content.get("byte_length") if content else None,
         # B28: a disclosed cosmetic prefix makes the sent hash
         # differ from the source file hash on purpose. Record both
@@ -1189,9 +1200,11 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
                 entry.get("channel") or entry.get("chat_id"),
                 entry["content_sha256"])
         entry["byte_length"] = content.get("byte_length")
-        if content.get("source_sha256") is not None:
+        if content.get("source_sha256") is not None \
+                and not entry.get("source_sha256"):
             entry["source_sha256"] = content.get("source_sha256")
-        if content.get("disclosure") is not None:
+        if content.get("disclosure") is not None \
+                and not entry.get("disclosure"):
             entry["disclosure"] = content.get("disclosure")
         if content.get("codes") is not None:
             entry["codes"] = list(content.get("codes") or [])
@@ -2026,7 +2039,8 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
             run_dir or (os.path.dirname(os.path.abspath(source_file))
                         if source_file else None))
         return {"key": _k, "status": SENT, "deduplicated": True}
-    attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
+    attempt_number = _next_attempt(
+        ledger, run_date, artifact, channel) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
     while key in ledger["entries"]:
         attempt_number += 1
