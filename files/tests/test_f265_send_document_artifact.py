@@ -80,7 +80,7 @@ class TestSendDocumentArtifact(unittest.TestCase):
         write_fresh_manifest(tmp)
         path = os.path.join(tmp, filename)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("<html>test</html>")
+            f.write("<html>%s</html>" % filename)
         return st.main(["send-document", "--file", path,
                         "--chat-id", "123", "--ledger", ledger,
                         "--run-date", "2026-12-10"])

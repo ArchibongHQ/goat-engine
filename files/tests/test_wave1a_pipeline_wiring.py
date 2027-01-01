@@ -200,14 +200,15 @@ class DeliveryGuardWiringTest(unittest.TestCase):
             self.assertEqual(ledger["entries"], {})
 
     def test_verified_not_sent_resend_is_not_a_duplicate(self):
-        # An earlier SENT superseded by a verified NOT_SENT attempt
+        # An earlier unresolved attempt settled by a verified
+        # NOT_SENT attempt
         # is a lawful resend in the ledger. The guard must judge
         # the latest family entry, not any prior receipt, or it
         # would break that recovery path.
         with tempfile.TemporaryDirectory() as td:
             base = dl.make_key("2026-12-24", "all_fixtures", 12345)
             self._seed(td, {
-                base: {"status": "SENT", "attempt_number": 1},
+                base: {"status": "AMBIGUOUS", "attempt_number": 1},
                 base + "|attempt-2": {"status": "NOT_SENT",
                                       "attempt_number": 2},
             })

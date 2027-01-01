@@ -35,8 +35,8 @@ class T(unittest.TestCase):
         self.assertTrue(dl.delivery_completeness(self.path,"2026-12-11")["ok"])
         self.assertTrue(dl.ledger_integrity_check(self.path)["ok"])
     def test_corrected_board_new_attempt_history_kept(self):
-        dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","cron run a succeeded")
-        out=dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","cron run b succeeded")
+        dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","cron run a succeeded",content=dl.proof_for_text("board a"))
+        out=dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","cron run b succeeded",content=dl.proof_for_text("board b"))
         self.assertIn("attempt-2",out["key"])
         led=dl.load_ledger(self.path); self.assertEqual(len(led["entries"]),2)
     def test_telegram_expectations_unchanged(self):

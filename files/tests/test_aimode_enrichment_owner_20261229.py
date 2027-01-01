@@ -416,7 +416,42 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(score_notes)
         self.assertIn("852 import closure", score_notes[-1])
         self.assertIn("916 unique names", score_notes[-1])
-        self.assertEqual(manifest["notes"][-1], score_notes[-1])
+        basket_notes = [note for note in manifest["notes"]
+                        if note.startswith("Basket link contract")]
+        self.assertTrue(basket_notes)
+        self.assertIn("853 import closure", basket_notes[-1])
+        self.assertIn("917 unique names", basket_notes[-1])
+        # Test-change-reason: frozen booking receipt note from
+        # 1 Jan 2027 PR 1309, historical recount kept.
+        frozen_notes = [note for note in manifest["notes"]
+                        if note.startswith("Frozen booking receipt")]
+        self.assertTrue(frozen_notes)
+        self.assertIn("854 import closure", frozen_notes[-1])
+        self.assertIn("918 unique names", frozen_notes[-1])
+        # Test-change-reason: board owner freeze call note from
+        # 1 Jan 2027 PR 1323, historical recount kept.
+        freeze_notes = [note for note in manifest["notes"]
+                        if note.startswith(
+                            "Board owner freeze call")]
+        self.assertTrue(freeze_notes)
+        self.assertIn("854 import closure", freeze_notes[-1])
+        self.assertIn("918 unique names", freeze_notes[-1])
+        # Test-change-reason: board emit delivery caller note from
+        # 1 Jan 2027 PR 1325, historical recount kept.
+        emit_notes = [note for note in manifest["notes"]
+                      if note.startswith(
+                          "Board emit delivery caller")]
+        self.assertTrue(emit_notes)
+        self.assertIn("856 import closure", emit_notes[-1])
+        self.assertIn("920 unique names", emit_notes[-1])
+        # Test-change-reason: emit freeze restack recount note is
+        # the latest manifest note from 1 Jan 2027 PR 1325.
+        restack_notes = [note for note in manifest["notes"]
+                         if note.startswith("Emit freeze restack recount")]
+        self.assertTrue(restack_notes)
+        self.assertIn("857 import closure", restack_notes[-1])
+        self.assertIn("921 unique names", restack_notes[-1])
+        self.assertEqual(manifest["notes"][-1], restack_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -425,8 +460,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(manifest["import_closure"]), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
+        self.assertEqual(len(manifest["import_closure"]), 857)
 
 
 if __name__ == "__main__":

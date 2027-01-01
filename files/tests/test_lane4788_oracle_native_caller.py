@@ -187,11 +187,11 @@ class ClassificationTest(TempJournal):
 class BookingTest(TempJournal):
     def test_specials_exact_book_once_alias_and_reload_proof(self):
         specials = [
-            leg(10, "Player Shots On Target", "player=42", "Over 0.5", 2.00),
+            leg(10, "Shots On Target", "total=0.5", "Over 0.5", 2.00),
             leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
         entries = [
-            entry("STATS_PLAYER_SHOTS", specials, "Stats: Player shots"),
+            entry("STATS_SHOTS", specials, "Stats: Shots"),
             entry("STATS_BEST", specials, "Stats Best 40"),
         ]
         minted = []
@@ -205,31 +205,31 @@ class BookingTest(TempJournal):
         result = caller.book_native_entries(
             entries, path, mint=mint,
             reload=lambda code: share_read(list(reversed(specials))))
-        self.assertEqual([c for c, _ in minted], ["STATS_PLAYER_SHOTS"])
+        self.assertEqual([c for c, _ in minted], ["STATS_SHOTS"])
         handed = minted[0][1]
         self.assertEqual(handed[0]["market"],
-                         "Player Shots On Target")
-        self.assertEqual(handed[0]["specifier"], "player=42")
+                         "Shots On Target")
+        self.assertEqual(handed[0]["specifier"], "total=0.5")
         self.assertEqual(handed[0]["outcome"], "Over 0.5")
         self.assertEqual(handed[0]["odds"], 2.0)
         self.assertNotIn("chance_provenance", handed[0])
         self.assertNotIn("book_as", handed[0])
         by = {r["category"]: r for r in result["rows"]}
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["decision"], "booked")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["code"], "SPCL12")
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["loadUrl"],
+        self.assertEqual(by["STATS_SHOTS"]["decision"], "booked")
+        self.assertEqual(by["STATS_SHOTS"]["code"], "SPCL12")
+        self.assertEqual(by["STATS_SHOTS"]["loadUrl"],
                          booking_links.load_url("SPCL12"))
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["bookmaker"],
+        self.assertEqual(by["STATS_SHOTS"]["bookmaker"],
                          booking_links.BOOKMAKER)
         self.assertEqual(by["STATS_BEST"]["decision"], "alias")
-        self.assertEqual(by["STATS_BEST"]["alias_of"], "STATS_PLAYER_SHOTS")
+        self.assertEqual(by["STATS_BEST"]["alias_of"], "STATS_SHOTS")
         self.assertEqual(by["STATS_BEST"]["code"], "SPCL12")
         self.assertEqual(by["STATS_BEST"]["loadUrl"],
                          booking_links.load_url("SPCL12"))
         self.assertEqual(result["minted"], 1)
         self.assertEqual(result["verified"], 1)
         doc = booking_journal.load_journal_file(path)
-        rec = doc["slips"]["STATS_PLAYER_SHOTS"]
+        rec = doc["slips"]["STATS_SHOTS"]
         self.assertEqual(rec["code"], "SPCL12")
         self.assertTrue(rec["verified"])
         self.assertEqual(rec["booked"], 2)
@@ -294,20 +294,20 @@ class BookingTest(TempJournal):
             "slips"]["STATS_GOALS"]["verified"])
 
     def test_special_specifier_mismatch_is_named_exception(self):
-        item = leg(1, "Player Shots On Target", "player=42",
+        item = leg(1, "Shots On Target", "total=0.5",
                    "Over 0.5", 2.00)
         path = self.journal()
         result = caller.book_native_entries(
-            [entry("STATS_PLAYER_SHOTS", [item])], path,
+            [entry("STATS_SHOTS", [item])], path,
             mint=lambda legs, cat: {"code": "SPEC12", "loadUrl": None},
             reload=lambda code: {"legs": [reload_leg(
-                item, specifier="player=99")]})
+                item, specifier="total=1.5")]})
         row = result["rows"][0]
         self.assertEqual(row["decision"], "reload_failed")
         self.assertIsNone(row["code"])
         self.assertIn("reload", row["reason"])
         self.assertFalse(booking_journal.load_journal_file(path)[
-            "slips"]["STATS_PLAYER_SHOTS"]["verified"])
+            "slips"]["STATS_SHOTS"]["verified"])
 
     def test_ambiguous_mint_hold_and_rerun_blocks(self):
         item = leg(1)

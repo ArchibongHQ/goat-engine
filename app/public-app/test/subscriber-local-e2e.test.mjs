@@ -248,7 +248,13 @@ test('subscriber journey: signup, trial once, referral, fake paid pass, signed b
     assert.equal(paidBoard.body.bundleKeyId, 'fake-board-key');
     assert.ok(paidBoard.body.slips.some((s) => s.category === 'steady_5' && s.code === 'TEST62'));
     assert.ok(paidBoard.body.slips.some((s) => s.category === 'three_odds' && s.code === 'TEST61'));
-    assert.deepEqual(paidBoard.body.slips.filter((s) => s.code).map((s) => s.code).sort(), ['TEST61', 'TEST62']);
+    // All 63 emitted rows serve paid, optional rows included, so the
+    // enhanced 3 odds slip serves beside the core slips. The trial
+    // reveal above still showed TEST61 only.
+    assert.equal(paidBoard.body.board51.length, 51);
+    assert.equal(paidBoard.body.board63.length, 63);
+    assert.ok(paidBoard.body.slips.some((s) => s.category === 'three_odds_enhanced' && s.code === 'TEST63'));
+    assert.deepEqual(paidBoard.body.slips.filter((s) => s.code).map((s) => s.code).sort(), ['TEST61', 'TEST62', 'TEST63']);
     assert.ok(!JSON.stringify(paidBoard.body).includes('FORGED'));
     assert.equal(paidBoard.body.fixtures[0].home, 'Fake Home');
     const dashboard = await call('/api/dashboard', { token: friend.token });

@@ -116,8 +116,14 @@ class ProducerTest(unittest.TestCase):
         self.assertEqual(art["census"]["chosen"], 1)
         self.assertTrue(art["categories"])
         for entry in art["categories"]:
-            self.assertFalse(entry["booked_surface"])
-            self.assertFalse(entry["booking_eligible"])
+            # Families 1 and 2 emit built, Peter 1 Jan 2027:
+            # only a bookable family row stays eligible.
+            if entry.get("state") == "bookable":
+                self.assertTrue(entry["booked_surface"])
+                self.assertTrue(entry["booking_eligible"])
+            else:
+                self.assertFalse(entry["booked_surface"])
+                self.assertFalse(entry["booking_eligible"])
             self.assertIn("native stats story",
                           entry["chance_provenance"])
             self.assertNotIn("mapped Arbiter finals",

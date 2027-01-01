@@ -53,8 +53,10 @@ class ArtifactTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, DATE, "codes_text", 111)
-            dl.record_result(ledger, key, ok=True, message_id=50)
+            key = dl.record_intent(ledger, DATE, "codes_text", 111,
+                               content=dl.proof_for_text("codes"))
+            dl.record_result(ledger, key, ok=True, message_id=50,
+                         content=dl.proof_for_text("codes"))
             allowed, _r, _s = dl.check_before_send(
                 dl.load_ledger(ledger), DATE, "all_fixtures_withheld", 111)
             self.assertTrue(allowed)
@@ -176,6 +178,22 @@ class DeliverValidationTest(unittest.TestCase):
         dl.record_result(self.ledger, key, ok=True, message_id=1,
                          content=proof)
 
+    def _dashboard_sent(self):
+        # Dashboard parity: codes, report and all-fixtures read back
+        # SENT, bound to the current artefact fingerprints.
+        for artifact, source in (
+                ("codes_text", "codes.json"),
+                ("report.html", "report.html"),
+                ("all_fixtures", f"all_fixtures_{DATE}.html")):
+            path = os.path.join(self.run, source)
+            if not os.path.exists(path):
+                with open(path, "w") as f:
+                    f.write(artifact)
+            dl.record_channel_delivery(
+                self.ledger, DATE, "dashboard:primary", artifact,
+                "dashboard readback " + artifact,
+                content=dl.proof_for_file(path), generation="test-gen")
+
     def test_gaps_named(self):
         plan = health.validate_delivery_plan(
             self.run, ledger_path=self.ledger, crons_dir=self.crons)
@@ -188,6 +206,7 @@ class DeliverValidationTest(unittest.TestCase):
         for artifact in ("codes_text", "report.html",
                          "all_fixtures_withheld"):
             self._sent(artifact)
+        self._dashboard_sent()
         # F-362: unparseable stamps no longer cover forever, so the
         # fixture uses real fire times and evaluates before them.
         for prefix, hhmm in (("goat-board-whatsapp-", "06:10:00"),
@@ -266,6 +285,7 @@ class F354PostFireWhatsAppGapTest(DeliverValidationTest):
         wat = timezone(timedelta(hours=1))
         for artifact in ("codes_text", "report.html", "all_fixtures"):
             self._sent(artifact)
+        self._dashboard_sent()
         open(os.path.join(self.crons,
                           f"goat-board-whatsapp-{DATE}"
                           f"__runonce@{DATE}T06:10:00.md"), "w").write("x")
