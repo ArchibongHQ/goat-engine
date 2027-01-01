@@ -176,6 +176,67 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
         self.assertEqual(report["channels"]["dashboard:primary"]["sent"],
                          ["all_fixtures", "codes", "report"])
 
+    def test_distinct_main_presentation_records_whole_surface(self):
+        dl.record_channel_delivery(
+            self.path, "2027-01-01", "main:chat", "codes_text",
+            "presented [presentation_id: p1]",
+            content=proof("codes_text"), generation="gen-1")
+        for artifact in ("codes_text", "report.html",
+                         "all_fixtures_2027-01-01.html"):
+            out = dl.record_channel_delivery(
+                self.path, "2027-01-01", "main:chat", artifact,
+                "presented [presentation_id: p2]",
+                content=proof(artifact), generation="gen-1")
+            self.assertFalse(out["deduplicated"], artifact)
+        report = dl.delivery_completeness(
+            self.path, "2027-01-01", expected_channel_kinds=["main"])
+        self.assertTrue(report["ok"], report)
+
+    def test_distinct_dashboard_surface_records_whole_surface(self):
+        dl.record_channel_delivery(
+            self.path, "2027-01-01", "dashboard:primary", "codes_text",
+            "readback", content=proof("codes_text"),
+            generation="gen-1")
+        for artifact in ("codes_text", "report.html",
+                         "all_fixtures_2027-01-01.html"):
+            out = dl.record_channel_delivery(
+                self.path, "2027-01-01", "dashboard:mirror", artifact,
+                "readback", content=proof(artifact),
+                generation="gen-1")
+            self.assertFalse(out["deduplicated"], artifact)
+        report = dl.delivery_completeness(
+            self.path, "2027-01-01", expected_channel_kinds=["dashboard"])
+        self.assertTrue(report["ok"], report)
+
+    def test_hashless_sent_not_erased_by_later_not_sent(self):
+        ledger = dl.load_ledger(self.path)
+        base = dl.make_key("2027-01-01", "codes_text", "123")
+        ledger["entries"][base] = {
+            "run_date": "2027-01-01", "artifact": "codes_text",
+            "chat_id": "123", "status": dl.SENT, "attempts": []}
+        ledger["entries"][base + "|attempt-2"] = {
+            "run_date": "2027-01-01", "artifact": "codes_text",
+            "chat_id": "123", "status": dl.NOT_SENT, "attempts": []}
+        dl._save_ledger(self.path, ledger)
+        with self.assertRaises(dl.AlreadyDeliveredError):
+            dl.record_intent(
+                self.path, "2027-01-01", "codes_text", "456",
+                content=proof("codes_text"), generation="gen-1")
+
+    def test_spelling_matrix_keeps_kind_and_family(self):
+        for label in ("whats app:primary", "whats_app:primary",
+                      "whats-app:primary", "WhatsApp:primary"):
+            self.assertEqual(dl.channel_kind(label), "whatsapp", label)
+        self.assertEqual(dl.channel_kind("dashboard primary"),
+                         "dashboard")
+        self.assertEqual(dl.artifact_family("all-fixtures.html"),
+                         "all_fixtures")
+        self.assertEqual(dl.artifact_family("punter-report.html"),
+                         "report")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "all-fixtures.html", "123")
+
 
 if __name__ == "__main__":
     unittest.main()

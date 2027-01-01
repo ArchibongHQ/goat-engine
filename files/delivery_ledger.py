@@ -629,8 +629,13 @@ def _latest_entry(ledger, run_date, artifact, chat_id):
 
 
 def _later_settled_attempt(ledger, entry_key):
-    """True when a later attempt on the same label settled the
-    legacy entry as not sent or superseded."""
+    """True when a later attempt on the same label settled an
+    unresolved legacy entry as not sent or superseded. A SENT
+    entry is never erased by a later attempt."""
+    earlier = (ledger.get("entries") or {}).get(entry_key) or {}
+    if earlier.get("status") not in (INTENDED, AMBIGUOUS,
+                                     FAILED_TERMINAL):
+        return False
     try:
         run_date, artifact, chat_id, attempt = parse_key(entry_key)
     except (ValueError, TypeError):
@@ -1608,8 +1613,10 @@ def _close_rep_deliver(run_dir, presentation_id):
 
 
 def _sent_families(ledger, run_date):
-    """{channel_kind: {family}} SENT for a date, plus main
-    presentation groups {presentation_id: {family}}."""
+    """{channel_kind: {label: {family}}} SENT for a date, plus
+    main presentation groups {(label, presentation_id): {family}}.
+    One named surface must carry every family; split labels never
+    union into a complete channel."""
     sent, presentations = {}, {}
     for entry in (ledger.get("entries") or {}).values():
         if entry.get("run_date") != run_date \
@@ -1618,13 +1625,15 @@ def _sent_families(ledger, run_date):
         family = artifact_family(entry.get("artifact"))
         if family is None:
             continue
-        kind = channel_kind(entry.get("channel")
-                            or entry.get("chat_id"))
-        sent.setdefault(kind, set()).add(family)
+        label = str(entry.get("channel") or entry.get("chat_id")
+                    or "")
+        kind = channel_kind(label)
+        sent.setdefault(kind, {}).setdefault(label, set()).add(family)
         if kind == "main":
             pid = presentation_id_of(entry.get("evidence"))
             if pid:
-                presentations.setdefault(pid, set()).add(family)
+                presentations.setdefault((label, pid), set()).add(
+                    family)
     return sent, presentations
 
 
@@ -1648,7 +1657,8 @@ def _post_delivery_reconcile(path, run_date, run_dir,
         return
     sent, presentations = _sent_families(ledger, run_date)
     updates = {}
-    if {"board", "all_fixtures"}.issubset(sent.get("whatsapp", set())):
+    if any({"board", "all_fixtures"}.issubset(fams)
+           for fams in sent.get("whatsapp", {}).values()):
         updates["wa-deliver"] = (
             "WhatsApp board and all-fixtures SENT in delivery "
             "ledger for %s" % run_date)
@@ -1657,7 +1667,7 @@ def _post_delivery_reconcile(path, run_date, run_dir,
         for group in presentations.values())
     if main_complete:
         pid = presentation_id or next(
-            pid for pid, group in presentations.items()
+            pid for (_label, pid), group in presentations.items()
             if set(EXPECTED_FAMILIES).issubset(group))
         updates["rep-deliver"] = (
             "main presentation recorded in delivery ledger "
@@ -1759,7 +1769,29 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
                                       new_hash),
                        page_entry.get("status"), channel_kind(channel),
                        page_key))
+    # A distinct main presentation, or a distinct dashboard
+    # surface, records its own receipt: deduplicating it to a
+    # partial earlier surface would leave both surfaces partial.
+    # Send-intent claims are unchanged.
+    distinct_surface = False
     if page_entry is not None and page_entry.get("status") == SENT:
+        kind = channel_kind(channel)
+        if kind == "dashboard" and page_key.split("|")[-1] \
+                != str(channel) and "|attempt-" not in page_key:
+            distinct_surface = True
+        elif kind == "dashboard":
+            try:
+                _d, _a, page_chat, _n = parse_key(page_key)
+            except (ValueError, TypeError):
+                page_chat = None
+            distinct_surface = page_chat != str(channel)
+        elif kind == "main":
+            new_pid0 = presentation_id_of(evidence)
+            old_pid0 = presentation_id_of(page_entry.get("evidence"))
+            distinct_surface = bool(
+                new_pid0 and old_pid0 and new_pid0 != old_pid0)
+    if page_entry is not None and page_entry.get("status") == SENT \
+            and not distinct_surface:
         if channel_kind(channel) == "whatsapp":
             _mark_whatsapp_job_registered(
                 source_file, artifact, _wat_iso(_now_iso()))
@@ -1860,11 +1892,11 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = str(channel or "").strip().lower()
     match = re.match(
-        r"^(dashboard|whatsapp|whats-app|main|telegram)"
-        r"(?:\s*[:/_-]\s*.*)?$", name)
+        r"^(dashboard|whats[\s_-]?app|main|telegram)"
+        r"(?:[\s:/_-]+.*)?$", name)
     if match:
         kind = match.group(1)
-        return "whatsapp" if kind == "whats-app" else kind
+        return "whatsapp" if kind.startswith("whats") else kind
     return "telegram"
 
 def expected_families(channel):
@@ -1875,7 +1907,7 @@ def artifact_family(artifact):
     """Canonical delivery family for a ledger artifact label, or None
     for sends outside the board set (corrections, late-added, agent
     replies, withheld notices)."""
-    name = str(artifact or "").lower()
+    name = str(artifact or "").lower().replace("-", "_")
     if "feeling_lucky" in name or "feeling-lucky" in name:
         return "feeling_lucky"
     if name.startswith("whatsapp_board") or name == "board" \
@@ -1887,7 +1919,8 @@ def artifact_family(artifact):
         return "codes"
     if name.startswith("all_fixtures") or "all fixtures" in name:
         return "all_fixtures"
-    if "punter report" in name or name.startswith("report"):
+    if "punter_report" in name or "punter report" in name \
+            or name.startswith("report"):
         return "report"
     return None
 
@@ -2469,6 +2502,7 @@ def record_main_chat_presentation(path, run_date, chat_id,
                 proofs[a]["content_sha256"] for a in artifacts)
                 .encode()).hexdigest()[:16]
             presentation_id = "%s:%s:%s" % (run_date, chat_id, digest)
+    evidence = _PRESENTATION_RE.sub("", str(evidence)).strip()
     evidence = "%s [presentation_id: %s]" % (evidence, presentation_id)
     if message_ref:
         evidence = "%s [message_ref: %s]" % (evidence, message_ref)

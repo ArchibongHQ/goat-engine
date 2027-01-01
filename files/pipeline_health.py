@@ -302,7 +302,7 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     crons_dir = crons_dir or DEFAULT_CRONS_DIR
     gaps, covered = [], {}
     # Telegram: ledger SENT families (withheld variant counts).
-    sent, dashboard_sent, wa_sent, wa_attempted = {}, {}, set(), {}
+    sent, dashboard_sent, wa_by_label, wa_attempted = {}, {}, {}, {}
     ledger_path = ledger_path or CANONICAL_LEDGER_PATH
     try:
         import importlib.util
@@ -324,12 +324,12 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
             elif mod.channel_kind(chan) == "telegram":
                 sent[chan] = set(det.get("sent") or [])
             elif mod.channel_kind(chan) == "whatsapp":
-                wa_sent.update(det.get("sent") or [])
+                wa_by_label[chan] = set(det.get("sent") or [])
                 for fam, statuses in (det.get("statuses")
                                       or {}).items():
                     bad = [x for x in mod.ATTEMPTED_STATUSES
                            if x in statuses]
-                    if bad and fam not in wa_sent:
+                    if bad and fam not in wa_by_label.get(chan, set()):
                         wa_attempted[fam] = bad[0]
     except Exception as exc:  # noqa: BLE001 - named gap, not silence
         gaps.append(f"telegram: ledger unverifiable ({exc!r})")
@@ -349,9 +349,12 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     # only until fire + grace (F-354/F-362).
     schedule = _whatsapp_schedule(crons_dir, date)
     now_wat = _now_wat(now)
+    wa_whole = any(
+        set(WHATSAPP_JOB_PREFIXES).issubset(fams)
+        for fams in wa_by_label.values())
     for family in WHATSAPP_JOB_PREFIXES:
         fire = schedule.get(family)
-        if family in wa_sent:
+        if wa_whole:
             covered[f"whatsapp/{family}"] = "SENT (ledger)"
         elif family in wa_attempted:
             gaps.append(
