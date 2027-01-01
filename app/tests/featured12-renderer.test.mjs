@@ -1445,3 +1445,52 @@ test('round16 basket spaced domain entity duplicate identity', () => {
       second]).includes('TEST09'), false, JSON.stringify(dup));
   }
 });
+
+test('round17 exempt fields scanned padded lowercase honest substring', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const field of ['narrative_summary', 'probability_label',
+      'motivation_signal', 'devig_method', 'literal_tier', 'sharp_reason']) {
+    for (const value of ['xxABC123x', 'ABC123xxx', 'xxABCDEFx',
+        'ABCDEF united']) {
+      assert.equal(cleanFeatured12({ slips: [row({
+        legs: [leg({ [field]: value })] })] }).slips[0].code, null,
+        field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  for (const field of ['shareCode', 'share_code', 'loadUrl', 'url',
+      'link', 'href', 'sportybet_link', 'booking_link', 'share_url',
+      'booking_url']) {
+    assert.equal(cleanFeatured12({ slips: [row({ [field]: 'xxABC123x' })] })
+      .slips[0].code, null, field);
+    assert.equal(client({ [field]: 'xxABC123x' }).includes('TEST09'),
+      false, field);
+  }
+  for (const data_tier of ['ABCDEF united', 'united ABCDEF', 'xUNITEDx',
+      'xxBOLTONxx', 'ABCDEF oracle', 'ABCDEF fotmob']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ data_tier })] })] }).slips[0].code, null, data_tier);
+    assert.equal(client({ legs: [leg({ data_tier })] }).includes('TEST09'),
+      false, data_tier);
+  }
+  for (const value of ['abcdefg', 'xabcdef', 'abcdefx', 'xxabcdef']) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ family: value })] })] }).slips[0].code, null, value);
+    assert.equal(client({ legs: [leg({ family: value })] })
+      .includes('TEST09'), false, value);
+    for (const field of ['channel', 'source']) {
+      assert.equal(cleanFeatured12({ slips: [row({ [field]: value })] })
+        .slips[0].code, null, field + ' ' + value);
+      assert.equal(client({ [field]: value }).includes('TEST09'), false,
+        field + ' ' + value);
+    }
+  }
+});

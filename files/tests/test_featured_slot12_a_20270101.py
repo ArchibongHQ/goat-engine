@@ -758,3 +758,48 @@ class ReviewRound12(unittest.TestCase):
                           booking_code="TEST08", legs=[leg()])
             with self.subTest(dup=dup):
                 self.assertNotIn("TEST09", render([row(), second]))
+
+    def test_round17_exempt_fields_scanned_padded_lowercase(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("narrative_summary", "probability_label",
+                      "motivation_signal", "devig_method",
+                      "literal_tier", "sharp_reason"):
+            for value in ("xxABC123x", "ABC123xxx", "xxABCDEFx",
+                          "ABCDEF united"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for field in ("shareCode", "share_code", "loadUrl", "url",
+                      "link", "href", "sportybet_link", "booking_link",
+                      "share_url", "booking_url"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(row(**{field: "xxABC123x"})))
+        for data_tier in ("ABCDEF united", "united ABCDEF", "xUNITEDx",
+                          "xxBOLTONxx", "ABCDEF oracle", "ABCDEF fotmob"):
+            with self.subTest(data_tier=data_tier):
+                self.assertNotIn("TEST09", render(
+                    row(legs=[leg(data_tier=data_tier)])))
+        for value in ("abcdefg", "xabcdef", "abcdefx", "xxabcdef"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(
+                    row(legs=[leg(family=value)])))
+                for field in ("channel", "source"):
+                    self.assertNotIn("TEST09", render(row(**{field: value})))

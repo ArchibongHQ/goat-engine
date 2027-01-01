@@ -978,3 +978,42 @@ test('round16 admin basket spaced domain entity duplicate identity', () => {
       reloadRow).ok, false, JSON.stringify(dup));
   }
 });
+
+test('round17 admin exempt fields scanned padded lowercase', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const field of ['narrative_summary', 'probability_label',
+      'motivation_signal', 'devig_method', 'literal_tier', 'sharp_reason']) {
+    for (const value of ['xxABC123x', 'ABC123xxx', 'xxABCDEFx',
+        'ABCDEF united']) {
+      assert.equal(produceBookingReceipts(mk([row({
+        legs: [leg({ [field]: value })] })]), reloadRow).ok, false,
+        field + ' ' + value);
+    }
+  }
+  for (const field of ['shareCode', 'share_code', 'loadUrl', 'url',
+      'link', 'href', 'sportybet_link', 'booking_link', 'share_url',
+      'booking_url']) {
+    assert.equal(produceBookingReceipts(mk([row({ [field]: 'xxABC123x' })]),
+      reloadRow).ok, false, field);
+  }
+  for (const data_tier of ['ABCDEF united', 'united ABCDEF', 'xUNITEDx',
+      'xxBOLTONxx', 'ABCDEF oracle', 'ABCDEF fotmob']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ data_tier })] })]), reloadRow).ok, false, data_tier);
+  }
+  for (const value of ['abcdefg', 'xabcdef', 'abcdefx', 'xxabcdef']) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ family: value })] })]), reloadRow).ok, false, value);
+    for (const field of ['channel', 'source']) {
+      assert.equal(produceBookingReceipts(mk([row({ [field]: value })]),
+        reloadRow).ok, false, field + ' ' + value);
+    }
+  }
+});

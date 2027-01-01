@@ -154,7 +154,20 @@ def _edit_within(a,b,limit):
         if row_min>limit: return False
         prev2,prev=prev,cur
     return prev[len(b)]<=limit
-_FRAGMENT_HONEST={"pool","at","and","live","left","legs","only","three",
+_HONEST_LONG={"combined","expected","motivation","publicly","available",
+ "judgement","calibration","multiplicative","pinnacle","supported",
+ "arbiter","guidance","booking","identity","completeness","strength",
+ "stronger","defined","parameter","verified","terms","required",
+ "otherwise","pending","category","exception","featured","minimum",
+ "dashboard","whatsapp","telegram","subscriber","understat",
+ "sofascore","football","sportybet","oddspapi","missing","folder",
+ "presentation","probability","narrative","summary","literal",
+ "signal","method","reason","source","channel","family","level",
+ "provider","bookmaker","winner","verdict","evidence","audit",
+ "status","sharp","bonus","adjusted","shortfall","goals","proof",
+ "support","recorded","example","invalid","empty","today","ships",
+ "shown","eligible"}
+_FRAGMENT_HONEST={"not","proof","bonus","terms","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
  "market","single","double","chance","steady","basket","filled",
@@ -341,10 +354,14 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
 def _whole_code_in(toks,unknown,title_exempt):
     return any((len(tok)==6 or (len(tok)>6 and (
             any(c.isdigit() for c in tok)
-            or re.search(r"[A-Z0-9]{6}",tok)))) and (
+            or re.search(r"[A-Z0-9]{6}",tok)
+            or (not title_exempt and tok.islower()
+                and tok.lower() not in _HONEST_LONG
+                and tok.lower() not in _HONEST_SIX)))) and (
         (any(c.isdigit() for c in tok) or tok.isupper()
          or tok.islower() or tok.lower() not in _HONEST_SIX)
         if unknown else tok.lower() not in _HONEST_SIX
+        and not (tok.isupper() and tok.lower() in _HONEST_LONG)
         and (not title_exempt
              or any(c.isdigit() for c in tok)
              or not _is_title_word(tok))) for tok in toks)
@@ -413,7 +430,9 @@ _LEG_FREE={"fixture","market","outcome","selection","specifier",
 _STRICT_FREE={"family","source","channel","audit_status","audit_verdict",
  "evidence_verdict","provider","bookmaker","xg_source",
  "sharp_source","level","arbiter_winner","arbiter_reason",
- "bonus_adjusted_ev","presentation_html","shortfall_reason",
+ "bonus_adjusted_ev","presentation_html","narrative_summary",
+ "probability_label","motivation_signal","devig_method",
+ "literal_tier","sharp_reason","shortfall_reason",
  "shortfallReason",
  "shortfall"}
 def _classify_code_refuse(slip):
@@ -574,9 +593,7 @@ def _structural_refuse(slip):
                             and any(c.isalpha() for c in compact)
                             or compact.isdigit() and len(compact)==6
                             or re.search(r"[A-Z]{6}",compact)
-                            and compact not in honest_upper
-                            and not any(h in compact
-                                        for h in honest_upper)) \
+                            and compact not in honest_upper) \
                             and parent not in (
                             "declared_partition","partition","outcomes","markets") and k not in (
                             "fixture","market","outcome","selection",
@@ -732,9 +749,11 @@ def _forbidden_identity(slip,kind="feeling"):
               "share_url","booking_url"):
         v=slip.get(k)
         if isinstance(v,str):
-            for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",v):
+            for tok in re.findall(r"\b[A-Za-z0-9]{6,}\b",v):
                 if tok.upper()!=str(row_code or "").upper() \
                         and tok.lower() not in _HONEST_SIX \
+                        and tok.lower() not in ("sportybet","sharecode") \
+                        and tok.lower() not in _HONEST_LONG \
                         and (any(c.isdigit() for c in tok)
                              or not _is_title_word(tok)):
                     return True

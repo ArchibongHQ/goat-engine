@@ -148,8 +148,7 @@ function featured12Cards(featured){
            if (compact.length >= 6
              && ((/\d/.test(compact) && /[A-Z]/.test(compact))
             || /^\d{6}$/.test(compact)
-            || (/[A-Z]{6}/.test(compact) && !honestUpper.has(compact)
-              && ![...honestUpper].some((h) => compact.includes(h))))
+            || (/[A-Z]{6}/.test(compact) && !honestUpper.has(compact)))
              && !['declared_partition', 'partition', 'outcomes', 'markets']
             .includes(parent)
           && !['fixture', 'market', 'outcome', 'selection',
@@ -405,10 +404,26 @@ function featured12Cards(featured){
    'league', 'senior', 'junior', 'signed', 'halves', 'winner',
    'reason', 'family', 'final', 'other', 'active', 'weakly',
    'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1']);
- const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
+ const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', 'available',
+  'judgement', 'calibration', 'multiplicative', 'pinnacle', 'supported',
+  'arbiter', 'guidance', 'booking', 'identity', 'completeness',
+  'strength', 'stronger', 'defined', 'parameter', 'verified', 'terms',
+  'required', 'otherwise', 'pending', 'category', 'exception',
+  'featured', 'minimum', 'dashboard', 'whatsapp', 'telegram',
+  'subscriber', 'understat', 'sofascore', 'football', 'sportybet',
+  'oddspapi', 'missing', 'folder', 'presentation', 'probability',
+  'narrative', 'summary', 'literal', 'signal', 'method', 'reason',
+  'source', 'channel', 'family', 'level', 'provider', 'bookmaker',
+  'winner', 'verdict', 'evidence', 'audit', 'status', 'sharp',
+  'bonus', 'adjusted', 'shortfall', 'expected', 'goals', 'proof',
+  'support', 'defined', 'parameter', 'stronger', 'verified', 'terms',
+  'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
+  'required', 'otherwise', 'publicly', 'available', 'motivation',
+  'combined', 'expected', 'judgement', 'calibration', 'pending']);
+const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
    (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
      'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
-   'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
+   'yes', 'btts', 'not', 'proof', 'bonus', 'terms', 'final', 'signed', 'league', 'senior', 'other', 'or',
    'active', 'weakly', 'result', 'second', 'alert', 'and']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
    'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if']);
@@ -461,13 +476,16 @@ function featured12Cards(featured){
    const row = String(rowCode || '').toUpperCase();
    return toks.some((tok) => (tok.length === 6
        || (tok.length > 6 && (/\d/.test(tok)
-         || /[A-Z0-9]{6}/.test(tok) || /[a-z0-9]{6}/.test(tok)
-           && /\d/.test(tok))))
+         || /[A-Z0-9]{6}/.test(tok)
+         || (!titleExempt && tok === tok.toLowerCase()
+           && !HONEST_LONG.has(tok.toLowerCase())
+           && !HONEST_SIX.has(tok.toLowerCase())))))
      && (unknown
        ? (/\d/.test(tok) || tok === tok.toUpperCase()
          || tok === tok.toLowerCase()
          || !HONEST_SIX.has(tok.toLowerCase()))
        : !HONEST_SIX.has(tok.toLowerCase())
+         && !(tok === tok.toUpperCase() && HONEST_LONG.has(tok.toLowerCase()))
          && (!titleExempt || /\d/.test(tok)
            || !isTitleWord(tok))));
  };
@@ -539,6 +557,8 @@ function featured12Cards(featured){
    'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
    'xg_source', 'sharp_source', 'level', 'arbiter_winner',
    'arbiter_reason', 'bonus_adjusted_ev', 'presentation_html',
+  'narrative_summary', 'probability_label', 'motivation_signal',
+  'devig_method', 'literal_tier', 'sharp_reason',
   'shortfall_reason',
    'shortfallReason', 'shortfall']);
  const classifyCodeRefuse = (slip, rowCode) => {
@@ -715,7 +735,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
    const reasonText=s.shortfall_reason??s.shortfallReason;
    if(typeof reasonText==='string'&&(reasonText.length>500||forbiddenText(reasonText)))return unavailable;
    const rowCode=s.booking_code??s.code;
-   for(const k of ['link','href','url','loadUrl','load_url','loadURL','shareCode','share_code','sportybet_link','sportyBetLink','sportybetLink','booking_link','share_url','booking_url']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&(/\d/.test(tok)||!isTitleWord(tok)))return unavailable}
+   for(const k of ['link','href','url','loadUrl','load_url','loadURL','shareCode','share_code','sportybet_link','sportyBetLink','sportybetLink','booking_link','share_url','booking_url']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6,}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&!['sportybet','sharecode'].includes(tok.toLowerCase())&&!HONEST_LONG.has(tok.toLowerCase())&&(/\d/.test(tok)||!isTitleWord(tok)))return unavailable}
    const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','row_id','rowId','section','slot','source_key','sourceKey']);
    const skipFree=new Set(['shortfallReason','shortfall_reason','fixture','market','outcome','selection','specifier']);
    const values=[];const keysOnly=[];const sequence=[];let budget=80000;
