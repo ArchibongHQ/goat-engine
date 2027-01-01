@@ -156,7 +156,13 @@ def _apwin_side(ev, side):
         return {}
     fresh_ok, _why = _apwin.freshness_ok(
         block, datetime.now(timezone.utc).date().isoformat())
-    return block if fresh_ok else {}
+    if not fresh_ok:
+        return {}
+    if not _apwin.league_ok(block.get("performance"),
+                            ev.get("league"),
+                            category=ev.get("category_name")):
+        return {}
+    return block
 
 GISMO_DIR = os.path.join(RAW, "gismo")
 LIVESCORE_DIR = os.path.join(RAW, "livescore")  # FIX2: livescore SSR HTML cache

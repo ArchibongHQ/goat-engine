@@ -204,6 +204,35 @@ def _subset_or_suffix(team_core, other_core):
     return team_core <= other_core and \
         (other_core - team_core) <= _DISTINCT_SUFFIX
 
+def _ordered_core(team):
+    core = _core_tokens(team)
+    return [t for t in norm(team).split() if t in core]
+
+def _name_agrees(team, other_core):
+    """Distinguishing agreement, not one shared word.
+
+    Other core inside team core only when every missing word is
+    a trailing place word. A missing distinguishing suffix
+    (City in Manchester City, United in Manchester United)
+    refuses, because the shared city word alone names two
+    clubs. Team core inside other core only with allowed
+    suffix extras (Norwich City for Norwich).
+    """
+    team_core = _core_tokens(team)
+    if not other_core or not team_core:
+        return False
+    if team_core <= other_core:
+        return (other_core - team_core) <= _DISTINCT_SUFFIX
+    if not other_core <= team_core:
+        return False
+    missing = team_core - other_core
+    if missing & _DISTINCT_SUFFIX:
+        return False
+    ordered = _ordered_core(team)
+    trailing = set(ordered[len(ordered) - len(missing):]) \
+        if missing else set()
+    return missing <= trailing
+
 _WEAK_TOKENS = {"hapoel", "maccabi", "beitar", "bnei", "ironi",
                 "real", "united", "city", "athletic", "sporting",
                 "olympic", "national", "royal", "club", "al",
@@ -253,10 +282,20 @@ def identity_proof(team, slug, title, aliases=None):
                    if t in team_core and len(t) > 2]
         if ordered and ordered[0] not in title_core | slug_core:
             return False, "identity_wrong_team"
+        # A distinguishing suffix the team does not carry
+        # (United for Manchester City) names the other club.
+        extra_suffix = ((slug_core | title_core) & _DISTINCT_SUFFIX) \
+            - team_core
+        if extra_suffix:
+            return False, "identity_wrong_team"
+        missing_suffix = (team_core & _DISTINCT_SUFFIX) \
+            - (slug_core | title_core)
+        if missing_suffix:
+            return False, "identity_wrong_team"
         return True, "verified_alias"
-    if not _subset_or_suffix(team_core, slug_core):
+    if not _name_agrees(team, slug_core):
         return False, "identity_wrong_team"
-    if not _subset_or_suffix(team_core, title_core):
+    if not _name_agrees(team, title_core):
         return False, "identity_wrong_team"
     # A shared prefix alone is never proof: slug hapoel and title
     # Hapoel must not verify Hapoel Afula and Hapoel Haifa alike.
@@ -328,8 +367,7 @@ def league_ok(performance, league, category=None):
         # Both sides generic only (Premier League against Premier
         # League) already passed the alias groups above. Anything
         # else with no distinctive token is not identity evidence.
-        return pk == lk or pk.endswith(" " + lk) \
-            or lk.endswith(" " + pk)
+        return pk == lk
     return len(at & bt) * 2 >= len(bt)
 
 def parse_team_page(md):
@@ -356,6 +394,10 @@ def freshness_ok(row, run_date):
     season = row.get("season")
     if not season:
         return False, "stale_no_season"
+    if not isinstance(season, str) or not re.fullmatch(
+            r"20\d\d(/\d\d)?", season.strip()):
+        return False, "stale_malformed_season"
+    season = season.strip()
     try:
         d = datetime.date.fromisoformat(str(run_date)[:10])
     except Exception:
@@ -669,6 +711,10 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
     # under older gates. Wrong-team shadow never stamps.
     verdict_names = {v.get("eventId"): (v.get("home"), v.get("away"))
                      for v in raw if v.get("eventId")}
+    verdict_leagues = {
+        v.get("eventId"): (v.get("league"),
+                           v.get("category_name") or v.get("category"))
+        for v in raw if v.get("eventId")}
     aliases = load_aliases()
     refused, full_both = [], set()
     for eid in sorted(shadow_both, key=str):
@@ -694,17 +740,25 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             if ok:
                 # Freshness and league recheck at print time: a
                 # stale season or wrong league refuses by name.
-                run_date = (shadow.get("run_date")
-                            or block.get("as_of")
-                            or datetime.date.today().isoformat())
-                fresh_ok, fresh_reason = freshness_ok(block, run_date)
+                # Freshness judged against today, never a date
+                # the shadow file supplies about itself. League
+                # comes from the verdict first; a shadow row
+                # declaring its own league proves nothing.
+                fresh_ok, fresh_reason = freshness_ok(
+                    block, datetime.date.today().isoformat())
+                v_league, v_category = verdict_leagues.get(
+                    eid, (None, None))
+                league = v_league or row.get("league")
+                category = v_category or row.get("category_name")
                 if not fresh_ok:
                     ok, reason = False, "stale_shadow_" + fresh_reason
-                elif not block.get("performance"):
+                elif not block.get("performance") or not league:
                     ok, reason = False, "identity_provenance_incomplete"
-                elif row.get("league") and not league_ok(
-                        block.get("performance"), row.get("league"),
-                        category=row.get("category_name")):
+                elif v_league and row.get("league") and \
+                        norm(v_league) != norm(row.get("league")):
+                    ok, reason = False, "identity_league_mismatch"
+                elif not league_ok(block.get("performance"), league,
+                                   category=category):
                     ok, reason = False, "identity_league_mismatch"
             if not ok:
                 refused.append({

@@ -247,6 +247,49 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(counts["refused_fixtures"][0]["fixture"],
                          "Gamma v Delta")
 
+    def test_seed_conflict_covers_sporty_names(self):
+        with tempfile.TemporaryDirectory() as td:
+            fd = pathlib.Path(td)
+            (fd / "team_map.json").write_text(json.dumps({
+                "teams": {"E2|lg:24|peterborough united": {
+                    "div": "E2", "fd_team": "Peterboro",
+                    "sporty_names": ["Wrong Town"]}},
+                "leagues": {}, "names": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                o.seed_confirmed_fd_aliases(fd)
+
+    def test_apply_reconciliation_names_every_gap(self):
+        # Pre-stamped event, id-keyed feature, covered excess and
+        # one invalid side must each be named, never a bare false.
+        events = [
+            {"eventId": "sr:match:1", "home": "Alpha", "away": "Beta",
+             "oracle_football_data": {"stale": True}},
+            {"eventId": "sr:match:2", "id": "alt2", "home": "Gamma",
+             "away": "Delta"},
+            {"eventId": "sr:match:3", "home": "Epsilon",
+             "away": "Zeta"}]
+        payload = {"matched": 3, "covered": 5, "features": {
+            "sr:match:1": {
+                "fd_home": {"xg_for": 99.0, "xg_against": 1.0},
+                "fd_away": {"xg_for": 1.0, "xg_against": 99.0}},
+            "alt2": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                "fd_away": {"xg_for": 1.2, "xg_against": 1.4}},
+            "sr:match:3": {
+                "fd_home": {"xg_for": 1.5, "xg_against": 1.1},
+                "fd_away": {"xg_for": 99.0, "xg_against": 1.4}}}}
+        counts = o.apply_football_data(events, payload)
+        self.assertEqual(counts["matched"], 2)
+        refused = {r["fixture"] for r in counts["refused_fixtures"]}
+        self.assertIn("Alpha v Beta", refused)
+        self.assertNotIn("Gamma v Delta", refused)
+        partial = {r["fixture"] for r in counts["partial_fixtures"]}
+        self.assertIn("Epsilon v Zeta", partial)
+        rec = counts["reconciliation"]
+        self.assertFalse(rec["reconciles"])
+        self.assertEqual(rec["gap_count"], 2)
+        self.assertIn("covered_excess", rec["gap_reason"])
+
     def test_apply_counts_reconcile_by_fixture_name(self):
         events = [
             {"eventId": "sr:match:1", "home": "AFC Wimbledon",

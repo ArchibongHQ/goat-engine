@@ -49,6 +49,7 @@ def _shadow():
              "performance": "Test League 2026/27",
              "as_of": "2026-12-19"}
         r = {"home_team": "Alpha", "away_team": "Beta",
+             "league": "Test League",
              "home": h, "away": a if both else None}
         if both:
             r["shadow_lambda_home"] = 1.35

@@ -339,6 +339,70 @@ class WrongTeamRefusal(unittest.TestCase):
         self.assertTrue(any("stale" in r["reason"]
                             for r in rec["refused"]), rec)
 
+    def test_shared_city_word_alone_is_never_proof(self):
+        for team, slug, title in (
+                ("Real Madrid", "madrid", "Madrid Standings"),
+                ("Atletico Madrid", "madrid", "Madrid Standings"),
+                ("Manchester City", "manchester",
+                 "Manchester Standings"),
+                ("Manchester United", "manchester",
+                 "Manchester Standings")):
+            self.assertFalse(
+                apwin_xg.identity_proof(team, slug, title,
+                                        aliases={})[0], team)
+        # Honest short forms with trailing place word still pass.
+        self.assertTrue(apwin_xg.identity_proof(
+            "FC Twente Enschede", "fc-twente", "Twente Standings",
+            aliases={})[0])
+        self.assertTrue(apwin_xg.identity_proof(
+            "Norwich", "norwich-city-fc", "Norwich City Standings",
+            aliases={})[0])
+
+    def test_wrong_alias_shared_city_never_verified(self):
+        aliases = {"manchester city": "manchester-united",
+                   "sheffield wednesday": "sheffield-united"}
+        self.assertFalse(apwin_xg.identity_proof(
+            "Manchester City", "manchester-united",
+            "Manchester United Standings", aliases=aliases)[0])
+        self.assertFalse(apwin_xg.identity_proof(
+            "Sheffield Wednesday", "sheffield-united",
+            "Sheffield United Standings", aliases=aliases)[0])
+
+    def test_stamp_freshness_uses_today_not_shadow_run_date(self):
+        verdicts = [{"eventId": "sr:match:9",
+                     "home": "Hapoel Ra`anana FC",
+                     "away": "Hapoel Afula FC",
+                     "league": "National League"}]
+        row = self._shadow_row(
+            "hapoel-raanana-afc", "hapoel-afula-fc",
+            "Hapoel Ra'anana Standings", "Hapoel Afula Standings")
+        for side in ("home", "away"):
+            row[side]["season"] = "2024/25"
+        rec = apwin_xg.stamp_shadow_on_verdicts(
+            verdicts, {"run_date": "2025-01-01",
+                       "fixtures": {"sr:match:9": row}})
+        self.assertNotIn("apwin_xg", verdicts[0])
+        self.assertTrue(any("stale" in r["reason"]
+                            for r in rec["refused"]), rec)
+
+    def test_malformed_season_refuses_never_crashes(self):
+        for season in ("abc/def", 2026, "2026/xx"):
+            ok, why = apwin_xg.freshness_ok(
+                {"season": season, "matches_played": 5}, "2027-01-01")
+            self.assertFalse(ok, season)
+            self.assertIn("malformed", why)
+
+    def test_league_suffix_rule_never_crosses_category(self):
+        self.assertFalse(apwin_xg.league_ok(
+            "Israeli Premier League 2026/27", "Premier League",
+            category="England"))
+        self.assertFalse(apwin_xg.league_ok(
+            "Premier League 2026/27", "Israeli Premier League",
+            category="Israel"))
+        self.assertFalse(apwin_xg.league_ok(
+            "National League 2026/27", "Israeli National League",
+            category="Israel"))
+
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling
         # variants the subset rule alone would refuse.

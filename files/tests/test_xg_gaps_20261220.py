@@ -105,6 +105,7 @@ class ApwinIdentity(unittest.TestCase):
                      "lambda_away": 1.1}]
         shadow = {"fixtures": {"sr:match:1": {
             "home_team": "Alpha", "away_team": "Beta",
+            "league": "Test League",
             "home": {"apwin_xg": 1.8, "apwin_xga": 1.0,
                      "slug": "alpha-fc",
                      "page_title": "Alpha Standings",

@@ -49,6 +49,7 @@ def apwin_shadow():
                          "fixtures_any_team": 1},
             "fixtures": {"sr:match:1": {
                 "home_team": "Arsenal", "away_team": "Chelsea",
+                "league": "Premier League",
                 "home": side("arsenal"), "away": side("chelsea"),
                 "shadow_lambda_home": 1.643,
                 "shadow_lambda_away": 1.095}}}

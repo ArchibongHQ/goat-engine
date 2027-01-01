@@ -864,9 +864,13 @@ def seed_confirmed_fd_aliases(fd_dir):
     for alias in CONFIRMED_FD_ALIASES:
         existing = teams.get(alias["key"])
         if existing is not None:
+            names = existing.get("sporty_names") \
+                if isinstance(existing, dict) else None
             if not isinstance(existing, dict) \
                     or existing.get("fd_team") != alias["fd_team"] \
-                    or existing.get("div") != alias["div"]:
+                    or existing.get("div") != alias["div"] \
+                    or (names is not None and alias["sporty_names"][0]
+                        not in names):
                 raise ValueError(
                     "football_data_alias_conflict:" + alias["key"])
             continue
@@ -1068,7 +1072,8 @@ def apply_football_data(events, payload):
         feats = {}
     counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
               "malformed": 0, "matched_fixtures": [],
-              "refused_fixtures": []}
+              "refused_fixtures": [], "partial_fixtures": []}
+    matched_keys = set()
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
@@ -1092,6 +1097,14 @@ def apply_football_data(events, payload):
                 validated[side] = (float(xgf), float(xga), fd_side.get("elo"))
         if not validated:
             continue
+        if len(validated) < 2:
+            counts["partial_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"),
+                                        ev.get("away")),
+                "eventId": ev.get("eventId"),
+                "reason": "one_side_values_invalid_or_missing"})
+        matched_keys.add(str(ev.get("eventId")))
+        matched_keys.add(str(ev.get("id")))
         ev["oracle_football_data"] = {
             k: v for k, v in block.items()
             if isinstance(k, str) and (isinstance(v, (str, int, float, bool))
@@ -1129,9 +1142,7 @@ def apply_football_data(events, payload):
         if isinstance(ev, dict):
             by_id[str(ev.get("eventId"))] = ev
             by_id[str(ev.get("id"))] = ev
-    matched_ids = {str(ev.get("eventId")) for ev in events or []
-                   if isinstance(ev, dict)
-                   and ev.get("oracle_football_data")}
+    matched_ids = matched_keys
     if isinstance(refused, dict):
         for eid in sorted(refused, key=str):
             ev = by_id.get(str(eid)) or {}
@@ -1151,10 +1162,16 @@ def apply_football_data(events, payload):
     covered = payload.get("covered") if isinstance(payload, dict) else None
     if not isinstance(covered, int) or isinstance(covered, bool):
         covered = counts["matched"] + len(counts["refused_fixtures"])
+    gap = covered - counts["matched"] - len(counts["refused_fixtures"])
     counts["reconciliation"] = {
         "covered": covered,
         "matched": counts["matched"],
         "refused_covered": len(counts["refused_fixtures"]),
-        "reconciles": covered == counts["matched"]
-        + len(counts["refused_fixtures"])}
+        "partial": len(counts["partial_fixtures"]),
+        "gap_count": gap,
+        "gap_reason": ("covered_excess_unnamed_by_payload"
+                       if gap > 0 else
+                       "refused_exceeds_covered" if gap < 0
+                       else None),
+        "reconciles": gap == 0}
     return counts
