@@ -4403,6 +4403,12 @@ def repository_slips(result, applied, now, run_dir=None,
             doc = slip_builder.slips_document(
                 built, slip_builder.display_map(cfg))
             tomorrow_close.stamp_slips(doc["slips"])
+            # Exactly 63 ordered rows ride the canonical slips
+            # document, so the board that goes out carries every
+            # slip as built, with lawful empty and named
+            # exception rows printed, never missing.
+            doc["emit63"] = slip_builder.emit63_board(
+                slip_builder._featured12_safe(finals, now), built)
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",
