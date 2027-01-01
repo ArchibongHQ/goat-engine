@@ -259,7 +259,7 @@ if __name__ == "__main__":
 
 
 class VariantSnapshotSurfacesTest(unittest.TestCase):
-    """Five variant spellings join collection, stamp and clearing.
+    """Variant spellings on listed holders join collection, stamp and clearing.
 
     Each variant key must behave exactly like its canonical
     sibling: a lone forged label is discarded and rewritten to
@@ -278,6 +278,49 @@ class VariantSnapshotSurfacesTest(unittest.TestCase):
          lambda r: r["arbiter"]["final_pick"], "snapshot_id"),
         ("odds binding",
          lambda r: r["odds_binding"], "snapshot_id"),
+        ("row final pick",
+         lambda r: r["final_pick"], "snapshot_id"),
+        ("row arbiter final pick",
+         lambda r: r["arbiter_final_pick"], "snapshot_id"),
+        ("dc cover stamp",
+         lambda r: r["dc_cover_stamp"], "odds_snapshot_id"),
+        ("row odds check",
+         lambda r: r["odds_check"], "odds_snapshot_id"),
+        ("arbiter odds check",
+         lambda r: r["arbiter"]["odds_check"],
+         "odds_snapshot_id"),
+        ("arbiter final pick odds check",
+         lambda r: r["arbiter"]["final_pick"]["odds_check"],
+         "odds_snapshot_id"),
+        ("row final pick odds check",
+         lambda r: r["final_pick"]["odds_check"],
+         "odds_snapshot_id"),
+        ("row arbiter final pick odds check",
+         lambda r: r["arbiter_final_pick"]["odds_check"],
+         "odds_snapshot_id"),
+        ("event odds check variant",
+         lambda r: r["event"]["odds_check"],
+         "odds_snapshot_id"),
+        ("row arbiter odds refresh",
+         lambda r: r["arbiter_odds_refresh"],
+         "odds_snapshot_id"),
+        ("arbiter odds refresh",
+         lambda r: r["arbiter"]["arbiter_odds_refresh"],
+         "odds_snapshot_id"),
+        ("row claimed probability",
+         lambda r: r["claimed_probability"], "snapshot_id"),
+        ("arbiter claimed probability",
+         lambda r: r["arbiter"]["claimed_probability"],
+         "snapshot_id"),
+        ("arbiter final pick claimed probability",
+         lambda r: r["arbiter"]["final_pick"]
+         ["claimed_probability"], "snapshot_id"),
+        ("row final pick claimed probability",
+         lambda r: r["final_pick"]["claimed_probability"],
+         "snapshot_id"),
+        ("row arbiter final pick claimed probability",
+         lambda r: r["arbiter_final_pick"]
+         ["claimed_probability"], "snapshot_id"),
     )
 
     def _row(self, retrieved="2026-12-31T21:17:45Z"):
@@ -287,7 +330,22 @@ class VariantSnapshotSurfacesTest(unittest.TestCase):
                 "event": {"eventId": "sr:match:1",
                           "odds_check": {}},
                 "double_chance_cover": {},
-                "arbiter": {"final_pick": {}},
+                "dc_cover_stamp": {},
+                "odds_check": {},
+                "arbiter_odds_refresh": {},
+                "claimed_probability": {},
+                "final_pick": {"odds_check": {},
+                               "claimed_probability": {}},
+                "arbiter_final_pick": {
+                    "odds_check": {},
+                    "claimed_probability": {}},
+                "arbiter": {
+                    "odds_check": {},
+                    "arbiter_odds_refresh": {},
+                    "claimed_probability": {},
+                    "final_pick": {
+                        "odds_check": {},
+                        "claimed_probability": {}}},
                 "odds_binding": {}}
 
     def _now(self):
@@ -302,10 +360,16 @@ class VariantSnapshotSurfacesTest(unittest.TestCase):
                 row = self._row()
                 holder(row)[key] = "FORGED-VARIANT"
                 ap.stamp_board_provenance([row], now=self._now())
-                self.assertEqual(holder(row)[key],
-                                 row["odds_snapshot_id"])
-                self.assertTrue(
-                    holder(row)[key].startswith("acquisition:"))
+                if name == "row odds check":
+                    # Replaced wholesale on stamp, so the forged
+                    # variant is gone rather than rewritten.
+                    self.assertNotIn(key, holder(row))
+                else:
+                    self.assertEqual(holder(row)[key],
+                                     row["odds_snapshot_id"])
+                    self.assertTrue(
+                        holder(row)[key].startswith(
+                            "acquisition:"))
 
     def test_mixed_variant_refuses_and_clears(self):
         import arbiter_producer as ap
