@@ -303,11 +303,15 @@ def slip_lines(run_dir, date_str):
             if parent.get("state") in ("named_exception", "lawful_empty") \
                     or parent.get("status") in ("EMPTY", "UNAVAILABLE", "empty"):
                 continue
-            if len(parent.get("subentries") or []) > 10:
-                continue
+            if len(parent.get("subentries") or []) > 10 \
+                    or len(nested) + len(parent.get("subentries") or []) > 10:
+                nested = []
+                break
             for sub in parent.get("subentries") or []:
                 nested.append({**sub, "category": name,
-                               "subentry_id": sub.get("subentry_id"),
+                               "subentry_id": sub.get("subentry_id")
+                               or sub.get("subentryId")
+                               or "singles_basket:%02d" % (len(nested) + 1),
                                "display_name": parent.get("display_name") or name,
                                "combined_odds": sub.get("combined_odds")})
         if name == "singles_basket":

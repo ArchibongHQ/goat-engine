@@ -914,7 +914,8 @@ def expand_singles_basket(slips):
             empty["p_category"] = "P7"
             out.append(empty)
             continue
-        for i, leg in enumerate(legs, 1):
+        for pos, leg in enumerate(legs, 1):
+            i = leg.get("subentry_index") or pos
             one = dict(slip)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)

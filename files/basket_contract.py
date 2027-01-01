@@ -37,7 +37,8 @@ def subentries(row_id, legs, cap, state="bookable"):
             "%s basket cap %d exceeded: %d subentries for %s"
             % (_cap_name(row_id), cap, len(legs), row_id))
     out = []
-    for index, leg in enumerate(legs, 1):
+    for pos, leg in enumerate(legs, 1):
+        index = leg.get("subentry_index") or pos
         out.append({
             "row_id": row_id,
             "subentry_id": "%s:%02d" % (row_id, index),

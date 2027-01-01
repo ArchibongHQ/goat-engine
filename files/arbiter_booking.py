@@ -405,7 +405,7 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
             safe_codes = []
             for item in result["codes"]:
                 item = dict(item)
-                if item.get("code") == code["code"]:
+                if item.get("code") and item.get("reload_verified") is False:
                     item["failed_code"] = item["code"]
                     item["code"] = None
                     item["sportybet_link"] = None
@@ -423,7 +423,9 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                      "code": None, "sportybet_link": None,
                      "state": "named_exception",
                      "reason": "exact_reload_mismatch"}
-                    if item.get("code") == code["code"] else item
+                    if item.get("code") in {
+                        r.get("code") for r in result["codes"]
+                        if r.get("reload_verified") is False} else item
                     for item in result.get("slip_records") or []],
             }
             return {"status": "reload_failed", "codes": safe_codes,
@@ -431,22 +433,10 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                     "dropped": dropped, "dropped_hash": dropped_hash,
                     "slip_records": journal[manifest_hash]["slip_records"],
                     "manifest": record}
-    dropped, dropped_hash = _dropped_record(result)
-    journal[manifest_hash] = {
-        "status": "booked",
-        "signing_record_hash": record["signing_record_hash"],
-        "codes": result["codes"],
-        "dropped": dropped, "dropped_hash": dropped_hash,
-        "slip_records": result.get("slip_records") or [],
-    }
-    result["dropped"] = dropped
-    result["dropped_hash"] = dropped_hash
-    result["manifest"] = record
-    result["reload_verified"] = True
     try:
         import basket_contract as _basket
         adopted = [r for r in result["codes"] + result.get("slip_records", [])
-                   if r.get("key") == "singles_basket"]
+                   if "singles_basket" in str(r.get("slip_key") or r.get("key") or "")]
         result["basket_denominators"] = _basket.denominators(
             0, len(adopted),
             booked_claims=sum(1 for r in adopted if r.get("state") == "bookable"),
@@ -456,6 +446,19 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                                    if r.get("state") == "named_exception"))
     except Exception:
         result["basket_denominators"] = None
+    dropped, dropped_hash = _dropped_record(result)
+    journal[manifest_hash] = {
+        "status": "booked",
+        "signing_record_hash": record["signing_record_hash"],
+        "codes": result["codes"],
+        "dropped": dropped, "dropped_hash": dropped_hash,
+        "slip_records": result.get("slip_records") or [],
+        "basket_denominators": result.get("basket_denominators"),
+    }
+    result["dropped"] = dropped
+    result["dropped_hash"] = dropped_hash
+    result["manifest"] = record
+    result["reload_verified"] = True
     return result
 
 

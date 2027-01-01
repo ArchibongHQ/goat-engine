@@ -799,7 +799,9 @@ export function cleanFeatured12(raw) {
       const rawSubs = eligible && !capBreach ? allSubs : [];
       const subentries = rawSubs.map((sub, i) => {
         const rawSubCode = readField(sub, 'code');
-        const subCode = validBookingCode(rawSubCode);
+        const subState = readField(sub, 'state');
+        const subCode = !subState || ['bookable', 'alias'].includes(subState)
+          ? validBookingCode(rawSubCode) : null;
         const aliasTarget = boundText(readField(sub, 'alias_target'), 120);
         const state = subCode
           ? (aliasTarget ? 'alias' : 'bookable')
@@ -1238,6 +1240,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     categories,
+    slips: present.has('singles_basket')
+      ? [rowFor(['singles_basket', 'Singles Basket'])] : [],
     unknownRows: mergeUnknownRows([], unknown),
     freeTrialSlip: rowFor(FREE_TRIAL_DEF),
     earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
@@ -1547,12 +1551,14 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
   const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
   const threeOdds = clean.freeTrialSlip?.category === 'three_odds'
     && validBookingCode(clean.freeTrialSlip?.code) ? clean.freeTrialSlip : null;
-  const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
+  const basketRows = (clean.slips || []).filter((c) => c.category === 'singles_basket');
+  const slipRows = [...paidCategories, ...basketRows, ...(threeOdds ? [threeOdds] : []),
     ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
     featured12: clean.featured12 ?? cleanFeatured12(null),
     board51: dashboard51Surface(clean, { tier }),
-    slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
+    slips: slipRows.filter((c) => validBookingCode(c.code)
+      || (c.subentries || []).some((x) => x.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,
         BOARD_51_DEFS.find((d) => d.category === c.category)?.name ?? c.category),
       code: validBookingCode(c.code), bookmaker: 'SportyBet',
@@ -1560,6 +1566,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       linkStatus: linkStatusFor(c.code, recordedLinks(c),
         readField(c, 'linkStatus')),
       legs: boundLegs(c.legs),
+      subentries: c.subentries || [],
       lottery: c.category === 'lottery_ticket',
       synthetic: board.synthetic === true,
       label: board.synthetic === true
