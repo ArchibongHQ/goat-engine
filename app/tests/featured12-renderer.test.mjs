@@ -959,3 +959,59 @@ test('key value split, neighbours and alias codes refuse', () => {
       false, text);
   }
 });
+
+test('filler split, alias shapes, reason and honest rows', () => {
+  for (const patch of [
+    { guidance: { a: 'feel', b: 'pool', c: 'ing' } },
+    { guidance: { a: 'wh', b: 'at', c: 'sa', d: 'pp' } },
+    { guidance: { code: 987654 } },
+    { guidance: { a: 'XYZ', b: '789' } },
+    { guidance: { note: 'XYZ 789' } },
+    { booking_codes: ['XYZ', '789'] },
+    { xyz: 'XYZ789' }, { note: 'XYZ789' }, { extra: 'XYZ789' },
+    { guidance: { channel: 'felng luky' } },
+    { guidance: { channel: 'whotsap only' } },
+    { shortfall_reason: 'Feeling Lucky Xyzabc' },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+    assert.equal(clientCards([bookedRow(patch)]).includes('ABC123'),
+      false, JSON.stringify(patch));
+  }
+  for (const leg of [
+    { fixture: 'Crystal Palace v Fulham', market: 'Draw No Bet',
+      outcome: 'Draw No Bet', odds: 1.9 },
+    { fixture: 'Al Ahli v Al Nassr', market: 'Draw No Bet',
+      outcome: 'Al Ahli', odds: 1.9 },
+    { fixture: 'AS Roma v Lazio', market: 'Over 1.5', odds: 1.9 },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    const steady = featured.slips.find((x) => x.key === 'steady_5');
+    assert.equal(steady.code, 'ABC123', leg.fixture);
+    assert.equal(steady.legs.length, 1, leg.fixture);
+    assert.ok(clientCards([bookedRow({ legs: [leg] })])
+      .includes('ABC123'), leg.fixture);
+  }
+  const basket = cleanFeatured12({ slips: [
+    { key: 'singles_basket', status: 'BOOKED', booking_code: 'ABC123',
+      booking_codes: ['ABC123', 'DEF456'], legs: [] }] });
+  assert.equal(basket.slips.find((x) => x.key === 'singles_basket').code,
+    'ABC123');
+  for (const text of ['use XyzAbc today', 'use XYZabc today',
+    'felng luky only', 'whotsap only']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY', shortfall_reason: text,
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, null, text);
+  }
+  const wide = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      guidance: Array(200000).fill(null), legs: [] }] });
+  assert.equal(wide.slips.find((x) => x.key === 'steady_5').code, null);
+});

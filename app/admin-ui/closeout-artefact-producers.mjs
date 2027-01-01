@@ -44,8 +44,8 @@ const foldConfusables = (v) => typeof v === 'string'
       (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
-const IDENTITY_TARGETS = [['feeling', 1], ['whatsapp', 1],
-  ['slottwelve', 1], ['twelfthslot', 1], ['externaldispatch', 2],
+const IDENTITY_TARGETS = [['feeling', 1], ['whatsapp', 2],
+  ['slottwelve', 2], ['twelfthslot', 2], ['externaldispatch', 2],
   ['namedexception', 2]];
 const editWithin = (a, b, limit) => {
   if (Math.abs(a.length - b.length) > limit) return false;
@@ -71,7 +71,7 @@ const editWithin = (a, b, limit) => {
 const forbiddenText = (text) => {
   if (typeof text !== 'string') return false;
   const folded = foldConfusables(text).toLowerCase()
-    .replace(/\b(fans|market|and|the|legs|leg|slip|slips)\b/g, ' ');
+    .replace(/\b(fans|market|and|the|legs|leg|slip|slips|pool|channel|note|only)\b/g, ' ');
   const leet = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 6: 'g',
     7: 't', 9: 'g', '@': 'a', $: 's', '!': 'i', '+': 't', z: 's' };
   const words = folded.split(/[^a-z0-9@$!+]+/).filter(Boolean)
@@ -84,7 +84,7 @@ const forbiddenText = (text) => {
       .replace(/o/g, '0').replace(/s/g, '5'));
   for (let i = 0; i < words.length; i++) {
     let joined = '';
-    for (let k = 0; k < 3 && i + k < words.length; k++) {
+    for (let k = 0; k < 6 && i + k < words.length; k++) {
       joined += words[i + k];
       for (const [target, limit] of IDENTITY_TARGETS) {
         if (joined.includes(target)) return true;
@@ -93,13 +93,20 @@ const forbiddenText = (text) => {
       }
     }
     let slotJoined = '';
-    for (let k = 0; k < 3 && i + k < slotWords.length; k++) {
+    for (let k = 0; k < 6 && i + k < slotWords.length; k++) {
       slotJoined += slotWords[i + k];
       if (slotJoined.includes('slot12')
         || slotJoined.includes('510t12')) return true;
       if (Math.abs(slotJoined.length - 6) <= 2
         && (editWithin(slotJoined, 'slot12', 1)
           || editWithin(slotJoined, '510t12', 1))) return true;
+    }
+  }
+  for (let i = 0; i < words.length; i++) {
+    if (editWithin(words[i], 'feeling', 2)
+      && ((words[i + 1] && editWithin(words[i + 1], 'lucky', 1))
+        || (words[i - 1] && editWithin(words[i - 1], 'lucky', 1)))) {
+      return true;
     }
   }
   return false;
@@ -127,7 +134,7 @@ const fragmentPair = (text) => {
     for (let j = i + 1; j < frags.length; j++) {
       const joined = (frags[i] + frags[j]).toLowerCase();
       if (joined.length === 6
-        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial']
+        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice', 'aldraw', 'ahlino']
           .includes(joined)) return true;
     }
   }
@@ -161,7 +168,26 @@ const forbiddenIdentity = (row) => {
           .filter((x) => typeof x === 'string').join(' ')
         : '').join(' ')
       : '';
+    if (legText.length > 5000) return true;
+    if (Array.isArray(row.legs) && row.legs.some((l) => l
+      && typeof l === 'object' && ['fixture', 'market', 'outcome',
+        'specifier', 'selection'].some((f) => typeof l[f] === 'string'
+        && l[f].length > 240))) return true;
     if (forbiddenText(legText) || fragmentPair(legText)) return true;
+    const reasonText = row.shortfall_reason ?? row.shortfallReason;
+    if (row.key !== 'slot12_pending_category'
+      && typeof reasonText === 'string'
+      && (forbiddenText(reasonText) || fragmentPair(reasonText)
+        || (reasonText.match(/\b[A-Za-z0-9]{6}\b/g) || []).some(
+          (tok) => !['market', 'closed', 'before', 'single', 'double',
+            'chance', 'steady', 'basket', 'lawful', 'strict', 'filled',
+            'target', 'source', 'within', 'padded', 'rebind', 'county',
+            'albion', 'dundee', 'mirren', 'bolton', 'oxford', 'fulham',
+            'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
+            'hearts', 'galaxy', 'munich', 'booking']
+            .includes(tok.toLowerCase())))) {
+      return true;
+    }
     const rowCode = row.booking_code ?? row.code;
     for (const k of ['link', 'href', 'url', 'loadUrl', 'load_url',
       'shareCode', 'share_code', 'sportybet_link']) {
@@ -195,6 +221,8 @@ const forbiddenIdentity = (row) => {
         return;
       }
       if (Array.isArray(v)) {
+        budget -= v.length;
+        if (budget < 0) { values.push('feeling'); return; }
         for (const x of v) walk(x, depth + 1, false, inLeg, inLeg);
         return;
       }
@@ -218,33 +246,44 @@ const forbiddenIdentity = (row) => {
     if (/[^\x00-\x7f]/.test(foldConfusables(joined + joinedKeys))) {
       return true;
     }
+    const codeScan = values.slice();
+    if (row.key === 'singles_basket'
+      && Array.isArray(row.booking_codes)) {
+      const basketCodes = new Set(row.booking_codes.map(String));
+      for (let i = codeScan.length - 1; i >= 0; i--) {
+        if (basketCodes.has(codeScan[i])) codeScan.splice(i, 1);
+      }
+    }
     const honestSix = new Set(['bolton', 'oxford', 'fulham',
       'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
       'hearts', 'galaxy', 'munich', 'market', 'closed', 'before',
       'single', 'double', 'chance', 'steady', 'basket', 'lawful',
       'strict', 'filled', 'target', 'source', 'within', 'padded',
       'rebind', 'county', 'albion', 'dundee', 'mirren', 'pinnacle',
-      'sharp', 'oracle', 'arbiter', 'guidance', 'booking']);
-    const codeScan = [];
-    const collect = (v, depth) => {
-      if (depth > 20 || codeScan.length > 500) return;
-      if (typeof v === 'string') { codeScan.push(v); return; }
-      if (Array.isArray(v)) v.forEach((x) => collect(x, depth + 1));
-      else if (v && typeof v === 'object') {
-        Object.values(v).forEach((x) => collect(x, depth + 1));
-      }
-    };
-    collect(row.guidance, 0);
-    collect(row.booking_codes, 0);
-    for (const [k, v] of Object.entries(row)) {
-      if (/link|code|url|share|promo|voucher|reference|booking/i
-        .test(k)) collect(v, 0);
-    }
+      'sharp', 'oracle', 'arbiter', 'guidance', 'booking', 'script',
+      'supported', 'identity', 'completeness', 'strength', 'fotmob', 'totals']);
     for (const value of codeScan) {
       for (const tok of value.match(/\b[A-Za-z0-9]{6}\b/g) || []) {
-        if (/[A-Za-z]/.test(tok)
-          && tok.toUpperCase() !== String(rowCode || '').toUpperCase()
+        if (tok.toUpperCase() !== String(rowCode || '').toUpperCase()
           && !honestSix.has(tok.toLowerCase())) return true;
+      }
+    }
+    const codeToks = codeScan.join(' ').toLowerCase()
+      .split(/[^a-z0-9]+/).filter(Boolean)
+      .filter((w) => !['pool', 'channel', 'note', 'fans', 'market',
+        'and', 'the', 'legs', 'leg', 'slip', 'slips'].includes(w));
+    for (let i = 0; i < codeToks.length; i++) {
+      let joinedTok = '';
+      for (let k = i; k < codeToks.length && joinedTok.length < 6; k++) {
+        joinedTok += codeToks[k];
+        if (joinedTok.length === 6 && k > i
+          && /[a-z]/.test(joinedTok)
+          && joinedTok.toUpperCase()
+            !== String(rowCode || '').toUpperCase()
+          && !honestSix.has(joinedTok)
+          && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial',
+            'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice',
+            'alert1'].includes(joinedTok)) return true;
       }
     }
     return forbiddenText(joined) || forbiddenText(joinedKeys)
@@ -289,10 +328,11 @@ function accept(kind, artefact) {
 function boardIdentity(board) {
   const b = obj(board);
   if (!b || b.status !== 'published') return null;
-  const date = nonEmpty(b.date)
+  const parsed = nonEmpty(b.date)
     && /^\d{4}-\d{2}-\d{2}$/.test(b.date)
-    && new Date(b.date + 'T00:00:00Z').toISOString().slice(0, 10)
-      === b.date ? b.date : null;
+    ? new Date(b.date + 'T00:00:00Z') : null;
+  const date = parsed && !Number.isNaN(parsed.getTime())
+    && parsed.toISOString().slice(0, 10) === b.date ? b.date : null;
   const generation = b.generation_id ?? b.generationId;
   if (!date || !nonEmpty(generation)) return null;
   if (forbiddenText(generation)) return null;

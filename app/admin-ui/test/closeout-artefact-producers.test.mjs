@@ -618,3 +618,29 @@ test('split and drop-letter identity, date and selection refuse', () => {
       booking_reload_exact: true }]).ok, false, category);
   }
 });
+
+test('impossible dates refuse, reason and basket handled', () => {
+  const featuredRow = (patch) => ({
+    ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'single_pick', status: 'BOOKED', code: 'ABC123', ...patch },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] },
+  });
+  const reloadRow = [{
+    category: 'featured12:single_pick', code: 'ABC123',
+    generation_id: 'g1', booking_reload_exact: true,
+  }];
+  for (const date of ['2027-13-01', '2027-00-10', '2027-01-00',
+    '2027-02-30']) {
+    assert.equal(produceBookingReceipts(
+      { ...featuredRow({}), date }, reloadRow).ok, false, date);
+  }
+  assert.equal(produceBookingReceipts(
+    featuredRow({ shortfall_reason: 'feeling lucky whatsapp XYZ789' }),
+    reloadRow).ok, false);
+  assert.equal(produceBookingReceipts(
+    featuredRow({ guidance: { a: 'feel', b: 'pool', c: 'ing' } }),
+    reloadRow).ok, false);
+});

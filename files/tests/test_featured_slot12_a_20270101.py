@@ -332,3 +332,30 @@ class NeighbourIdentity(unittest.TestCase):
         guidance["b"] = guidance
         slip = self._slip({"guidance": guidance})
         self.assertTrue(f._forbidden_identity(slip))
+
+class FillerAliasReason(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_filler_alias_reason_breadth(self):
+        for patch in ({"guidance": {"a": "feel", "b": "pool",
+                                     "c": "ing"}},
+                      {"guidance": {"code": 987654}},
+                      {"note": "XYZ789"},
+                      {"shortfall_reason": "Feeling Lucky Xyzabc"},
+                      {"guidance": [None] * 200000}):
+            html = f.render_featured12_html({"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, str(patch)[:60])
+    def test_honest_short_clubs_render(self):
+        slip = self._slip({})
+        slip["legs"] = [{**self.LEG, "fixture": "AS Roma v Lazio",
+                         "market": "Over 1.5", "outcome": "Over 1.5"}]
+        html = f.render_featured12_html({"slips": [slip]})
+        self.assertIn("AS Roma v Lazio", html)
+        self.assertIn("ABC123", html)
