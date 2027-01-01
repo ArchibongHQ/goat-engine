@@ -28,9 +28,13 @@ test('Q71 actions pinned by full SHA', () => {
   assert.deepEqual(unpinnedActions('- uses: actions/checkout@v4\n- uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4\n'), ['actions/checkout@v4']);
 });
 
-test('Q100 PR body needs every Definition of Done box ticked', () => {
-  assert.ok(prBodyProblems('## Definition of Done\n- [ ] Tests pass\n').length > 0);
-  assert.deepEqual(prBodyProblems('## Definition of Done\n- [x] Tests pass\n- [X] Rollback named\n'), []);
+test('Q100 PR body needs every Ready and Done box ticked', () => {
+  const ready = '## Definition of Ready\n- [x] Outcome named\n';
+  const done = '## Definition of Done\n- [x] Tests pass\n- [X] Rollback named\n';
+  assert.deepEqual(prBodyProblems(ready + done), []);
+  assert.ok(prBodyProblems('## Definition of Ready\n- [ ] Outcome named\n' + done).length > 0);
+  assert.ok(prBodyProblems(done).length > 0);
+  assert.ok(prBodyProblems(ready + '## Definition of Done\n- [ ] Tests pass\n').length > 0);
   assert.ok(prBodyProblems('no checklist here').length > 0);
 });
 

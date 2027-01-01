@@ -105,11 +105,34 @@ security_enforcement_scan() {
 }
 run security-enforcement-scan security_enforcement_scan
 
+# Q104 pair from ci-gates.yml: a new failure must block, clean passes.
+# rule-map: D36 effect=gate lines=8
+baseline_gate_check() {
+  printf 'FAIL: test_new_regression (tests.example)\n' >"$LOGDIR/baseline-new-failure.txt"
+  if python3 files/tests/baseline_gate.py "$LOGDIR/baseline-new-failure.txt"; then
+    echo 'baseline gate let a new failure through'; return 1
+  fi
+  echo 'baseline gate blocked the new failure as required'
+  : >"$LOGDIR/baseline-clean.txt"
+  python3 files/tests/baseline_gate.py "$LOGDIR/baseline-clean.txt"
+}
+
 case "$MODE" in
   pr)
     # 22 Dec 2026: the board failed between stages while each
     # stage unit test passed, so the seam regression suite runs
     # on every pull request gate, not only in the nightly suite.
+    # Same gates as ci-gates.yml, judged locally on every PR head.
+    # q100 reads PR_BODY, so pr mode needs the exact PR body passed in.
+    run ci-gates-q57 node scripts/ci-gates.mjs q57
+    run ci-gates-q58 node scripts/ci-gates.mjs q58
+    run ci-gates-q71 node scripts/ci-gates.mjs q71
+    run security-scan node app/beta-ops/scripts/security-scan.mjs \
+      --sbom-out "$LOGDIR/sbom.cdx.json"
+    run ci-gates-q100 node scripts/ci-gates.mjs q100
+    run ci-gates-q104 node scripts/ci-gates.mjs q104
+    run baseline-gate baseline_gate_check
+    run ci-gates-tests node --test app/tests/ci-gates-u5.test.mjs
     run qa-gate-tests python3 -m unittest \
       files.tests.test_local_ci_gate files.tests.test_qa_gates_slice_c \
       files.tests.test_recurrence_20261222 \
