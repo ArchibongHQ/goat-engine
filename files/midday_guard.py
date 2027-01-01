@@ -56,7 +56,7 @@ def _load_json(path, label, reasons):
     try:
         with open(path, "r", encoding="utf-8") as fh:
             return json.load(fh)
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         reasons.append("malformed_%s" % label)
         return None
 
@@ -96,7 +96,7 @@ def _check_rows(rows, label, reasons):
             reasons.append("%s_row_not_object" % label)
             return
         position = row.get("position")
-        if position != index + 1:
+        if type(position) is not int or position != index + 1:
             reasons.append("%s_rows_not_ordered" % label)
             return
         row_id = row.get("row_id") or row.get("id")
@@ -170,11 +170,13 @@ def _ledger_proves_delivery(ledger_path, date, generation, report_sha,
         if _date_of(entry) != date:
             continue
         artifact = str(entry.get("artifact") or "")
-        if artifact not in ("report.html", "report", "board",
-                            "codes.json", "codes"):
+        if artifact != "report.html":
             continue
-        if str(entry.get("status") or "").upper() not in (
-                "SENT", "DELIVERED"):
+        if str(entry.get("status") or "").upper() != "SENT":
+            continue
+        if not entry.get("chat_id"):
+            continue
+        if not (entry.get("message_id") or entry.get("message_ids")):
             continue
         entry_gen = _generation_of(entry)
         if entry_gen is not None and generation is not None \
@@ -208,7 +210,10 @@ def check_midday_allowed(run_dir, date, ledger_path=DEFAULT_LEDGER_PATH):
         except ValueError:
             reasons.append("invalid_date")
         date = str(date or "")
-    if os.path.basename(os.path.normpath(str(run_dir))) != date:
+    if not isinstance(run_dir, str) or os.path.islink(run_dir):
+        reasons.append("symlinked_run_folder")
+        run_dir = str(run_dir)
+    if os.path.basename(os.path.normpath(run_dir)) != date:
         reasons.append("run_folder_date_mismatch")
     if not os.path.isdir(run_dir):
         reasons.append("missing_run_folder")
@@ -229,7 +234,8 @@ def check_midday_allowed(run_dir, date, ledger_path=DEFAULT_LEDGER_PATH):
         _check_rows(_rows_of(slips), "slips", reasons)
     if codes is not None:
         _check_rows(_rows_of(codes), "codes", reasons)
-    if report_path is not None and os.path.getsize(report_path) == 0:
+    if report_path is not None and os.path.isfile(report_path) \
+            and os.path.getsize(report_path) == 0:
         reasons.append("empty_report")
 
     generations = {g for g in (_generation_of(slips), _generation_of(codes),
@@ -238,7 +244,7 @@ def check_midday_allowed(run_dir, date, ledger_path=DEFAULT_LEDGER_PATH):
         reasons.append("generation_mismatch")
     elif generations:
         generation = generations.pop()
-        if not generation.startswith(date):
+        if not generation.startswith(date + "-"):
             reasons.append("generation_date_mismatch")
     else:
         reasons.append("missing_generation")

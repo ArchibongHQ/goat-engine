@@ -67,7 +67,7 @@ class MiddayGuardTest(unittest.TestCase):
             json.dump({"version": 1, "notices": [], "entries": {
                 "%s|report.html|chat" % DATE: {
                     "run_date": DATE, "artifact": "report.html",
-                    "status": "SENT", "generation": GEN,
+                    "status": "SENT", "generation": GEN, "chat_id": "chat", "message_id": 215,
                     "source_sha256": _sha(report)}}}, fh)
 
     def _check(self):
