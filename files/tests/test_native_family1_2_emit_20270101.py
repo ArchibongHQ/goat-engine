@@ -228,5 +228,45 @@ class SecurityBlockRepairTest(unittest.TestCase):
         self.assertTrue(entries)
 
 
+class ReviewRepairTwoTest(unittest.TestCase):
+    def test_hostile_odds_named_not_crash(self):
+        for odds in (float("nan"), float("inf"), True, None,
+                     "junk", [1], {"a": 1}):
+            entries = by_kind(build([leg("e1", "GOALS", odds)]))
+            self.assertNotEqual(
+                entries["STATS_BEST"]["state"], "bookable", odds)
+
+    def test_no_booking_identity_not_bookable(self):
+        no_book = leg("e1", "GOALS", 1.80)
+        no_book["book_as"] = {}
+        no_book["key"] = None
+        entries = by_kind(build([no_book]))
+        self.assertEqual(entries["STATS_BEST"]["state"],
+                         "named_exception")
+        banned_key = leg("e1", "GOALS", 1.80)
+        banned_key["key"] = "Under 2.5"
+        entries = by_kind(build([banned_key]))
+        self.assertNotEqual(entries["STATS_BEST"]["state"],
+                            "bookable")
+
+    def test_lean_or_gated_step_target_skipped(self):
+        chosen = [leg("e1", "GOALS", 1.10)]
+        lean = leg("e1", "BTTS", 1.45)
+        lean["lean"] = True
+        lawful = leg("e1", "HALVES", 2.10)
+        entries = by_kind(build(chosen,
+                                legs_all=[lean, lawful]))
+        best = entries["STATS_BEST"]
+        self.assertEqual([l["story"] for l in best["legs"]],
+                         ["HALVES"])
+        self.assertEqual(best["stats_best_census"]["stepped"], 1)
+
+    def test_no_population_reason_is_honest(self):
+        entries = by_kind(build([leg("e1", "GOALS", 1.10)]))
+        census = entries["STATS_BEST"]["stats_best_census"]
+        reason = census["pool_only_exclusions"][0]["reason"]
+        self.assertIn("no analysed leg population", reason)
+
+
 if __name__ == "__main__":
     unittest.main()

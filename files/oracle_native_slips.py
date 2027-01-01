@@ -497,24 +497,40 @@ def _identity(legs):
 
 
 def _family_leg_lawful(leg):
-    """Bookable recheck: stamps alone never grant eligibility."""
+    """Bookable recheck: stamps alone never grant eligibility.
+
+    One exact booking identity must exist, book_as and key must
+    agree, and no identity field present may name a banned
+    direction beside a benign one.
+    """
     if not isinstance(leg, dict):
         return False
     if not str(leg.get("eventId") or "").strip():
         return False
     odds = _num(leg.get("odds"))
     chance = _num(leg.get("p_stats"))
+    win = _num(leg.get("p_stats_win"))
     if odds is None or odds <= 1.0 or chance is None \
-            or not 0.0 < chance <= 1.0:
+            or not 0.0 < chance <= 1.0 or win is None \
+            or not 0.0 < win <= 1.0:
         return False
     book = leg.get("book_as")
     if not isinstance(book, dict):
         book = {}
-    return not banned_direction(
-        book.get("market_name") or leg.get("market") or "",
-        book.get("selection_desc") or leg.get("outcome")
-        or leg.get("selection") or "",
-        book.get("specifier") or leg.get("specifier") or "")
+    market = str(book.get("market_name") or "").strip()
+    outcome = str(book.get("selection_desc") or "").strip()
+    specifier = str(book.get("specifier") or "").strip()
+    key = str(leg.get("key") or "").strip()
+    if not market or not outcome:
+        return False
+    fields = [(market, outcome, specifier),
+              (str(leg.get("market") or ""),
+               str(leg.get("outcome") or ""),
+               str(leg.get("specifier") or "")),
+              (market, str(leg.get("selection") or ""), specifier),
+              ("", key, "")]
+    return not any(banned_direction(m, o, sp)
+                   for m, o, sp in fields if m or o)
 
 
 def _line_record(leg):
@@ -562,6 +578,9 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
                 continue
             if leg.get("story") not in populate or leg.get("thin"):
                 continue
+            if leg.get("lean") or leg.get("gate_fail") \
+                    or leg.get("stats_skip_reason"):
+                continue
             if leg.get("senior") is not True:
                 continue
             chance = _num(leg.get("p_stats"))
@@ -573,27 +592,37 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
             book = leg.get("book_as")
             if not isinstance(book, dict):
                 book = {}
-            if banned_direction(
-                    book.get("market_name") or leg.get("market") or "",
-                    book.get("selection_desc")
-                    or leg.get("outcome")
-                    or leg.get("selection") or "",
-                    book.get("specifier")
-                    or leg.get("specifier") or ""):
+            if any(banned_direction(m, o, sp) for m, o, sp in (
+                    (book.get("market_name") or "",
+                     book.get("selection_desc") or "",
+                     book.get("specifier") or ""),
+                    (leg.get("market") or "",
+                     leg.get("outcome") or "",
+                     leg.get("specifier") or ""),
+                    ("", leg.get("selection") or "", ""),
+                    ("", leg.get("key") or "", "")) if m or o):
                 continue
             if not _stats.ranked_ok(leg, cfg):
                 continue
             candidates.append(leg)
         if not candidates:
+            if not legs_all:
+                cause = ("no analysed leg population was "
+                         "supplied to check for a step line")
+            else:
+                cause = ("no lawful other live story line at "
+                         "or above 1.19, other lines were "
+                         "below 1.19, banned, gated, lean, "
+                         "thin or unpriced")
             exclusions.append({
                 "eventId": str(chosen_leg.get("eventId")),
                 "fixture": chosen_leg.get("fixture"),
                 "strongest_line": _line_record(chosen_leg),
                 "reason": (
-                    "every live story line below 1.19; out of "
-                    "the Stats Best pool only under the Stats "
-                    "Best 1.19 rule, chosen leg still ships on "
-                    "its other rows"),
+                    cause + "; out of the Stats Best pool "
+                    "only under the Stats Best 1.19 rule, "
+                    "chosen leg still ships on its other "
+                    "rows"),
             })
             continue
         target = min(candidates, key=_stats.rank_key)
@@ -688,7 +717,14 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         leg = dict(leg)
         if not isinstance(leg.get("book_as"), dict):
             leg["book_as"] = {}
-        leg["odds"] = _num(leg.get("odds"))
+        odds = _num(leg.get("odds"))
+        leg["odds"] = odds if odds is not None else 0.0
+        leg.setdefault("key", "")
+        leg["played_min"] = _num(leg.get("played_min"))
+        if not isinstance(leg.get("ko"), str):
+            leg["ko"] = None
+        leg["p_stats"] = _num(leg.get("p_stats"))
+        leg["p_stats_win"] = _num(leg.get("p_stats_win"))
         return leg
     chosen = [_record(c) for c in (chosen or [])
               if isinstance(c, dict)]
@@ -821,9 +857,10 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             % (reason or "no usable nonsenior pick", names))
     entries.append(ns_entry)
     price_legs = [dict(c, p_win=c["p_stats_win"],
-                       p_hat=c["p_stats"], no_stats=False,
-                       dog_or_draw=False)
-                  for c in senior if not c.get("thin")]
+                       p_hat=c["p_stats"])
+                  for c in senior if not c.get("thin")
+                  and c.get("p_stats") is not None
+                  and c.get("p_stats_win") is not None]
     legs, reason = _v6.build_top_price_only(price_legs)
     entries.append(_entry("TOP39_PRICE_ONLY", legs, reason,
                           booked=False))
@@ -923,6 +960,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             identity = _identity(entry["legs"])
             if identity in seen_family_sets:
                 entry["alias_of"] = seen_family_sets[identity]
+                entry["qualified_count"] = len(entry["legs"])
                 entry["empty_reason"] = (
                     "%d qualified leg(s) but 0 shipped: "
                     "identical leg set to %s, not booked "
@@ -933,7 +971,13 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             else:
                 seen_family_sets[identity] = entry["category"]
         entry["achieved_count"] = len(entry["legs"])
-        entry["shortfall"] = max(0, cap - len(entry["legs"]))
+        if entry.get("alias_of"):
+            entry["qualified_count"] = cap - max(
+                0, cap - entry.get("qualified_count",
+                                   len(entry["legs"])))
+            entry["shortfall"] = 0
+        else:
+            entry["shortfall"] = max(0, cap - len(entry["legs"]))
         if entry["category"] == "TOP39_PRICE_ONLY":
             entry["ranking_basis"] = (
                 "price only, Oracle definition verbatim: senior "
