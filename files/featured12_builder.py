@@ -616,9 +616,13 @@ def _honest_league(text):
                 and toks[i+1].lower()=="motsepe":
             continue
         if len(tok)==1 and tok.isalpha():
-            if i>0 and toks[i-1].lower() in (
+            if i>0 and (toks[i-1].lower() in (
                     "serie","ligue","division","group","class",
-                    "stage","phase","league","a"):
+                    "stage","phase","league","liga","lyga","a")
+                    or (i+1<len(toks) and toks[i+1].lower() in (
+                        "league","liga","lyga"))
+                    or tok in ("I","V","X")
+                    or toks[i-1].lower().endswith("donald")):
                 continue
             if i==0:
                 continue
@@ -822,7 +826,9 @@ def _league_refuse(text):
         return True
     if len(toks)>1 and len(toks[-1])==1 and toks[-2].lower() not in (
             "serie","ligue","division","group","class","stage",
-            "phase","league","a"):
+            "phase","league","liga","lyga","a") \
+            and toks[-1] not in ("I","V","X") \
+            and not toks[-2].lower().endswith("donald"):
         return True
     coded=[t for t in toks if _league_coded_token(t)]
     if len(coded)>=2:

@@ -1160,8 +1160,12 @@ const honestLeague = (text) => {
         && toks[i + 1].toLowerCase() === 'motsepe') return true;
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) {
       return i === 0 || ['serie','ligue','division','group',
-        'class','stage','phase','league','a']
-        .includes(toks[i - 1].toLowerCase());
+        'class','stage','phase','league','liga','lyga','a']
+        .includes(toks[i - 1].toLowerCase())
+        || (i + 1 < toks.length && ['league','liga','lyga']
+          .includes(toks[i + 1].toLowerCase()))
+        || /^[IVX]$/.test(tok)
+        || toks[i - 1].toLowerCase().endsWith('donald');
     }
     if (tok.length === 2 && /^[A-Za-z]+$/.test(tok)
         && !['de','la','le','el','da','do','di','of','in','on','at','st','fc','sc','ac','sv','cd','us','az','we','wk','tt','jd','mx','nb']
@@ -1326,8 +1330,11 @@ const leagueRefuse = (text) => {
       && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase()))) return true;
   if (toks.length > 1 && toks[toks.length - 1].length === 1
       && !['serie','ligue','division','group','class','stage',
-        'phase','league','a']
-        .includes(toks[toks.length - 2].toLowerCase())) return true;
+        'phase','league','liga','lyga','a']
+        .includes(toks[toks.length - 2].toLowerCase())
+      && !/^[IVX]$/.test(toks[toks.length - 1])
+      && !toks[toks.length - 2].toLowerCase()
+        .endsWith('donald')) return true;
   if (toks.filter(leagueCodedToken).length >= 2) return true;
   if (toks.some(leagueCodedToken) && toks.some((t) =>
       !(t.toLowerCase() === 'abc' && toks.some((x) =>
