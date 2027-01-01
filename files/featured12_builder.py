@@ -83,19 +83,22 @@ _TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
  "booking_code","shortfall_reason","shortfallReason","row_id","rowId",
  "section","slot","source_key","sourceKey"}
 def _identity_region_strings(v,depth=0,top=True,in_leg=False,
-                             budget=None,keys=None,at_leg=False):
+                             budget=None,keys=None,at_leg=False,sequence=None):
     """Values in the identity region; keys collected apart.
 
     A shared budget caps entries and characters during the
     walk, so breadth is refused before it is scanned.
     """
-    if budget is None: budget=[20000]
+    if budget is None: budget=[80000]
     if keys is None: keys=[]
+    if sequence is None: sequence=[]
     if budget[0]<0: return ["feeling"]
     if depth>20: return ["feeling"]
     if isinstance(v,str):
         budget[0]-=len(v)+1
-        return [v] if budget[0]>=0 else ["feeling"]
+        if budget[0]<0: return ["feeling"]
+        sequence.append(v)
+        return [v]
     if isinstance(v,(int,float)) and not isinstance(v,bool):
         return [str(v)]
     if isinstance(v,dict):
@@ -106,31 +109,74 @@ def _identity_region_strings(v,depth=0,top=True,in_leg=False,
             if at_leg and k in _FREE_TEXT_KEYS: continue
             budget[0]-=len(str(k))+1
             if budget[0]<0: return ["feeling"]
-            keys.append(str(k))
+            keys.append(str(k)); sequence.append(str(k))
             out+=_identity_region_strings(x,depth+1,False,
                                           in_leg or k=="legs",
-                                          budget,keys,False)
+                                          budget,keys,False,sequence)
         return out
     if isinstance(v,(list,tuple)):
         out=[]
         for x in v:
             if budget[0]<0: return ["feeling"]
             out+=_identity_region_strings(x,depth+1,False,in_leg,
-                                          budget,keys,in_leg)
+                                          budget,keys,in_leg,sequence)
         return out
     return []
-_FORBIDDEN_PATTERNS=[re.compile(p) for p in (
- r"(?:f|ph)[3ea]+[1li]+[1li!]+n+[9g6]*",
- r"(?:w|vv)h*[4a@]+[7t+]+[5s$z]*[4a@]+p+",
- r"[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelv[e]?|xii)",
- r"[3e]+x+[7t+]+[3e]+(?:rn|m)+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]*c+h+",
- r"n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]*[0o]+n+")]
+_IDENTITY_TARGETS=(("feeling",1),("whatsapp",1),("slottwelve",1),
+ ("twelfthslot",1),("externaldispatch",2),("namedexception",2))
+def _edit_within(a,b,limit):
+    if abs(len(a)-len(b))>limit: return False
+    prev=list(range(len(b)+1)); prev2=None
+    for i in range(1,len(a)+1):
+        cur=[i]; row_min=i
+        for j in range(1,len(b)+1):
+            cost=min(prev[j]+1,cur[j-1]+1,
+                     prev[j-1]+(0 if a[i-1]==b[j-1] else 1))
+            if prev2 is not None and i>1 and j>1 \
+                    and a[i-1]==b[j-2] and a[i-2]==b[j-1]:
+                cost=min(cost,prev2[j-2]+1)
+            cur.append(cost); row_min=min(row_min,cost)
+        if row_min>limit: return False
+        prev2,prev=prev,cur
+    return prev[len(b)]<=limit
 def _forbidden_text(text):
+    """Identity claim within edit distance of a forbidden name."""
     if not isinstance(text,str): return False
-    compact=re.sub(r"\b(fans|market|and|the|legs|leg|slip|slips)\b",
-                   " ",_fold_confusables(text).lower())
-    compact=re.sub(r"[^a-z0-9@$!+]","",compact)
-    return any(p.search(compact) for p in _FORBIDDEN_PATTERNS)
+    folded=re.sub(r"\b(fans|market|and|the|legs|leg|slip|slips)\b",
+                  " ",_fold_confusables(text).lower())
+    leet={"0":"o","1":"l","3":"e","4":"a","5":"s","6":"g","7":"t",
+          "9":"g","@":"a","$":"s","!":"i","+":"t","z":"s"}
+    words=[]
+    for w in re.split(r"[^a-z0-9@$!+]+",folded):
+        if not w: continue
+        w=w.replace("ph","f").replace("vv","w")
+        w="".join(leet.get(c,c) for c in w)
+        w=re.sub(r"[^a-z]","",w)
+        if w: words.append(w)
+    slot_words=[w.replace("l","1").replace("z","2").replace("o","0")
+                .replace("s","5")
+                for w in re.split(r"[^a-z0-9]+",folded) if w]
+    for i in range(len(words)):
+        joined=""
+        for k in range(3):
+            if i+k>=len(words): break
+            joined+=words[i+k]
+            for target,limit in _IDENTITY_TARGETS:
+                if target in joined: return True
+                if abs(len(joined)-len(target))<=limit+1 \
+                        and _edit_within(joined,target,limit):
+                    return True
+        slot_joined=""
+        for k in range(3):
+            if i+k>=len(slot_words): break
+            slot_joined+=slot_words[i+k]
+            if "slot12" in slot_joined or "510t12" in slot_joined:
+                return True
+            if abs(len(slot_joined)-6)<=2 and (
+                    _edit_within(slot_joined,"slot12",1)
+                    or _edit_within(slot_joined,"510t12",1)):
+                return True
+    return False
 _FRAGMENT_HONEST={"pool","at","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
@@ -197,16 +243,42 @@ def _forbidden_identity(slip,kind="feeling"):
         if isinstance(v,str):
             for tok in re.findall(r"\b[A-Z0-9]{6}\b",v):
                 if tok!=row_code: return True
-    keys=[]; budget=[20000]
-    joined=" ".join(_identity_region_strings(slip,budget=budget,
-                                              keys=keys))
+    keys=[]; budget=[80000]; sequence=[]
+    values=_identity_region_strings(slip,budget=budget,keys=keys,
+                                     sequence=sequence)
+    joined=" ".join(values)
     joined_keys=" ".join(keys)
     if budget[0]<0: return True
     if re.search(r"%[0-9a-f]{2}",joined+joined_keys,re.I): return True
     if any(ord(c)>127 for c in _fold_confusables(joined+joined_keys)):
         return True
+    code_scan=[]
+    def collect(v,depth=0):
+        if depth>20 or len(code_scan)>500: return
+        if isinstance(v,str): code_scan.append(v); return
+        if isinstance(v,(list,tuple)):
+            for x in v: collect(x,depth+1)
+        elif isinstance(v,dict):
+            for x in v.values(): collect(x,depth+1)
+    collect(slip.get("guidance")); collect(slip.get("booking_codes"))
+    for k,v in slip.items():
+        if re.search(r"link|code|url|share|promo|voucher|reference|booking",
+                     str(k),re.I):
+            collect(v)
+    honest_six={"bolton","oxford","fulham","palace","united","madrid",
+     "celtic","wolves","forest","hearts","galaxy","munich","market",
+     "closed","before","single","double","chance","steady","basket",
+     "lawful","strict","filled","target","source","within","padded",
+     "rebind","county","albion","dundee","mirren","pinnacle","sharp",
+     "oracle","arbiter","guidance","booking"}
+    for value in code_scan:
+        for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",value):
+            if any(c.isalpha() for c in tok) \
+                    and tok.upper()!=str(row_code or "").upper() \
+                    and tok.lower() not in honest_six:
+                return True
     return (_forbidden_text(joined) or _forbidden_text(joined_keys)
-            or _forbidden_text(joined+" "+joined_keys))
+            or _forbidden_text(" ".join(sequence)))
 
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
@@ -224,11 +296,26 @@ def _identity_values(slip):
     return [_canon_identity(slip.get(f)) for f in
       ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin","title","kind","delivery","label")]
 
-def _row_strings(v,depth=0):
-    if depth>20: return ["feeling_lucky"]
-    if isinstance(v,str): return [v]
-    if isinstance(v,dict): return [s for k,x in v.items() if not (depth==0 and k=="shortfall_reason") for s in ([str(k)]+_row_strings(x,depth+1))]
-    if isinstance(v,(list,tuple)): return [s for x in v for s in _row_strings(x,depth+1)]
+def _row_strings(v,depth=0,budget=None,seen=None):
+    if budget is None: budget=[80000]
+    if seen is None: seen=set()
+    if depth>20 or budget[0]<0: return ["feeling_lucky"]
+    if isinstance(v,str):
+        budget[0]-=len(v)+1
+        return [v] if budget[0]>=0 else ["feeling_lucky"]
+    if isinstance(v,(dict,list,tuple)):
+        if id(v) in seen: return ["feeling_lucky"]
+        seen.add(id(v))
+        out=[]
+        items=v.items() if isinstance(v,dict) else enumerate(v)
+        for k,x in items:
+            if budget[0]<0: return ["feeling_lucky"]
+            if depth==0 and k=="shortfall_reason": continue
+            if isinstance(v,dict):
+                budget[0]-=len(str(k))+1
+                out.append(str(k))
+            out+=_row_strings(x,depth+1,budget,seen)
+        return out
     return []
 
 def _is_feeling_lucky(slip):
@@ -237,7 +324,6 @@ def _is_feeling_lucky(slip):
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
     vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
-    vals+= [_canon_identity(' '.join(str(x) for x in _row_strings(slip)))]
     return _forbidden_identity(slip) or any(
         v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
         for v in vals)

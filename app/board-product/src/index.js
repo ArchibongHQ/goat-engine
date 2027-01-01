@@ -747,19 +747,65 @@ export const FEATURED12_DEFS = Object.freeze([
 // identity fields bound elsewhere are excluded from the scan;
 // any remaining unlisted-script letter in the identity region
 // also refuses, because honest identity fields are ASCII.
-const FORBIDDEN_PATTERNS = [
-  /(?:f|ph)[3ea]+[1li]+[1li!]+n+[9g6]*/,
-  /(?:w|vv)h*[4a@]+[7t+]+[5s$z]*[4a@]+p+/,
-  /[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelv[e]?|xii)/,
-  /[3e]+x+[7t+]+[3e]+(?:rn|m)+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]*c+h+/,
-  /n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]*[0o]+n+/,
-];
+const IDENTITY_TARGETS = [['feeling', 1], ['whatsapp', 1],
+  ['slottwelve', 1], ['twelfthslot', 1], ['externaldispatch', 2],
+  ['namedexception', 2]];
+const editWithin = (a, b, limit) => {
+  if (Math.abs(a.length - b.length) > limit) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  let prev2 = null;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      let cost = Math.min(prev[j] + 1, cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2]
+        && a[i - 2] === b[j - 1]) {
+        cost = Math.min(cost, prev2[j - 2] + 1);
+      }
+      cur.push(cost); rowMin = Math.min(rowMin, cost);
+    }
+    if (rowMin > limit) return false;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length] <= limit;
+};
 const forbiddenText = (text) => {
   if (typeof text !== 'string') return false;
-  const compact = foldConfusables(text).toLowerCase()
-    .replace(/\b(fans|market|and|the|legs|leg|slip|slips)\b/g, ' ')
-    .replace(/[^a-z0-9@$!+]/g, '');
-  return FORBIDDEN_PATTERNS.some((re) => re.test(compact));
+  const folded = foldConfusables(text).toLowerCase()
+    .replace(/\b(fans|market|and|the|legs|leg|slip|slips)\b/g, ' ');
+  const leet = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 6: 'g',
+    7: 't', 9: 'g', '@': 'a', $: 's', '!': 'i', '+': 't', z: 's' };
+  const words = folded.split(/[^a-z0-9@$!+]+/).filter(Boolean)
+    .map((w) => w.replace(/ph/g, 'f').replace(/vv/g, 'w')
+      .split('').map((c) => leet[c] || c).join('')
+      .replace(/[^a-z]/g, ''))
+    .filter(Boolean);
+  const slotWords = folded.split(/[^a-z0-9]+/).filter(Boolean)
+    .map((w) => w.replace(/l/g, '1').replace(/z/g, '2')
+      .replace(/o/g, '0').replace(/s/g, '5'));
+  for (let i = 0; i < words.length; i++) {
+    let joined = '';
+    for (let k = 0; k < 3 && i + k < words.length; k++) {
+      joined += words[i + k];
+      for (const [target, limit] of IDENTITY_TARGETS) {
+        if (joined.includes(target)) return true;
+        if (Math.abs(joined.length - target.length) <= limit + 1
+          && editWithin(joined, target, limit)) return true;
+      }
+    }
+    let slotJoined = '';
+    for (let k = 0; k < 3 && i + k < slotWords.length; k++) {
+      slotJoined += slotWords[i + k];
+      if (slotJoined.includes('slot12')
+        || slotJoined.includes('510t12')) return true;
+      if (Math.abs(slotJoined.length - 6) <= 2
+        && (editWithin(slotJoined, 'slot12', 1)
+          || editWithin(slotJoined, '510t12', 1))) return true;
+    }
+  }
+  return false;
 };
 const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'only', 'three', 'today', 'never', 'below', 'joint', 'floor', 'odds',
@@ -840,7 +886,8 @@ const forbiddenIdentity = (slip) => {
       'fixture', 'market', 'outcome', 'selection', 'specifier']);
     const values = [];
     const keysOnly = [];
-    let budget = 20000;
+    const sequence = [];
+    let budget = 80000;
     const push = (list, text) => {
       budget -= text.length + 1;
       if (budget < 0) { values.push('feeling'); return false; }
@@ -850,7 +897,8 @@ const forbiddenIdentity = (slip) => {
       if (budget < 0) return;
       if (depth > 20) { values.push('feeling'); return; }
       if (typeof v === 'string' || typeof v === 'number') {
-        push(values, String(v)); return;
+        if (push(values, String(v))) sequence.push(String(v));
+        return;
       }
       if (Array.isArray(v)) {
         for (const x of v) walk(x, depth + 1, false, inLeg, inLeg);
@@ -862,6 +910,7 @@ const forbiddenIdentity = (slip) => {
           if (top && skipTop.has(k)) continue;
           if (atLeg && skipFree.has(k)) continue;
           if (!push(keysOnly, k)) return;
+          sequence.push(k);
           walk(x, depth + 1, false, k === 'legs' ? true : inLeg,
             false);
         }
@@ -875,8 +924,37 @@ const forbiddenIdentity = (slip) => {
     if (/[^\x00-\x7f]/.test(foldConfusables(joined + joinedKeys))) {
       return true;
     }
+    const honestSix = new Set(['bolton', 'oxford', 'fulham',
+      'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
+      'hearts', 'galaxy', 'munich', 'market', 'closed', 'before',
+      'single', 'double', 'chance', 'steady', 'basket', 'lawful',
+      'strict', 'filled', 'target', 'source', 'within', 'padded',
+      'rebind', 'county', 'albion', 'dundee', 'mirren', 'pinnacle',
+      'sharp', 'oracle', 'arbiter', 'guidance', 'booking']);
+    const codeScan = [];
+    const collect = (v, depth) => {
+      if (depth > 20 || codeScan.length > 500) return;
+      if (typeof v === 'string') { codeScan.push(v); return; }
+      if (Array.isArray(v)) v.forEach((x) => collect(x, depth + 1));
+      else if (v && typeof v === 'object') {
+        Object.values(v).forEach((x) => collect(x, depth + 1));
+      }
+    };
+    collect(slip.guidance, 0);
+    collect(slip.booking_codes, 0);
+    for (const [k, v] of Object.entries(slip)) {
+      if (/link|code|url|share|promo|voucher|reference|booking/i
+        .test(k)) collect(v, 0);
+    }
+    for (const value of codeScan) {
+      for (const tok of value.match(/\b[A-Za-z0-9]{6}\b/g) || []) {
+        if (/[A-Za-z]/.test(tok)
+          && tok.toUpperCase() !== String(rowCode || '').toUpperCase()
+          && !honestSix.has(tok.toLowerCase())) return true;
+      }
+    }
     return forbiddenText(joined) || forbiddenText(joinedKeys)
-      || forbiddenText(joined + ' ' + joinedKeys);
+      || forbiddenText(sequence.join(' '));
   } catch { return true; }
 };
 const FEATURED_STATUSES = new Set(
@@ -932,6 +1010,15 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
         return false; })();
   const fillerSplit = (() => {
     if (!tf) return false;
+    const titleHonest = new Set(['bolton', 'oxford', 'fulham',
+      'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
+      'hearts', 'galaxy', 'munich', 'market', 'closed', 'before',
+      'single', 'double', 'chance', 'steady', 'basket', 'lawful',
+      'strict', 'filled', 'target', 'source', 'within', 'padded',
+      'rebind', 'county', 'albion', 'dundee', 'mirren']);
+    for (const tok of t.match(/\b[A-Z][a-z]{5}\b/g) || []) {
+      if (!titleHonest.has(tok.toLowerCase())) return true;
+    }
     if (/%[0-9a-f]{2}/i.test(tf) || fragmentPair(t)
       || /\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/i.test(tf)) return true;
     const toks = tf.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)

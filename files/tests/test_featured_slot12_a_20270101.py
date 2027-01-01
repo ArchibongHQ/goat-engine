@@ -308,3 +308,27 @@ class NestedAndTitlecase(unittest.TestCase):
         self.assertTrue(f._code_shaped_text("Abc wonderful Def"))
         self.assertTrue(f._code_shaped_text("Xyzabc"))
         self.assertFalse(f._code_shaped_text("Bolton v Oxford"))
+
+class NeighbourIdentity(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_key_value_and_neighbours(self):
+        for patch in ({"guidance": {"feel": "ing lucky"}},
+                      {"guidance": {"channel": "feeing lucky"}},
+                      {"guidance": {"channel": "whtsapp only"}},
+                      {"loadUrl": "https://evil.example/xyz789"}):
+            html = f.render_featured12_html({"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, patch)
+    def test_circular_guidance_refuses_fast(self):
+        guidance = {}
+        guidance["a"] = guidance
+        guidance["b"] = guidance
+        slip = self._slip({"guidance": guidance})
+        self.assertTrue(f._forbidden_identity(slip))

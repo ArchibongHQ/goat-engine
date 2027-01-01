@@ -911,3 +911,51 @@ test('nested leg container, extemal and titlecase fragments refuse', () => {
       legs: [{ ...many, bookie_odds: 1.9 }] }] });
   assert.equal(wide.slips.find((x) => x.key === 'steady_5').code, null);
 });
+
+test('key value split, neighbours and alias codes refuse', () => {
+  for (const patch of [
+    { guidance: { feel: 'ing lucky' } },
+    { guidance: { a: 'feel', ing: 'lucky' } },
+    { guidance: { what: 'sapp only' } },
+    { guidance: { external: 'dispatch' } },
+    { guidance: { named: 'exception' } },
+    { guidance: { channel: 'eeling lucky' } },
+    { guidance: { channel: 'feeing lucky' } },
+    { guidance: { channel: 'feelng lucky' } },
+    { guidance: { channel: 'feelign lucky' } },
+    { guidance: { channel: 'hatsapp only' } },
+    { guidance: { channel: 'whtsapp only' } },
+    { guidance: { channel: 'whatspp only' } },
+    { guidance: { channel: 'lot twelve' } },
+    { guidance: { channel: 'slot welve' } },
+    { guidance: { channel: 'xternal dispatch' } },
+    { guidance: { channel: 'extrnal dispatch' } },
+    { guidance: { channel: 'namd exception' } },
+    { guidance: { channel: 'named excption' } },
+    { loadUrl: 'https://evil.example/xyz789' },
+    { loadUrl: 'https://evil.example/Xyz789' },
+    { shareCode: 'xyz789' },
+    { booking_codes: ['XYZ789'] },
+    { guidance: { code: 'XYZ789' } },
+    { guidance: { link: 'https://evil.example/XYZ789' } },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+    assert.equal(clientCards([bookedRow(patch)]).includes('ABC123'),
+      false, JSON.stringify(patch));
+  }
+  for (const text of ['Use Xyzabc today', 'Feeing Lucky Xyzabc',
+    'Feeling Xyzabc', 'External dispatch Xyzabc']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY', shortfall_reason: text,
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, null, text);
+    assert.equal(clientCards([bookedRow({ status: 'EMPTY', code: null,
+      legs: [], shortfallReason: text })]).includes('Xyzabc'),
+      false, text);
+  }
+});
