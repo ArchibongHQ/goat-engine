@@ -394,6 +394,10 @@ def _validator_state_problem(run_dir, run_date, checklist):
         return "dated validator result is unreadable"
     if not isinstance(doc, dict):
         return "dated validator result is not a record"
+    if doc.get("generation_id") and checklist.get("generation_id") \
+            and doc["generation_id"] != checklist["generation_id"]:
+        return ("validator result generation disagrees with "
+                "checklist generation")
     if doc.get("slips_state") not in _SLIPS_STATES:
         if _checklist_slips_state(checklist) is None \
                 and "slips_state" not in doc:
@@ -402,10 +406,6 @@ def _validator_state_problem(run_dir, run_date, checklist):
             return None
         return ("dated validator result carries no valid "
                 "slips_state word")
-    if doc.get("generation_id") and checklist.get("generation_id") \
-            and doc["generation_id"] != checklist["generation_id"]:
-        return ("validator result generation disagrees with "
-                "checklist generation")
     state = _checklist_slips_state(checklist)
     if state is None:
         if doc["slips_state"] in ("absent", "corrupt"):
@@ -439,7 +439,7 @@ _CODE_WORD_ALLOWLIST = frozenset({
     "evidence", "checklist", "withheld", "validator",
     "report", "early", "main", "final", "failed",
     "errors", "passed", "result", "status", "reason",
-    "market", "closed", "during", "season", "window",
+    "oracle", "market", "closed", "during", "season", "window",
     "before", "within", "across", "behind", "around",
     "source", "method", "detail", "counts", "latest",
     "second", "minute", "league", "player", "season"})
@@ -459,8 +459,7 @@ def _strip_lowercase_codes(text):
         if token.lower() in _CODE_WORD_ALLOWLIST \
                 or re.fullmatch(r"rule\d+", token):
             return token
-        if any(c.islower() for c in token) \
-                and any(c.isalpha() for c in token):
+        if any(c.isalpha() for c in token):
             return "[code removed]"
         return token
     # Underscore counts as a separator here because the page
@@ -487,12 +486,17 @@ def _sanitise_summary(summary):
     """Copy a checklist summary with code shapes stripped."""
     if not isinstance(summary, dict):
         return summary
-    out = {}
-    for key, value in summary.items():
-        clean_key = _strip_lowercase_codes(key)
-        out[clean_key] = (_strip_lowercase_codes(value)
-                          if isinstance(value, str) else value)
-    return out
+    def clean(value):
+        if isinstance(value, str):
+            return _strip_lowercase_codes(value)
+        if isinstance(value, dict):
+            return {_strip_lowercase_codes(k): clean(v)
+                    for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value]
+        return value
+    return {_strip_lowercase_codes(k): clean(v)
+            for k, v in summary.items()}
 
 
 def _fingerprint_files(checklist):
@@ -534,6 +538,11 @@ def _resolve_binding_problem(event, checklist):
         return "withheld event fingerprint binding is malformed"
     bound = event.get("fingerprint_files") or {}
     if isinstance(bound, dict) and bound:
+        for key, value in bound.items():
+            if key not in ("verdicts_file", "slips_file") \
+                    or not isinstance(value, str):
+                return ("withheld event fingerprint binding "
+                        "is malformed")
         for key, value in bound.items():
             if files.get(key) != value:
                 return ("checklist fingerprint %s does not match "
@@ -602,7 +611,10 @@ def _event_path(run_dir, run_date):
 
 def _load_event(path):
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        doc = json.load(f)
+    if not isinstance(doc, dict):
+        raise ValueError("withheld event is not a record")
+    return doc
 
 
 def _fingerprint_failure(run_dir, checklist):
@@ -1358,7 +1370,8 @@ def _print_no_code(run_date, verifier_name, summary):
     print("NO-CODE: %s board: the verifier passed (%s) and every "
           "slip is honestly empty, so there is no code to book and "
           "nothing is withheld. %s"
-          % (run_date, verifier_name, summary))
+          % (run_date, _strip_lowercase_codes(verifier_name),
+             _strip_lowercase_codes(summary)))
 
 
 def _generation_state(run_dir, run_date, verdict_file=None):
@@ -1778,7 +1791,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             summary=_sanitise_summary(checklist_summary),
             checklist_path=verdict_file,
             fix_note=_strip_lowercase_codes(fix_note),
-            generation_id=generation_id)
+            generation_id=_strip_lowercase_codes(generation_id) if generation_id else generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
@@ -1798,7 +1811,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         # watcher still has a trigger, and the escalation is recorded in
         # the ledger as a notice — the page itself never goes out.
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
-        event["unsafe_tokens"] = exc.tokens
+        event["unsafe_tokens"] = ["code-like"]
         event["page"] = None
         event["page_sha256"] = None
         event["page_byte_length"] = None
@@ -1818,13 +1831,13 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         event["ledger_notice"] = _record_notice_best_effort(
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
             "WITHHELD_PAGE_UNSAFE: page NOT sent (code-like tokens: %s)"
-            % ", ".join(exc.tokens), chat_id=chat_id,
+            % "code-like", chat_id=chat_id,
             source_file=event_file,
             source_sha256=event["bound_sha256"],
             source_byte_length=event["bound_byte_length"],
             dedupe_content={"event_type": "WITHHELD_PAGE_UNSAFE",
                             "artifact": artifact,
-                            "tokens": sorted(exc.tokens),
+                            "tokens": ["code-like"],
                             "generation_id": generation_id,
                             "generation_conflict": generation_conflict,
                             "failing": _failing_identity(failing),
@@ -1834,7 +1847,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
               "%s failed its code-free self-check (tokens: %s) and was "
               "NOT sent. Event %s updated; fix the checklist evidence "
               "that carried a code and re-emit."
-              % (run_date, ", ".join(exc.tokens),
+              % (run_date, "code-like",
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
@@ -1865,7 +1878,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
               % (it.get("id"), it.get("title"),
                  str(it.get("evidence") or "")[:160]))
     print("Artifact withheld: %s (no selections, no slip codes in this "
-          "message)." % artifact)
+          "message)." % _strip_lowercase_codes(artifact))
     print("A fix is underway; the next watcher window runs at 06:25 after "
           "the 06:00 delivery (22:45 after the 22:00 early pass). If the "
           "gate clears, the fixed board follows "
@@ -1982,13 +1995,13 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             failing=_sanitise_failing(explicit), summary=None,
             checklist_path="hard_blockers.json",
             fix_note=_strip_lowercase_codes(fix_note),
-            generation_id=generation_id)
+            generation_id=_strip_lowercase_codes(generation_id) if generation_id else generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
         _atomic_write_bytes(page_path, page_bytes)
     except WithheldPageUnsafeError as exc:
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
-        event["unsafe_tokens"] = exc.tokens
+        event["unsafe_tokens"] = ["code-like"]
         event["page"] = None
         event["page_sha256"] = None
         event["page_byte_length"] = None
@@ -2006,14 +2019,14 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date,
             event_file,
             "WITHHELD_PAGE_UNSAFE: page NOT sent (code-like "
-            "tokens: %s)" % ", ".join(exc.tokens),
+            "tokens: %s)" % "code-like",
             chat_id=chat_id, source_file=event_file,
             source_sha256=event["bound_sha256"],
             source_byte_length=event["bound_byte_length"],
             dedupe_content={
                 "event_type": "WITHHELD_PAGE_UNSAFE",
                 "artifact": artifact,
-                "tokens": sorted(exc.tokens),
+                "tokens": ["code-like"],
                 "generation_id": generation_id,
                 "generation_conflict": generation_conflict,
                 "failing": _failing_identity(explicit),
@@ -2024,7 +2037,7 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
               "(tokens: %s) and was NOT sent. Event %s updated; "
               "fix the checklist evidence that carried a code "
               "and re-emit."
-              % (run_date, ", ".join(exc.tokens),
+              % (run_date, "code-like",
                  os.path.basename(event_file)), file=sys.stderr)
         return 3
     except (FileNotFoundError, ValueError, OSError) as exc:
@@ -2142,7 +2155,8 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     event["superseded_by"] = superseded_by
     _atomic_write_json(event_file, event)
     print("withheld event %s marked fixed (superseded by %s)"
-          % (os.path.basename(event_file), superseded_by))
+          % (os.path.basename(event_file),
+             _strip_lowercase_codes(superseded_by)))
     return 0
 
 

@@ -533,6 +533,35 @@ class ReviewRound3Tests(unittest.TestCase):
         self.assertIsNone(emit_withheld._validator_state_problem(
             tmp, "2027-01-01", doc))
 
+    def test_uppercase_and_nested_codes_stripped(self):
+        self.assertNotIn(
+            "ABCDEF", emit_withheld._strip_lowercase_codes(
+                "code ABCDEF here"))
+        clean = emit_withheld._sanitise_summary(
+            {"FAIL": ["abcdef"], "nested": {"x": "ABCDEF"}})
+        self.assertNotIn("abcdef", str(clean))
+        self.assertNotIn("ABCDEF", str(clean))
+
+    def test_binding_unknown_key_refused(self):
+        event = {"verdict_file": "hard_blockers.json",
+                 "fingerprint_files": {"unknown": None}}
+        checklist = {"board_fingerprint": {
+            "verdicts": {"file": "verdicts.json"},
+            "slips": {"file": "slips.json"}}}
+        self.assertIsNotNone(
+            emit_withheld._resolve_binding_problem(
+                event, checklist))
+
+    def test_legacy_generation_mismatch_is_problem(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")],
+                            slips_state=None, slips_sha=_sha(b"{}"))
+        with open(os.path.join(
+                tmp, "validator_result_2027-01-01.json"), "w") as fh:
+            json.dump({"generation_id": "gen-a"}, fh)
+        doc = {"generation_id": "gen-b"}
+        self.assertIsNotNone(emit_withheld._validator_state_problem(
+            tmp, "2027-01-01", doc))
+
 
 if __name__ == "__main__":
     unittest.main()
