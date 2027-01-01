@@ -575,7 +575,7 @@ def _esc(v):
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
-    out=['<section class="featured12"><h2>Featured 12</h2>']
+    out=['<section class="featured12"><h2>Featured 12</h2>']; _seen=set()
     for slip in slips:
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
@@ -585,6 +585,7 @@ def render_featured12_html(board):
           _esc(slip.get("status")),slip.get("legs_count",0),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
+        _had_subs=bool(slip.get("subentries"))
         subentries=slip.get("subentries") or [] \
             if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []
         if subentries:
@@ -592,15 +593,24 @@ def render_featured12_html(board):
             for _f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId"):
                 _v=slip.get(_f)
                 if isinstance(_v,str):
-                    _m=re.fullmatch(r"_?(?:featured12_?)?singles_?basket_?(\d+)_?",re.sub(r"[^a-z0-9]+","_",_v.strip().lower()))
+                    _norm=re.sub(r"[^a-z0-9]+","_",_v.strip().lower()).strip("_")
+                    _m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",_norm) or re.fullmatch(r"(?:featured12_)?singles_basket_(?:separate_codes_)?(\d+)",_norm)
                     if _m: _nums.add(int(_m.group(1)))
-            _pidx=slip.get("subentry_index")
-            if _pidx is None: _pidx=slip.get("subentryIndex")
-            if isinstance(_pidx,int) and not isinstance(_pidx,bool): _nums.add(_pidx)
+            _pa=slip.get("subentry_index"); _pb=slip.get("subentryIndex")
+            _dual=_pa is not None and _pb is not None and _pa!=_pb
+            _pidx=_pa if _pa is not None else _pb
+            if _pidx is not None:
+                if isinstance(_pidx,int) and not isinstance(_pidx,bool): _nums.add(_pidx)
+                else: _dual=True
             _ids=[x.get("subentry_id") or x.get("subentryId") for x in subentries if isinstance(x,dict)]
             _idxs=[x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex") for x in subentries if isinstance(x,dict)]
             _codes=[x.get("code") for x in subentries if isinstance(x,dict) and x.get("code")]
-            _bad=(len(_ids)!=len(subentries) or len(set(map(repr,_ids)))!=len(_ids)
+            _legs=[tuple(str(y).strip().lower() for y in x["leg_identity"]) if isinstance(x.get("leg_identity"),(list,tuple)) else None for x in subentries if isinstance(x,dict)]
+            _bad=(_dual or len(_ids)!=len(subentries) or len(set(map(repr,_ids)))!=len(_ids)
+                  or any(x.get("subentry_id") is not None and x.get("subentryId") is not None and x.get("subentry_id")!=x.get("subentryId") for x in subentries if isinstance(x,dict))
+                  or any(x.get("subentry_index") is not None and x.get("subentryIndex") is not None and x.get("subentry_index")!=x.get("subentryIndex") for x in subentries if isinstance(x,dict))
+                  or len(set([l for l in _legs if l]))!=len([l for l in _legs if l])
+                  or any(v in _seen for v in _ids+_codes+[l for l in _legs if l])
                   or len(set(map(repr,_idxs)))!=len(_idxs)
                   or len(set(map(repr,_codes)))!=len(_codes)
                   or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8
@@ -608,6 +618,7 @@ def render_featured12_html(board):
                          for sid,i in zip(_ids,_idxs))
                   or (_nums and (len(_nums)!=1 or len(subentries)!=1 or _idxs[0] not in _nums)))
             if _bad: subentries=[]
+            else: _seen.update(_ids+_codes+[l for l in _legs if l])
         if subentries:
             for sub in subentries:
                 if sub.get("state") in ("bookable","alias") and sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
@@ -616,7 +627,7 @@ def render_featured12_html(board):
                     out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
                 elif sub.get("reason"):
                     out.append('<p>%s %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["reason"])))
-        elif slip.get("booking_code") and re.fullmatch(r"[A-Z0-9]{6}",str(slip["booking_code"])):
+        elif not _had_subs and slip.get("booking_code") and re.fullmatch(r"[A-Z0-9]{6}",str(slip["booking_code"])):
             out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
             link="https://www.sportybet.com/ng/?shareCode="+str(slip["booking_code"])
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
