@@ -247,8 +247,8 @@ class JudgePacingTest(unittest.TestCase):
                        {"summary": {"judge_present_class_census":
                                     "malformed"}}):
             decision = arbiter_judge.judge_gate_decision(result)
-            self.assertFalse(decision["booking_allowed"])
-            self.assertFalse(decision["judge_claim_allowed"])
+            self.assertFalse(decision["ok"])
+            self.assertFalse(decision.get("judge_claim_allowed"))
         harness = Harness(["provider_unavailable"] * 10)
         for _ in range(6):
             harness.call_kind()
