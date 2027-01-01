@@ -10,11 +10,13 @@
 //
 // Covers checklist B (payments placeholder, subscription wiring,
 // pending-payment, how-billing-works), Q15, Q20, Q22, Q23, Q24, Q25,
-// Q26, Q27, Q33, Q37, Q58, section F Paystack and Bachs, promise D23.
+// Q26, Q27, Q33, Q37, Q58, Q103 money-path invariant caller, section
+// F Paystack and Bachs, promise D23.
 // Amounts are integer kobo. Times are epoch ms; the quota reset clock
 // is 00:00 Africa/Lagos (WAT, UTC+1, no daylight saving).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getTierPolicy, freezeDecision } from '../backend/chat-tiers/index.js';
+import { entitlementInvariant } from '../qqueue/ux-eng-legal/src/engineering.mjs';
 import { corruptError } from './store.mjs';
 
 export const PLANS = Object.freeze({
@@ -544,6 +546,24 @@ export function createPayments({
     if (totalMinor > checkout.amountMinor) {
       mismatches.push({ reference: checkout.reference, reason: 'overpaid_excess_flagged', excessMinor: totalMinor - checkout.amountMinor, atMs: now() });
     }
+    // Q103 production caller: the money-path invariant guards the
+    // one grant path. Webhook means a signature-verified delivery,
+    // poller means verified with the provider. Any other source, or
+    // a total under the price, fails closed and grants nothing.
+    const moneyInvariant = entitlementInvariant({
+      paidKobo: totalMinor, priceKobo: checkout.amountMinor,
+      webhookVerified: source === 'webhook' || source === 'poller',
+      granted: true,
+    });
+    if (moneyInvariant) {
+      mismatches.push({ reference: checkout.reference, reason: 'money_invariant_violation', detail: moneyInvariant, atMs: now() });
+      audit(checkout.userId, 'money.invariant.violation', { reference: checkout.reference, source, detail: moneyInvariant });
+      return { ok: false, reason: 'money_invariant_violation', entitlementGranted: false, moneyInvariant };
+    }
+    audit(checkout.userId, 'money.invariant.checked', {
+      reference: checkout.reference, source,
+      paidMinor: totalMinor, priceMinor: checkout.amountMinor,
+    });
     checkout.status = 'paid';
     checkout.paidMinor = totalMinor;
     checkout.paidAtMs = Number.isFinite(paidAtMs) && paidAtMs <= now() + 5 * 60e3
@@ -571,14 +591,14 @@ export function createPayments({
       checkout.disputeClawedMs = 0;
       const reversal = revokeForReference(checkout.reference, 'payment.disputed',
         { eventId: `held-dispute:${checkout.reference}` });
-      return { ...reversal, ok: true, entitlementGranted: false, entitlement,
+      return { ...reversal, ok: true, entitlementGranted: false, entitlement, moneyInvariant: null,
         heldDispute: true, heldPartialRefund: heldPartialRefundMinor > 0 };
     }
     if (heldPartialReversal) {
       return { ...heldPartialReversal, ok: true, entitlementGranted: true,
-        entitlement, heldPartialRefund: true };
+        entitlement, moneyInvariant: null, heldPartialRefund: true };
     }
-    return { ok: true, entitlementGranted: true, entitlement };
+    return { ok: true, entitlementGranted: true, entitlement, moneyInvariant: null };
   }
 
   function adjustContribution(userId, reference, deltaMs, checkout = null) {

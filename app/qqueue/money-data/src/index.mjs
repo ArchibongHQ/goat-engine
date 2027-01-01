@@ -128,7 +128,7 @@ export function refundDecision({ reason, amountKobo, passUsed = false, duplicate
   return { decision: "human_review", amountKobo: 0, reason: "case is outside written policy, a human decides" };
 }
 
-// Q25 chargeback policy logic. On a chargeback the entitlement is frozen
+// Q24 chargeback policy logic. On a chargeback the entitlement is frozen
 // at once, evidence is gathered, and repeat chargebacks bar the account.
 // No automatic re-charge is ever attempted.
 export function chargebackAction({ amountKobo, priorChargebacks = 0, evidence = {} } = {}) {
@@ -145,8 +145,7 @@ export function chargebackAction({ amountKobo, priorChargebacks = 0, evidence = 
   };
 }
 
-// Q25 second rail, Q26 crypto rail (checklist numbering; this file
-// also carries Q25 chargeback logic above). Rails are registered but
+// Q25 second rail, Q26 crypto rail. Rails are registered but
 // disabled. Enabling one needs evidence on record, not a bare flag:
 // the second rail needs written pre-qualification on its
 // gambling-adjacent stance, the crypto rail needs written terms
@@ -206,11 +205,11 @@ export class RailRegistry {
   }
 }
 
-// Q28: no KYC at all, at any amount. Sign-in is through Clerk
+// Q27: no KYC at all, at any amount. Sign-in is through Clerk
 // (Google, Apple, Facebook, X, phone, username; password and email
 // codes off). There is no KYC tier, vendor or document store.
 
-// Q29 VAT and tax placeholder. The rate is configuration, not code, and
+// Q28 VAT and tax placeholder. The rate is configuration, not code, and
 // starts unset so invoices fail closed until an accountant confirms the
 // treatment for digital subscriptions sold in Nigeria and abroad.
 export function vatBreakdown({ grossKobo, rateBps = null, pricesIncludeVat = true } = {}) {
@@ -227,7 +226,7 @@ export function vatBreakdown({ grossKobo, rateBps = null, pricesIncludeVat = tru
   return { status: "computed", netKobo, vatKobo, totalKobo, rateBps, pricesIncludeVat };
 }
 
-// Q30 email audit: template register, suppression, bounce handling, and a
+// Q29 email audit: template register, suppression, bounce handling, and a
 // deliverability checklist that stays PLACEHOLDER until DNS is real.
 export const EMAIL_TEMPLATES = Object.freeze({
   receipt: { transactional: true, subject: "Your GOAT AI receipt" },
@@ -302,7 +301,7 @@ export function dunningStep(daysPastDue) {
   return { step: `retry_and_email_day_${due.at(-1)}`, nextDay: DUNNING_SCHEDULE_DAYS.find((d) => d > daysPastDue) ?? null };
 }
 
-// Q33 conversion audit: funnel math plus a dark-pattern guard. Prices,
+// Q34 conversion audit: funnel math plus a dark-pattern guard. Prices,
 // renewal terms and the cancel path must be visible before payment.
 export function funnel(events) {
   const count = (name) => events.filter((e) => e === name).length;
@@ -322,7 +321,7 @@ export function conversionGuard({ priceShownBeforePay, renewalTermsShown, cancel
   return { ok: problems.length === 0, problems };
 }
 
-// Q34 RLS pooling guard. With a transaction pooler, session state leaks
+// Q35 RLS pooling guard. With a transaction pooler, session state leaks
 // between users unless the user id is set inside each transaction and
 // cleared on checkin. This guard models that contract and emits the SQL.
 export class PoolGuard {
@@ -355,7 +354,7 @@ export class PoolGuard {
   }
 }
 
-// Q35 append-only quota ledger. Balance is always derived by summing
+// Q36 append-only quota ledger. Balance is always derived by summing
 // entries. Debits are idempotent and can never drive a balance negative.
 // Mistakes are fixed with a compensating credit, never an edit.
 export class QuotaLedger {
@@ -392,7 +391,7 @@ export class QuotaLedger {
   }
 }
 
-// Q36 pass edge cases. A pass is a window [startsAt, endsAt). Stacking a
+// Q37 pass edge cases. A pass is a window [startsAt, endsAt). Stacking a
 // new pass extends from the later of now and the current end, so buying
 // early never burns paid time. All display times are Africa/Lagos.
 export function passWindow({ startsAt, days }) {
@@ -423,7 +422,7 @@ export function passEdgeCases() {
   ];
 }
 
-// Q37 backup, PITR and restore drills. Policy as code. The store is a
+// Q40 backup, PITR and restore drills. Policy as code. The store is a
 // placeholder until hosting exists. A backup that was never restored in
 // a drill counts as no backup.
 export const BACKUP_POLICY = Object.freeze({
@@ -440,7 +439,7 @@ export function backupHealth({ lastBackupAt, lastDrillAt, now = new Date().toISO
   return { ok: problems.length === 0, problems, policy: BACKUP_POLICY };
 }
 
-// Q38 retention, Q39 erasure. Decided 17 Dec 2026: keep everything
+// Q41 retention and erasure. Decided 17 Dec 2026: keep everything
 // 2 years, then delete or anonymise, except records law requires
 // longer. Legal hold beats retention and erasure.
 const TWO_YEARS = { days: 730, basis: "keep everything 2 years" };
@@ -470,7 +469,7 @@ export function erasurePlan({ userId, legalHold = false } = {}) {
   ], deadlineDays: 30, note: "Draft legal text, lawyer later. No lawyer opinion exists." };
 }
 
-// Q40 metrics as code. One register, plain definitions, computed from
+// Q42 metrics as code. One register, plain definitions, computed from
 // events. A metric with no owner or no definition cannot be registered.
 export class MetricsRegister {
   constructor() { this.defs = new Map(); }
@@ -497,7 +496,7 @@ export function mrrKobo(activePasses) {
   return Math.round(activePasses.reduce((s, p) => s + (p.priceKobo * 30) / p.days, 0));
 }
 
-// Q41 bundle hardening: scan a bundle manifest before it ships. Secrets,
+// Q43 bundle hardening: scan a bundle manifest before it ships. Secrets,
 // source maps in production, and size blowouts block the ship.
 const SECRET_PATTERNS = [
   /sk_(live|test)_[A-Za-z0-9]{8,}/, /AKIA[0-9A-Z]{16}/, /-----BEGIN (RSA |EC )?PRIVATE KEY-----/,
@@ -517,7 +516,7 @@ export function bundleCheck({ files = [], maxTotalBytes = 2_000_000, production 
   return { ok: problems.length === 0, totalBytes: total, problems };
 }
 
-// Q42 licence register. Dependencies keep the copyleft and unknown
+// Q44 licence register. Dependencies keep the copyleft and unknown
 // block. Data sources follow the 17 Dec 2026 call: any public data
 // may be used and the operator carries the risk, so a data source
 // never blocks shipping here. The register still records it.
@@ -533,7 +532,7 @@ export class LicenceRegister {
   shipReady() { return { ok: this.blockers().length === 0, blockers: this.blockers() }; }
 }
 
-// Q43 fixture lookup. The fixture universe is one source only. Other
+// Q38 fixture lookup. The fixture universe is one source only. Other
 // sources enrich a fixture, they never add one. Senior beats Junior when
 // the same pairing appears twice on one day.
 export class FixtureLookup {
@@ -564,7 +563,7 @@ export class FixtureLookup {
   byDay(day) { return [...this.byId.values()].filter((f) => f.kickoff.startsWith(day)); }
 }
 
-// Q44 migration discipline. Numbered, checksummed, expand then contract.
+// Q39 migration discipline. Numbered, checksummed, expand then contract.
 // Destructive statements need an explicit contract-phase marker and a
 // rollback note, or the lint refuses them.
 export function migrationLint({ filename, sql = "", rollbackNote = "" } = {}) {
@@ -591,20 +590,20 @@ export function migrationOrder(filenames) {
 export function sliceStatus() {
   return {
     builtLocal: ["Q22 billing audit trail", "Q23 reconciliation diff and poller shell",
-      "Q24 refund logic", "Q25 chargeback logic", "Q26 rail registry", "Q27 crypto gate",
-      "Q28 no KYC, Clerk sign-in, password and email codes off", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
-      "Q32 lifecycle and dunning", "Q33 conversion audit", "Q34 RLS pooling guard",
-      "Q35 quota ledger", "Q36 pass edge cases", "Q37 backup policy", "Q38 retention",
-      "Q39 erasure plan", "Q40 metrics as code", "Q41 bundle hardening",
-      "Q42 licence register", "Q43 fixture lookup", "Q44 migration discipline"],
+      "Q24 refund logic", "Q24 chargeback logic", "Q25 rail registry", "Q26 crypto gate",
+      "Q27 no KYC, Clerk sign-in, password and email codes off", "Q28 VAT calculator", "Q29 email audit", "Q31 support triage",
+      "Q32 lifecycle and dunning", "Q34 conversion audit", "Q35 RLS pooling guard",
+      "Q36 quota ledger", "Q37 pass edge cases", "Q38 fixture lookup", "Q39 migration discipline",
+      "Q40 backup policy", "Q41 retention", "Q41 erasure plan", "Q42 metrics as code",
+      "Q43 bundle hardening", "Q44 licence register"],
     gated: [
       "live payment rails and accounts (Q23, Q26)",
-      "crypto enablement, written provider terms (Q27)",
-      "VAT rate and treatment, accountant (Q29)",
-      "sending domain DNS for SPF, DKIM, DMARC (Q30)",
+      "crypto enablement, written provider terms (Q26)",
+      "VAT rate and treatment, accountant (Q28)",
+      "sending domain DNS for SPF, DKIM, DMARC (Q29)",
       "live money on a real rail (Q24 credit only policy is decided)",
-      "backup store and PITR on a real database (Q37)",
-      "retention purge job on the live database (Q38, Q39: 2 years decided)",
+      "backup store and PITR on a real database (Q40)",
+      "retention purge job on the live database (Q41: 2 years decided)",
     ],
   };
 }
