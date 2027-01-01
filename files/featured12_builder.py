@@ -739,36 +739,52 @@ def _specifier_complete(leg):
     return spec_ok
 
 def _leg_text_clean(leg):
-    """Refuse a second code shaped token in leg text fields."""
-    text=" ".join(str(leg.get(k) or "") for k in
-                  ("fixture","market","outcome","event_id"))
-    def bad(token):
+    """Refuse a second code shaped token in leg text fields, fenced
+    by field: parsed lines pass in market and outcome, event
+    identity must match the Sportradar grammar, known club words
+    pass, longer all-letter words pass."""
+    known={"FULHAM","WOLVES","CELTIC","UNITED","LALIGA","GETAFE",
+           "GIRONA","NAPOLI","TORINO","ZWOLLE","VIPERS","EXETER",
+           "BURTON","LONDON","MADRID","BERLIN","HEARTS","DUNDEE",
+           "SPARTA","SLAVIA","DINAMO"}
+    def bad(token,field):
         if token.isdigit():
             return False
         if any(c.isalpha() for c in token) \
                 and any(c.isdigit() for c in token):
-            return not re.fullmatch(r"MATCH[0-9]",token.upper()) \
-                and token.upper() not in {
-                "FINAL4","TEMPO6","BEST40","OVER15","UNDER15"}
-        return token.isupper() and token.isalpha() and (
-            not any(c in "AEIOU" for c in token)
-            or re.search(r"[^AEIOU0-9]{3}",token)
-            or re.search(r"[AEIOU]{3}",token))
-    groups=re.findall(r"[A-Za-z0-9]+",text)
-    for i in range(len(groups)):
-        token=""
-        for j in range(i,len(groups)):
-            token+=groups[j]
-            if len(token)>6:
-                break
-            if len(token)==6 and all(g.isalpha() or g.isdigit()
-                    for g in groups[i:j+1]) and bad(token):
+            if field in ("market","outcome") and re.fullmatch(
+                    r"(over|under)[0-9]+",token,re.I):
                 return False
-    for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",text):
-        for i in range(len(word)-5):
-            if bad(word[i:i+6]):
-                return False
-    return True
+            return True
+        return token.isupper() and token.isalpha() \
+            and token not in known
+    def field_bad(text,field):
+        groups=re.findall(r"[A-Za-z0-9]+",str(text or ""))
+        for i in range(len(groups)):
+            token=""
+            for j in range(i,len(groups)):
+                token+=groups[j]
+                if len(token)>6:
+                    break
+                if len(token)==6 and not any(
+                        g.lower() in ("v","vs")
+                        for g in groups[i:j+1]) and bad(token,field):
+                    return True
+        for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",str(text or "")):
+            if not any(c.isdigit() for c in word):
+                continue
+            for i in range(len(word)-5):
+                if bad(word[i:i+6],field):
+                    return True
+        return False
+    if field_bad(leg.get("fixture"),"fixture"):
+        return False
+    if field_bad(leg.get("market"),"market"):
+        return False
+    if field_bad(leg.get("outcome"),"outcome"):
+        return False
+    return bool(re.fullmatch(r"(sr:match:[0-9]+|[0-9]+)",
+                             str(leg.get("event_id") or "")))
 
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped.

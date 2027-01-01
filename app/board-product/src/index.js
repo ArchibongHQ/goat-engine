@@ -835,41 +835,45 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  const legText = [fixture, market, outcome, eventId].join(' ');
-  const tokenBad = (token) => {
+  const knownWord = (token) => ['FULHAM', 'WOLVES', 'CELTIC', 'UNITED',
+    'LALIGA', 'GETAFE', 'GIRONA', 'NAPOLI', 'TORINO', 'ZWOLLE', 'VIPERS',
+    'EXETER', 'BURTON', 'LONDON', 'MADRID', 'BERLIN', 'HEARTS', 'DUNDEE',
+    'SPARTA', 'SLAVIA', 'DINAMO'].includes(token);
+  const tokenBad = (token, field) => {
     if (/^[0-9]{6}$/.test(token)) return false;
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
-      return !['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40', 'OVER'+'15', 'UNDER'+'15']
-        .includes(token.toUpperCase())
-        && !(token.toUpperCase().slice(0, 5) === 'MAT' + 'CH'
-          && /[0-9]/.test(token[5]));
+      if (['market', 'outcome'].includes(field)
+          && /^(over|under)[0-9]+$/i.test(token)) return false;
+      return true;
     }
-    return /^[A-Z]{6}$/.test(token)
-      && (!/[AEIOU]/.test(token) || /[^AEIOU0-9]{3}/.test(token)
-        || /[AEIOU]{3}/.test(token));
+    return /^[A-Z]{6}$/.test(token) && !knownWord(token);
   };
-  const legGroups = [...legText.matchAll(/[A-Za-z0-9]+/g)]
-    .map((match) => match[0]);
-  let fixtureCodeToken = [...legText.matchAll(/\b[A-Za-z0-9]{6,}\b/g)]
-    .some((match) => {
-      const word = match[0];
-      for (let i = 0; i + 6 <= word.length; i += 1) {
-        if (tokenBad(word.slice(i, i + 6))) return true;
-      }
-      return false;
-    });
-  for (let i = 0; i < legGroups.length && !fixtureCodeToken; i += 1) {
-    let token = '';
-    for (let j = i; j < legGroups.length && token.length < 6; j += 1) {
-      token += legGroups[j];
-      if (j > i && token.length === 6
-          && legGroups.slice(i, j + 1).every((group) =>
-            /^[A-Za-z]+$/.test(group) || /^[0-9]+$/.test(group))
-          && tokenBad(token)) {
-        fixtureCodeToken = true;
+  const fieldBad = (text, field) => {
+    const groups = [...String(text || '').matchAll(/[A-Za-z0-9]+/g)]
+      .map((match) => match[0]);
+    for (let i = 0; i < groups.length; i += 1) {
+      let token = '';
+      for (let j = i; j < groups.length && token.length < 6; j += 1) {
+        token += groups[j];
+        const slice = groups.slice(i, j + 1);
+        if (token.length === 6
+            && !slice.some((g) => ['v', 'vs'].includes(g.toLowerCase()))
+            && tokenBad(token, field)) return true;
       }
     }
-  }
+    return [...String(text || '').matchAll(/\b[A-Za-z0-9]{7,}\b/g)]
+      .some((match) => {
+        const word = match[0];
+        if (!/[0-9]/.test(word)) return false;
+        for (let i = 0; i + 6 <= word.length; i += 1) {
+          if (tokenBad(word.slice(i, i + 6), field)) return true;
+        }
+        return false;
+      });
+  };
+  const fixtureCodeToken = fieldBad(fixture, 'fixture')
+    || fieldBad(market, 'market') || fieldBad(outcome, 'outcome')
+    || !/^(sr:match:[0-9]+|[0-9]+)$/.test(eventId || '');
   if (!fixture || !market || !outcome || !(odds > 1) || !eventId
       || fixtureCodeToken
       || (needsSpecifier && !hasSpecifier)
