@@ -757,7 +757,8 @@ def _strip_pick(v):
             k: v.get(k) for k in ("market", "outcome", "odds",
                                   "confidence", "value_edge", "raw_edge",
                                   "market_family", "bookAs")}
-    for k in ("market", "market_family", "market_id", "outcome", "odds",
+    for k in ("market", "market_family", "family", "market_id",
+              "outcome", "odds",
               "confidence", "value_edge", "raw_edge", "implied_prob",
               "combined_score", "bookAs", "p_fair_live",
               "edge_live_pts", "devig_method_live"):

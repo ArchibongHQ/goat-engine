@@ -112,5 +112,39 @@ class TestFamilyStampFollowsShippedMarket(unittest.TestCase):
         self.assertEqual(v.get("family"), "1x2")
 
 
+    def test_honest_half_away_team_total_keeps_team_totals(self):
+        # Review probe at head ff96adf09: producers stamp
+        # 1st Half - Away O/U as team_totals, and the shared
+        # inference must agree or reconcile rewrites the grading
+        # key from team totals to match totals.
+        v = _verdict()
+        v.update({"market": "1st Half - Away O/U",
+                  "outcome": "Over 0.5", "odds": 1.60,
+                  "confidence": 70.0,
+                  "market_family": "team_totals",
+                  "family": "team_totals",
+                  "evaluated_families": {
+                      "halves": {"family": "halves",
+                                 "selected": False,
+                                 "reason": "Priced. Not selected.",
+                                 "combined_score": 50.0},
+                      "team_totals": {
+                          "family": "team_totals", "selected": True,
+                          "reason": "Priced. Selected.",
+                          "combined_score": 65.0,
+                          "best_line": {
+                              "market": "1st Half - Away O/U",
+                              "outcome": "Over 0.5", "specifier": "",
+                              "odds": 1.60, "confidence": 70.0}}}})
+        bg.reconcile_reasons(v)
+        self.assertEqual(v["market_family"], "team_totals")
+        self.assertEqual(v.get("family"), "team_totals")
+        self.assertTrue(
+            v["evaluated_families"]["team_totals"]["selected"])
+        cand = bg._cand_fields({"market": "1st Half - Away O/U",
+                                "outcome": "Over 0.5", "odds": 1.60})
+        self.assertEqual(cand["family"], "team_totals")
+
+
 if __name__ == "__main__":
     unittest.main()

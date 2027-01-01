@@ -310,13 +310,16 @@ def _infer_family(market, outcome):
         # name ("1st Half - Home Total Bookings") are cut, not halves.
         if "booking" in m or "card" in m:
             return "cards_shots_fouls_offsides"
-        if "over/under" in m or "total" in m or "home o/u" in m or "away team total" in m:
+        if "over/under" in m or "total" in m or "home o/u" in m or "away o/u" in m or "away team total" in m:
             # Half team totals are team totals, not halves; 2nd-half
             # match totals are second_half_goals (A2); 1st-half match
             # totals stay in halves EXCEPT the Over 0.5 line, which is
             # cut (A2: cut = 1st Half Total Over 0.5 only) — returning
             # None makes the merge flag it as a problem, fail-closed.
-            if "home o/u" in m or "away team total" in m or "home team total" in m:
+            # Away twin included: producers stamp 1st Half -
+            # Away O/U as team_totals, and inference returning
+            # halves rewrote its grading key on 1 January 2027.
+            if "home o/u" in m or "away o/u" in m or "away team total" in m or "home team total" in m:
                 # D-27: "2nd Half - Home Team Total" used to fall through
                 # to second_half_goals while its Away twin filed under
                 # team_totals — both are team totals now, matching batch 6.
