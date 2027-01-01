@@ -1,13 +1,15 @@
-// Lane 4735: dashboard 51 surface, render escaping and SportyBet
-// links. Every contract row is a surface row in layer order. A
-// booked row carries code plus exact load link. Every other row
-// prints its reason with no code and no link. Tier fencing holds
-// exactly as today until the layer and tier table lands.
+// Dashboard 63 surface, render escaping and SportyBet links.
+// Peter 1 Jan 2027: Featured 12 plus adopted 51 serve, every
+// paid tier sees all 63, Free Trial revealed 3 odds only,
+// Overnight Odogwu only, Feeling Lucky WhatsApp only. A booked
+// row carries code plus exact load link. Every other row prints
+// its reason with no code and no link.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BOARD_51_DEFS, boardFromCodes, dashboard51Surface, sanitizeBoardPayload,
+  BOARD_51_DEFS, boardFromCodes, dashboard51Surface, dashboard63Surface,
+  sanitizeBoardPayload,
   sportyBetLoadUrl, tierReadModel,
 } from '../board-product/src/index.js';
 import { boardForTier } from '../public-app/board-feed.mjs';
@@ -24,6 +26,9 @@ const board = () => boardFromCodes({
     { category: 'TOP39_PRICE_ONLY', display_name: 'Top best 40 (price only)', code: 'TEST12', legs: 39 },
     { category: 'oracle_best_40', display_name: 'Oracle only Best 40', code: 'TEST04', legs: 40 },
     { category: 'xg_10', display_name: 'xG 10', code: 'TEST16', legs: 10 },
+    { category: 'agreement_best_40', display_name: 'Oracle and GOAT Agreement 40', code: 'TEST17', legs: 40 },
+    { category: 'nonsenior', display_name: 'NONSENIOR', code: 'TEST18', legs: 5 },
+    { category: 'NONSENIOR', display_name: "Women's, youth & reserve", code: 'TEST19', legs: 5 },
   ],
 });
 
@@ -36,6 +41,14 @@ test('surface holds exactly 51 rows in contract layer order', () => {
     BOARD_51_DEFS.map((d) => d.layer));
   assert.deepEqual(rows.map((r) => r.name),
     BOARD_51_DEFS.map((d) => d.name));
+  const rows63 = dashboard63Surface(board(), { tier: 'jjc' });
+  assert.equal(rows63.length, 63);
+  assert.deepEqual(rows63.slice(12).map((r) => r.category),
+    BOARD_51_DEFS.map((d) => d.category));
+  assert.equal(rows63[11].category, 'feeling_lucky_whatsapp');
+  assert.equal(rows63[11].code, null);
+  assert.equal(rows63[11].loadUrl, null);
+  assert.equal(rows63[11].legs, 0);
 });
 
 test('booked row carries exact SportyBet link, forged link rebuilt', () => {
@@ -52,20 +65,32 @@ test('booked row carries exact SportyBet link, forged link rebuilt', () => {
   assert.equal(sportyBetLoadUrl(null), null);
 });
 
-test('codeless, unknown, benchmark and shadow rows print reason, no link', () => {
+test('native, optional and Best 40 rows serve, codeless row prints reason', () => {
   const rows = dashboard51Surface(board(), { tier: 'odogwu' });
-  for (const category of ['steady_2', 'STATS_BEST', 'TOP39_PRICE_ONLY',
-    'oracle_best_40', 'xg_10', 'agreement_best_40']) {
+  const served = [
+    ['STATS_BEST', 'TEST10', 'oracle-native'],
+    ['TOP39_PRICE_ONLY', 'TEST12', 'oracle-native'],
+    ['NONSENIOR', 'TEST19', 'oracle-native'],
+    ['xg_10', 'TEST16', 'goat-optional'],
+    ['nonsenior', 'TEST18', 'goat-optional'],
+    ['oracle_best_40', 'TEST04', 'best-40'],
+    ['agreement_best_40', 'TEST17', 'best-40'],
+  ];
+  for (const [category, code, layer] of served) {
     const row = rows.find((r) => r.category === category);
-    assert.equal(row.code, null, category);
-    assert.equal(row.loadUrl, null, category);
-    assert.equal(row.bookmaker, null, category);
-    assert.ok(row.label && row.label.length > 10, category);
+    assert.equal(row.code, code, category);
+    assert.equal(row.loadUrl,
+      `https://www.sportybet.com/ng/?shareCode=${code}`, category);
+    assert.equal(row.bookmaker, 'SportyBet', category);
+    assert.equal(row.layer, layer, category);
+    assert.equal(row.status, 'booked', category);
   }
-  const json = JSON.stringify(rows);
-  for (const secret of ['TEST10', 'TEST12', 'TEST04', 'TEST16']) {
-    assert.ok(!json.includes(secret), secret);
-  }
+  const empty = rows.find((r) => r.category === 'steady_2');
+  assert.equal(empty.name, 'Double Pick');
+  assert.equal(empty.code, null);
+  assert.equal(empty.loadUrl, null);
+  assert.equal(empty.bookmaker, null);
+  assert.ok(empty.label && empty.label.length > 10);
 });
 
 test('approved display name is bounded, markup never reaches surface', () => {
@@ -93,6 +118,8 @@ test('tier fencing holds: trial locked, overnight Odogwu only', () => {
   const b = board();
   const trial = tierReadModel(b, 'free-trial', { now: '2026-12-28T08:00:00Z' });
   assert.equal(trial.board51.length, 51);
+  assert.equal(trial.board63.length, 63);
+  assert.ok(trial.board63.every((r) => r.code === null && r.loadUrl === null));
   assert.ok(trial.board51.every((r) => r.code === null && r.loadUrl === null));
   assert.ok(!JSON.stringify(trial.board51).includes('TEST15'));
   const revealed = tierReadModel(b, 'free-trial', {
@@ -104,12 +131,24 @@ test('tier fencing holds: trial locked, overnight Odogwu only', () => {
   assert.equal(trialRow.loadUrl,
     'https://www.sportybet.com/ng/?shareCode=TEST15');
   assert.equal(revealed.slips[0].loadUrl, trialRow.loadUrl);
+  assert.deepEqual(revealed.slips.map((x) => x.category), ['three_odds']);
+  assert.deepEqual(revealed.board63.filter((r) => r.code).map((r) => r.category),
+    ['three_odds']);
   const jjc = tierReadModel(b, 'jjc', { now: '2026-12-28T08:00:00Z' });
+  assert.equal(jjc.board63.length, 63);
+  for (const code of ['TEST10', 'TEST12', 'TEST19', 'TEST16', 'TEST18',
+    'TEST04', 'TEST17']) {
+    assert.ok(JSON.stringify(jjc.board63).includes(code), code);
+  }
   assert.ok(!JSON.stringify(jjc.board51).includes('TEST09'));
+  assert.ok(!JSON.stringify(jjc.board63).includes('TEST09'));
   assert.equal(jjc.board51.find((r) => r.category === 'overnight').status,
     'locked');
   const odogwu = tierReadModel(b, 'odogwu', { now: '2026-12-28T08:00:00Z' });
+  assert.equal(odogwu.board63.length, 63);
   assert.equal(odogwu.board51.find((r) => r.category === 'overnight').code,
+    'TEST09');
+  assert.equal(odogwu.board63.find((r) => r.category === 'overnight').code,
     'TEST09');
   assert.equal(odogwu.slips.find((s) => s.category === 'steady_5').loadUrl,
     'https://www.sportybet.com/ng/?shareCode=TEST14');
@@ -121,6 +160,8 @@ test('feed surface and daily report carry link beside code, fenced', () => {
     slips: [
       { category: 'steady_5', name: '<b>Steady</b>', code: 'TEST14', legs: 5, combinedOdds: 4.2, status: 'booked', loadUrl: 'https://evil.example/x' },
       { category: 'overnight', name: 'Overnight', code: 'TEST09', legs: 3, combinedOdds: 3.1, status: 'booked' },
+      { category: 'STATS_BEST', name: 'Stats Best 40', code: 'TEST10', legs: 40, status: 'booked' },
+      { category: 'xg_10', name: 'xG 10', code: 'TEST16', legs: 10, status: 'booked' },
     ],
     earlyOvernight: { category: 'overnight', name: 'Overnight', code: 'TEST09', legs: 3, combinedOdds: 3.1, status: 'booked' },
     freeTrialSlip: { category: 'three_odds', name: '3 odds', code: 'TEST15', legs: 3, combinedOdds: 3.0, status: 'booked' },
@@ -128,6 +169,9 @@ test('feed surface and daily report carry link beside code, fenced', () => {
   };
   const jjc = boardForTier(feedBoard, 'jjc');
   assert.equal(jjc.board51.length, 51);
+  assert.equal(jjc.board63.length, 63);
+  assert.equal(jjc.board63.find((r) => r.category === 'STATS_BEST').code, 'TEST10');
+  assert.equal(jjc.board63.find((r) => r.category === 'xg_10').code, 'TEST16');
   assert.ok(!JSON.stringify(jjc).includes('TEST09'));
   assert.ok(!JSON.stringify(jjc).includes('evil.example'));
   assert.ok(!JSON.stringify(jjc).includes('<b>Steady</b>'));
@@ -139,11 +183,16 @@ test('feed surface and daily report carry link beside code, fenced', () => {
   const unpub = boardForTier({ status: 'withheld',
     slips: [{ category: 'steady_5', code: 'TEST14' }] }, 'odogwu');
   assert.equal(unpub.board51.length, 51);
+  assert.equal(unpub.board63.length, 63);
+  assert.ok(unpub.board63.every((r) => r.code === null));
   assert.ok(!JSON.stringify(unpub).includes('TEST14'));
   const trial = boardForTier(feedBoard, 'free-trial');
   assert.equal(trial.board51.length, 51);
+  assert.equal(trial.board63.length, 63);
+  assert.ok(trial.board63.every((r) => r.code === null && r.loadUrl === null));
   assert.ok(!JSON.stringify(trial).includes('TEST15'));
   assert.ok(!JSON.stringify(trial).includes('TEST14'));
+  assert.ok(!JSON.stringify(trial).includes('TEST10'));
 });
 
 test('app slip cards render escaped SportyBet link, reason when codeless', () => {
@@ -264,30 +313,41 @@ test('sanitize fences top level slips and feeling lucky', () => {
     'https://www.sportybet.com/ng/?shareCode=TEST14');
 });
 
-test('feeling lucky rebuilt one way in boardFromCodes and tier', () => {
+test('feeling lucky hard refuses code, link and legs everywhere', () => {
   const built = boardFromCodes(
     { date: '2026-12-28', codes: { steady_5: 'TEST14' }, slips: [] },
-    { feelingLucky: { code: BAD, loadUrl: 'javascript:alert(1)', label: BAD } });
+    { feelingLucky: { code: BAD, loadUrl: 'javascript:alert(1)', label: BAD, legs: 3 } });
   assert.ok(!JSON.stringify(built.feelingLucky).includes(BAD));
   assert.equal(built.feelingLucky.code, null);
   assert.equal(built.feelingLucky.loadUrl, null);
+  assert.equal(built.feelingLucky.legs, 0);
   const mk = (feelingLucky) => tierReadModel(
     { ...badBoard(), feelingLucky }, 'odogwu',
     { now: '2026-12-28T08:00:00.000Z' }).feelingLucky;
-  const forged = mk({ code: 'TEST08',
-    loadUrl: 'https://evil.example/?shareCode=TEST08', label: BAD });
-  assert.equal(forged.code, 'TEST08');
-  assert.equal(forged.loadUrl,
-    'https://www.sportybet.com/ng/?shareCode=TEST08');
-  assert.ok(!JSON.stringify(forged).includes(BAD));
-  assert.ok(!JSON.stringify(forged).includes('evil.example'));
-  const script = mk({ code: null, loadUrl: 'javascript:alert(1)', label: 'x' });
-  assert.equal(script.code, null);
-  assert.equal(script.loadUrl, null);
-  const noLink = mk({ code: 'TEST08' });
-  assert.equal(noLink.loadUrl,
-    'https://www.sportybet.com/ng/?shareCode=TEST08');
-  assert.match(noLink.label, /TEST08/);
+  for (const forged of [
+    { code: 'TEST08', legs: 3,
+      loadUrl: 'https://evil.example/?shareCode=TEST08', label: BAD },
+    { code: null, loadUrl: 'javascript:alert(1)', label: 'x', legs: 3 },
+    { code: 'TEST08', legs: 3 },
+  ]) {
+    const row = mk(forged);
+    assert.equal(row.code, null);
+    assert.equal(row.loadUrl, null);
+    assert.equal(row.bookmaker, null);
+    assert.equal(row.legs, 0);
+    assert.equal(row.status, 'whatsapp_only');
+    assert.match(row.label, /WhatsApp/);
+    assert.ok(!JSON.stringify(row).includes('TEST08'));
+    assert.ok(!JSON.stringify(row).includes(BAD));
+    assert.ok(!JSON.stringify(row).includes('evil.example'));
+    assert.ok(!JSON.stringify(row).includes('javascript:'));
+  }
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'feeling_lucky', code: 'TEST08', legs: 3 }],
+    feelingLucky: { code: 'TEST08', legs: 3 } });
+  assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  assert.equal(clean.feelingLucky.code, null);
+  assert.equal(clean.feelingLucky.legs, 0);
 });
 
 test('feed fences raw categories published and unpublished', () => {
@@ -353,6 +413,7 @@ test('sanitize drops derived containers and unknown top level fields', () => {
     date: '2026-12-28', categoryVersion: 'approved-13-v1',
     categories: [{ category: 'steady_5', code: 'TEST14', legs: 5 }],
     board51: [{ category: 'bold_10', code: BAD, loadUrl: 'javascript:alert(1)' }],
+    board63: [{ category: 'bold_10', code: BAD, loadUrl: 'javascript:alert(1)' }],
     dailyReport: { categories: [{ category: 'bold_10', code: BAD }] },
     specialist: { categories: [{ category: 'bold_10', code: BAD }] },
     fixtures: [{ name: BAD, code: BAD }], coverage: { note: BAD },
@@ -371,6 +432,7 @@ test('sanitize drops derived containers and unknown top level fields', () => {
   const text = JSON.stringify(clean);
   assert.ok(!text.includes('alert(1)'), text.slice(0, 400));
   assert.ok(!('board51' in clean));
+  assert.ok(!('board63' in clean));
   assert.ok(!('dailyReport' in clean));
   assert.ok(!('specialist' in clean));
   assert.ok(!('fixtures' in clean) && !('coverage' in clean));

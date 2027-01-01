@@ -243,12 +243,12 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialSlip: board.freeTrialSlip || null,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
-          board51: board.board51 || [],
+          board51: board.board51 || [], board63: board.board63 || [],
           featured12,
           note: board.note }
-          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
+          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], board51: [], board63: [], featured12: emptyFeatured12('no_board_published'), note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
-        board51: board?.board51 || [],
+        board51: board?.board51 || [], board63: board?.board63 || [],
         // Featured first on the dashboard too, from the same
         // tier-fenced board view the board section judges. Free
         // trial and no-board states carry the empty named surface.

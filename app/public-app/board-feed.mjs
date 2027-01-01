@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -39,43 +39,31 @@ import { slipTrimmer } from './slip-tools.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
-// the thirteen category rows, the codes and verdicts documents,
+// the adopted 51 category rows (legacy 13 still reads), codes and verdicts documents,
 // and featured 12, at the top level or inside either document,
 // rebuilt through the shared featured allowlist before signing.
 // Anything else reads unknown and serves no codes.
-export const BOARD_CATEGORY_VERSION = 'approved-13-v1';
+export const BOARD_CATEGORY_VERSION = 'dashboard-63-v1';
 export const SIGNED_BUNDLE_FILE = 'signed-bundle.json';
 
-// Approved 13 user categories only. Shadow and retired rows are stripped
-// and reported without a code. Overnight is an early Odogwu row only.
-const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
-const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
+// All 63 emitted rows serve: Featured 12 plus adopted 51, shared
+// resolver from board-product so feed and dashboard never drift.
+// Retired rows strip reported. Overnight is Odogwu only.
 const RETIRED_DEFS = [['hundred_odds', '100 odds'],
   ['thousand_odds', '1000 odds'], ['twenty_thousand_odds', '20,000 odds'],
   ['defensible_10', 'Defensible 10'], ['match_result_10', 'Match result 10'],
   ['top_5', 'Top 5']];
 const ALL_DEFS = [
-  ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
-  ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
-  [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
-  ['overnight', 'Overnight', 'early'],
+  ...BOARD_51_DEFS.map((d) => [d.category, d.name,
+    d.category === 'three_odds' ? 'free-trial'
+      : d.category === 'overnight' ? 'early' : 'user']),
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
-const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
 const field = (row, key) => {
   try { return row && typeof row === 'object' ? row[key] : null; }
   catch { return null; }
 };
-function resolveDef(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const category = field(entry, 'category');
-  const label = field(entry, 'display_name') ?? field(entry, 'name');
-  const bounded = (v) => typeof v === 'string' && v.length <= 128 ? v : null;
-  return ALL_DEFS.find(([id]) => bounded(category)
-      && norm(category) === norm(id))
-    ?? ALL_DEFS.find(([, name]) => bounded(label)
-      && norm(label) === norm(name)) ?? null;
-}
 const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
   status: `${kind}-stripped`,
   label: 'Stripped and reported here. Never counted, never shown with a code.' });
@@ -410,11 +398,38 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
   const codeById = new Map();
-  for (const [key, code] of Object.entries(codes.codes || {})) {
-    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) { unknown.push({ category: key, name: key }); continue; }
-    present.set(def[0], def);
-    if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+  const entryById = new Map();
+  if (Array.isArray(codes.codes)) {
+    const parsed = parseCodesList(codes.codes);
+    if (parsed.featured.length && !featuredRaw) {
+      featuredRaw = { slips: parsed.featured.map((entry, i) => ({
+        key: ['single_pick', 'singles_basket', '3_odds', 'double_pick',
+          'steady_5', 'consensus_8', 'value_six', 'goal_rush',
+          'xg_edge_6', 'halves_tempo_6', 'lottery_ticket',
+          'feeling_lucky_whatsapp'][i],
+        status: field(entry, 'status') === 'booked' ? 'BOOKED'
+          : field(entry, 'status') === 'short' ? 'SHORT_SHIPPED'
+            : field(entry, 'status') === 'named-exception'
+              ? 'UNAVAILABLE' : 'EMPTY',
+        code: field(entry, 'code'), legs: field(entry, 'legs'),
+        combinedOdds: field(entry, 'combinedOdds'),
+        label: field(entry, 'label'),
+      })) };
+    }
+    for (const entry of parsed.adopted) {
+      const def = resolveDef(entry);
+      present.set(def[0], def);
+      entryById.set(def[0], entry);
+      if (field(entry, 'code')) codeById.set(def[0], field(entry, 'code'));
+      if (!slipById.has(def[0])) slipById.set(def[0], entry);
+    }
+  } else {
+    for (const [key, code] of Object.entries(codes.codes || {})) {
+      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+      if (!def) { unknown.push({ category: key, name: key }); continue; }
+      present.set(def[0], def);
+      if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+    }
   }
   // Category id first, bounded display name shown, old name-only
   // input as fallback. The SportyBet link is rebuilt from a
@@ -448,6 +463,11 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       legs: rawLegs,
       combinedOdds: field(slip, 'combined_odds')
         ?? field(slip, 'combinedOdds'),
+      status: field(slip, 'status') ?? field(slip, 'state')
+        ?? field(entryById.get(category), 'status')
+        ?? (code ? 'booked' : 'empty'),
+      aliasOf: field(slip, 'aliasOf') ?? field(slip, 'alias_of')
+        ?? field(entryById.get(category), 'aliasOf'),
       shortfall: code ? clean(field(slip, 'shortfall') || null)
         : ((field(slip, 'code') || codeById.get(category))
           ? INVALID_CODE_LABEL
@@ -475,7 +495,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       : null;
     return { ...row, ...issued, trimmer };
   };
-  const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  const slips = fenceAliases(BOARD_51_DEFS.map((d) => rowFor([d.category, d.name])));
   // The 3 odds slip is the one Free Trial code, shown one time only
   // through the account reveal. It is kept apart from the thirteen
   // paid categories so no surface can serve it by accident. The
@@ -570,6 +590,10 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     board51: dashboard51Surface({ categories: slips, freeTrialSlip,
       earlyOvernight, shadowStripped, retiredStripped,
       unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
+    board63: dashboard63Surface({ categories: slips, freeTrialSlip,
+      earlyOvernight, featured12: canonicalFeatured12(featuredRaw,
+        field(codes, 'featured12'), field(verdictsDoc, 'featured12')),
+      unknownRows: mergeUnknownRows([], unknown) }, { tier: 'odogwu' }),
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
@@ -629,9 +653,12 @@ function loadSignedBoard(dir, env, now) {
     && Number.isFinite(issuedMs) && issuedMs <= nowMs + 5 * 60 * 1000
     && Number.isFinite(expiresMs) && expiresMs > nowMs
     && payload.date === lagosDate(nowMs)
-    && payload.categoryVersion === BOARD_CATEGORY_VERSION
-    && categoryIds.length === CATEGORY_DEFS.length
-    && CATEGORY_DEFS.every((c) => categoryIds.includes(c.category))
+    && [BOARD_CATEGORY_VERSION, 'approved-13-v1']
+      .includes(payload.categoryVersion)
+    && ((categoryIds.length === BOARD_51_DEFS.length
+        && BOARD_51_DEFS.every((c, i) => categoryIds[i] === c.category))
+      || (categoryIds.length === CATEGORY_DEFS.length
+        && CATEGORY_DEFS.every((c) => categoryIds.includes(c.category))))
     && payload.codes && typeof payload.codes === 'object'
     && payload.codes.date === payload.date
     && payload.verdicts && typeof payload.verdicts === 'object'
@@ -695,7 +722,8 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
           locked: !validBookingCode(freeTrialSlip?.code) },
         ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null,
           bookmaker: null, loadUrl: null, linkStatus: 'no_code', locked: true }))]
-      : slips.filter((x) => resolveDef(x)?.[2] === 'user')
+      : slips.filter((x) => resolveDef(x)
+          && resolveDef(x)[2] !== 'retired')
           .map((x) => ({ category: x.category,
             name: safeDisplayName(x.name, x.category),
             code: validBookingCode(x.code),
@@ -874,6 +902,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       shadowStripped: [], retiredStripped: [],
       featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
+      board63: dashboard63Surface({}, { tier: 'free-trial' }),
       dailyReport: { tier: knownTier,
         date: boundDate(field(safe, 'date')), access: 'none',
         sections: [], categories: [], counts,
@@ -931,8 +960,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
     featured12: cleanFeatured12(field(safe, 'featured12')),
   };
-  // Fence even a hand built board: approved rows only, Overnight Odogwu only.
-  const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
+  // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
+  const userSlips = fenceAliases(boardSlips.filter(
+    (slip) => resolveDef(slip) && resolveDef(slip)[2] !== 'retired'
+      && slip.category !== 'overnight'));
   const overnightRaw = field(safe, 'earlyOvernight')
     ?? boardSlips.find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
   const overnight = overnightRaw ? cleanSlip(overnightRaw) : null;
@@ -946,10 +977,14 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   if (knownTier !== 'free-trial') {
     const threeOdds = trialRaw ? cleanSlip(trialRaw)
       : userSlips.find((x) => x.category === 'three_odds') || null;
-    const paidSlips = threeOdds?.code && !userSlips.includes(threeOdds) ? [...userSlips, threeOdds] : userSlips;
+    const paidSlips = threeOdds?.code && !userSlips.some((x) => x.category === 'three_odds' && x.code) ? [...userSlips, threeOdds] : userSlips;
     const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     const board51 = surfaceFor(knownTier);
     return { ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
+      board63: dashboard63Surface({ categories: boardSlips,
+        freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
+        earlyOvernight: overnight, featured12: view.featured12,
+        unknownRows: view.unknownRows }, { tier: knownTier }),
       freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
       earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
@@ -976,6 +1011,10 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
           ? 'Your one Free Trial code has had its 24 hours and is gone.'
           : 'No 3 odds code to send today, so this day does not use the reveal. The next coded day is the one reveal day. Nothing is padded.',
     board51: surfaceFor('free-trial', revealed),
+    board63: dashboard63Surface({ categories: boardSlips,
+      freeTrialSlip: revealed, featured12: view.featured12,
+      unknownRows: view.unknownRows },
+    { tier: 'free-trial', freeTrialSlip: revealed }),
     dailyReport: dailyReport(view, 'free-trial', [], revealed,
       surfaceFor('free-trial', revealed)),
     feelingLucky,

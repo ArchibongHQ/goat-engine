@@ -1,21 +1,20 @@
 // Board product wiring: local read models only. No engine delivery files,
 // no live bookmaker calls, no invented winners or proof. Fixture codes are
 // synthetic and labelled; real booking codes are never committed.
-// Board input shape mirrors codes.json. Live coded rows are the approved
-// 13 strategy categories below plus 3 odds and Overnight, with the
-// Lottery ticket labelled. The dashboard 51 surface names every contract
-// row in layer order; rows that are not live coded rows print their
-// reason with no code and no link. Shadow categories are stripped and
-// reported, never carried with a code. Overnight is an early Odogwu row
-// only. Retired names never surface with a code.
+// Board input shape mirrors codes.json. Live coded rows are all
+// 63 emitted rows: Featured 12 plus adopted 51 (Oracle native 25,
+// core 13, optional 8, Best 40 five). Every paid tier sees all 63;
+// Free Trial sees only the revealed 3 odds slip; Overnight stays
+// Odogwu only. Rows outside the 63 contract strip unknown, retired
+// names never surface with a code, Feeling Lucky is WhatsApp only.
 import { createHash, sign, verify, timingSafeEqual } from 'node:crypto';
 import { canonicalJson } from '../../bundle-bridge/src/schema.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS } from '../../backend/challenge/index.js';
 
 export const CATEGORY_DEFS = Object.freeze([
-  ['steady_2', 'Steady 2'], ['steady_5', 'Steady 5'], ['bold_10', 'Bold 10'],
+  ['steady_2', 'Double Pick'], ['steady_5', 'Steady 5'], ['bold_10', 'Bold 10'],
   ['bold_20', 'Bold 20'], ['long_50', 'Long 50'], ['long_100', 'Long 100+'],
-  ['goal_rush', 'Goal Rush'], ['corners_10', 'Corners 10'], ['halves_10', 'Halves 10'],
+  ['goal_rush', 'Goal Rush'], ['corners_10', 'Corners Rush 10'], ['halves_10', 'Halves 10'],
   ['value_picks', 'Value Picks'], ['banker_treble', 'Banker Treble'],
   ['clean_sheet', 'Clean Sheet'], ['lottery_ticket', 'Lottery ticket'],
 ].map(([category, name]) => Object.freeze({ category, name })));
@@ -24,11 +23,10 @@ export const CATEGORIES_13 = Object.freeze(CATEGORY_DEFS.map((c) => c.name));
 // Lane 4674 dashboard 51 contract: the expected daily inventory in
 // layer order, Oracle native 25, GOAT core 13, GOAT optional 8,
 // Best 40 five. This contract names every expected row so the
-// sanitiser can name a row it cannot serve yet instead of dropping
-// it silently. Live rows stay the approved 13 plus 3 odds and
-// Overnight until Peter layer and tier table lands; naming a row
-// here never serves it with a code.
-export const BOARD_51_VERSION = 'dashboard-51-v2';
+// sanitiser serves every contract row with its primary state.
+// Peter 1 Jan 2027: all slips emit today and the dashboard must
+// serve all 63 emitted rows, no strip unknown for contract rows.
+export const BOARD_51_VERSION = 'dashboard-63-v1';
 // Canonical category is the engine key. Oracle native keys and
 // names are the DISPLAY map in files/oracle_native_slips.py exactly.
 // Aliases carry the lane 4674 invented id, retired ids, and display
@@ -97,9 +95,11 @@ export const BOARD_51_DEFS = Object.freeze(BOARD_51_ROWS
   })));
 
 export const SPECIALIST_CATEGORIES = Object.freeze(
-  ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
-export const SHADOW_CATEGORIES = Object.freeze(['xG 10', 'NONSENIOR']);
-const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
+  ['Goal Rush', 'Corners Rush 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
+// No contract row is shadow any more: xg_10 and nonsenior are
+// adopted optional rows and serve like every other adopted row.
+export const SHADOW_CATEGORIES = Object.freeze([]);
+const SHADOW_DEFS = [];
 const EARLY_DEF = ['overnight', 'Overnight'];
 const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
 const RETIRED_DEFS = [
@@ -107,13 +107,21 @@ const RETIRED_DEFS = [
   ['twenty_thousand_odds', '20,000 odds'], ['defensible_10', 'Defensible 10'],
   ['match_result_10', 'Match result 10'], ['top_5', 'Top 5'],
 ];
+const kindFor51 = (category) => category === 'three_odds'
+  ? 'free-trial' : category === 'overnight' ? 'early' : 'user';
 const ALL_DEFS = [
-  ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
-  ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
-  [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
-  [EARLY_DEF[0], EARLY_DEF[1], 'early'],
+  ...BOARD_51_DEFS.map((d) => [d.category, d.name, kindFor51(d.category), d.layer]),
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
+export const ROW_STATES = Object.freeze(['booked', 'alias', 'short',
+  'lawful-empty', 'named-exception', 'empty', 'locked']);
+export const normaliseRowState = (value) => {
+  const t = typeof value === 'string'
+    ? value.trim().toLowerCase().replace(/[ _]+/g, '-') : '';
+  if (t === 'short-shipped') return 'short';
+  if (t === 'unavailable') return 'named-exception';
+  return ROW_STATES.includes(t) ? t : null;
+};
 // Length bound first: a huge hostile value costs nothing and
 // matches no id or name, every real one is far below 128 chars.
 const norm = (v) => {
@@ -139,16 +147,22 @@ function snapRow(entry) {
 // id falls back to the display name.
 export function resolveDef(entry) {
   const snap = snapRow(entry);
+  const raw = `${snap.category ?? ''} ${snap.display_name ?? snap.name ?? ''}`;
+  if (/feeling.?lucky/i.test(raw)) return null;
+  // Contract first with exact case, so NONSENIOR (Oracle native)
+  // and nonsenior (optional) stay two different served rows.
+  if (/^singles_basket_\d+$/.test(snap.category?.trim() ?? '')) return null;
+  const def51 = resolve51(entry);
+  if (def51) return [def51.category, def51.name,
+    kindFor51(def51.category), def51.layer];
   const byId = ALL_DEFS.find(([id]) => snap.category && norm(snap.category) === norm(id));
   if (byId) return byId;
   const label = snap.display_name ?? snap.name;
   return ALL_DEFS.find(([, name]) => label && norm(label) === norm(name)) ?? null;
 }
 // Exact case NONSENIOR is the Oracle native engine key, a
-// different row from the lower case GOAT optional shadow key.
-// It routes to unknown naming, where the 51 resolver gives it
-// its oracle-native layer, before case blind shadow matching.
-const isOracleNonsenior = (entry) => snapRow(entry).category?.trim() === 'NONSENIOR';
+// different row from the lower case optional key. Both serve.
+const isOracleNonsenior = () => false;
 const strippedRow = ([category, name, kind]) => ({
   category, name, code: null, legs: 0, status: `${kind}-stripped`,
   label: kind === 'shadow'
@@ -509,29 +523,48 @@ function cleanTrimmer(t) {
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
-  const code = validBookingCode(rawCode);
+  const claimed = normaliseRowState(readField(row, 'status')
+    ?? readField(row, 'state'));
+  const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
+    .includes(claimed);
+  const legsCount = boundLegs(readField(row, 'legs'));
+  const code = codeless ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
-  const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
-    readField(row, 'linkStatus'));
+  const linkStatus = linkStatusFor(codeless ? null : rawCode,
+    recordedLinks(row), readField(row, 'linkStatus'));
   const cat = category ?? safeCategory(readField(row, 'category'));
-  const boundedName = safeName(readField(row, 'display_name'))
-    ?? safeName(readField(row, 'name')) ?? name ?? cat ?? 'Slip';
-  const status = readField(row, 'status');
-  const layer = BOARD_51_DEFS.find((d) => d.category === cat)?.layer;
+  const def51 = BOARD_51_DEFS.find((d) => d.category === cat);
+  const suppliedName = safeName(readField(row, 'display_name'))
+    ?? safeName(readField(row, 'name'));
+  const boundedName = suppliedName
+    && def51 && (def51.aliases.includes(suppliedName)
+      || suppliedName === 'Steady 2' || suppliedName === 'Corners 10')
+    ? def51.name
+    : suppliedName ?? def51?.name ?? name ?? cat ?? 'Slip';
+  const layer = def51?.layer;
+  const status = code
+    ? (['alias', 'short'].includes(claimed) ? claimed : 'booked')
+    : (['lawful-empty', 'named-exception', 'locked'].includes(claimed)
+      ? claimed : 'empty');
+  const aliasRaw = readField(row, 'aliasOf') ?? readField(row, 'alias_of')
+    ?? readField(row, 'aliasTarget');
   return {
     category: cat, name: boundedName, display_name: boundedName,
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
-    legs: boundLegs(readField(row, 'legs')),
+    legs: code ? legsCount : 0,
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
-    status: code ? 'booked'
-      : (['empty', 'short', 'alias'].includes(status) ? status : 'empty'),
+    status,
+    ...(status === 'alias'
+      ? { aliasOf: safeCategory(aliasRaw) ?? boundId(aliasRaw) } : {}),
     label: code ? boundLabel(readField(row, 'label'),
         cat === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.')
-      : (rawCode ? INVALID_CODE_LABEL
-        : boundLabel(readField(row, 'label'),
-          'Empty today: no clean legs qualified. Ships empty, never padded.')),
+      : (rawCode && !codeless ? INVALID_CODE_LABEL
+        : boundLabel(readField(row, 'label') ?? readField(row, 'reason'),
+          status === 'named-exception'
+            ? 'Named exception: no code or link on this row.'
+            : 'Empty today: no clean legs qualified. Ships empty, never padded.')),
     shortfall: boundLabel(readField(row, 'shortfall'), null),
     lottery: cat === 'lottery_ticket',
     ...(layer ? { layer } : {}),
@@ -539,28 +572,36 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     trimmer: code ? cleanTrimmer(readField(row, 'trimmer')) : null,
   };
 }
+// Alias fence: alias carries the earliest identical row code and
+// link, names its target, zero extra booking calls. Alias chain,
+// alias to empty, alias to a later row and alias with a different
+// code refuse by stripping the alias code, never by inventing one.
+export function fenceAliases(rows) {
+  const byCat = new Map(rows.map((r, i) => [r.category, { row: r, i }]));
+  return rows.map((row, i) => {
+    if (row.status !== 'alias') return row;
+    const target = byCat.get(row.aliasOf);
+    const lawful = target && target.i < i && target.row.code
+      && target.row.status !== 'alias' && row.code === target.row.code;
+    if (lawful) return { ...row, loadUrl: sportyBetLoadUrl(row.code),
+      bookmaker: 'SportyBet', legs: row.legs || target.row.legs };
+    return { ...row, code: null, loadUrl: null, bookmaker: null,
+      legs: 0, combinedOdds: null, status: 'empty',
+      label: 'Alias refused: target must be an earlier booked row with the same code. No code or link is shown.' };
+  });
+}
 // Feeling Lucky rebuilt one way everywhere: shape valid code
 // plus exact link rebuilt from that code, label naming that
 // code, or codeless with no link. A forged link, markup label,
 // or script link has no field to ride in.
 export function cleanFeelingLucky(row) {
   if (!row || typeof row !== 'object') return null;
-  const rawCode = readField(row, 'code');
-  const code = validBookingCode(rawCode);
-  const loadUrl = sportyBetLoadUrl(code);
+  // Feeling Lucky is WhatsApp only. It hard refuses code, link
+  // and legs on every dashboard surface, whatever arrived.
   return {
-    code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
-    linkStatus: linkStatusFor(rawCode, recordedLinks(row),
-      readField(row, 'linkStatus')),
-    legs: boundLegs(readField(row, 'legs')),
-    combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
-      ?? readField(row, 'totalOdds')) : null,
-    status: code ? 'booked' : 'empty',
-    label: code
-      ? `Feeling Lucky: ${code}. Once daily, never invented.`
-      : (rawCode ? INVALID_CODE_LABEL
-        : boundLabel(readField(row, 'label'),
-          'Feeling Lucky: no code issued on this board. Once daily, never invented.')),
+    code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code',
+    legs: 0, combinedOdds: null, status: 'whatsapp_only',
+    label: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.',
   };
 }
 export function unknownCategoryRow(entry) {
@@ -615,8 +656,8 @@ export function unknownCategoryRow(entry) {
     category, name, layer: def51?.layer ?? null, code: null, legs: 0,
     status: 'unknown-stripped',
     label: def51
-      ? `Named in the 51 contract (${def51.layer}) but not a live dashboard row yet. Reported here, never shown with a code.`
-      : 'Unknown category: not in the 51 contract. Reported here, never shown with a code.',
+      ? `Named in the 51 contract (${def51.layer}). Reported here with code stripped because this copy did not arrive as a served row.`
+      : 'Unknown category: not in the 63 contract. Reported here, never shown with a code.',
   };
 }
 export function mergeUnknownRows(existing, found) {
@@ -888,42 +929,109 @@ function cleanLegTuples(legs) {
     };
   });
 }
+// Canonical codes shape: exactly 63 ordered list entries,
+// Featured 12 first plus adopted 51, one primary state per row.
+// A 51 entry adopted list is also accepted for the adopted view.
+// Legacy slug maps still read for boards already emitted today,
+// and normalise to served rows; the list is the shape new emit
+// must produce. Wrong length or unknown state refuses by name.
+export function parseCodesList(rawCodes) {
+  if (!Array.isArray(rawCodes)) return null;
+  const rows = snapshotRows(rawCodes, 128);
+  if (![51, 63].includes(rows.length) || rawCodes.length !== rows.length) {
+    throw new Error(`codes list must carry exactly 63 entries, got ${rawCodes.length}`);
+  }
+  const featured = rows.length === 63 ? rows.slice(0, 12) : [];
+  const adopted = rows.length === 63 ? rows.slice(12) : rows;
+  featured.forEach((entry, i) => {
+    const key = readField(entry, 'category') ?? readField(entry, 'key');
+    const section = readField(entry, 'section');
+    if (section && section !== 'featured12') {
+      throw new Error(`codes list entry ${i} section must be featured12`);
+    }
+    if (key !== FEATURED12_DEFS[i][0]
+        && !(i === 11 && key === 'featured12_signed_final_4')) {
+      throw new Error(`codes list featured entry ${i} must be ${FEATURED12_DEFS[i][0]}`);
+    }
+    if (!normaliseRowState(readField(entry, 'status')
+        ?? readField(entry, 'state'))) {
+      throw new Error(`codes list entry ${i} has unknown row state`);
+    }
+  });
+  adopted.forEach((entry, i) => {
+    const def = resolve51(entry);
+    if (!def || def.category !== BOARD_51_DEFS[i].category) {
+      throw new Error(`codes list adopted entry ${i} must be ${BOARD_51_DEFS[i].category}`);
+    }
+    if (!normaliseRowState(readField(entry, 'status')
+        ?? readField(entry, 'state'))) {
+      throw new Error(`codes list entry ${i} has unknown row state`);
+    }
+  });
+  return { featured, adopted };
+}
 function cleanCodesDoc(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const codes = {};
   const rawCodes = readField(doc, 'codes');
-  if (rawCodes && typeof rawCodes === 'object' && !Array.isArray(rawCodes)) {
-    const { keys: codeKeys, excess } = boundedOwnKeys(rawCodes, 128);
-    if (excess) return null;
-    for (const key of codeKeys) {
-      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-      if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
-      let value = null;
-      try { value = validBookingCode(rawCodes[key]); } catch { value = null; }
-      if (value && !hasField(codes, def[0])) codes[def[0]] = value;
+  let codes;
+  let listAdopted = null;
+  if (Array.isArray(rawCodes)) {
+    const parsed = parseCodesList(rawCodes);
+    listAdopted = parsed.adopted;
+    codes = snapshotRows(rawCodes, 63).map((entry, i) => {
+      const def = i < 12 && rawCodes.length === 63
+        ? null : resolve51(entry);
+      const state = normaliseRowState(readField(entry, 'status')
+        ?? readField(entry, 'state'));
+      const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
+        .includes(state) || readField(entry, 'category') === 'feeling_lucky_whatsapp';
+      return {
+        section: rawCodes.length === 63 && i < 12 ? 'featured12' : 'adopted51',
+        category: def?.category ?? readField(entry, 'category')
+          ?? readField(entry, 'key'),
+        status: state,
+        code: codeless ? null : validBookingCode(readField(entry, 'code')),
+        legs: codeless ? 0 : boundLegs(readField(entry, 'legs')),
+        ...(state === 'alias'
+          ? { aliasOf: safeCategory(readField(entry, 'aliasOf')
+              ?? readField(entry, 'alias_of')) } : {}),
+      };
+    });
+  } else {
+    codes = {};
+    if (rawCodes && typeof rawCodes === 'object') {
+      const { keys: codeKeys, excess } = boundedOwnKeys(rawCodes, 128);
+      if (excess) return null;
+      for (const key of codeKeys) {
+        const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+        if (!def || def[2] === 'retired') continue;
+        let value = null;
+        try { value = validBookingCode(rawCodes[key]); } catch { value = null; }
+        if (value && !hasField(codes, def[0])) codes[def[0]] = value;
+      }
     }
   }
   const slips = [];
   const seen = new Set();
-  for (const slip of snapshotRows(readField(doc, 'slips'), 128)) {
-    if (isOracleNonsenior(slip)) continue;
+  const rawSlips = snapshotRows(readField(doc, 'slips'), 128);
+  const slipSource = rawSlips.length ? rawSlips : (listAdopted ?? []);
+  for (const slip of slipSource) {
     const def = resolveDef(slip);
-    if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;
+    if (!def || def[2] === 'retired') continue;
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     const row = cleanServedRow(slip, { category: def[0], name: def[1] });
-    // Per-slip mint stamp survives the signed bundle allowlist so
-    // the feed can derive codeIssuedAt from it. Bounded timestamp
-    // only; absent or hostile stays absent.
-    const booked = row.code
-      && (!codes[def[0]] || row.code === codes[def[0]])
+    const mapCode = Array.isArray(codes)
+      ? codes.find((c) => c.category === def[0])?.code : codes[def[0]];
+    const booked = row.code && (!mapCode || row.code === mapCode)
       ? boundTimestamp(readField(slip, 'booked_at_utc')) : null;
     if (booked) row.booked_at_utc = booked;
     const tuples = cleanLegTuples(readField(slip, 'legs'))
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
-    slips.push(tuples ? { ...row, legs: tuples } : row);
+    slips.push(tuples && row.code ? { ...row, legs: tuples } : row);
   }
-  const out = { date: boundDate(readField(doc, 'date')), codes, slips };
+  const out = { date: boundDate(readField(doc, 'date')), codes,
+    slips: fenceAliases(slips) };
   for (const f of ['generation_id', 'generationId', 'board_generation']) {
     const v = boundId(readField(doc, f));
     if (v) out[f] = v;
@@ -933,8 +1041,6 @@ function cleanCodesDoc(doc) {
   const universe = boundIds(readField(doc, 'fixture_universe_event_ids'));
   if (universe) out.fixture_universe_event_ids = universe;
   if (readField(doc, 'synthetic') === true) out.synthetic = true;
-  // Featured 12 is canonicalised once at the payload top level
-  // by sanitizeBoardPayload; nested copies never ride along.
   return out;
 }
 function cleanVerdictsDoc(doc) {
@@ -971,8 +1077,9 @@ function cleanVerdictsDoc(doc) {
   return out;
 }
 
-// One fence for every surface: approved user rows only, Overnight moved
-// to its early row, shadow and retired codes dropped and reported.
+// One fence for every surface: all 51 adopted rows serve with
+// their primary state, retired codes dropped and reported,
+// unknown rows named with code stripped.
 export function sanitizeBoardPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('board payload object required');
@@ -985,6 +1092,24 @@ export function sanitizeBoardPayload(payload) {
   // recompute derived views per tier from the fenced rows.
   const out = {};
   if (hasField(payload, 'date')) out.date = boundDate(readField(payload, 'date'));
+  const boardStatus = readField(payload, 'status');
+  if (['published', 'withheld', 'empty', 'unknown'].includes(boardStatus)) {
+    out.status = boardStatus;
+  }
+  const generationOf = (doc) => boundId(readField(doc, 'generation_id')
+    ?? readField(doc, 'generationId') ?? readField(doc, 'board_generation'));
+  const generations = [generationOf(payload),
+    generationOf(readField(payload, 'codes')),
+    generationOf(readField(payload, 'verdicts'))].filter(Boolean);
+  if (new Set(generations).size > 1) {
+    throw new Error('board generation mismatch: mixed generation board refuses');
+  }
+  if (generations[0]) out.generation_id = generations[0];
+  const dates = [out.date, boundDate(readField(readField(payload, 'codes'), 'date')),
+    boundDate(readField(readField(payload, 'verdicts'), 'date'))].filter(Boolean);
+  if (new Set(dates).size > 1) {
+    throw new Error('board date mismatch: mixed date board refuses');
+  }
   if (hasField(payload, 'generatedAt')) {
     out.generatedAt = boundTimestamp(readField(payload, 'generatedAt'));
   }
@@ -1037,15 +1162,13 @@ export function sanitizeBoardPayload(payload) {
   // reported, unknown named with code stripped.
   const fenceRows = (rows, collect) => {
     for (const row of snapshotRows(rows, 512)) {
-      if (isOracleNonsenior(row)) { unknown.push(row); continue; }
       const def = resolveDef(row);
       if (!def) { unknown.push(row); continue; }
-      if (def[2] === 'shadow') { shadow.push(row); continue; }
       if (def[2] === 'retired') { retired.push(row); continue; }
       const cleanRow = cleanServedRow(row,
         { category: def[0], name: def[1] });
-      if (def[2] === 'early') { early = early ?? cleanRow; continue; }
-      if (def[2] === 'free-trial') { trial = trial ?? cleanRow; continue; }
+      if (def[2] === 'early') early = early ?? cleanRow;
+      if (def[2] === 'free-trial') trial = trial ?? cleanRow;
       collect(cleanRow);
     }
   };
@@ -1054,7 +1177,7 @@ export function sanitizeBoardPayload(payload) {
     seen.add(cleanRow.category);
     categories.push(cleanRow);
   });
-  out.categories = categories;
+  out.categories = fenceAliases(categories);
   if (hasField(payload, 'slips')) {
     const slips = [];
     const slipSeen = new Set();
@@ -1063,7 +1186,7 @@ export function sanitizeBoardPayload(payload) {
       slipSeen.add(cleanRow.category);
       slips.push(cleanRow);
     });
-    out.slips = slips;
+    out.slips = fenceAliases(slips);
   }
   // A preexisting early or trial row gets the same allowlist
   // rebuild as a category row, so a hostile code or alias
@@ -1077,6 +1200,21 @@ export function sanitizeBoardPayload(payload) {
   }
   if (hasField(payload, 'feelingLucky')) {
     out.feelingLucky = cleanFeelingLucky(readField(payload, 'feelingLucky'));
+  }
+  if (out.status === 'withheld') {
+    const strip = (row) => row ? { ...row, code: null, loadUrl: null,
+      bookmaker: null, legs: 0, combinedOdds: null, status: 'empty',
+      label: 'Board withheld: no code is served on any tier.' } : row;
+    out.categories = out.categories.map(strip);
+    if (out.slips) out.slips = out.slips.map(strip);
+    out.earlyOvernight = strip(out.earlyOvernight);
+    if (out.freeTrialSlip) out.freeTrialSlip = strip(out.freeTrialSlip);
+    if (out.codes) out.codes = { ...out.codes,
+      codes: Array.isArray(out.codes.codes)
+        ? out.codes.codes.map((c) => ({ ...c, code: null, legs: 0 }))
+        : {}, slips: (out.codes.slips ?? []).map(strip) };
+    if (out.featured12) out.featured12 = emptyFeatured12('withheld');
+    if (out.feelingLucky) out.feelingLucky = cleanFeelingLucky(null);
   }
   out.unknownRows = mergeUnknownRows(readField(payload, 'unknownRows'), unknown);
   out.shadowStripped = mergeStripped(
@@ -1092,88 +1230,123 @@ export const BOOKMAKER_WALL = Object.freeze([
 const lagosDate = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
 
 export function boardFromCodes(codesJson, { selections = [], feelingLucky = null, earlyReport = null } = {}) {
-  // Lane 4859: date and codes read through the guarded field
-  // reader, so a throwing getter gives the named refusal
-  // below, never its own trap error.
-  // Lane 4877: date bounded like every other served date, so
-  // markup, huge, or object dates refuse by name instead of
-  // echoing into the board and the freshness label. An array
-  // codes value refuses by name too, never unknown rows.
   const date = boundDate(readField(codesJson, 'date'));
   const codes = readField(codesJson, 'codes');
-  if (!date || !codes || typeof codes !== 'object'
-      || Array.isArray(codes)) {
+  if (!date || !codes || typeof codes !== 'object') {
     throw new Error('codesJson with date and codes required');
   }
+  const generation = boundId(readField(codesJson, 'generation_id')
+    ?? readField(codesJson, 'generationId')
+    ?? readField(codesJson, 'board_generation'));
   const slipById = new Map();
   const present = new Map();
   const unknown = [];
+  let featuredRaw = readField(codesJson, 'featured12');
+  const codeById = new Map();
+  const entryById = new Map();
+  if (Array.isArray(codes)) {
+    const parsed = parseCodesList(codes);
+    if (parsed.featured.length) {
+      featuredRaw = { slips: parsed.featured.map((entry, i) => ({
+        key: FEATURED12_DEFS[i][0],
+        status: normaliseRowState(readField(entry, 'status')
+          ?? readField(entry, 'state')) === 'booked' ? 'BOOKED'
+          : normaliseRowState(readField(entry, 'status')
+            ?? readField(entry, 'state')) === 'short' ? 'SHORT_SHIPPED'
+            : normaliseRowState(readField(entry, 'status')
+              ?? readField(entry, 'state')) === 'named-exception'
+              ? 'UNAVAILABLE' : 'EMPTY',
+        code: readField(entry, 'code'), legs: readField(entry, 'legs'),
+        combinedOdds: readField(entry, 'combinedOdds')
+          ?? readField(entry, 'combined_odds'),
+        label: readField(entry, 'label') ?? readField(entry, 'reason'),
+      })) };
+    }
+    for (const entry of parsed.adopted) {
+      const def = resolveDef(entry);
+      present.set(def[0], def);
+      entryById.set(def[0], entry);
+      if (readField(entry, 'code')) codeById.set(def[0], readField(entry, 'code'));
+      if (!slipById.has(def[0])) slipById.set(def[0], entry);
+    }
+  } else {
+    const { keys: codeKeys, excess: codesExcess } =
+      boundedOwnKeys(codes, 512);
+    if (codesExcess) throw new Error('codesJson has too many codes entries');
+    for (const key of codeKeys) {
+      const code = readField(codes, key);
+      const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+      if (!def) { unknown.push({ category: key, name: key }); continue; }
+      present.set(def[0], def);
+      if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+    }
+  }
   for (const slip of snapshotRows(readField(codesJson, 'slips'), 512)) {
-    if (isOracleNonsenior(slip)) { unknown.push(slip); continue; }
+    const slipGen = boundId(readField(slip, 'generation_id')
+      ?? readField(slip, 'generationId'));
+    if (generation && slipGen && slipGen !== generation) {
+      throw new Error('board generation mismatch: slip generation differs from codes generation');
+    }
     const def = resolveDef(slip);
     if (!def) { unknown.push(slip); continue; }
     present.set(def[0], def);
-    if (!slipById.has(def[0])) slipById.set(def[0], slip);
-  }
-  const codeById = new Map();
-  // Lane 4859: codes entries read by guarded keys, capped like
-  // every served container. An ownKeys trap fails closed to no
-  // map codes, slips still serve, and one throwing value
-  // getter drops only its own entry. Lane 4877: keys past the
-  // cap refuse by name, never a silent codeless shrink.
-  const { keys: codeKeys, excess: codesExcess } =
-    boundedOwnKeys(codes, 512);
-  if (codesExcess) {
-    throw new Error('codesJson has too many codes entries');
-  }
-  for (const key of codeKeys) {
-    const code = readField(codes, key);
-    if (key.trim() === 'NONSENIOR') { unknown.push({ category: key, name: key }); continue; }
-    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
-    if (!def) { unknown.push({ category: key, name: key }); continue; }
-    present.set(def[0], def);
-    if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+    if (!slipById.has(def[0])
+        || readField(slip, 'legs') !== undefined) slipById.set(def[0], slip);
   }
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category);
+    const entry = entryById.get(category);
     const snap = snapRow(slip);
     const rawCode = validBookingCode(readField(slip, 'code'))
       ?? validBookingCode(codeById.get(category))
       ?? readField(slip, 'code') ?? codeById.get(category) ?? null;
     return cleanServedRow({
       category, name: snap.display_name ?? snap.name, code: rawCode,
+      status: readField(slip, 'status') ?? readField(slip, 'state')
+        ?? readField(entry, 'status') ?? readField(entry, 'state')
+        ?? (rawCode ? 'booked' : 'empty'),
+      aliasOf: readField(slip, 'aliasOf') ?? readField(slip, 'alias_of')
+        ?? readField(entry, 'aliasOf') ?? readField(entry, 'alias_of'),
       loadUrl: readField(slip, 'loadUrl'),
       load_url: readField(slip, 'load_url'),
-      // Lane 4848: forward the slip own recordedLinks too, so a
-      // forged entry cannot hide beside a canonical loadUrl.
       recordedLinks: [...recordedLinks(slip),
         readField(readField(codesJson, 'loadUrls'), category),
         readField(readField(codesJson, 'load_urls'), category),
       ],
       linkStatus: readField(slip, 'linkStatus'),
-      legs: readField(slip, 'legs'),
+      legs: readField(slip, 'legs') ?? readField(entry, 'legs'),
       combinedOdds: readField(slip, 'combined_odds')
-        ?? readField(slip, 'combinedOdds'),
-      label: category === 'lottery_ticket'
-        ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
+        ?? readField(slip, 'combinedOdds')
+        ?? readField(entry, 'combinedOdds'),
+      label: readField(slip, 'label') ?? readField(entry, 'label')
+        ?? (category === 'lottery_ticket'
+          ? 'Lottery ticket: long slip, honest hit rate is low.' : null),
+      reason: readField(slip, 'reason') ?? readField(entry, 'reason'),
+      trimmer: readField(slip, 'trimmer'),
     }, { category, name: approvedName });
   };
-  const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  const categories = fenceAliases(BOARD_51_DEFS.map(
+    (d) => rowFor([d.category, d.name])));
+  const byCat = new Map(categories.map((r) => [r.category, r]));
   const synthetic = readField(codesJson, 'synthetic') === true;
   return {
     date, generatedAt: boundTimestamp(
       readField(codesJson, 'generated_at_utc')),
+    generation_id: generation,
     synthetic,
     codeLabel: synthetic
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     categories,
+    slips: categories,
+    featured12: canonicalFeatured12(featuredRaw),
     unknownRows: mergeUnknownRows([], unknown),
-    freeTrialSlip: rowFor(FREE_TRIAL_DEF),
-    earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
-    shadowStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'shadow')
-      .map(([category, name]) => ({ category, name })), 'shadow'),
-    retiredStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'retired')
+    freeTrialSlip: byCat.get('three_odds'),
+    earlyOvernight: present.has(EARLY_DEF[0])
+      ? byCat.get('overnight') : null,
+    shadowStripped: [],
+    retiredStripped: mergeStripped([], [...present.values()]
+      .filter((d) => d[2] === 'retired')
       .map(([category, name]) => ({ category, name })), 'retired'),
     selections: snapshotRows(selections, 2000)
       .map(cleanSelection).filter(Boolean),
@@ -1184,15 +1357,12 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 }
 
 // Dashboard 51 surface: exactly the contract rows, in layer
-// order, every row with a state a user can read. Only a live
-// coded row already served to this tier carries a code, and its
-// SportyBet link is rebuilt from that code. Empty, short, alias
-// without a code, shadow, retired, unknown and not yet live
-// rows print their reason with no code and
-// no link, never padded and never invented. Tier fencing holds
-// exactly as today until the layer and tier table lands: Free
-// Trial names locked except the one revealed 3 odds slip passed
-// in explicitly, Overnight code Odogwu only.
+// order, every row with one primary state a user can read.
+// Booked, alias and short rows carry code and rebuilt link.
+// Lawful empty, named exception, locked and unknown rows print
+// their reason with no code and no link, never padded. Every
+// paid tier sees all rows; Free Trial locked except the one
+// revealed 3 odds slip; Overnight Odogwu only.
 const SHADOW_IDS = new Set(SHADOW_DEFS.map(([id]) => id));
 export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null } = {}) {
   const rowsOf = (value) => snapshotRows(value, 512);
@@ -1224,12 +1394,6 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       return { ...base, status: 'locked',
         label: 'Overnight is an early Odogwu row only.' };
     }
-    // Peter, 1 Jan 2027: NONSENIOR and TOP39_PRICE_ONLY book
-    // with exact reload; no print-only dashboard row remains.
-    if (SHADOW_IDS.has(def.category)) {
-      return { ...base, status: 'shadow-stripped',
-        label: 'Shadow category: stripped before signing, reported here, never counted or shown with a code.' };
-    }
     const source = def.category === 'three_odds'
       ? (tier === 'free-trial' ? freeTrialSlip : trialRow)
       : def.category === 'overnight' ? earlyRow : live.get(def.category);
@@ -1242,7 +1406,14 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
-        return { ...base, status: 'booked', code,
+        const claimed = normaliseRowState(readField(source, 'status')
+          ?? readField(source, 'state'));
+        return { ...base,
+          status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
+          ...(claimed === 'alias'
+            ? { aliasOf: safeCategory(readField(source, 'aliasOf')
+                ?? readField(source, 'alias_of')) } : {}),
+          code,
           bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
           linkStatus: linkStatusFor(code, recordedLinks(source),
             readField(source, 'linkStatus')), legs,
@@ -1256,16 +1427,19 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       return { ...base,
         linkStatus: linkStatusFor(code, recordedLinks(source),
           readField(source, 'linkStatus')),
-        status: ['empty', 'short', 'alias'].includes(status) ? status : 'empty',
+        status: code ? 'empty'
+          : (['lawful-empty', 'named-exception', 'locked', 'empty']
+            .includes(normaliseRowState(status))
+            ? normaliseRowState(status) : 'empty'),
         label: code ? INVALID_CODE_LABEL
           : boundLabel(readField(source, 'label')
             ?? readField(source, 'shortfall'),
             'Empty today: no clean legs qualified. Ships empty, never padded.') };
     }
     if (unknown.has(def.category)) {
-      return { ...base, status: 'unknown-stripped',
+      return { ...base, status: 'lawful-empty',
         label: boundLabel(readField(unknown.get(def.category), 'label'),
-          'Named in the 51 contract but not a live dashboard row yet. Reported here, never shown with a code.') };
+          'Empty today: no clean legs qualified. Ships empty, never padded.') };
     }
     if (shadow.has(def.category) || retired.has(def.category)) {
       const kind = shadow.has(def.category) ? 'shadow' : 'retired';
@@ -1274,9 +1448,44 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           ?? retired.get(def.category)), 'label'),
           'Stripped and reported here. Never counted, never shown with a code.') };
     }
-    return { ...base, status: 'not-live',
-      label: `Named in the 51 contract (${def.layer}) but not a live dashboard row yet. Reported here, never shown with a code.` };
+    return { ...base, status: 'lawful-empty',
+      label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
   });
+}
+
+// One ordered 63 row view: Featured 12 first, then adopted 51,
+// bound to the same board. Paid tiers see all 63 codes except
+// Overnight, which stays Odogwu only. Free Trial sees only the
+// revealed 3 odds slip; every other row is locked codeless.
+export function dashboard63Surface(board,
+  { tier = 'jjc', freeTrialSlip = null } = {}) {
+  const featured = tier === 'free-trial'
+    ? emptyFeatured12('free_trial_summary')
+    : cleanFeatured12(readField(board, 'featured12'));
+  const featuredRows = featured.slips.map((slip, i) => ({
+    section: 'featured12', slot: i + 1, category: slip.key,
+    name: slip.name, layer: 'featured12',
+    status: slip.key === 'feeling_lucky_whatsapp'
+      ? 'named-exception'
+      : tier === 'free-trial' ? 'locked'
+        : slip.status === 'BOOKED' ? 'booked'
+          : slip.status === 'SHORT_SHIPPED' ? 'short'
+            : slip.status === 'UNAVAILABLE' ? 'named-exception'
+              : 'lawful-empty',
+    code: tier === 'free-trial' ? null : slip.code,
+    bookmaker: tier === 'free-trial' ? null
+      : slip.code ? 'SportyBet' : null,
+    loadUrl: tier === 'free-trial' ? null : slip.loadUrl,
+    linkStatus: tier === 'free-trial' ? 'no_code' : slip.linkStatus,
+    legs: tier === 'free-trial' ? 0 : slip.legsCount,
+    combinedOdds: tier === 'free-trial' ? null : slip.combinedOdds,
+    label: slip.shortfallReason
+      ?? (slip.code ? 'Booked.' : 'Empty today: ships empty, never padded.'),
+    lottery: slip.key === 'lottery_ticket', trimmer: null,
+  }));
+  const adopted = dashboard51Surface(board, { tier, freeTrialSlip })
+    .map((row) => ({ section: 'adopted51', ...row }));
+  return [...featuredRows, ...adopted];
 }
 
 export const fingerprint = (payload) =>
@@ -1290,35 +1499,61 @@ const parseTime = (v, field) => {
   return ms;
 };
 function checkRow(c) {
-  if (c.status === 'booked') {
-    if (!isText(c.code)) throw new Error(`booked category ${c.name} has empty code`);
-    if (!Number.isInteger(c.legs) || c.legs < 1)
+  const status = normaliseRowState(c.status);
+  if (!status) throw new Error(`category ${c.name} has unknown status ${c.status}`);
+  if (['booked', 'short'].includes(status)) {
+    if (!validBookingCode(c.code)) {
+      throw new Error(`booked category ${c.name} has empty code`);
+    }
+    if (!Number.isInteger(c.legs) || c.legs < 0) {
       throw new Error(`booked category ${c.name} has no legs`);
-  } else if (c.status === 'empty') {
-    if (c.code !== null || c.legs !== 0)
-      throw new Error(`empty category ${c.name} must carry code null and legs 0`);
-  } else {
-    throw new Error(`category ${c.name} has unknown status ${c.status}`);
+    }
+  } else if (status === 'alias') {
+    if (!validBookingCode(c.code) || !c.aliasOf) {
+      throw new Error(`alias category ${c.name} needs code and aliasOf`);
+    }
+  } else if (c.code !== null && c.code !== undefined || c.legs !== 0) {
+    throw new Error(`empty category ${c.name} must carry code null and legs 0`);
   }
 }
 function validatePayload(p) {
   if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.date ?? '')
       || Number.isNaN(Date.parse(p.date))
-      || new Date(p.date).toISOString().slice(0, 10) !== p.date)
+      || new Date(p.date).toISOString().slice(0, 10) !== p.date) {
     throw new Error('bundle payload needs a real YYYY-MM-DD date');
+  }
   if (!Array.isArray(p.categories)) throw new Error('bundle payload needs categories');
   if (!Array.isArray(p.selections)) throw new Error('bundle payload needs selections array');
-  for (const s of p.selections)
+  for (const s of p.selections) {
     if (!isText(s?.rationale)) throw new Error('selection missing rationale');
+  }
   const ids = p.categories.map((c) => c.category);
-  const approved = CATEGORY_DEFS.map((c) => c.category);
-  if (ids.length !== approved.length
-      || approved.some((id) => ids.filter((x) => x === id).length !== 1))
-    throw new Error('bundle payload must carry the approved 13 categories, each once');
+  const adopted = BOARD_51_DEFS.map((c) => c.category);
+  const legacy = CATEGORY_DEFS.map((c) => c.category);
+  const exact = (expected) => ids.length === expected.length
+    && expected.every((id, i) => ids[i] === id);
+  const legacySet = ids.length === legacy.length
+    && legacy.every((id) => ids.filter((x) => x === id).length === 1);
+  if (!exact(adopted) && !legacySet && ids.length !== 63) {
+    throw new Error('bundle payload must carry the adopted 51 categories in order, or the legacy 13');
+  }
+  if (ids.length === 63) {
+    const adoptedIds = ids.slice(12);
+    if (!adopted.every((id, i) => adoptedIds[i] === id)) {
+      throw new Error('bundle payload 63 rows must end with adopted 51 in order');
+    }
+  }
   for (const c of p.categories) checkRow(c);
+  const aliasRows = fenceAliases(p.categories);
+  aliasRows.forEach((row, i) => {
+    if (p.categories[i].status === 'alias' && row.status !== 'alias') {
+      throw new Error(`alias category ${row.name} refused`);
+    }
+  });
   if (p.earlyOvernight) checkRow(p.earlyOvernight);
-  if (p.feelingLucky?.code != null && !isText(p.feelingLucky.code))
-    throw new Error('feeling lucky code is empty');
+  if (p.feelingLucky?.code != null) {
+    throw new Error('feeling lucky must never carry a code on the dashboard');
+  }
 }
 
 export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt, now }) {
@@ -1423,6 +1658,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
       featured12: emptyFeatured12('free_trial_summary'),
       board51: dashboard51Surface(board,
         { tier: 'free-trial', freeTrialSlip: revealed }),
+      board63: dashboard63Surface(board,
+        { tier: 'free-trial', freeTrialSlip: revealed }),
       slips: revealed ? [{ category: 'three_odds',
         name: safeDisplayName(revealed.name, '3 odds'),
         code: validBookingCode(revealed.code), bookmaker: 'SportyBet',
@@ -1434,15 +1671,22 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         label: 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears.' }] : [] };
   }
   const clean = sanitizeBoardPayload(board);
-  const paidCategories = clean.categories;
+  const paidCategories = clean.categories.filter(
+    (c) => tier === 'odogwu' || c.category !== 'overnight');
   const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
   const threeOdds = clean.freeTrialSlip?.category === 'three_odds'
     && validBookingCode(clean.freeTrialSlip?.code) ? clean.freeTrialSlip : null;
-  const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
-    ...(overnight ? [overnight] : [])];
+  const slipByCat = new Map();
+  for (const row of [...paidCategories,
+    ...(threeOdds ? [threeOdds] : []),
+    ...(overnight ? [overnight] : [])]) {
+    if (!slipByCat.has(row.category)) slipByCat.set(row.category, row);
+  }
+  const slipRows = [...slipByCat.values()];
   const rm = { ...base, categories: structuredClone(paidCategories),
     featured12: clean.featured12 ?? cleanFeatured12(null),
     board51: dashboard51Surface(clean, { tier }),
+    board63: dashboard63Surface(clean, { tier }),
     slips: slipRows.filter((c) => validBookingCode(c.code)).map((c) => ({
       category: c.category, name: safeDisplayName(c.name,
         BOARD_51_DEFS.find((d) => d.category === c.category)?.name ?? c.category),
@@ -1479,6 +1723,7 @@ export function dashboardView(board, tier, { now, history = [], freeTrialSlip = 
     today: { date: rm.date, freshness: rm.freshness, pick: rm.pick ?? null, categories: rm.categories ?? [] },
     featured12: rm.featured12,
     board51: rm.board51 ?? [],
+    board63: rm.board63 ?? [],
     slips: rm.slips,
     feelingLucky: rm.feelingLucky ?? null,
     history: history.map((h) => ({ ...h, hitRate: h.settled ? h.hits / h.settled : null })),

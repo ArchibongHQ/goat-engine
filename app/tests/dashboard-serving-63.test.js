@@ -1,0 +1,189 @@
+// Dashboard serving layer: all 63 emitted rows serve, no strip
+// unknown for contract rows. Peter 1 Jan 2027: every paid tier
+// sees all 63, Free Trial revealed 3 odds slip only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import {
+  BOARD_51_DEFS, FEATURED12_DEFS, boardFromCodes, dashboard51Surface,
+  dashboard63Surface, sanitizeBoardPayload, signBundle, tierReadModel,
+} from '../board-product/src/index.js';
+import { boardForTier } from '../public-app/board-feed.mjs';
+
+const codeFor = (i) => `T${String(i).padStart(5, '0')}`;
+const featuredEntries = () => FEATURED12_DEFS.map(([key], i) => ({
+  section: 'featured12', category: key, slot: i + 1,
+  status: key === 'feeling_lucky_whatsapp' ? 'named-exception' : 'booked',
+  code: key === 'feeling_lucky_whatsapp' ? null : codeFor(100 + i),
+  legs: key === 'feeling_lucky_whatsapp' ? 0 : 3, combinedOdds: 4.5,
+}));
+const adoptedEntries = () => BOARD_51_DEFS.map((d, i) => ({
+  section: 'adopted51', category: d.category, name: d.name,
+  status: 'booked', code: codeFor(i), legs: 3, combinedOdds: 4.5,
+}));
+const codes63 = () => ({
+  date: '2027-01-01', generation_id: 'gen-1',
+  codes: [...featuredEntries(), ...adoptedEntries()],
+  slips: adoptedEntries(),
+});
+
+test('1 booked NONSENIOR and TOP39 survive every serving path', () => {
+  const board = boardFromCodes(codes63());
+  for (const cat of ['NONSENIOR', 'TOP39_PRICE_ONLY']) {
+    const row = board.categories.find((r) => r.category === cat);
+    assert.equal(row.status, 'booked', cat);
+    assert.ok(row.code && row.loadUrl.includes(row.code), cat);
+    assert.equal(row.layer, 'oracle-native', cat);
+  }
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: adoptedEntries(), codes: codes63() });
+  assert.ok(clean.categories.some((r) => r.category === 'NONSENIOR' && r.code));
+  assert.ok(clean.codes.slips.some((r) => r.category === 'TOP39_PRICE_ONLY' && r.code));
+  const surface = dashboard51Surface(board, { tier: 'jjc' });
+  assert.ok(surface.find((r) => r.category === 'NONSENIOR').code);
+  assert.ok(surface.find((r) => r.category === 'TOP39_PRICE_ONLY').code);
+});
+
+test('2 all 51 adopted plus featured 12 read as one ordered 63 view', () => {
+  const board = boardFromCodes(codes63());
+  assert.equal(board.categories.length, 51);
+  const rows = dashboard63Surface(board, { tier: 'jjc' });
+  assert.equal(rows.length, 63);
+  assert.deepEqual(rows.slice(12).map((r) => r.category),
+    BOARD_51_DEFS.map((d) => d.category));
+  assert.ok(rows.slice(0, 11).every((r) => r.code && r.loadUrl));
+  assert.equal(rows[11].code, null);
+  assert.ok(rows.slice(12).every((r) => r.code || r.category === 'overnight'));
+});
+
+test('3 alias carries earliest code, chain and empty alias refuse', () => {
+  const entries = adoptedEntries();
+  entries[1] = { ...entries[1], status: 'alias', aliasOf: entries[0].category,
+    code: entries[0].code };
+  const board = boardFromCodes({ date: '2027-01-01', codes: entries, slips: entries });
+  const alias = board.categories[1];
+  assert.equal(alias.status, 'alias');
+  assert.equal(alias.aliasOf, entries[0].category);
+  assert.equal(alias.code, entries[0].code);
+  const bad = adoptedEntries();
+  bad[0] = { ...bad[0], status: 'empty', code: null, legs: 0 };
+  bad[1] = { ...bad[1], status: 'alias', aliasOf: bad[0].category, code: codeFor(9) };
+  bad[2] = { ...bad[2], status: 'alias', aliasOf: bad[1].category, code: codeFor(9) };
+  const refused = boardFromCodes({ date: '2027-01-01', codes: bad, slips: bad });
+  assert.equal(refused.categories[1].code, null);
+  assert.equal(refused.categories[2].code, null);
+});
+
+test('4 lawful empty short and named exception carry no invented code', () => {
+  const entries = adoptedEntries();
+  entries[0] = { ...entries[0], status: 'lawful-empty', code: null, legs: 0,
+    label: 'Lawful empty: no clean legs qualified.' };
+  entries[1] = { ...entries[1], status: 'named-exception', code: null, legs: 0,
+    label: 'Named exception: player shots census only.' };
+  entries[2] = { ...entries[2], status: 'short', label: 'Short: achieved 2.10, shortfall printed.' };
+  const board = boardFromCodes({ date: '2027-01-01', codes: entries, slips: entries });
+  assert.equal(board.categories[0].status, 'lawful-empty');
+  assert.equal(board.categories[0].code, null);
+  assert.equal(board.categories[1].status, 'named-exception');
+  assert.equal(board.categories[1].loadUrl, null);
+  assert.equal(board.categories[2].status, 'short');
+  assert.ok(board.categories[2].code);
+});
+
+test('5 forged link markup and hostile getter fail closed', () => {
+  const row = { category: 'STATS_BEST', name: '<script>alert(1)</script>',
+    code: 'ABC123', legs: 3, status: 'booked',
+    loadUrl: 'javascript:alert(1)' };
+  Object.defineProperty(row, 'label', { get() { throw new Error('boom'); } });
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', categories: [row] });
+  assert.equal(clean.categories[0].loadUrl,
+    'https://www.sportybet.com/ng/?shareCode=ABC123');
+  assert.ok(!JSON.stringify(clean).includes('<script>'));
+  assert.ok(!JSON.stringify(clean).includes('javascript:'));
+});
+
+test('6 feeling lucky with a code refuses on every surface', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'feeling_lucky', code: 'ABC123', legs: 3 }],
+    featured12: { slips: [{ key: 'feeling_lucky_whatsapp',
+      status: 'BOOKED', code: 'ABC123', legs: [{ fixture: 'A v B',
+        market: 'Over 1.5', outcome: 'Over', odds: 1.5 }] }] } });
+  assert.ok(!JSON.stringify(clean).includes('ABC123'));
+  const rows = dashboard63Surface(boardFromCodes(codes63()), { tier: 'odogwu' });
+  assert.equal(rows[11].code, null);
+  assert.equal(rows[11].legs, 0);
+});
+
+test('7 paid tiers see all 63, free trial revealed slip only, overnight odogwu', () => {
+  const board = boardFromCodes(codes63());
+  for (const tier of ['jjc', 'obong-owo', 'odogwu']) {
+    const rm = tierReadModel(board, tier, { now: '2027-01-01T08:00:00Z' });
+    assert.equal(rm.board63.length, 63, tier);
+    assert.ok(rm.board63.slice(12).filter((r) => r.code).length >= 50, tier);
+  }
+  const jjc = tierReadModel(board, 'jjc', { now: '2027-01-01T08:00:00Z' });
+  assert.equal(jjc.board63.find((r) => r.category === 'overnight').status, 'locked');
+  const trial = tierReadModel(board, 'free-trial',
+    { now: '2027-01-01T08:00:00Z',
+      freeTrialSlip: { category: 'three_odds', code: codeFor(25), legs: 3 } });
+  assert.deepEqual(trial.slips.map((s) => s.category), ['three_odds']);
+  assert.ok(trial.board63.filter((r) => r.code)
+    .every((r) => r.category === 'three_odds'));
+});
+
+test('8 stale mixed generation and withheld board serve no code', () => {
+  assert.throws(() => boardFromCodes({ ...codes63(), date: '2027-01-01',
+    slips: adoptedEntries().map((r) => ({ ...r, generation_id: 'gen-2' })) }),
+  /generation/);
+  const withheld = boardForTier({ status: 'withheld',
+    slips: adoptedEntries() }, 'odogwu');
+  assert.ok(!JSON.stringify(withheld).includes(codeFor(0)));
+});
+
+test('9 codes list shape is canonical, wrong lengths refuse by name', () => {
+  const doc = codes63();
+  assert.equal(boardFromCodes(doc).categories.length, 51);
+  assert.throws(() => boardFromCodes({ date: '2027-01-01',
+    codes: doc.codes.slice(0, 62), slips: [] }), /63/);
+  assert.throws(() => boardFromCodes({ date: '2027-01-01',
+    codes: [...doc.codes, doc.codes[0]], slips: [] }), /63/);
+  const badState = codes63();
+  badState.codes[12] = { ...badState.codes[12], status: 'mystery' };
+  assert.throws(() => boardFromCodes(badState), /state|status/);
+});
+
+test('10 exact NONSENIOR and lower nonsenior serve as different rows', () => {
+  const board = boardFromCodes(codes63());
+  const upper = board.categories.find((r) => r.category === 'NONSENIOR');
+  const lower = board.categories.find((r) => r.category === 'nonsenior');
+  assert.ok(upper.code && lower.code && upper.code !== lower.code);
+  assert.equal(upper.layer, 'oracle-native');
+  assert.equal(lower.layer, 'goat-optional');
+});
+
+test('11 display naming pinned to the 51 contract', () => {
+  const board = boardFromCodes(codes63());
+  assert.equal(board.categories.find((r) => r.category === 'steady_2').name,
+    'Double Pick');
+  assert.equal(board.categories.find((r) => r.category === 'corners_10').name,
+    'Corners Rush 10');
+});
+
+test('12 signed bundle and feed readback parity for 63 rows', () => {
+  const board = boardFromCodes(codes63());
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const envelope = signBundle({
+    payload: { date: '2027-01-01', categories: board.categories,
+      selections: [], featured12: board.featured12, codes: codes63() },
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    keyId: 'test-key', sequence: 1,
+    issuedAt: '2027-01-01T08:00:00Z', expiresAt: '2027-01-02T08:00:00Z',
+  });
+  assert.equal(envelope.payload.categories.length, 51);
+  const feed = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: board.categories, featured12: board.featured12,
+    freeTrialSlip: board.freeTrialSlip, earlyOvernight: board.earlyOvernight,
+    fixtures: [], counts: {} }, 'jjc');
+  assert.equal(feed.board63.length, 63);
+  assert.ok(feed.board63.find((r) => r.category === 'TOP39_PRICE_ONLY').code);
+});

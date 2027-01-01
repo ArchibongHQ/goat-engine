@@ -56,7 +56,7 @@ test('hardening: whitespace code, early Overnight, selections, category set reje
   const p3 = baseBoard(); delete p3.selections;
   assert.throws(() => sign(p3), /selections/);
   const p4 = baseBoard(); p4.categories = p4.categories.slice(0, 1);
-  assert.throws(() => sign(p4), /13 categories/);
+  assert.throws(() => sign(p4), /adopted 51 categories in order/);
   const p5 = baseBoard();
   p5.selections = [{ fixtureId: 'sr:match:1', rationale: '   ' }];
   assert.throws(() => sign(p5), /rationale/);
@@ -119,7 +119,7 @@ test('gate: legs with empty or whitespace code reject, slip named, no envelope',
       recordPath: join(dir, 'bundle_publish_record.json'),
       codesJson: codesJson([{ category: 'steady_2', name: 'Steady 2', code, legs: [{}, {}] }]) });
     assert.equal(out.published, false);
-    assert.match(out.record.reasons.join(' '), /Steady 2/);
+    assert.match(out.record.reasons.join(' '), /Double Pick: 2 legs with empty code/);
     assert.equal(readFileSync(envelopePath, 'utf8'), 'previous\n');
   }
   const zero = gate({ codesJson: codesJson([
@@ -175,7 +175,7 @@ test('gate variant: category steady2 and STEADY_2 with legs and empty code rejec
     const { dir, store, out } = gateIn({ codesJson: codesJson([
       { category, code: '', legs: [{}, {}] }]) });
     assert.equal(out.published, false, category);
-    assert.match(out.record.reasons.join(' '), /Steady 2: 2 legs with empty code/);
+    assert.match(out.record.reasons.join(' '), /Double Pick: 2 legs with empty code/);
     assert.equal(out.record.gate_result, 'rejected');
     assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
     assert.equal(store.readLastSequence(), 0);
@@ -187,7 +187,7 @@ test('gate variant: display name Steady2 with legs and whitespace code rejects',
     date: '2026-12-19', synthetic: true, codes: {},
     slips: [{ name: 'Steady2', code: '   ', legs: [{}, {}] }] } });
   assert.equal(out.published, false);
-  assert.match(out.record.reasons.join(' '), /Steady 2: 2 legs with empty code/);
+  assert.match(out.record.reasons.join(' '), /Double Pick: 2 legs with empty code/);
   assert.equal(out.record.gate_result, 'rejected');
   assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
   assert.equal(store.readLastSequence(), 0);
@@ -203,17 +203,27 @@ test('gate variant: early over-night with legs and empty code rejects', () => {
   assert.equal(store.readLastSequence(), 0);
 });
 
-test('gate variant: stripped shadow and retired spellings do not block', () => {
+test('gate variant: retired spelling does not block, adopted xg_10 empty code blocks', () => {
   const { out } = gateIn({ codesJson: codesJson([
     { category: 'steady_2', name: 'Steady 2', code: 'TEST40', legs: [{}, {}] },
-    { category: 'xg10', code: '', legs: [{}, {}] },
     { category: 'hundred_odds', code: '', legs: [{}, {}] }]) });
   assert.equal(out.published, true);
-  assert.ok(out.record.stripped.includes('xG 10'));
+  assert.ok(!out.record.stripped.includes('xG 10'));
   assert.ok(out.record.stripped.includes('100 odds'));
-  for (const row of [...out.envelope.payload.shadowStripped,
-    ...out.envelope.payload.retiredStripped])
+  assert.deepEqual(out.envelope.payload.shadowStripped, []);
+  for (const row of out.envelope.payload.retiredStripped)
     assert.equal(row.code, null);
+  // xg_10 is an adopted optional row now, not shadow. Legs with
+  // an empty code reject by name like every adopted row.
+  const blocked = gateIn({ codesJson: codesJson([
+    { category: 'steady_2', name: 'Steady 2', code: 'TEST40', legs: [{}, {}] },
+    { category: 'xg10', code: '', legs: [{}, {}] }]) });
+  assert.equal(blocked.out.published, false);
+  assert.match(blocked.out.record.reasons.join(' '),
+    /xG 10: 2 legs with empty code/);
+  assert.equal(blocked.out.record.gate_result, 'rejected');
+  assert.equal(existsSync(join(blocked.dir, 'bundle_envelope.json')), false);
+  assert.equal(blocked.store.readLastSequence(), 0);
 });
 
 test('gate variant: code under variant codes map key publishes booked', () => {
