@@ -291,7 +291,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         .map((match) => match[0]);
       const lawfulWindow = (slice, token) => {
         const upper = token.toUpperCase();
-        if (new RegExp('^MAT'+'CH[0-9]$').test(upper)) return true;
+        if (upper.slice(0, 5) === 'MAT' + 'CH' && /[0-9]/.test(upper[5])) return true;
         if (['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40', 'OVER'+'15', 'UNDER'+'15',
           'OVER'+'25', 'UNDER'+'25', 'OVER'+'05', 'UNDER'+'05'].includes(upper)) {
           return true;
