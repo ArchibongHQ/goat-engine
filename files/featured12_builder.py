@@ -60,9 +60,13 @@ def _normalise_identity_text(value):
 
 def _is_feeling_lucky(value):
     if not isinstance(value,str): return False
-    compact=re.sub(r"[^a-z0-9]","",value.lower())
-    return any(form.replace(" ","") in compact
-               for form in _FEELING_LUCKY_FORMS)
+    import unicodedata
+    text=unicodedata.normalize("NFKD",value)
+    text="".join(c for c in text if not unicodedata.combining(c))
+    text=text.translate({0x430:"a",0x435:"e",0x43e:"o",0x440:"p",
+                         0x441:"c",0x445:"x",0x456:"i",0x458:"j"})
+    compact=re.sub(r"[^a-z0-9]","",text.lower())
+    return "feelinglucky" in compact
 
 def resolve_identity(value,section=None):
     """Resolve a Featured identity or refuse by name.
@@ -585,8 +589,7 @@ def _slip_identity(slip):
     """
     if not isinstance(slip,dict):
         return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-    for field in ("row_id","source_key","key","name","category",
-                  "section"):
+    for field in list(slip.keys())[:64]:
         if slip.get(field) is not None and not isinstance(
                 slip.get(field),str):
             return None,"ROW_IDENTITY_MISMATCH_REFUSED"
@@ -700,6 +703,18 @@ def render_featured12_html(board):
     SportyBet link is rebuilt from a shape-valid code, never
     trusted from the slip.
     """
+    if isinstance(board,dict):
+        records=board.get("reload_records") or board.get("booking_reload_records")
+        if records:
+            apply_reload_proof(board,records)
+        else:
+            for slip in board.get("slips") or []:
+                if isinstance(slip,dict):
+                    slip["booking_reload_exact"]=False
+                    for sub in slip.get("subentries") or []:
+                        if isinstance(sub,dict):
+                            sub["booking_reload_exact"]=False
+                            sub["reload_code"]=None
     slips=(board or {}).get("slips") if isinstance(board,dict) else []
     if not isinstance(slips,list): slips=[]
     out=['<section class="featured12"><h2>Featured 12</h2>']
@@ -709,9 +724,10 @@ def render_featured12_html(board):
     def _leg_set(slip):
         legs=slip.get("legs") if isinstance(slip,dict) and isinstance(
             slip.get("legs"),list) else []
-        def _t(v): return v[:128] if isinstance(v,str) else ""
+        def _t(v): return v if isinstance(v,str) else ""
         return tuple(sorted((_t(l.get("fixture")),_t(l.get("market")),
-          _t(l.get("specifier")),_t(l.get("outcome")))
+          _t(l.get("specifier")),_t(l.get("outcome")),
+          _t(l.get("event_id")))
           for l in legs if isinstance(l,dict)))
     def _bound_set(slip):
         legs=_leg_set(slip)
@@ -719,9 +735,10 @@ def render_featured12_html(board):
         if identity and identity["source_key"]=="singles_basket" and legs:
             raw=slip.get("legs") if isinstance(slip.get("legs"),list) else []
             first=raw[0] if raw and isinstance(raw[0],dict) else {}
-            def _t(v): return v[:128] if isinstance(v,str) else ""
+            def _t(v): return v if isinstance(v,str) else ""
             return ((_t(first.get("fixture")),_t(first.get("market")),
-              _t(first.get("specifier")),_t(first.get("outcome"))),)
+              _t(first.get("specifier")),_t(first.get("outcome")),
+              _t(first.get("event_id"))),)
         return legs
     code_sets={}
     for slip in slips[:32]:
@@ -1015,6 +1032,21 @@ def apply_reload_proof(board,records):
                 and isinstance(entry[1][0],dict)
                 and entry[1][0].get("fixture")==leg.get("fixture")
                 and entry[1][0].get("market")==leg.get("market")
-                and entry[1][0].get("outcome")==leg.get("outcome"))
+                and entry[1][0].get("outcome")==leg.get("outcome")
+                and str(entry[1][0].get("specifier") or "")==str(leg.get("specifier") or "")
+                and str(entry[1][0].get("event_id") or "")==str(leg.get("event_id") or ""))
             sub["reload_code"]=sub.get("code") if sub["booking_reload_exact"] else None
+    return board
+
+
+def attach_reload_records(board,receipts):
+    """Attach receipts as reload records onto a board for emit."""
+    records=[{"category":r.get("category"),"code":r.get("code"),
+              "generation_id":r.get("generation_id"),
+              "booking_reload_exact":r.get("booking_reload_exact") is True,
+              "legs":r.get("legs")}
+             for r in receipts or [] if isinstance(r,dict)]
+    board=dict(board or {})
+    board["booking_reload_records"]=records
+    board["reload_records"]=records
     return board

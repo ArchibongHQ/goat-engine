@@ -938,6 +938,8 @@ export function cleanFeatured12(raw, reloadRecords) {
               ? aliasRaw : null,
             booking_reload_exact:
               readField(entry, 'booking_reload_exact') === true,
+            reload_code: readField(entry, 'booking_reload_exact') === true
+              ? validBookingCode(readField(entry, 'reload_code')) : null,
             aliasValid: aliasRaw == null
               || (typeof aliasRaw === 'string'
                 && aliasRaw.startsWith('featured12_')
@@ -1133,7 +1135,8 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
       readField(leg, 'outcome') ?? readField(leg, 'selection'),
       String(readField(leg, 'specifier') ?? ''),
       readField(leg, 'event_id') ?? '']
-      .map((v) => typeof v === 'string' ? v : ''));
+      .map((v) => typeof v === 'string' ? v
+        : v == null ? '' : typeof v + ':' + String(v)));
     const legsExact = Array.isArray(legs) && Array.isArray(entry?.legs)
       && JSON.stringify(legs.map(legKey).sort())
         === JSON.stringify(entry.legs.map(legKey).sort());
@@ -1155,6 +1158,25 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
       booking_reload_exact: Boolean(code && entry
         && entry.code === code && legsExact) };
   });
+}
+// Producer: attach exact reload records from a receipts artefact
+// onto a board so every emit path consumes proof, never a flag.
+export function attachReloadRecords(board, receipts) {
+  const records = snapshotRows(receipts, 128).map((receipt) => ({
+    category: readField(receipt, 'category'),
+    code: readField(receipt, 'code'),
+    generation_id: readField(receipt, 'generation_id'),
+    booking_reload_exact:
+      readField(receipt, 'booking_reload_exact') === true,
+    legs: readField(receipt, 'legs'),
+  }));
+  const featured = board?.featured12;
+  return { ...board, booking_reload_records: records,
+    featured12: featured && typeof featured === 'object'
+      ? { ...featured, reload_records: records,
+          generation_id: featured.generation_id
+            ?? board.generation_id ?? board.generationId }
+      : featured };
 }
 // One canonical featured copy for every surface. Inputs may
 // carry featured 12 at the payload top level, inside the codes

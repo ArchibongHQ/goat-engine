@@ -205,15 +205,18 @@ const normaliseIdentityText = (value) => {
     .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
   return text.length <= 4096 ? text : text.slice(0, 4096);
 };
-const isFeelingLuckyClaim = (row) => [
-  'feeling lucky', 'feeling lucky whatsapp',
-  'featured12 feeling lucky',
-  'featured12 feeling lucky whatsapp',
-].some((form) => [row?.row_id, row?.source_key, row?.key,
-  row?.category, row?.name, row?.title, row?.label]
-  .some((value) => typeof value === 'string'
-    && value.toLowerCase().replace(/[^a-z0-9]/g, '')
-      .includes(form.replace(/ /g, ''))));
+const isFeelingLuckyClaim = (row) => {
+  const values = row && typeof row === 'object'
+    ? Object.values(row).filter((v) => typeof v === 'string') : [];
+  return values.some((value) => value.normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
+      (ch) => ({ '\u0430': 'a', '\u0435': 'e', '\u043e': 'o',
+        '\u0440': 'p', '\u0441': 'c', '\u0445': 'x',
+        '\u0456': 'i', '\u0458': 'j' })[ch])
+    .toLowerCase().replace(/[^a-z0-9]/g, '')
+    .includes('feelinglucky'));
+};
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
@@ -276,7 +279,7 @@ function bookedPopulation(board) {
     if (!row[7] || !row[1] || !Array.isArray(row[4])) continue;
     const legKeys = row[4].map((leg) => { const l = obj(leg) || {};
       return [l.fixture, l.event_id, l.market, l.specifier, l.outcome]
-        .map((v) => String(v ?? '').slice(0, 512)); });
+        .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)); });
     const legSet = row[10] === 'singles_basket'
       ? JSON.stringify([legKeys[0]])
       : JSON.stringify([...legKeys].sort());
@@ -354,6 +357,16 @@ function bookedPopulation(board) {
     if (Array.isArray(legs) && legs.length > 50) {
       return 'booking_receipts_board_row_malformed';
     }
+    if (!isFeatured && primaryState != null
+        && !['bookable', 'alias', 'lawful_empty', 'named_exception']
+          .includes(primaryState)) {
+      return 'booking_receipts_board_row_malformed';
+    }
+    if (!isFeatured && codeless && primaryState != null
+        && primaryState !== 'lawful_empty'
+        && primaryState !== 'named_exception') {
+      return 'booking_receipts_board_row_malformed';
+    }
     if (!isFeatured && (!Array.isArray(legs) || legs.length === 0)) {
       return 'booking_receipts_board_row_malformed';
     }
@@ -367,7 +380,7 @@ function bookedPopulation(board) {
       const keys = legs.map((leg) => { const l = obj(leg) || {};
         return JSON.stringify([l.fixture, l.event_id, l.market,
           l.specifier, l.outcome]
-          .map((v) => String(v ?? '').slice(0, 512))); });
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v))); });
       if (new Set(keys).size !== keys.length) {
         return 'booking_receipts_board_row_malformed';
       }
@@ -377,7 +390,7 @@ function bookedPopulation(board) {
         const l = obj(leg) || {};
         return JSON.stringify([l.fixture, l.event_id, l.market,
           l.specifier, l.outcome]
-          .map((v) => String(v ?? '').slice(0, 512)));
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)));
       });
       if (new Set(legKeys).size !== legKeys.length) {
         return 'booking_receipts_board_row_malformed';
@@ -422,11 +435,22 @@ function bookedPopulation(board) {
         ? JSON.stringify(legs.map((leg) => {
             const l = obj(leg) || {};
             return [l.fixture, l.event_id, l.market, l.specifier,
-              l.outcome].map((v) => String(v ?? '').slice(0, 512));
+              l.outcome].map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v));
           }).sort()) : null;
       if (allCodeLegs.has(code)
           && allCodeLegs.get(code) !== adoptedLegs) {
         return 'booking_receipts_board_code_conflict';
+      }
+      if (allCodeLegs.has(code) && status !== 'alias'
+          && ![...byCategory].some(([cat, c]) => c === code
+            && cat === category)) {
+        const group = rows.filter((row) => !row[7] && row[1] === code);
+        const order = [...ADOPTED_51];
+        const earliest = group.map((row) => row[0])
+          .sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+        if (category !== earliest) {
+          return 'booking_receipts_board_code_conflict';
+        }
       }
       if (adoptedLegs !== null && !allCodeLegs.has(code)) {
         allCodeLegs.set(code, adoptedLegs);
@@ -449,7 +473,7 @@ function bookedPopulation(board) {
         const leg = obj(legs[index]) || {};
         const legKey = JSON.stringify([leg.fixture, leg.event_id,
           leg.market, leg.specifier, leg.outcome]
-          .map((v) => String(v ?? '').slice(0, 512)));
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)));
         if (seenSub.has(subCode) && seenSub.get(subCode) !== legKey) {
           return 'booking_receipts_board_code_conflict';
         }
@@ -488,7 +512,7 @@ function bookedPopulation(board) {
       || board51Cats.length !== 51
       || new Set(board51Cats).size !== 51
       || board51Cats.some((cat) => !ADOPTED_51.has(cat))
-      || rows.filter((row) => row[12] === 0).length > 51
+      || rows.filter((row) => row[12] === 0).length !== 51
       || rows.filter((row) => row[12] === 0)
         .some((row) => !ADOPTED_51.has(row[0]))
       || new Set(rows.filter((row) => row[12] === 0 && row[0] != null)
@@ -581,12 +605,12 @@ export function produceBookingReceipts(board, reloadRecords) {
     }
   }
   const receipts = [...population].map(([code, categories]) => ({
-    category: categories[0],
+    category: categories.find((c) => !c.includes('#')) ?? categories[0],
     categories: [...categories],
     code,
     generation_id: identity.generation_id,
     booking_reload_exact: true,
-    legs: legsByCategory.get(categories[0]) || [],
+    legs: legsByCategory.get(categories.find((c) => !c.includes('#')) ?? categories[0]) || [],
   }));
   return accept('bookingReceipts', {
     board_date: identity.date,

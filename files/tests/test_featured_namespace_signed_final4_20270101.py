@@ -349,7 +349,11 @@ class ReviewBlockers(unittest.TestCase):
         forged = {"key": "feeling_lucky_whatsapp", "status": "BOOKED",
                   "booking_code": "LUCKY1", "booking_reload_exact": True, "legs": row["legs"]}
         html = f.render_featured12_html(
-            {"slips": [row, forged], "rejected_audit_log": []})
+            {"generation_id": "g1", "slips": [row, forged],
+             "reload_records": [{"category": row["row_id"],
+               "code": "ABC123", "generation_id": "g1",
+               "booking_reload_exact": True, "legs": row["legs"]}],
+             "rejected_audit_log": []})
         self.assertNotIn("<script>", html)
         self.assertNotIn("evil.example", html)
         self.assertNotIn("LUCKY1", html)

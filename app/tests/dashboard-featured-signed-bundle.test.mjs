@@ -25,7 +25,7 @@ const DATE = '2026-12-24';
 const NOW = new Date('2026-12-24T05:00:00Z');
 
 const featuredRaw = {
-  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] }],
+  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5' }] }],
   slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
@@ -175,7 +175,7 @@ test('tier read model carries featured paid, empty named free', () => {
     (x) => x.code === null && x.legs.length === 0));
 });
 
-const featuredWithCode = (code) => ({ generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code, generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] }], slips: [
+const featuredWithCode = (code) => ({ generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code, generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5' }] }], slips: [
   { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: code, booking_reload_exact: true, primary_state: 'bookable',
     combined_odds: 1.9,
     legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
