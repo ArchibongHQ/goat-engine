@@ -433,7 +433,8 @@ def validate_quota_freeze(budget, run_month, current_month=None):
     release. A judged month other than the budget month, before or
     after it, refuses as unrecorded, because one month position is
     never inferred from another and a future budget file must not
-    lift the current month position early.
+    lift the current month position early, and a run dated after
+    the real current month refuses as unrecorded.
     """
     if not isinstance(budget, dict) \
             or budget.get("provider") != "oddspapi" \
@@ -445,6 +446,12 @@ def validate_quota_freeze(budget, run_month, current_month=None):
     if current_month is None:
         current_month = datetime.now(timezone.utc).astimezone(
             WAT).strftime("%Y-%m")
+    if run_month > current_month:
+        return (False, "oddspapi_quota_freeze_month_unrecorded",
+                "OddsPapi quota position for %s is unrecorded; a "
+                "future-dated run cannot spend under a future month "
+                "position while %s is current. Refusing the call."
+                % (run_month, current_month))
     judged_month = max(run_month, current_month)
     if judged_month != budget_month:
         return (False, "oddspapi_quota_freeze_month_unrecorded",
@@ -1303,23 +1310,53 @@ class CallCounter:
             return freeze.get("governing_daily_allowance")
         return None
 
+    @staticmethod
+    def _prior_record_valid(rec):
+        """One prior record carries provable spend fields.
+
+        A parseable log with a garbage timestamp, a missing or
+        non-integer quota cost or an unknown status proves nothing
+        about earlier spend, so it is unreadable for guard
+        purposes. Records written by write_call_log always pass."""
+        if rec.get("provider") not in PROVIDERS \
+                or rec.get("status") not in RECORD_STATUSES \
+                or type(rec.get("quota_cost")) is not int \
+                or rec.get("quota_cost") < 0 \
+                or not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}",
+                    str(rec.get("run_date") or "")):
+            return False
+        for field in ("timestamp_wat", "timestamp_utc"):
+            try:
+                stamp = datetime.fromisoformat(
+                    str(rec.get(field) or "").replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if stamp.tzinfo is not None:
+                return True
+        return False
+
     def _prior_call_records(self):
         """Records already in nearby call logs, read only.
 
         An unknown spend from an earlier process must still block a
         replacement in this one, and rotating the claimed run date
         or run folder must not hide it, so the guard reads every
-        call log in this run folder and in sibling run folders.
-        An existing log that cannot be read or parsed refuses the
-        call by name before any spend; only a genuinely absent log
-        means no prior records."""
-        if not self.run_dir:
-            return []
-        run_dir = os.path.abspath(self.run_dir)
+        call log in this run folder, in sibling run folders and
+        in the canonical daily-runs root, so rotating the run tree
+        or dropping the run folder cannot hide canonical spend.
+        An existing log that cannot be read, parsed or validated
+        refuses the call by name before any spend; only a
+        genuinely absent log means no prior records."""
         candidates = set(glob.glob(os.path.join(
-            run_dir, "call_log_*.json")))
-        candidates.update(glob.glob(os.path.join(
-            os.path.dirname(run_dir), "*", "call_log_*.json")))
+            os.path.dirname(DEFAULT_ROOT_LEDGER), "*",
+            "call_log_*.json")))
+        if self.run_dir:
+            run_dir = os.path.abspath(self.run_dir)
+            candidates.update(glob.glob(os.path.join(
+                run_dir, "call_log_*.json")))
+            candidates.update(glob.glob(os.path.join(
+                os.path.dirname(run_dir), "*", "call_log_*.json")))
         records = []
         for path in sorted(candidates):
             try:
@@ -1339,7 +1376,9 @@ class CallCounter:
             prior = doc.get("records") if isinstance(doc, dict) \
                 else None
             if not isinstance(prior, list) or not all(
-                    isinstance(r, dict) for r in prior):
+                    isinstance(r, dict) for r in prior) \
+                    or not all(self._prior_record_valid(r)
+                               for r in prior):
                 raise QuotaFrozenError(_typed_error(
                     "oddspapi_quota_prior_log_unreadable",
                     "Refusing the OddsPapi call: the prior call log "

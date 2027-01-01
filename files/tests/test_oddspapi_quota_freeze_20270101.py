@@ -308,6 +308,32 @@ class TestUnknownSpend(FreezeCase):
             counter.check_before_quota_call(
                 "oddspapi", "/v4/odds", event_id="sr:match:1")
 
+    def test_future_run_month_refuses_as_unrecorded(self):
+        doc = released_budget()
+        doc["month"] = "2027-02"
+        doc["quota_freeze"]["month"] = "2027-02"
+        allowed, name, _ = cc.validate_quota_freeze(
+            doc, "2027-02", current_month="2027-01")
+        self.assertFalse(allowed)
+        self.assertEqual(name, "oddspapi_quota_freeze_month_unrecorded")
+
+    def test_semantically_invalid_prior_log_refuses(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            doc = {"records": [{
+                "provider": "oddspapi", "endpoint": "/v4/odds",
+                "status": "timeout", "run_date": "2020-01-01",
+                "timestamp_wat": "garbage", "timestamp_utc": "garbage",
+                "event_id": "sr:match:1", "fixture_id": None}]}
+            with open(os.path.join(
+                    run_dir, "call_log_2027-01-01.json"), "w") as fh:
+                json.dump(doc, fh)
+            counter = self.counter(released_budget())
+            counter.run_dir = run_dir
+            name, _ = self.refusal_name(
+                counter, "/v4/odds", event_id="sr:match:1")
+            self.assertEqual(
+                name, "oddspapi_quota_prior_log_unreadable")
+
     def test_acceptance_survives_second_writer_merge(self):
         with tempfile.TemporaryDirectory() as run_dir:
             first = self.counter(released_budget())
