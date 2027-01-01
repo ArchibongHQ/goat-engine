@@ -93,7 +93,11 @@ def _fold_confusables(v):
     # not break the claim: fold them out before judging, as the
     # served and admin surfaces already do.
     t="".join(c for c in t
-              if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
+              if unicodedata.category(c)!="Cf"
+              and c not in "\u00ad\u115f\u1160\u17b4\u17b5"
+              "\u3164\uffa0"
+              and not 0xfe00<=ord(c)<=0xfe0f
+              and not 0xe0100<=ord(c)<=0xe01ef)
     return t.translate(_CONFUSABLES)
 
 def _leg_text_valid(v):
@@ -255,7 +259,7 @@ def _slot12_forged(slip):
     if not isinstance(slip,dict): return False
     key=slip.get("key")
     claimed=key=="slot12_pending_category" or (
-        key not in SLOT and slip.get("slot")==12) or (
+        key not in SLOT and slip.get("slot") in (12,"12")) or (
         key not in SLOT and any(
             _canon_identity(slip.get(f)) in (
                 "slot_12_pending_category","featured_slot_12")

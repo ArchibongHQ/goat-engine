@@ -253,7 +253,7 @@ const foldConfusables = (v) => typeof v === 'string'
     .replace(/ı/g, 'i').replace(/İ/g, 'I')
     .replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
     (c) => CONFUSABLES[c] ?? c)
-    .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g, '')
+    .replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g, '').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '')
   : v;
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
@@ -921,9 +921,18 @@ export function cleanFeatured12(raw) {
   // Slot 12 claimed by slot number alone, with no registry key
   // naming another row, is still a slot 12 claim: a code, link
   // or booked status on it refuses the whole board.
+  const canonClaim = (v) => typeof v === 'string'
+    ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+      .toLowerCase().replace('slot12', 'slot_12')
+      .replace(/^featured12_/, '') : '';
   const slotClaimForged = rawList.some((rawSlip) => {
     if (!rawSlip || typeof rawSlip !== 'object') return false;
-    if (readField(rawSlip, 'slot') !== 12) return false;
+    const claimed = [12, '12'].includes(readField(rawSlip, 'slot'))
+      || ['category', 'source_key', 'sourceKey', 'row_id', 'rowId',
+        'id', 'slug', 'name'].some((f) => ['slot_12_pending_category',
+        'featured_slot_12'].includes(canonClaim(readField(rawSlip, f))));
+    if (!claimed) return false;
     const k = readField(rawSlip, 'key');
     if (typeof k === 'string'
       && FEATURED12_DEFS.some(([d]) => d === k

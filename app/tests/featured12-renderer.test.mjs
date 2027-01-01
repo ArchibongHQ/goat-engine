@@ -768,3 +768,40 @@ test('structural rereview3 invisible fold and slot claim', () => {
     { slips: [row()] }).slips[0].code, 'TEST09');
   assert.match(clientCards([row()]), /TEST09/);
 });
+
+test('structural rereview4 fold and slot claim parity', () => {
+  const leg = (fixture) => ({ fixture, market: 'Over 1.5',
+    outcome: 'Over 1.5', bookie_odds: 1.8, odds: 1.8 });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    type: 'single', status: 'BOOKED', booking_code: 'TEST09',
+    code: 'TEST09', legs: [leg('Arsenal v Chelsea')], ...over });
+  for (const fixture of ['TEST\ufe0f99 v Chelsea',
+    'TEST\u202e99 v Chelsea', 'TEST\u{e0061}99 v Chelsea',
+    'TEST\u316499 v Chelsea',
+    '\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f9}99 v Chelsea',
+    'A\u0299C123 v Chelsea']) {
+    const out = cleanFeatured12({ slips: [row({
+      legs: [leg(fixture)] })] }).slips[0];
+    assert.equal(out.code, null, fixture);
+    const client = clientCards([row({ legs: [leg(fixture)] })]);
+    assert.doesNotMatch(client, /TEST09/, fixture);
+    assert.equal(client.includes(fixture), false, fixture);
+  }
+  for (const claim of [{ category: 'Featured Slot 12' },
+    { source_key: 'featured_slot_12' },
+    { slug: 'Featured-Slot-12' },
+    { name: 'featured slot 12' }, { slot: '12' }]) {
+    const slot12 = { ...claim, status: 'NAMED_EXCEPTION',
+      shareCode: 'TEST99' };
+    assert.equal(cleanFeatured12(
+      { slips: [row(), slot12] }).slips[0].code, null,
+    JSON.stringify(claim));
+    assert.doesNotMatch(clientCards([row(), slot12]),
+      /TEST09|TEST99/, JSON.stringify(claim));
+  }
+  assert.equal(cleanFeatured12(
+    { slips: [row()] }).slips[0].code, 'TEST09');
+  assert.match(clientCards([row()]), /TEST09/);
+});

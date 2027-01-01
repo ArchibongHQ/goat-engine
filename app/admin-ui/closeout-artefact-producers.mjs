@@ -41,12 +41,25 @@ const CONFUSABLES = { '\u0410': 'A', '\u0412': 'B',
   '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N',
   '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T', '\u03a7': 'X',
   '\u0396': 'Z' };
+const SMALL_CAPS = { '\u1d00': 'A', '\u0299': 'B', '\u1d04': 'C',
+  '\u1d05': 'D', '\u1d07': 'E', '\ua730': 'F', '\u0262': 'G',
+  '\u029c': 'H', '\u026a': 'I', '\u1d0a': 'J', '\u1d0b': 'K',
+  '\u029f': 'L', '\u1d0d': 'M', '\u0274': 'N', '\u1d0f': 'O',
+  '\u1d18': 'P', '\ua7af': 'Q', '\u0280': 'R', '\ua731': 'S',
+  '\u1d1b': 'T', '\u1d1c': 'U', '\u1d20': 'V', '\u1d21': 'W',
+  '\u028f': 'Y', '\u1d22': 'Z' };
 const foldConfusables = (v) => typeof v === 'string'
-  ? v.normalize('NFKC').normalize('NFD')
+  ? v.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,
+      (c) => String.fromCharCode(65 + c.codePointAt(0) - 0x1f1e6))
+    .replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g,
+      (c) => SMALL_CAPS[c] ?? c)
+    .normalize('NFKC').normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0660-\u0669\u06f0-\u06f9]/g,
+      (c) => String(c.charCodeAt(0) % 16))
     .replace(/[\u0391-\u03a9\u0406\u0408\u0405\u0410-\u042f]/g,
       (c) => CONFUSABLES[c] ?? c)
-    .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
+    .replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g, '').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '')
   : v;
 const hasHostileValue = (v, depth = 0) => {
   if (typeof v === 'number') return !Number.isFinite(v);

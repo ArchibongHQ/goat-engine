@@ -305,5 +305,32 @@ class StructuralConvergence(unittest.TestCase):
         self.assertNotIn("TEST99", html)
         self.assertTrue(self._shown([self._row()]))
 
+    def test_structural_rereview4_fold_and_slot_claim_parity(self):
+        # Variation selectors, bidi controls, tags and Hangul
+        # fillers inside a code token do not break the claim, and
+        # slot 12 claimed by any identity spelling or a string
+        # slot number with a share code refuses the whole board.
+        for fixture in ("TEST\ufe0f99 v Chelsea",
+                        "TEST\u202e99 v Chelsea",
+                        "TEST\U000e006199 v Chelsea",
+                        "TEST\u316499 v Chelsea"):
+            leg = dict(self._row()["legs"][0], fixture=fixture)
+            html = f.render_featured12_html({"slips": [
+                self._row(legs=[leg])]})
+            self.assertNotIn("TEST09", html, fixture)
+            self.assertNotIn(fixture, html, fixture)
+        for claim in ({"category": "Featured Slot 12"},
+                      {"source_key": "featured_slot_12"},
+                      {"slug": "Featured-Slot-12"},
+                      {"name": "featured slot 12"},
+                      {"slot": "12"}):
+            slot12 = dict(claim, status="NAMED_EXCEPTION",
+                          shareCode="TEST99")
+            html = f.render_featured12_html(
+                {"slips": [self._row(), slot12]})
+            self.assertNotIn("TEST09", html, claim)
+            self.assertNotIn("TEST99", html, claim)
+        self.assertTrue(self._shown([self._row()]))
+
 if __name__ == "__main__":
     unittest.main()
