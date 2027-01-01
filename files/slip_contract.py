@@ -908,7 +908,7 @@ def expand_singles_basket(slips):
             raise ValueError(
                 "adopted basket inherited code or link refused: %s"
                 % ",".join(inherited))
-        singles = slip.get("singles") or []
+        singles = slip.get("singles") or slip.get("subentries") or []
         legs = slip.get("legs") or [
             {**s["legs"][0],
              "subentry_index": s.get("subentry_index")

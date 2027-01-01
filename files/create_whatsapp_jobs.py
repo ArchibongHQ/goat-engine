@@ -310,8 +310,15 @@ def slip_lines(run_dir, date_str):
                                 "displayName", "slip_key", "slipKey",
                                 "row_id", "rowId", "subentry_id",
                                 "subentryId")).lower()) for e in rows)}
+        basket_aliases = {str(e.get(f)) for rows in by_category.values()
+                          for e in rows if e.get("category") in basket_cats
+                          for f in ("category", "key", "name", "display_name",
+                                    "displayName", "slip_key", "slipKey",
+                                    "row_id", "rowId", "subentry_id",
+                                    "subentryId") if e.get(f)}
         order = ["singles_basket"] + [n for n in order
                                       if n not in basket_cats
+                                      and n not in basket_aliases
                                       and "singlesbasket" not in re.sub(
                                           r"[^a-z0-9]", "", str(n).lower())]
     for raw_name in order:
@@ -342,9 +349,10 @@ def slip_lines(run_dir, date_str):
                 flat.append({**e, "subentry_index": e.get("subentry_index")
                              or e.get("subentryIndex")
                              or (int(m.group(1)) if m else None)})
-            if flat and not any(e.get("subentries") for e in entries):
-                entries = [{"category": name, "status": "BOOKED",
-                            "subentries": flat}]
+            if flat:
+                entries = [e for e in entries if e.get("subentries")] + [
+                    {"category": name, "status": "BOOKED",
+                     "subentries": flat}]
         else:
             entries = by_category.get(name) or []
         # Basket subentries each emit their own line and code.

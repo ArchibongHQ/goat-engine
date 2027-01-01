@@ -153,7 +153,9 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             # Drift magnitude never drops an open market; the
             # threshold below only sets drift_flagged.
             bound_leg = dict(leg)
-            bound_leg["_subentry_index"] = leg.get("subentry_index") or leg_index
+            bound_leg["_subentry_index"] = leg.get("subentry_index") \
+                or leg.get("subentryIndex") \
+                or slip.get("subentry_index") or leg_index
             bound_leg["odds"] = bound_odds
             bound_leg["analysed_odds"] = analysed
             bound_leg["drift_fraction"] = drift
