@@ -248,47 +248,68 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             if row.get("code"):
                 by_code.setdefault(row["code"], []).append(row)
         displays = {row["display_name"] for row in out_rows}
+        canonical = {row["code"]: row for row in out_rows
+                     if row["state"] == "booked"}
         slips = doc.get("slips")
         if slips is not None:
             if not isinstance(slips, list):
                 _refuse("preserved slips malformed; emit refused")
+            seen_codes = set()
+            keep_fields = {"category", "display_name", "name",
+                           "code", "loadUrl", "link", "load_url",
+                           "share_url", "url", "leg_count",
+                           "legs_count", "combined_odds"}
+            cleaned = []
             for slip in slips:
-                if not isinstance(slip, dict):
-                    _refuse("preserved slips malformed; "
+                if not isinstance(slip, dict) or set(slip) - \
+                        keep_fields:
+                    _refuse("preserved slip fields unvalidated; "
                             "emit refused")
                 code = slip.get("code")
                 if code is not None and not isinstance(code, str):
                     _refuse("preserved slip code malformed; "
                             "emit refused")
-                if code and code not in booked_codes:
-                    _refuse("preserved slips disagree with "
-                            "booked rows; emit refused")
-                link = slip.get("loadUrl") or slip.get("link")
-                if link and (not code or link !=
-                             booking_links.load_url(code)):
-                    _refuse("preserved slip link forged; "
-                            "emit refused")
-                name = slip.get("display_name")
-                if name is not None and name not in displays:
-                    _refuse("preserved slip name forged; "
-                            "emit refused")
-                if code and name is not None and name not in {
-                        row["display_name"]
-                        for row in by_code.get(code, [])}:
-                    _refuse("preserved slip name disagrees with "
-                            "code owner; emit refused")
+                if code:
+                    if code not in canonical or code in seen_codes:
+                        _refuse("preserved slips disagree with "
+                                "booked rows; emit refused")
+                    seen_codes.add(code)
+                    owner = canonical[code]
+                    if slip.get("category") not in (
+                            None, owner["source_key"]):
+                        _refuse("preserved slip category forged; "
+                                "emit refused")
+                    for name_key in ("display_name", "name"):
+                        if slip.get(name_key) not in (
+                                None, owner["display_name"]):
+                            _refuse("preserved slip name forged; "
+                                    "emit refused")
+                for link_key in ("loadUrl", "link", "load_url",
+                                 "share_url", "url"):
+                    link = slip.get(link_key)
+                    if link and (not code or link !=
+                                 booking_links.load_url(code)):
+                        _refuse("preserved slip link forged; "
+                                "emit refused")
+                cleaned.append(slip)
+            doc["slips"] = cleaned
         codes_map = doc.get("codes_map")
         if codes_map is not None:
+            seen_values = set()
             for key, value in codes_map.items():
                 if not isinstance(key, str) \
-                        or not isinstance(value, str) \
-                        or (value and value not in booked_codes):
+                        or not isinstance(value, str):
                     _refuse("preserved codes map disagrees with "
                             "booked rows; emit refused")
-                owners = {row["display_name"] for row in
-                          by_code.get(value, [])} if value \
-                    else displays
-                if key not in owners:
+                if value:
+                    if value not in canonical \
+                            or value in seen_values \
+                            or key != canonical[value][
+                                "display_name"]:
+                        _refuse("preserved codes map key forged; "
+                                "emit refused")
+                    seen_values.add(value)
+                elif key not in displays:
                     _refuse("preserved codes map key forged; "
                             "emit refused")
     doc.update({"date": board_date, "generation_id": generation_id,

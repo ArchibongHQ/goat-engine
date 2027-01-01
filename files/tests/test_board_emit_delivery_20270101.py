@@ -190,6 +190,26 @@ class ProducerTest(unittest.TestCase):
             self.produce()
 
 
+    def test_06e_forged_slip_variants_refuse(self):
+        for slip in (
+                {"code": "ABC123", "load_url": "https://x"},
+                {"code": "ABC123", "category": "steady_2"},
+                {"code": "ABC123", "status": "cancelled"},
+                {"code": "ABC123", "cancelled_codes": ["XYZ789"]}):
+            with open(os.path.join(self.dir, "codes.json"),
+                      "w") as fh:
+                json.dump({"generation_id": GEN, "codes": {},
+                           "slips": [slip]}, fh)
+            with self.assertRaises(emit_delivery.EmitRefused):
+                self.produce()
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN, "codes": {},
+                       "slips": [{"code": "ABC123"},
+                                 {"code": "ABC123"}]}, fh)
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.produce()
+
+
 class DeliveryCallerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
