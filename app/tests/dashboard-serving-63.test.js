@@ -638,3 +638,58 @@ test('38 text scrub case variants synthetic label forced feed carries it', () =>
   assert.equal(paid.synthetic, true);
   assert.match(paid.codeLabel, /Synthetic/);
 });
+
+test('39 revealed category and locked state refuse', () => {
+  const rows = dashboard63Surface({ status: 'published', categories: [] },
+    { tier: 'free-trial', freeTrialSlip: { category: 'overnight',
+      status: 'booked', code: 'TESTON', legs: 3 } });
+  assert.ok(!JSON.stringify(rows).includes('TESTON'));
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: [] }, 'free-trial',
+  { freeTrialSlip: { category: 'three_odds', status: 'locked',
+    code: 'TEST03', legs: 3 } });
+  assert.ok(!JSON.stringify(rm).includes('TEST03'));
+});
+
+test('40 codeless status code strips on adopted surface', () => {
+  const rows = dashboard51Surface({ status: 'published', categories: [
+    { category: 'steady_5', status: 'locked', code: 'TEST55', legs: 3 }] },
+  { tier: 'jjc' });
+  assert.ok(!JSON.stringify(rows).includes('TEST55'));
+});
+
+test('41 codes map slip disagreement refuses', () => {
+  assert.throws(() => boardFromCodes({ date: '2027-01-01',
+    codes: { steady_5: 'TEST01' },
+    slips: [{ category: 'steady_5', status: 'booked', code: 'TEST02',
+      legs: 3 }] }), /disagree/);
+});
+
+test('42 selection fields and withheld reason scrubbed', () => {
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: [], selections: [{ fixtureId: 'TESTON', home: 'TESTON',
+      away: 'B', market: 'TEST99', pick: 'TEST98',
+      rationale: 'plain reason', labels: [] }] }, 'jjc');
+  assert.ok(!/TESTON|TEST99|TEST98/.test(JSON.stringify(rm.selections)));
+  const view = boardForTier({ status: 'withheld', reason: 'TESTON',
+    slips: [] }, 'odogwu');
+  assert.ok(!JSON.stringify(view).includes('TESTON'));
+});
+
+test('43 alias section target earliest agrees', () => {
+  const doc = codes63();
+  doc.codes[1] = { ...doc.codes[1], status: 'alias',
+    aliasOf: 'single_pick', code: doc.codes[0].code, legs: 3 };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  const rows = dashboard63Surface(boardFromCodes(doc), { tier: 'jjc' });
+  assert.equal(clean.codes.codes[1].status, rows[1].status);
+  assert.equal(clean.codes.codes[1].code, rows[1].code);
+});
+
+test('44 codeless early copy does not shadow booked overnight', () => {
+  const rows = dashboard51Surface({ status: 'published', categories: [
+    { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 }],
+  earlyOvernight: { category: 'overnight', status: 'empty', code: null,
+    legs: 0 } }, { tier: 'odogwu' });
+  assert.ok(JSON.stringify(rows).includes('TESTON'));
+});

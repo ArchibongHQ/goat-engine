@@ -951,7 +951,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       .includes(field(safe, 'status')) ? field(safe, 'status') : 'unknown';
     const counts = boundCounts(field(safe, 'counts'));
     return { status,
-      reason: boundText(field(safe, 'reason'), 'no_board_published'),
+      reason: (() => { const r = boundText(field(safe, 'reason'),
+        'no_board_published');
+        return r && !/\b[A-Z0-9]{6}\b/.test(r) ? r : 'no_board_published'; })(),
       date: boundDate(field(safe, 'date')), counts,
       coverage: boardCoverage([]),
       note: 'No board published yet. Empty is honest, never padded.',
@@ -1067,7 +1069,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         ?? field(freeTrialSlip, 'alias_of'),
       trimmer: field(freeTrialSlip, 'trimmer') } : null;
   const revealed = revealedSnap?.category === 'three_odds'
-    && normaliseRowState(revealedSnap.status) !== 'alias'
+    && !['alias', 'locked', 'lawful-empty', 'named-exception', 'empty'].includes(normaliseRowState(revealedSnap.status))
     && !revealedSnap.aliasOf
     && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'

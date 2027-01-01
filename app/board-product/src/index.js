@@ -591,8 +591,11 @@ export function fenceAliases(rows) {
     const featured = FEATURED12_DEFS.findIndex(([k]) => k === row.category);
     return featured >= 0 ? featured : 300 + i;
   };
-  const byCat = new Map(rows.map((r, i) => [r.category,
-    { row: r, i: orderOf(r, i) }]));
+  const byCat = new Map();
+  rows.forEach((r, i) => { const o = orderOf(r, i);
+    if (!byCat.has(r.category) || o < byCat.get(r.category).i) {
+      byCat.set(r.category, { row: r, i: o });
+    } });
   return rows.map((row, idx) => {
     if (row.status !== 'alias') return row;
     const i = orderOf(row, idx);
@@ -1377,6 +1380,13 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   }
   for (const slip of snapshotRows(readField(codesJson, 'slips'), 512)) {
     const slipDef = resolveDef(slip);
+    if (slipDef && !Array.isArray(codes)) {
+      const mapCode = validBookingCode(codeById.get(slipDef[0]));
+      const slipCode = validBookingCode(readField(slip, 'code'));
+      if (mapCode && slipCode && mapCode !== slipCode) {
+        throw new Error(`codes map and slip disagree for ${slipDef[0]}`);
+      }
+    }
     const listEntry = slipDef ? entryById.get(slipDef[0]) : null;
     if (listEntry) {
       const listState = normaliseRowState(readField(listEntry, 'status')
@@ -1489,10 +1499,17 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
   const unknown = named(readField(board, 'unknownRows'));
   const shadow = named(readField(board, 'shadowStripped'));
   const retired = named(readField(board, 'retiredStripped'));
-  const trialRow = readField(readField(board, 'freeTrialSlip'), 'category') === 'three_odds'
-    ? readField(board, 'freeTrialSlip') : live.get('three_odds');
-  const earlyRow = readField(readField(board, 'earlyOvernight'), 'category') === 'overnight'
-    ? readField(board, 'earlyOvernight') : live.get('overnight');
+  const preferBooked = (special, liveRow) => {
+    if (!special) return liveRow;
+    if (validBookingCode(readField(special, 'code'))) return special;
+    return validBookingCode(readField(liveRow, 'code')) ? liveRow : special;
+  };
+  const trialRow = preferBooked(
+    readField(readField(board, 'freeTrialSlip'), 'category') === 'three_odds'
+      ? readField(board, 'freeTrialSlip') : null, live.get('three_odds'));
+  const earlyRow = preferBooked(
+    readField(readField(board, 'earlyOvernight'), 'category') === 'overnight'
+      ? readField(board, 'earlyOvernight') : null, live.get('overnight'));
   return fenceAliases(BOARD_51_DEFS.map((def) => {
     const base = { category: def.category, name: def.name, layer: def.layer,
       code: null, bookmaker: null, loadUrl: null, linkStatus: 'no_code', legs: 0,
@@ -1505,15 +1522,24 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       return { ...base, status: 'locked',
         label: 'Overnight is an early Odogwu row only.' };
     }
-    const source = def.category === 'three_odds'
+    let source = def.category === 'three_odds'
       ? (tier === 'free-trial' ? freeTrialSlip : trialRow)
       : def.category === 'overnight' ? earlyRow : live.get(def.category);
+    if (tier === 'free-trial' && def.category === 'three_odds'
+      && source && (readField(source, 'category') !== 'three_odds'
+        || ['alias', 'locked', 'lawful-empty', 'named-exception', 'empty']
+          .includes(normaliseRowState(readField(source, 'status')
+            ?? readField(source, 'state'))))) source = null;
     if (source && typeof source === 'object') {
       const code = readField(source, 'code');
       // Lane 4859: surface legs route through the same guarded
       // capped helper as every other served row.
       const legs = boundLegs(readField(source, 'legs'));
-      if (validBookingCode(code)) {
+      const claimedState = normaliseRowState(readField(source, 'status')
+        ?? readField(source, 'state'));
+      if (validBookingCode(code)
+        && !['locked', 'lawful-empty', 'named-exception', 'empty']
+          .includes(claimedState)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
@@ -1779,7 +1805,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
     const revealed = String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld'
-      && normaliseRowState(trialSnap?.status ?? trialSnap?.state) !== 'alias'
+      && !['alias', 'locked', 'lawful-empty', 'named-exception', 'empty'].includes(normaliseRowState(trialSnap?.status ?? trialSnap?.state))
       && trialSnap?.category === 'three_odds'
       && validBookingCode(trialSnap.code) ? trialSnap : null;
     return { ...base, pick: null,
