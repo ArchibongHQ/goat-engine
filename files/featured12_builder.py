@@ -171,7 +171,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -321,7 +321,7 @@ _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
-_HONEST_PADDED_JOINS={"goalsnot","bonusterms","bonusnot","termsnot","emptytoday","emptycode","emptyshown","emptyships","emptyempty","emptynever","todaycode","todayshown","todayships","todayempty","todaynever","recordedcode","codeshown","codeships","codeempty","codenever","invalidshown","invalidships","invalidempty","invalidnever","shownships","shownempty","shownnever","shipsempty","shipsnever","belowlegs","belownever","legsnever","80race","80title","titlerace","sharpevent","sharpfixture","fixturenot","notfound","sharpfound","fixtureambiguous","sharpafter","sharpstale","sharpnot","westham","westman","westcity","hamman","hamcity","mancity","astonvilla","astonleeds","villaleeds","romarc","romalens","asrc","aslens","nicefc","nicekoln","ogfc","ogkoln","alal","ahlinassr","alnassr","psvafc","psvajax","afcajax","cskafk","cskarostov","fkrostov","rbvfl","kaagent","kaarsc","gentrsc","drawbet","nobet","overunder","bothteams","bothscore","teamsscore","cleansheet","firsthalf","totalgoals","seriea","laliga","ligue1","novalue","notoday","valuetoday","emptyno","emptyclean","emptylegs","emptyships","todayno","todayclean","todaylegs","todayships","noclean","nolegs","noships","noempty","nonever","cleanlegs","cleanships","cleanempty","cleannever","legsships","legsempty","legsnever","shipsnever","bragaporto","intermilan","goals80","80not","pfcpfc","pfccska","pfcsofia","cskasofia","fczenit","fcpfc","fccska","zenitpfc","zenitcska","pfcmoscow","legialech","goalsrace","goalstitle","80goals","notrace","nottitle","emptythe","todaythe","thecode","codewas","wasso","sono","nocode","codeor","orlink","linkis","isshown","thetoday","thewas","theso","theno","theor","thelink","theis","theshown","theships","theempty","thenever","wasno","wascode","wasor","waslink","wasis","wasshown","wasships","wasempty","wasnever","socode","soor","solink","sois","soshown","soships","soempty","sonever","noor","nolink","nois","noshown","oris","orshown","orships","orempty","ornever","linkships","linkempty","linknever","isships","isempty","isnever","goalsgoals","notgoals","racegoals","titlegoals","280not","580not","emptywas","todaywas","thewas","25race","25title","emptyso","todayso","2title","5title","2race","5race","emptyor","todayor","codeso","linkso","shownso","shipsso","emptyis","todayis","0goals","2goals","3goals","5goals","codecode","codeis","codelink","codeno","goals0","goals2","goals3","goals5","linkshown","notnot","proofnot","bonusproof","termsproof","goalsproof","finalproof","weakproof","bproof","already","proofb","bbonus","bterms","homeform","onlylegs","legs12","12never","below12","legs0","0never"}
+_HONEST_PADDED_JOINS={"goalsnot","bonusterms","bonusnot","termsnot","emptytoday","emptycode","emptyshown","emptyships","emptyempty","emptynever","todaycode","todayshown","todayships","todayempty","todaynever","recordedcode","codeshown","codeships","codeempty","codenever","invalidshown","invalidships","invalidempty","invalidnever","shownships","shownempty","shownnever","shipsempty","shipsnever","belowlegs","belownever","legsnever","80race","80title","titlerace","sharpevent","sharpfixture","fixturenot","notfound","sharpfound","fixtureambiguous","sharpafter","sharpstale","sharpnot","westham","westman","westcity","hamman","hamcity","mancity","astonvilla","astonleeds","villaleeds","romarc","romalens","asrc","aslens","nicefc","nicekoln","ogfc","ogkoln","alal","ahlinassr","alnassr","psvafc","psvajax","afcajax","cskafk","cskarostov","fkrostov","rbvfl","kaagent","kaarsc","gentrsc","drawbet","nobet","overunder","bothteams","bothscore","teamsscore","cleansheet","firsthalf","totalgoals","seriea","laliga","ligue1","novalue","notoday","valuetoday","emptyno","emptyclean","emptylegs","emptyships","todayno","todayclean","todaylegs","todayships","noclean","nolegs","noships","noempty","nonever","cleanlegs","cleanships","cleanempty","cleannever","legsships","legsempty","legsnever","shipsnever","bragaporto","intermilan","goals80","80not","pfcpfc","pfccska","pfcsofia","cskasofia","fczenit","fcpfc","fccska","zenitpfc","zenitcska","pfcmoscow","legialech","goalsrace","goalstitle","80goals","notrace","nottitle","emptythe","todaythe","thecode","codewas","wasso","sono","nocode","codeor","orlink","linkis","isshown","thetoday","thewas","theso","theno","theor","thelink","theis","theshown","theships","theempty","thenever","wasno","wascode","wasor","waslink","wasis","wasshown","wasships","wasempty","wasnever","socode","soor","solink","sois","soshown","soships","soempty","sonever","noor","nolink","nois","noshown","oris","orshown","orships","orempty","ornever","linkships","linkempty","linknever","isships","isempty","isnever","goalsgoals","notgoals","racegoals","titlegoals","280not","580not","emptywas","todaywas","thewas","25race","25title","emptyso","todayso","2title","5title","2race","5race","emptyor","todayor","codeso","linkso","shownso","shipsso","emptyis","todayis","0goals","2goals","3goals","5goals","codecode","codeis","codelink","codeno","goals0","goals2","goals3","goals5","linkshown","notnot","proofnot","bonusproof","termsproof","goalsproof","finalproof","weakproof","bproof","already","proofb","bbonus","bterms","homeform","onlylegs","under13","under14","under15","under16","under17","under18","under19","under20","under21","under22","under23","under24","legs12","12never","below12","legs0","0never"}
 def _is_title_word(w):
     return bool(re.fullmatch(r"[A-Z][a-z]+",w))
 def _has_vowel(w):
@@ -471,7 +471,10 @@ def _hyphen_pair_code(text):
                 and (not _has_vowel(q) or _sequence_word(q))
                 for q in parts):
             return True
-        if any(2<=len(q)<=5 and q.lower() not in _FRAGMENT_WORDS
+        if any(2<=len(q)<=5 and not (
+                q.isdigit() and 13<=int(q)<=24
+                and parts[0].lower()=="under")
+                and q.lower() not in _FRAGMENT_WORDS
                 and q.lower() not in _HONEST_LONG
                 and q.lower() not in _HONEST_SIX
                 and q.lower() not in _CLUB_ABBREV
@@ -536,6 +539,12 @@ def _digit_sequence_lawful(match,field):
             return True
         return not struct and len(whole)==1 and len(frac)==2
     if struct:
+        if field in ("fixture","home","away","league") \
+                and len(chunks)==1 and chunks[0]==":" \
+                and len(groups)==2 and len(groups[0])==2 \
+                and len(groups[1])==2 and int(groups[0])<24 \
+                and int(groups[1])<60:
+            return True
         if field=="league" and len(chunks)==1 \
                 and chunks[0] in ("-","/") \
                 and ((len(groups[0])==4 and len(groups[1])==2)
@@ -806,7 +815,24 @@ def _classify_code_refuse(slip):
                         for tok in _code_tokens(x))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
-                _short_val=(isinstance(x,(int,float))
+                _short_val=(isinstance(x,(list,tuple)) and any(
+                        (isinstance(el,(int,float))
+                         and not isinstance(el,bool))
+                        or (isinstance(el,str)
+                            and len(_code_tokens(el))==1
+                            and 1<=len(_code_tokens(el)[0])<=5
+                            and _code_tokens(el)[0].lower()
+                                not in _FRAGMENT_WORDS
+                            and _code_tokens(el)[0].lower()
+                                not in _HONEST_LONG
+                            and _code_tokens(el)[0].lower()
+                                not in _HONEST_SIX
+                            and _code_tokens(el)[0].lower()
+                                not in _CLUB_ABBREV
+                            and not _title_honest(
+                                _code_tokens(el)[0]))
+                        for el in x)) or (
+                        isinstance(x,(int,float))
                         and not isinstance(x,bool)) or (
                         isinstance(x,str)
                         and len(_code_tokens(x))==1
@@ -944,7 +970,12 @@ def _classify_code_refuse(slip):
             return True
         toks=_code_tokens(text)
         if len(toks)>200: return True
-        for tok in toks:
+        for _i,tok in enumerate(toks):
+            if field in _LEG_STRUCT_FIELDS and re.fullmatch(
+                    r"(\d+)(st|nd|rd|th)",tok,re.I) and int(
+                    re.fullmatch(r"(\d+)(st|nd|rd|th)",tok,re.I)
+                    .group(1))>4:
+                return True
             if any(c.isalpha() for c in tok) \
                     and any(c.isdigit() for c in tok) \
                     and tok.lower()!="alert1" \
@@ -967,11 +998,15 @@ def _classify_code_refuse(slip):
                     "fixture","home","away") \
                     and len(tok)>=2 \
                     and not re.fullmatch(
-                        r"0\d|96|(18|19|20)\d{2}",tok):
+                        r"0\d|96|(18|19|20)\d{2}",tok) \
+                    and not (13<=int(tok)<=24 and _i>0
+                             and toks[_i-1].lower()=="under"):
                 return True
             if tok.isdigit() and field=="league" \
                     and len(tok)>=2 \
-                    and not re.fullmatch(r"(18|19|20)\d{2}",tok):
+                    and not re.fullmatch(r"(18|19|20)\d{2}",tok) \
+                    and not (13<=int(tok)<=24 and _i>0
+                             and toks[_i-1].lower()=="under"):
                 return True
         if len(toks)==1 and field!="specifier" \
                 and 1<=len(toks[0])<=5 \

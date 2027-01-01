@@ -1596,3 +1596,46 @@ class ReviewRound12(unittest.TestCase):
         self.assertIn("TEST09", render(row(legs=[
             leg(market="Corners Over 12", outcome="Over 12",
                 specifier="12")])))
+
+    def test_round34_compound_list_ordinal_youth_dates_time(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"guidance": {"probability_summary": ["f"]}},
+                {"guidance": {"probability_summary": [12]}},
+                {"guidance": {"summary_probability": ["12"]}},
+                {"legs": [leg(market="Over 12th goals",
+                              outcome="Over 12th goals")]},
+                {"legs": [leg(market="12th", outcome="12th")]},
+                {"legs": [leg(fixture="Arsenal 12th v Chelsea")]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for patch in (
+                {"legs": [leg(
+                    fixture="Arsenal Under-13 v Chelsea Under-13")]},
+                {"legs": [leg(league="Under-13 Premier League")]},
+                {"legs": [leg(narrative_summary=
+                              "dates 2027-01-01 to 2027-01-02")]},
+                {"legs": [leg(fixture="Arsenal v Chelsea 20:45")]},
+                {"legs": [leg(league="Kickoff 20:45")]},
+                {"legs": [leg(market="1st Half Over 0.5",
+                              outcome="Over 0.5")]}):
+            with self.subTest(patch=patch):
+                self.assertIn("TEST09", render(row(**patch)))

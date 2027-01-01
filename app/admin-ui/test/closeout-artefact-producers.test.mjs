@@ -1545,3 +1545,22 @@ test('round33 separator fragment known nested keys receipts', () => {
   assert.equal(ok(row({ legs: [leg({
     fixture: 'B36 Torshavn v HB Torshavn' })] })), true);
 });
+
+test('round34 compound list ordinal youth dates time receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  assert.equal(ok(row({ guidance: { probability_summary: ['f'] } })), false);
+  assert.equal(ok(row({ legs: [leg({ market: 'Over 12th goals',
+    outcome: 'Over 12th goals' })] })), false);
+  assert.equal(ok(row({ legs: [leg({
+    fixture: 'Arsenal Under-13 v Chelsea Under-13' })] })), true);
+  assert.equal(ok(row({ legs: [leg({
+    fixture: 'Arsenal v Chelsea 20:45' })] })), true);
+});

@@ -2220,3 +2220,34 @@ test('round33 separator fragment known nested keys', () => {
     assert.equal(client({ legs }), true, JSON.stringify(legs));
   }
 });
+
+test('round34 compound list ordinal youth dates time', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [
+      { guidance: { probability_summary: ['f'] } },
+      { guidance: { probability_summary: [12] } },
+      { legs: [leg({ market: 'Over 12th goals',
+        outcome: 'Over 12th goals' })] },
+      { legs: [leg({ fixture: 'Arsenal 12th v Chelsea' })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const patch of [
+      { legs: [leg({ fixture: 'Arsenal Under-13 v Chelsea Under-13' })] },
+      { legs: [leg({ league: 'Under-13 Premier League' })] },
+      { legs: [leg({ narrative_summary:
+        'dates 2027-01-01 to 2027-01-02' })] },
+      { legs: [leg({ fixture: 'Arsenal v Chelsea 20:45' })] },
+      { legs: [leg({ league: 'Kickoff 20:45' })] }]) {
+    assert.equal(served(row(patch)), 'TEST09', JSON.stringify(patch));
+    assert.equal(client(patch), true, JSON.stringify(patch));
+  }
+});
