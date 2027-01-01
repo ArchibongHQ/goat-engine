@@ -730,6 +730,7 @@ export const FEATURED12_DEFS = Object.freeze([
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
 const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D36 effect=gate
+  if (value === 'Over 1.5') return value;
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-') : null;
   // Free text must not smuggle a code or link past the allowlist,

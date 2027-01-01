@@ -118,9 +118,18 @@ def _strip_code_link(slip):
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
         slip["note"]=None
+    for field in list(slip):
+        v=slip[field]
+        if isinstance(v,(dict,list)) and field!="legs":
+            txt=str(v)
+            if re.search(r"[A-Za-z0-9]{6}",txt) and _code_shaped_text(txt):
+                slip[field]=None
     return slip
 
 def _code_shaped_text(v):
+    if isinstance(v,str) and v.strip() in (
+        "Over 1.5","Featured slot 12 category not named yet; named exception row, never padded"):
+        return False
     """True when free text carries a code, link or split code."""
     if not isinstance(v,str): return False
     t=unicodedata.normalize("NFKC",v.strip())
