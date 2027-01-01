@@ -712,6 +712,25 @@ def _esc(v):
     else: text=""
     return html.escape(text)
 
+def _specifier_complete(leg):
+    """True when a line market carries a parsed line or a lawful
+    numeric specifier. Bare Over, 1st Half Over, Team 1 outcome,
+    banana, NaN, boolean and non-positive total lines refuse."""
+    text=(leg.get("market") or "")+" "+(leg.get("outcome") or "")
+    if not re.search(r"over|under|total|handicap|spread",text,re.I):
+        return True
+    if re.search(r"(over|under|total|handicap|spread)\s*[+-]?[0-9]+(\.[0-9]+)?",text,re.I):
+        return True
+    spec=leg.get("specifier")
+    if isinstance(spec,bool) or spec is None:
+        return False
+    text_spec=str(spec).strip()
+    if not re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?",text_spec):
+        return False
+    if re.search(r"over|under|total",text,re.I) and float(text_spec)<=0:
+        return False
+    return True
+
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped.
 
@@ -829,10 +848,7 @@ def render_featured12_html(board):
                     and isinstance(l.get("bookie_odds",l.get("odds")),(int,float))
                     and not isinstance(l.get("bookie_odds",l.get("odds")),bool)
                     and l.get("bookie_odds",l.get("odds"))>1
-                    and (not re.search(r"over|under|total|handicap|spread|corner|card|shot|foul|offside",l["market"],re.I)
-                         or re.search(r"[0-9]",l["market"]+" "+l["outcome"])
-                         or (isinstance(l.get("specifier"),str) and l["specifier"].strip())
-                         or isinstance(l.get("specifier"),(int,float)))
+                    and _specifier_complete(l)
                     for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
@@ -1013,8 +1029,12 @@ def apply_reload_proof(board,records):
     proof={}
     for record in records or []:
         if not isinstance(record,dict): continue
-        if record.get("booking_reload_exact") is not True \
-                and record.get("reload_exact") is not True:
+        exact_a=record.get("booking_reload_exact")
+        exact_b=record.get("reload_exact")
+        if exact_a is not None and exact_b is not None \
+                and exact_a is not exact_b:
+            continue
+        if exact_a is not True and exact_b is not True:
             continue
         category=record.get("category"); code=record.get("code")
         generation=record.get("generation_id") or record.get("generationId")
@@ -1071,14 +1091,27 @@ def attach_reload_records(board,receipts):
     for r in receipts or []:
         if not isinstance(r,dict): continue
         categories=r.get("categories")
-        if isinstance(categories,str): categories=[categories]
-        elif not isinstance(categories,(list,tuple)):
+        if isinstance(categories,str):
+            categories=[categories] if categories.strip() else []
+        elif isinstance(categories,(list,tuple)):
+            categories=[c for c in categories
+                        if isinstance(c,str) and c.strip()]
+        else:
+            categories=[]
+        if not categories:
             categories=[r.get("category")]
+        gen_a=r.get("generation_id"); gen_b=r.get("generationId")
+        generation=None if gen_a is not None and gen_b is not None \
+            and str(gen_a).strip()[:80]!=str(gen_b).strip()[:80] \
+            else (str(gen_a if gen_a is not None else gen_b).strip()[:80]
+                  if gen_a is not None or gen_b is not None else None)
+        exact_a=r.get("booking_reload_exact"); exact_b=r.get("reload_exact")
+        exact=False if exact_a is not None and exact_b is not None \
+            and exact_a is not exact_b else exact_a is True or exact_b is True
         for category in categories:
             records.append({"category":category,"code":r.get("code"),
-              "generation_id":r.get("generation_id") or r.get("generationId"),
-              "booking_reload_exact":r.get("booking_reload_exact") is True
-                  or r.get("reload_exact") is True,
+              "generation_id":generation,
+              "booking_reload_exact":exact,
               "legs":r.get("legs")})
     board=dict(board or {})
     board["booking_reload_records"]=records

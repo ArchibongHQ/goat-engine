@@ -530,3 +530,32 @@ test('round 16 residual extra code shapes refuse', () => {
     assert.equal(produceBookingReceipts(shaped, reload).ok, false);
   }
 });
+
+test('round 19 lawful caps pass and split codes refuse', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      if (copy.category === 'steady_2') copy.legs[0].specifier = '1.5';
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'FULHAM v WOLVES'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'MAN UNITED v CELTIC'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LALIGA'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'UNITED won at home'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].event_id = 'sr:match:123456'; },
+  ]) {
+    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, true);
+  }
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.note = 'use %54EST09 today'; },
+    (row) => { if (row.category === 'steady_2') row.note = 'use TEST-09 today'; },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].market = '1st Half Over'; row.legs[0].outcome = 'Yes'; delete row.legs[0].specifier; } },
+    (row) => { if (row.category === 'steady_2') row.legs[0].specifier = 'banana'; },
+  ]) {
+    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, false);
+  }
+});

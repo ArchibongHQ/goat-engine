@@ -265,11 +265,16 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       for (const match of decoded.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
         if (!allowed.has(match[1])) return true;
       }
-      for (const match of value.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
-        const token = match[0];
-        if (!allowed.has(token)
-            && ((/[A-Za-z]/.test(token) && /[0-9]/.test(token))
-              || /^[A-Z0-9]{6}$/.test(token))) return true;
+      const textField = SAFE_TEXT_KEYS.has(key)
+        || ['note', 'reason', 'shortfall_reason', 'shortfallReason',
+          'date', 'generation_id', 'generationId'].includes(key);
+      for (const match of decoded.matchAll(/\b[A-Za-z0-9](?:-?[A-Za-z0-9]){5}\b/g)) {
+        const token = match[0].replace(/-/g, '');
+        if (allowed.has(token)) continue;
+        const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
+        const upperToken = /^[A-Z0-9]{6}$/.test(token);
+        if (key === 'event_id') continue;
+        if (letterDigit || (upperToken && !textField)) return true;
       }
       const token = value.trim();
       if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
@@ -469,12 +474,18 @@ function bookedPopulation(board) {
     }
     if (Array.isArray(legs) && legs.length > 0
         && legs.some((leg) => { const l = obj(leg) || {};
-          const needsSpecifier = typeof l.market === 'string'
-            && /over|under|total|handicap|spread|corner|card|shot|foul|offside/i
-              .test(l.market) && !/[0-9]/.test(l.market + ' ' + (l.outcome || ''));
-          const hasSpecifier = (typeof l.specifier === 'string'
-              && l.specifier.trim())
-            || typeof l.specifier === 'number';
+          const lineText = (l.market || '') + ' ' + (l.outcome || '');
+          const needsSpecifier = /over|under|total|handicap|spread/i
+              .test(lineText)
+            && !/(over|under|total|handicap|spread)\s*[+-]?[0-9]+(?:\.[0-9]+)?/i
+              .test(lineText);
+          const specifierText = typeof l.specifier === 'number'
+            ? String(l.specifier)
+            : typeof l.specifier === 'string' ? l.specifier.trim() : '';
+          const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/
+              .test(specifierText)
+            && (!/over|under|total/i.test(lineText)
+              || Number(specifierText) > 0);
           return ![l.fixture, l.market, l.outcome]
             .every((v) => typeof v === 'string' && v.trim())
             || !((l.bookie_odds ?? l.odds) > 1)
