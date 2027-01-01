@@ -170,7 +170,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
- "shown","eligible","fixture","ambiguous","found"}
+ "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland"}
 _FRAGMENT_HONEST={"not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
@@ -188,7 +188,7 @@ _FRAGMENT_HONEST={"not","race","title","sharp","event","after",
  "bury","elche","eibar","inter","milan","aston","villa","leeds",
  "barca","betis","porto","lecce","genoa","parma","como","pisa","bari",
  "lazio","monza","hull","luton","stoke","derby","ross","dundee","st",
- "mirren","county","albion"}
+ "mirren","county","albion","miami","new","red","bulls","san","jose","timbers","salt","lake","rapids","union"}
 def _fragment_pair(text):
     toks=[w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
     frags=[w for w in toks if 2<=len(w)<=5
@@ -317,7 +317,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if"}
+ "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -327,17 +327,30 @@ def _is_title_word(w):
 def _code_tokens(text):
     return [w for w in re.split(r"[^A-Za-z0-9]+",
             _fold_confusables(str(text))) if w]
+def _long_suffix_code(text,underscore=False):
+    """Honest long word joined to a short non-honest fragment."""
+    for m in re.finditer(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+" if underscore else r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",
+            _fold_confusables(str(text))):
+        parts=m.group(0).split("-")
+        parts=[q for part in parts for q in part.split("_")]
+        if any(len(q)>=6 and (q.lower() in _HONEST_LONG or q.lower() in _HONEST_SIX) for q in parts) \
+                and any(1<=len(q)<=5 and q.lower() not in _FRAGMENT_WORDS
+                        and q.lower() not in _HONEST_LONG
+                        and q.lower() not in _HONEST_SIX
+                        and q.lower() not in _CLUB_ABBREV for q in parts):
+            return True
+    return False
 def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
     """Split alias code among fragments, filler word or not."""
     toks=[t for t in raw_toks if len(t)<=5
           and t.lower() not in ("v","vs")
           and not (title_exempt and len(t)==1 and t.isdigit())]
     for i in range(len(toks)):
-        stack=[(i,"",0,False,0,0,False)]
+        stack=[(i,"",0,False,0,0,False,False)]
         while stack:
-            j,joined,count,exempt,abbrev,letter_digit,padded_exempt=stack.pop()
+            j,joined,count,exempt,abbrev,letter_digit,padded_exempt,honest_any=stack.pop()
             if j>=len(toks) or j>i+7: continue
-            stack.append((j+1,joined,count,exempt,abbrev,letter_digit,padded_exempt))
+            stack.append((j+1,joined,count,exempt,abbrev,letter_digit,padded_exempt,honest_any))
             frag=toks[j]
             if len(frag)>5 or len(joined)+len(frag)>(12 if padded else 6): continue
             nxt=joined+frag
@@ -360,7 +373,11 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
                     "not","race","title","sharp","event","after","proof",
                     "bonus","terms","empty","today","shown","ships","code",
                     "link","invalid","recorded")))))
-            if (len(nxt)==6 or (padded and len(nxt)>=7 and count==1)) and count>=1 \
+            nxt_honest=honest_any or frag.lower() in _FRAGMENT_WORDS \
+                or frag.lower() in _HONEST_LONG \
+                or frag.lower() in _HONEST_SIX \
+                or (len(frag)>=4 and _is_title_word(frag))
+            if (len(nxt)==6 or (padded and len(nxt)>=7 and (count==1 or not nxt_honest))) and count>=1 \
                     and (not pair_only or count==1) \
                     and nxt.lower() not in _HONEST_SIX \
                     and nxt.lower() not in _HONEST_JOINS \
@@ -371,7 +388,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False,padded=False):
                              and nxt_abbrev+nxt_letter_digit==count+1):
                 return True
             if len(nxt)<(12 if padded else 6):
-                stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit,padded_nxt_exempt))
+                stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit,padded_nxt_exempt,nxt_honest))
     return False
 def _whole_code_in(toks,unknown,title_exempt):
     return any((len(tok)==6 or (len(tok)>6 and (
@@ -468,6 +485,8 @@ def _classify_code_refuse(slip):
     def walk(v,ctx,depth):
         nodes[0]+=1
         if nodes[0]>3000 or depth>20: return True
+        if isinstance(v,str) and ctx in ("unknown","freeArray") \
+                and _long_suffix_code(v,True): return True
         if isinstance(v,(str,int,float)) and not isinstance(v,bool):
             if ctx=="unknown":
                 unknown_toks.extend(_code_tokens(v))
@@ -485,6 +504,15 @@ def _classify_code_refuse(slip):
                 nodes[0]+=1
                 if nodes[0]>3000: return True
                 k=str(k)
+                _known0=_KNOWN_BY_CTX.get(ctx)
+                if _long_suffix_code(k) or (isinstance(x,str)
+                        and _long_suffix_code(x,True)
+                        and (ctx=="unknown" or _known0 is None
+                             or k not in _known0 or k in _LEG_FREE
+                             or k in _STRICT_FREE
+                             or any(s in k.lower() for s in
+                                    ("link","url","href","share")))):
+                    return True
                 if ctx=="unknown":
                     unknown_toks.extend(_code_tokens(k))
                     if walk(x,"unknown",depth+1): return True
@@ -499,6 +527,14 @@ def _classify_code_refuse(slip):
                         return True
                     continue
                 known=_KNOWN_BY_CTX.get(ctx)
+                if known is not None and isinstance(x,str) \
+                        and (k in _LEG_FREE or k in _STRICT_FREE):
+                    if k in _LEG_FREE:
+                        free_texts.append((x,True,False))
+                    else:
+                        free_texts.append((x,False,
+                                           k.startswith("shortfall")))
+                    continue
                 if known is not None and k in known:
                     if isinstance(x,str) and k in _LEG_FREE:
                         free_texts.append((x,True,False))
@@ -520,9 +556,9 @@ def _classify_code_refuse(slip):
             ancestors.discard(id(v))
     if walk(slip,"top",0): return True
     if _whole_code_in(unknown_toks,True,False) \
-            or _split_code_in(unknown_toks,True,False):
+            or _split_code_in(unknown_toks,True,False,False,True):
         return True
-    leg_toks=[]
+    leg_toks=[]; strict_toks=[]
     for text,is_leg,is_reason in free_texts:
         if is_reason and text.startswith(
                 "Featured slot 12 category not named yet"):
@@ -538,6 +574,12 @@ def _classify_code_refuse(slip):
                 or _split_code_in(toks,False,is_leg,False,True):
             return True
         if is_leg: leg_toks.extend(toks)
+        else: strict_toks.extend(t for t in toks if 2<=len(t)<=5 and not t.isdigit()
+            and t.lower() not in _FRAGMENT_WORDS
+            and t.lower() not in _HONEST_LONG
+            and t.lower() not in _HONEST_SIX)
+    if _split_code_in(strict_toks,False,False,False,True):
+        return True
     return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
 def _leg_text_valid(v):
     """A served leg text: non-blank, bounded, no link or code shape."""

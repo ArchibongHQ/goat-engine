@@ -1229,3 +1229,50 @@ test('round25 admin sharp fixture reasons split honest alias', () => {
       false, value);
   }
 });
+
+test('round26 admin nested padded three frag long suffix mls', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const container of ['sharp_record', 'arbiter_scores',
+      'goal_verifier', 'evidence_audit', 'engine_selfcheck']) {
+    for (const field of ['date', 'board_date', 'presentation_html',
+        'home', 'away', 'provider', 'bookmaker']) {
+      assert.equal(ok(row({ legs: [leg({
+        [container]: { [field]: 'ABC-DEFG' } })] })), false,
+        container + ' ' + field);
+    }
+  }
+  for (const field of ['date', 'board_date', 'presentation_html',
+      'home', 'away', 'provider', 'bookmaker']) {
+    assert.equal(ok(row({ guidance: { [field]: 'ABC-DEFG' } })), false,
+      'guidance ' + field);
+  }
+  assert.equal(ok(row({ legs: [leg({
+    arbiter_scores: { parts: { date: 'ABC-DEFG' } } })] })), false);
+  assert.equal(ok(row({ legs: [leg({
+    sharp_record: { date: 'ABC', board_date: 'DEFG' } })] })), false);
+  for (const value of ['AB-CD-EFG', 'ABC-DE-FG', 'AB-CDE-FG',
+      'abc-de-fg', 'ABC-qualified', 'ABC-featured', 'ABC-single',
+      'ABC-steady', 'ABC-basket', 'ABC-available', 'ABC-expected',
+      'ABC-combined', 'ABC-motivation', 'ABC-publicly',
+      'qualified-ABC', 'featured-ABC']) {
+    assert.equal(ok(row({ legs: [leg({
+      narrative_summary: value })] })), false, value);
+  }
+  assert.equal(ok(row({ legs: [leg({ provider: 'AB', bookmaker: 'CD',
+    level: 'EFG' })] })), false);
+  for (const fixture of ['Inter Miami v LA Galaxy',
+      'New York City v New York Red Bulls',
+      'San Jose Earthquakes v Portland Timbers',
+      'Real Salt Lake v Colorado Rapids',
+      'Nashville SC v Philadelphia Union']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), true, fixture);
+  }
+});

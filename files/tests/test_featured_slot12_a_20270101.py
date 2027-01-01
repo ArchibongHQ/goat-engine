@@ -1118,3 +1118,64 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertNotIn("TEST09", render(
                     row(legs=[leg(narrative_summary=value)])))
+
+    def test_round26_nested_padded_three_frag_long_suffix_mls(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for container in ("sharp_record", "arbiter_scores",
+                          "goal_verifier", "evidence_audit",
+                          "engine_selfcheck"):
+            for field in ("date", "board_date", "presentation_html",
+                          "home", "away", "provider", "bookmaker"):
+                with self.subTest(container=container, field=field):
+                    self.assertNotIn("TEST09", render(row(legs=[
+                        leg(**{container: {field: "ABC-DEFG"}})])))
+        for field in ("date", "board_date", "presentation_html",
+                      "home", "away", "provider", "bookmaker"):
+            with self.subTest(field=field):
+                self.assertNotIn("TEST09", render(
+                    row(guidance={field: "ABC-DEFG"})))
+        self.assertNotIn("TEST09", render(row(legs=[leg(
+            arbiter_scores={"parts": {"date": "ABC-DEFG"}})])))
+        self.assertNotIn("TEST09", render(row(legs=[leg(
+            engine_selfcheck={"evidence_audit": {"date": "ABC-DEFG"}})])))
+        self.assertNotIn("TEST09", render(row(legs=[leg(
+            sharp_record={"outcomes": {"Over": {"date": "ABC-DEFG"}}})])))
+        self.assertNotIn("TEST09", render(row(legs=[leg(
+            sharp_record={"date": "ABC", "board_date": "DEFG"})])))
+        for value in ("AB-CD-EFG", "ABC-DE-FG", "AB-CDE-FG",
+                      "abc-de-fg", "ABC-qualified", "ABC-featured",
+                      "ABC-single", "ABC-steady", "ABC-basket",
+                      "ABC-available", "ABC-expected", "ABC-combined",
+                      "ABC-motivation", "ABC-publicly",
+                      "qualified-ABC", "featured-ABC"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))
+        self.assertNotIn("TEST09", render(row(legs=[leg(
+            provider="AB", bookmaker="CD", level="EFG")])))
+        for fixture in ("Inter Miami v LA Galaxy",
+                        "New York City v New York Red Bulls",
+                        "San Jose Earthquakes v Portland Timbers",
+                        "Real Salt Lake v Colorado Rapids",
+                        "Nashville SC v Philadelphia Union"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(
+                    row(legs=[leg(fixture=fixture)])))

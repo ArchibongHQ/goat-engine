@@ -1803,3 +1803,60 @@ test('round25 sharp fixture reasons split honest alias', () => {
       .includes('TEST09'), false, value);
   }
 });
+
+test('round26 nested padded three frag long suffix mls', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const container of ['sharp_record', 'arbiter_scores',
+      'goal_verifier', 'evidence_audit', 'engine_selfcheck']) {
+    for (const field of ['date', 'board_date', 'presentation_html',
+        'home', 'away', 'provider', 'bookmaker']) {
+      assert.equal(served(row({ legs: [leg({
+        [container]: { [field]: 'ABC-DEFG' } })] })), null,
+        container + ' ' + field);
+      assert.equal(client({ legs: [leg({
+        [container]: { [field]: 'ABC-DEFG' } })] })
+        .includes('TEST09'), false, container + ' ' + field);
+    }
+  }
+  for (const field of ['date', 'board_date', 'presentation_html',
+      'home', 'away', 'provider', 'bookmaker']) {
+    assert.equal(served(row({ guidance: { [field]: 'ABC-DEFG' } })),
+      null, 'guidance ' + field);
+    assert.equal(client({ guidance: { [field]: 'ABC-DEFG' } })
+      .includes('TEST09'), false, 'guidance ' + field);
+  }
+  assert.equal(served(row({ legs: [leg({
+    arbiter_scores: { parts: { date: 'ABC-DEFG' } } })] })), null);
+  assert.equal(served(row({ legs: [leg({
+    sharp_record: { date: 'ABC', board_date: 'DEFG' } })] })), null);
+  for (const value of ['AB-CD-EFG', 'ABC-DE-FG', 'AB-CDE-FG',
+      'abc-de-fg', 'ABC-qualified', 'ABC-featured', 'ABC-single',
+      'ABC-steady', 'ABC-basket', 'ABC-available', 'ABC-expected',
+      'ABC-combined', 'ABC-motivation', 'ABC-publicly',
+      'qualified-ABC', 'featured-ABC']) {
+    assert.equal(served(row({ legs: [leg({
+      narrative_summary: value })] })), null, value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] })
+      .includes('TEST09'), false, value);
+  }
+  assert.equal(served(row({ legs: [leg({ provider: 'AB',
+    bookmaker: 'CD', level: 'EFG' })] })), null);
+  for (const fixture of ['Inter Miami v LA Galaxy',
+      'New York City v New York Red Bulls',
+      'San Jose Earthquakes v Portland Timbers',
+      'Real Salt Lake v Colorado Rapids',
+      'Nashville SC v Philadelphia Union']) {
+    assert.equal(served(row({ legs: [leg({ fixture })] })), 'TEST09',
+      fixture);
+    assert.equal(client({ legs: [leg({ fixture })] })
+      .includes('TEST09'), true, fixture);
+  }
+});
