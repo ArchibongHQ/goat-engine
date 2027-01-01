@@ -546,7 +546,11 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
         && snapshotRows(readField(row, 'subentries'), 32).length <= 10
         && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))).size
           === snapshotRows(readField(row, 'subentries'), 32).length
-        && snapshotRows(readField(row, 'subentries'), 32).every((x) => Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')))
+        && snapshotRows(readField(row, 'subentries'), 32).every((x) => Number.isInteger(readField(x, 'subentry_index') ?? readField(x, 'subentryIndex'))
+          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) >= 1
+          && (readField(x, 'subentry_index') ?? readField(x, 'subentryIndex')) <= 10)
+        && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'subentry_id') ?? readField(x, 'subentryId'))).size
+          === snapshotRows(readField(row, 'subentries'), 32).length
         && new Set(snapshotRows(readField(row, 'subentries'), 32).map((x) => readField(x, 'code')).filter(Boolean)).size
           === snapshotRows(readField(row, 'subentries'), 32).filter((x) => readField(x, 'code')).length
         && snapshotRows(readField(row, 'subentries'), 32).some((x) => validBookingCode(readField(x, 'code'))
