@@ -364,6 +364,40 @@ class FrozenReceiptTest(unittest.TestCase):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             receipt_mod.freeze_receipt(self.dir, doc)
 
+    def test_22_alias_different_legs_refuses(self):
+        rows = rows63()
+        rows[13] = dict(rows[13], legs=[
+            dict(LEG, eventId="sr:match:99", outcome="Away"), LEG2])
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_23_freeze_seam_then_parity(self):
+        build(self.dir)
+        doc = receipt_mod.freeze_board_receipt(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01",
+            created_at="2027-01-01T10:30:00+01:00",
+            rows=rows63(), reload_calls=1,
+            signed_final_coverage={
+                "signed_finals": 2, "exact_covered": 2,
+                "exact_exceptions": 0, "uncovered": 0,
+                "recount_ok": True},
+            arbiter={"degraded": True, "decided": 0, "routed": 70,
+                     "degraded_count": 70,
+                     "judge_claim_allowed": False,
+                     "label": "degraded deterministic Arbiter, "
+                              "no judge claim"},
+            enrichment={"generation_id": GEN, "queried": 10,
+                        "answered": 4, "consumed": 2,
+                        "pending": 6, "unavailable": 4})
+        self.assertEqual(receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN), [])
+        channels = ("dashboard", "telegram", "whatsapp",
+                    "main_chat")
+        self.assertEqual(receipt_mod.parity_problems(
+            doc, {c: {"ABC123"} for c in channels},
+            expected_channels=channels), [])
+
     def test_20_heads_must_agree(self):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             build(self.dir, live_head="a" * 40)

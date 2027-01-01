@@ -647,7 +647,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                            goat_entries=None, native_entries=None,
                            journal_path=None,
                            journal_lock_held=False,
-                           signed_final_exceptions=None):
+                           signed_final_exceptions=None,
+                           freeze_inputs=None):
     """One caller replacing the --book loop and native daily.
 
     GOAT and Oracle native entries book through book_board with
@@ -730,6 +731,16 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         # report exist and before any send; this route refuses
         # by name until a verified receipt stands in the run
         # folder for this board date and generation.
+        if freeze_inputs is not None and not gate:
+            # Freeze wiring, packet order: codes and final
+            # report already exist in the run folder, freeze
+            # the receipt, verify readback, then deliver.
+            try:
+                frozen_booking_receipt.freeze_board_receipt(
+                    run_dir, board_date=board_date,
+                    generation_id=generation_id, **freeze_inputs)
+            except frozen_booking_receipt.ReceiptRefused as exc:
+                gate = gate + [str(exc)]
         gate = gate + frozen_booking_receipt.\
             delivery_receipt_problems(
                 run_dir, board_date=board_date,

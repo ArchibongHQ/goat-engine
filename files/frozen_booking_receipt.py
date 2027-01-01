@@ -112,9 +112,9 @@ def _validate_rows(rows, reload_calls):
                 code = booking_links.validate_share_code(
                     row.get("code"))
                 leg_set = booking_journal.leg_set_hash(
-                    legs, category=source_key)
+                    legs, category=None)
                 leg_identity = booking_journal.leg_identity_hash(
-                    legs, category=source_key)
+                    legs, category=None)
             except ValueError:
                 _refuse("coded row code or leg identity is invalid")
             if row.get("reload_verified") is not True:
@@ -152,9 +152,13 @@ def _validate_rows(rows, reload_calls):
             _refuse("alias row names no booked canonical row; "
                     "chains refused")
         if canonical["code"] != alias["code"] \
-                or canonical["link"] != alias["link"]:
-            _refuse("alias row code or link disagrees with "
-                    "canonical claim")
+                or canonical["link"] != alias["link"] \
+                or canonical["leg_set_hash"] != alias["leg_set_hash"] \
+                or canonical["leg_identity_hash"] != \
+                alias["leg_identity_hash"]:
+            _refuse("alias row code, link or leg set disagrees "
+                    "with canonical claim; identical sets only "
+                    "alias one code")
         groups.setdefault(canonical["row_id"], {
             "canonical_row_id": canonical["row_id"],
             "code": canonical["code"], "link": canonical["link"],
@@ -557,7 +561,11 @@ def validate_receipt_doc(doc):
         canonical = by_id.get(alias.get("canonical_row_id") or "")
         if canonical is None or canonical.get("state") != "booked" \
                 or canonical.get("code") != alias.get("code") \
-                or canonical.get("link") != alias.get("link"):
+                or canonical.get("link") != alias.get("link") \
+                or canonical.get("leg_set_hash") != \
+                alias.get("leg_set_hash") \
+                or canonical.get("leg_identity_hash") != \
+                alias.get("leg_identity_hash"):
             problems.append("alias row canonical claim broken")
     if doc.get("unique_codes") != sorted(booked):
         problems.append("frozen receipt unique codes disagree "
