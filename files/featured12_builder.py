@@ -620,9 +620,9 @@ def _honest_league(text):
                     "serie","ligue","division","group","class",
                     "stage","phase","league","liga","lyga","a")
                     or (tok=="I" and toks[i-1].lower() in (
-                        "liga","serie"))
+                        "liga","serie","nb"))
                     or (tok=="s" and toks[i-1].lower()=="mcdonald")
-                    or (tok in ("A","K","J","I","S")
+                    or (tok in ("A","K","J","I","S","V")
                         and i+1<len(toks) and toks[i+1].lower() in (
                             "league","liga","lyga"))):
                 continue
@@ -830,15 +830,15 @@ def _league_refuse(text):
             "serie","ligue","division","group","class","stage",
             "phase","league","liga","lyga","a") \
             and not (toks[-1]=="I" and toks[-2].lower() in (
-                "liga","serie")) \
+                "liga","serie","nb")) \
             and not (toks[-1]=="s" and toks[-2].lower()=="mcdonald"):
         return True
     if any(len(t)==1 and i>0 and toks[i-1].lower() not in (
             "serie","ligue","division","group","class","stage",
             "phase","league","liga","lyga","a")
-            and not (t=="I" and toks[i-1].lower() in ("liga","serie"))
+            and not (t=="I" and toks[i-1].lower() in ("liga","serie","nb"))
             and not (t=="s" and toks[i-1].lower()=="mcdonald")
-            and not (t in ("A","K","J","I","S")
+            and not (t in ("A","K","J","I","S","V")
                      and i+1<len(toks) and toks[i+1].lower() in (
                          "league","liga","lyga"))
             for i,t in enumerate(toks)):

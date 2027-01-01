@@ -1162,11 +1162,11 @@ const honestLeague = (text) => {
       return i === 0 || ['serie','ligue','division','group',
         'class','stage','phase','league','liga','lyga','a']
         .includes(toks[i - 1].toLowerCase())
-        || (tok === 'I' && ['liga', 'serie']
+        || (tok === 'I' && ['liga', 'serie', 'nb']
           .includes(toks[i - 1].toLowerCase()))
         || (tok === 's'
           && toks[i - 1].toLowerCase() === 'mcdonald')
-        || (['A', 'K', 'J', 'I', 'S'].includes(tok)
+        || (['A', 'K', 'J', 'I', 'S', 'V'].includes(tok)
           && i + 1 < toks.length && ['league', 'liga', 'lyga']
             .includes(toks[i + 1].toLowerCase()));
     }
@@ -1345,10 +1345,10 @@ const leagueRefuse = (text) => {
       && !['serie','ligue','division','group','class','stage',
         'phase','league','liga','lyga','a']
         .includes(toks[i - 1].toLowerCase())
-      && !(t === 'I' && ['liga','serie']
+      && !(t === 'I' && ['liga','serie','nb']
         .includes(toks[i - 1].toLowerCase()))
       && !(t === 's' && toks[i - 1].toLowerCase() === 'mcdonald')
-      && !(['A','K','J','I','S'].includes(t)
+      && !(['A','K','J','I','S','V'].includes(t)
         && i + 1 < toks.length
         && ['league','liga','lyga']
           .includes(toks[i + 1].toLowerCase())))) return true;
