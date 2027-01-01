@@ -595,5 +595,37 @@ class ReviewRepairThirteenTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairFourteenTest(unittest.TestCase):
+    def test_joined_ng_and_zero_spellings_refused(self):
+        for text in ("BTTSNG", "BothTeamsToScoreNG",
+                     "BTTSSunderlandNG",
+                     "BothTeamsToScoreUnderdogNG",
+                     "CorrectScore0to0", "CorrectScore0vs0",
+                     "CorrectScoreNilToNil",
+                     "CorrectScoreZeroToZero",
+                     "CorrectScoreSunderland0to0",
+                     "NoGoal", "NoGoals", "ZeroGoals",
+                     "NoSunderlandGoal"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_word_lines_with_a_ship(self):
+        for text in ("BothHalvesUnderOneAndAHalfNo",
+                     "OverUnderHalfADozenNo",
+                     "BothHalvesUnderAHalfNo",
+                     "SunderlandBothHalvesUnderOneAndAHalfNo",
+                     "UnderdogOverUnderTwoAndAQuarterNo",
+                     "CorrectScore10to0", "CorrectScore0to10",
+                     "BTTSYes", "GGYes"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()

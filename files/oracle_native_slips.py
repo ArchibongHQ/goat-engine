@@ -523,10 +523,12 @@ def _banned_text(text):
     # removing every separator cannot change the verdict.
     compact = "".join(tokens)
     if any(name in compact for name in (
-            "bttsno", "ggno", "ggng", "bothteamstoscoreno",
-            "wineitherhalfno", "eitherhalfno")):
+            "bttsno", "bttsng", "ggno", "ggng",
+            "bothteamstoscoreno", "bothteamstoscoreng",
+            "wineitherhalfno", "eitherhalfno",
+            "nogoal", "nogoals", "zerogoals")):
         return True
-    if re.search(r"correctscore(?:0+|nil|zero)"
+    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs)?"
                  r"(?:0+|nil|zero)(?![0-9])", compact):
         return True
     # Joined Under spellings judge as spaced ones, with a
@@ -547,7 +549,7 @@ def _banned_text(text):
             r"|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
             r"|forty|fifty|sixty|seventy|eighty|ninety|hundred"
             r"|thousand|million|dozen|quarter|quarters"
-            r"|point|half|and|nil)+)")
+            r"|point|half|and|a|an|nil)+)")
     probe = re.sub(
         r"(?:bothhalvesunder|overunder)" + line
         + r"no(?!(?:yes|no|under))", "", probe)
@@ -555,10 +557,12 @@ def _banned_text(text):
     # complement must not join the pieces left behind into a
     # banned spelling that was never judged as a whole.
     if any(name in probe for name in (
-            "bttsno", "ggno", "ggng", "bothteamstoscoreno",
-            "wineitherhalfno", "eitherhalfno")):
+            "bttsno", "bttsng", "ggno", "ggng",
+            "bothteamstoscoreno", "bothteamstoscoreng",
+            "wineitherhalfno", "eitherhalfno",
+            "nogoal", "nogoals", "zerogoals")):
         return True
-    if re.search(r"correctscore(?:0+|nil|zero)"
+    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs)?"
                  r"(?:0+|nil|zero)(?![0-9])", probe):
         return True
     # Any Under left is a banned direction, whatever number,
