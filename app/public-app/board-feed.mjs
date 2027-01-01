@@ -8,9 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, attachReloadRecords, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
-export { cleanFeatured12, emptyFeatured12 };
+export { attachReloadRecords, cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -397,7 +397,7 @@ function xgLabelShape(value, decision, provenance) {
   return value === expectedXgLabel(clean) ? value : null;
 }
 
-function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
+function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null, bookingReceipts = null) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
@@ -561,7 +561,13 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     // Same canonical precedence as the signed allowlist: top
     // level, then codes, then verdicts, empty never shadowing
     // a booked copy.
-    featured12: canonicalFeatured12(featuredRaw,
+    booking_receipts: Array.isArray(bookingReceipts)
+      ? bookingReceipts : null,
+    featured12: canonicalFeatured12(
+      Array.isArray(bookingReceipts) && featuredRaw
+        ? attachReloadRecords({ featured12: featuredRaw,
+            generation_id: generationId }, bookingReceipts).featured12
+        : featuredRaw,
       field(codes, 'featured12'),
       field(verdictsDoc, 'featured12')),
     unknownRows: mergeUnknownRows([], unknown), fixtures, feelingLucky,
@@ -646,7 +652,8 @@ function loadSignedBoard(dir, env, now) {
   } catch { verified = false; }
   if (!verified) return unknownBoard('signed_bundle_unverified');
   return { ...buildBoard(payload.codes, payload.verdicts, null,
-      'signed-bundle', field(payload, 'featured12')),
+      'signed-bundle', field(payload, 'featured12'),
+      field(payload, 'booking_receipts') ?? field(payload, 'receipts')),
     bundleSequence: envelope.sequence, bundleKeyId: envelope.keyId ?? null };
 }
 
@@ -658,7 +665,13 @@ export function loadBoard({ dir = findBoardDir(), env = process.env, now = new D
   const codes = readJson(join(dir, 'codes.json'));
   if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
-  return buildBoard(codes, verdictsDoc, dir, 'local-run-folder');
+  const receiptsDoc = readJson(join(dir, 'booking-receipts.json'));
+  const bookingReceipts = Array.isArray(receiptsDoc) ? receiptsDoc
+    : Array.isArray(receiptsDoc?.receipts) ? receiptsDoc.receipts
+    : codes.booking_receipts ?? codes.receipts ?? null;
+  return buildBoard(codes, verdictsDoc, dir, 'local-run-folder',
+    field(codes, 'featured12') ?? field(verdictsDoc, 'featured12'),
+    bookingReceipts);
 }
 
 // Promise 13: tiered daily report shape. Sections name what the tier
@@ -929,7 +942,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
-    featured12: cleanFeatured12(field(safe, 'featured12')),
+    featured12: (() => {
+      const receipts = field(safe, 'booking_receipts')
+        ?? field(safe, 'receipts');
+      const attached = Array.isArray(receipts)
+        ? attachReloadRecords(safe, receipts) : safe;
+      return cleanFeatured12(field(attached, 'featured12'),
+        field(attached, 'booking_reload_records')
+          ?? field(attached, 'reload_records'));
+    })(),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
