@@ -289,6 +289,16 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                                     "emit refused")
                 if not code:
                     category = slip.get("category")
+                    if category is not None and not isinstance(
+                            category, str):
+                        _refuse("preserved codeless slip forged; "
+                                "emit refused")
+                    for name_key in ("display_name", "name"):
+                        if slip.get(name_key) is not None and \
+                                not isinstance(
+                                    slip[name_key], str):
+                            _refuse("preserved codeless slip "
+                                    "forged; emit refused")
                     names = {slip.get("display_name"),
                              slip.get("name")} - {None}
                     matches = [row for row in codeless_rows
@@ -296,13 +306,14 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                                                row["source_key"])
                                and names <= {
                                    row["display_name"]}]
-                    identity = category or tuple(sorted(names))
-                    if not matches or not identity \
-                            or identity in seen_codeless:
+                    if not matches or not (category or names):
                         _refuse("preserved codeless slip forged; "
                                 "emit refused")
-                    seen_codeless.add(identity)
                     owner = matches[0]
+                    if owner["row_id"] in seen_codeless:
+                        _refuse("preserved codeless slip forged; "
+                                "emit refused")
+                    seen_codeless.add(owner["row_id"])
                 for count_key in ("leg_count", "legs_count"):
                     value = slip.get(count_key)
                     if value is not None and (
@@ -317,6 +328,7 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                 if odds is not None and (
                         not isinstance(odds, (int, float))
                         or isinstance(odds, bool)
+                        or abs(odds) > 10 ** 12
                         or not math.isfinite(odds)
                         or abs(odds - (owner.get(
                             "combined_odds") or 0)) > 0.005):
