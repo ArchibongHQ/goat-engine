@@ -224,7 +224,10 @@ function bookedPopulation(board) {
         'loadURL', 'link', 'href', 'url', 'sportybet_link',
         'sportybetLink', 'sportyBetLink', 'booking_link', 'shareCode',
         'share_code', 'share_url', 'booking_url'];
-      const hasAlias = JSON.stringify(r || {}).match(
+      const hasAlias = Object.values(r || {}).some((v) =>
+          typeof v === 'string' && /^[A-Za-z0-9]{6}$/.test(v)
+          && v !== r?.code && v !== key)
+        || JSON.stringify(r || {}).match(
           /"(code|link|url|href|share)[^"]*"\s*:\s*"[A-Za-z0-9]{6}"/i)
         || Object.keys(r || {}).some((f) => {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
@@ -236,7 +239,7 @@ function bookedPopulation(board) {
           && !(Array.isArray(v) && v.length === 0);
       });
       const canon = (v) => typeof v === 'string'
-        ? v.normalize('NFKC').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        ? v.normalize('NFKC').replace(/\u0435/g,'e').replace(/[\u200b\u0300-\u036f]/g,'').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';

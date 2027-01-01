@@ -60,7 +60,9 @@ def row_identity(key):
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",unicodedata.normalize("NFKC",v.strip()))
+    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u200b","")
+    t="".join(c for c in unicodedata.normalize("NFD",t) if not unicodedata.combining(c))
+    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",t)
     t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
     t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12").replace("whats_app","whatsapp")
     if t.startswith("featured12_"): t=t[len("featured12_"):]
@@ -75,8 +77,9 @@ def _is_feeling_lucky(slip):
     if not isinstance(slip,dict): return False
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
+    vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
     return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
-               for v in _identity_values(slip))
+               for v in vals)
 
 def _identity_conflict(slip):
     """Claimed identity disagreeing with registry key refuses."""
@@ -120,6 +123,8 @@ def _strip_code_link(slip):
         slip["note"]=None
     for field in list(slip):
         v=slip[field]
+        if isinstance(v,str) and field not in ("key","name","status","shortfall_reason") and _code_shaped_text(v):
+            slip[field]=None
         if isinstance(v,(dict,list)) and field!="legs":
             txt=str(v)
             if re.search(r"[A-Za-z0-9]{6}",txt) and _code_shaped_text(txt):
@@ -128,7 +133,7 @@ def _strip_code_link(slip):
 
 def _code_shaped_text(v):
     if isinstance(v,str) and v.strip() in (
-        "Over 1.5","Over 2.5","Under 3.5","Featured slot 12 category not named yet; named exception row, never padded"):
+        "Over 1.5","Over 2.5","Under 3.5","1st Half Over 0.5","Both Halves Over 0.5","Team Totals Over 0.5","Draw No Bet","Home or Draw","Featured slot 12 category not named yet; named exception row, never padded"):
         return False
     """True when free text carries a code, link or split code."""
     if not isinstance(v,str): return False
