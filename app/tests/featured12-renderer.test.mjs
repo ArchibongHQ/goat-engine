@@ -2717,3 +2717,54 @@ test('round45 short splits repeats keys generation', () => {
     fixture: 'SL Benfica v Sporting CP', league: 'FA Cup',
     market: 'Shots on Target' })] })), 'TEST09');
 });
+
+test('round46 country code leagues single letter hole', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const league of ['ENG Premier League', 'ESP LaLiga',
+      'GER Bundesliga', 'ITA Serie A', 'FRA Ligue 1',
+      'NED Eredivisie', 'POR Primeira Liga', 'SCO Premiership',
+      'NGA NPFL', 'RSA PSL', 'BRA Serie A', 'ARG Primera Division',
+      'MEX Liga MX', 'KOR K League 1', 'AUS A-League Men', 'CAN CPL',
+      'TUR Super Lig', 'CRO HNL', 'POL Ekstraklasa',
+      'AUT Bundesliga', 'BEL Pro League', 'DEN Superliga',
+      'NOR Eliteserien', 'SWE Allsvenskan', 'FIN Veikkausliiga',
+      'IRL Premier Division', 'WAL Cymru Premier',
+      'NIR Premiership', 'LaLiga', 'LaLiga EA Sports',
+      'LaLiga Hypermotion', 'LALIGA', 'Spain LaLiga',
+      'Sky Bet Championship', 'Sky Bet League One', 'MTN8', 'WSL2',
+      'HNL', '1. HNL', 'RPL', 'UPL', 'NB I', 'NB1',
+      'FKF Premier League', 'Kenya FKF Premier League', 'ZPSL',
+      'Copa do Brasil', 'DR Congo Linafoot', 'OBOS-ligaen',
+      'SSE Airtricity League', 'USA MLS', 'FA WSL', 'MTN FA Cup',
+      'UEFA UCL', 'CAF AFCON']) {
+    const patch = { legs: [leg({ league })] };
+    assert.equal(served(row(patch)), 'TEST09', league);
+    assert.equal(client(patch), true, league);
+  }
+  for (const patch of [
+      { legs: [leg({ league: 'W H A T S' }), leg({ league: 'A P P' })] },
+      { legs: [leg({ league: 'F E E L' }),
+        leg({ league: 'I N G L U C K Y' })] },
+      { legs: [leg({ league: 'S L O T T W' }),
+        leg({ league: 'E L V E' })] },
+      { legs: [leg({ league: 'T E S T 0 9' })] },
+      { legs: [leg({ league: 'NG GH KE' })] },
+      { legs: [leg({ league: 'MLS EPL' })] },
+      { legs: [leg({ league: 'S H A R E' }),
+        leg({ league: 'C O D E' })] },
+      { legs: [leg({ league: 'G E N 1 2 3' })] },
+      { legs: [leg({ league: 'ENG' })] },
+      { legs: [leg({ league: 'XYZ Cup' })] },
+      { legs: [leg({ league: 'ENG XYZ' })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+});

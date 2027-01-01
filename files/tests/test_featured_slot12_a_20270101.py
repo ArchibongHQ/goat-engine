@@ -2260,3 +2260,88 @@ class ReviewRound12(unittest.TestCase):
                       league="FA Cup",
                       market="Shots on Target",
                       outcome="Over 1.5")])))
+
+    def test_round46_country_code_leagues_single_letter_hole(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for league in (
+                "ENG Premier League", "ESP LaLiga", "GER Bundesliga",
+                "ITA Serie A", "FRA Ligue 1", "NED Eredivisie",
+                "POR Primeira Liga", "SCO Premiership", "NGA NPFL",
+                "RSA PSL", "BRA Serie A", "ARG Primera Division",
+                "MEX Liga MX", "KOR K League 1", "AUS A-League Men",
+                "CAN CPL", "TUR Super Lig", "CRO HNL",
+                "POL Ekstraklasa", "AUT Bundesliga", "BEL Pro League",
+                "DEN Superliga", "NOR Eliteserien", "SWE Allsvenskan",
+                "FIN Veikkausliiga", "IRL Premier Division",
+                "WAL Cymru Premier", "NIR Premiership", "LaLiga",
+                "LaLiga EA Sports", "LaLiga Hypermotion", "LALIGA",
+                "Spain LaLiga", "Sky Bet Championship",
+                "Sky Bet League One", "Sky Bet League Two", "MTN8",
+                "WSL2", "HNL", "1. HNL", "RPL", "UPL", "NB I",
+                "NB1", "FKF Premier League",
+                "Kenya FKF Premier League", "ZPSL", "Copa do Brasil",
+                "DR Congo Linafoot", "DR Congo Ligue 1",
+                "OBOS-ligaen", "SSE Airtricity League", "USA MLS",
+                "FA WSL", "MTN FA Cup", "UEFA UCL", "CAF AFCON"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        for patch in (
+                {"legs": [leg(league="W H A T S"),
+                          leg(league="A P P")]},
+                {"legs": [leg(league="W H A T"),
+                          leg(league="S A P P")]},
+                {"legs": [leg(league="F E E L"),
+                          leg(league="I N G L U C K Y")]},
+                {"legs": [leg(league="S L O T T W"),
+                          leg(league="E L V E")]},
+                {"legs": [leg(league="N A M E D E X C"),
+                          leg(league="E P T I O N")]},
+                {"legs": [leg(league="E X T E R N A L"),
+                          leg(league="D I S P A T C H")]},
+                {"legs": [leg(league="T E S T 0 9")]},
+                {"legs": [leg(league="NG GH KE")]},
+                {"legs": [leg(league="MLS EPL")]},
+                {"legs": [leg(league="NG GH"), leg(league="KE")]},
+                {"legs": [leg(league="T E S"),
+                          leg(league="T 0 9")]},
+                {"legs": [leg(league="S H A R E"),
+                          leg(league="C O D E")]},
+                {"legs": [leg(league="S P O R T Y"),
+                          leg(league="B E T")]},
+                {"legs": [leg(league="G E N 1 2 3")]},
+                {"legs": [leg(league="ENG")]},
+                {"legs": [leg(league="ENG ESP GER")]},
+                {"legs": [leg(league="XYZ Cup")]},
+                {"legs": [leg(league="ENG XYZ")]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        other = row(key="double_pick", name="Double Pick",
+                    row_id="featured12_double_pick", slot=4,
+                    source_key="double_pick", type="accumulator",
+                    booking_code="TEST66",
+                    legs=[leg(league="A P P")])
+        html = f.render_featured12_html({"slips": [
+            row(legs=[leg(league="W H A T S")]), other]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)

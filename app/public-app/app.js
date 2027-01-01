@@ -644,7 +644,13 @@ const titleHonest = (w) => w.length >= 4 && isTitleWord(w)
 // split alias code cannot hide in the league field. Identity
 // fragments are still refused by the identity scan, which
 // collects every string in the row.
-const LEAGUE_ABBREV = new Set(['mls', 'nwsl', 'usl', 'uslc', 'epl', 'npfl', 'spl', 'spfl', 'wsl', 'wpl', 'nnl', 'nlo', 'gpl', 'psl', 'isl', 'csl', 'cpl', 'afcon', 'wafcon', 'chan', 'ucl', 'uel', 'uecl', 'uyl', 'uwcl', 'fa', 'usa', 'mx', 'loi', 'fifa', 'ofc', 'euro', 'kpl', 'tpl', 'zpl', 'bpl', 'mfl', 'vpl', 'npl', 'qsl', 'msl', 'pfl', 'nifl', 'cosafa', 'cecafa', 'aff', 'safc', 'waff', 'asean', 'ligamx', 'knvb', 'concacaf', 'conmebol', 'aleague', 'kleague', 'jleague', 'sleague', 'ileague', 'bri', 'dstv', 'mtn', 'azam', 'crdb', 'fufa', 'lpf', 'nbc', 'betway', 'uefa', 'caf', 'afc', 'efl', 'dfb', 'uae', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu']);
+const LEAGUE_ABBREV = new Set(['mls', 'nwsl', 'usl', 'uslc', 'epl', 'npfl', 'spl', 'spfl', 'wsl', 'wpl', 'nnl', 'nlo', 'gpl', 'psl', 'isl', 'csl', 'cpl', 'afcon', 'wafcon', 'chan', 'ucl', 'uel', 'uecl', 'uyl', 'uwcl', 'fa', 'usa', 'mx', 'loi', 'fifa', 'ofc', 'euro', 'kpl', 'tpl', 'zpl', 'bpl', 'mfl', 'vpl', 'npl', 'qsl', 'msl', 'pfl', 'nifl', 'cosafa', 'cecafa', 'aff', 'safc', 'waff', 'asean', 'ligamx', 'knvb', 'concacaf', 'conmebol', 'aleague', 'kleague', 'jleague', 'sleague', 'ileague', 'bri', 'dstv', 'mtn', 'azam', 'crdb', 'fufa', 'lpf', 'nbc', 'betway', 'uefa', 'caf', 'afc', 'efl', 'dfb', 'uae', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu', 'hnl', 'rpl', 'upl', 'zpsl', 'fkf', 'nb', 'ea', 'sky', 'do', 'dr', 'obos', 'sse', 'laliga', 'dfl', 'lfp', 'lnfp', 'fpf', 'apf', 'auf', 'nzf', 'kfa', 'jfa', 'cfa', 'vff', 'pff', 'bff', 'gfa', 'nff', 'tff', 'eff', 'fmf', 'fvf', 'sfv', 'pzpn', 'frf', 'hns', 'nfs', 'fff', 'rfef', 'rbfa', 'eaff', 'saff', 'caffa', 'wc']);
+// FIFA three-letter country codes and two-letter codes, as
+// feed league names carry them: ENG Premier League, NGA NPFL.
+const LEAGUE_COUNTRY_CODES = new Set(['afg', 'alb', 'dza', 'asa', 'and', 'ang', 'aia', 'atg', 'arg', 'arm', 'aru', 'aus', 'aut', 'aze', 'bah', 'bhr', 'ban', 'brb', 'blr', 'bel', 'blz', 'ben', 'ber', 'bhu', 'bol', 'bih', 'bot', 'bra', 'ivb', 'bru', 'bul', 'bfa', 'bdi', 'cpv', 'khm', 'cmr', 'can', 'cay', 'cta', 'cha', 'chi', 'chn', 'tpe', 'col', 'com', 'cgo', 'cod', 'cok', 'crc', 'civ', 'cro', 'cub', 'cuw', 'cyp', 'cze', 'den', 'dji', 'dma', 'dom', 'ecu', 'egy', 'slv', 'eng', 'eqg', 'eri', 'est', 'eth', 'fro', 'fij', 'fin', 'fra', 'gab', 'gam', 'geo', 'ger', 'gha', 'gib', 'gre', 'grn', 'gua', 'gum', 'gui', 'gnb', 'guy', 'hai', 'hon', 'hkg', 'hun', 'isl', 'ind', 'idn', 'irq', 'irl', 'isr', 'ita', 'jam', 'jpn', 'jor', 'kaz', 'ken', 'prk', 'kor', 'kos', 'kuw', 'kgz', 'lao', 'lva', 'lbn', 'les', 'lbr', 'lby', 'lie', 'ltu', 'lux', 'mad', 'maw', 'mas', 'mdv', 'mli', 'mlt', 'mtn', 'mri', 'mex', 'fsm', 'mda', 'mco', 'mng', 'mne', 'msr', 'mar', 'moz', 'mya', 'nam', 'nep', 'ned', 'ncl', 'nzl', 'nca', 'nig', 'nir', 'nga', 'mkd', 'nor', 'oma', 'pak', 'ple', 'pan', 'png', 'par', 'per', 'phi', 'pol', 'por', 'pur', 'qat', 'rou', 'rus', 'rwa', 'skn', 'lca', 'vin', 'sam', 'smr', 'stp', 'ksa', 'sco', 'sen', 'srb', 'sey', 'sle', 'sin', 'sxm', 'svk', 'svn', 'sol', 'som', 'rsa', 'ssd', 'esp', 'sri', 'sdn', 'sur', 'swz', 'swe', 'sui', 'syr', 'tah', 'tjk', 'tan', 'tha', 'tls', 'tog', 'tga', 'tri', 'tun', 'tur', 'tkm', 'tca', 'uga', 'ukr', 'uae', 'usa', 'uru', 'uzb', 'van', 'ven', 'vie', 'vir', 'wal', 'yem', 'zam', 'zim', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu', 'mx']);
+// Association first tokens that may precede a competition
+// abbreviation with no title word: FA WSL, UEFA UCL.
+const LEAGUE_ASSOCIATION_FIRST = new Set(['fa', 'uefa', 'caf', 'afc', 'fifa', 'ofc', 'concacaf', 'conmebol']);
 const LEAGUE_DIGIT_TOKENS = new Set(['laliga1', 'laliga2', 'ligue1', 'ligue2', 'seriea', 'serieb', 'bundesliga2', 'liga1', 'liga2', 'liga3']);
 const honestLeague = (text) => {
   if (typeof text !== 'string' || !text.trim() || text.length > 80) {
@@ -653,11 +659,17 @@ const honestLeague = (text) => {
   const toks = codeTokens(text);
   if (!toks.length || toks.length > 8
       || !toks.some((t) => /[A-Za-z]/.test(t))) return false;
-  return toks.every((tok, i) => {
+  if (!toks.every((tok, i) => {
     const low = tok.toLowerCase();
     if (LEAGUE_ABBREV.has(low) || CLUB_ABBREV.has(low)
+        || LEAGUE_COUNTRY_CODES.has(low)
         || FRAGMENT_WORDS.has(low) || HONEST_LONG.has(low)
         || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)) {
+      return true;
+    }
+    const digitSuffix = /^([A-Za-z]{2,6})\d$/.exec(tok);
+    if (digitSuffix
+        && LEAGUE_ABBREV.has(digitSuffix[1].toLowerCase())) {
       return true;
     }
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
@@ -674,7 +686,35 @@ const honestLeague = (text) => {
       return true;
     }
     return false;
-  });
+  })) return false;
+  // One single letter at most, beside other tokens: Serie A,
+  // K League, NB I. A run of single letters or digits spells
+  // a split identity or alias code, never a league name.
+  if (toks.filter((t) => t.length === 1
+      && /^[A-Za-z]$/.test(t)).length > 1) return false;
+  if (toks.length === 1 && toks[0].length === 1) return false;
+  // At least one substantive token beyond country codes,
+  // single letters, digits and youth divisions: ENG alone and
+  // NG GH KE are country codes with no league named.
+  if (!toks.some((t) => t.length >= 2 && !/^\d+$/.test(t)
+      && (!LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
+        || ['isl', 'mtn', 'usa', 'uae'].includes(t.toLowerCase()))
+      && !/^[Uu](1[3-9]|2[0-4])$/.test(t))) return false;
+  // Abbreviation joins: at most two all-uppercase abbreviation
+  // tokens, and two with no title word need a country code or
+  // association first, USA MLS, FA WSL, UEFA UCL. MLS EPL and
+  // NG GH KE join to a code shape and name no league.
+  const abbrevToks = toks.filter((t) => t.length >= 2
+    && t === t.toUpperCase() && /[A-Z]/.test(t)
+    && (LEAGUE_ABBREV.has(t.toLowerCase())
+      || LEAGUE_COUNTRY_CODES.has(t.toLowerCase())));
+  if (abbrevToks.length >= 3) return false;
+  if (abbrevToks.length === 2
+      && !toks.some((t) => t.length >= 3 && isTitleWord(t))
+      && !LEAGUE_COUNTRY_CODES.has(abbrevToks[0].toLowerCase())
+      && !LEAGUE_ASSOCIATION_FIRST.has(
+        abbrevToks[0].toLowerCase())) return false;
+  return true;
 };
  const shortFragment = (tok) => tok.length >= 1 && tok.length <= 5
   && !/^(v|vs)$/i.test(tok)

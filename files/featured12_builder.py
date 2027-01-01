@@ -341,7 +341,13 @@ def _code_tokens(text):
     return [w for w in re.split(r"[^A-Za-z0-9]+",
             _fold_confusables(str(text))) if w]
 
-_LEAGUE_ABBREV={"mls","nwsl","usl","uslc","epl","npfl","spl","spfl","wsl","wpl","nnl","nlo","gpl","psl","isl","csl","cpl","afcon","wafcon","chan","ucl","uel","uecl","uyl","uwcl","fa","usa","mx","loi","fifa","ofc","euro","kpl","tpl","zpl","bpl","mfl","vpl","npl","qsl","msl","pfl","nifl","cosafa","cecafa","aff","safc","waff","asean","ligamx","knvb","concacaf","conmebol","aleague","kleague","jleague","sleague","ileague","bri","dstv","mtn","azam","crdb","fufa","lpf","nbc","betway","uefa","caf","afc","efl","dfb","uae","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu"}
+_LEAGUE_ABBREV={"mls","nwsl","usl","uslc","epl","npfl","spl","spfl","wsl","wpl","nnl","nlo","gpl","psl","isl","csl","cpl","afcon","wafcon","chan","ucl","uel","uecl","uyl","uwcl","fa","usa","mx","loi","fifa","ofc","euro","kpl","tpl","zpl","bpl","mfl","vpl","npl","qsl","msl","pfl","nifl","cosafa","cecafa","aff","safc","waff","asean","ligamx","knvb","concacaf","conmebol","aleague","kleague","jleague","sleague","ileague","bri","dstv","mtn","azam","crdb","fufa","lpf","nbc","betway","uefa","caf","afc","efl","dfb","uae","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu","hnl","rpl","upl","zpsl","fkf","nb","ea","sky","do","dr","obos","sse","laliga","dfl","lfp","lnfp","fpf","apf","auf","nzf","kfa","jfa","cfa","vff","pff","bff","gfa","nff","tff","eff","fmf","fvf","sfv","pzpn","frf","hns","nfs","fff","rfef","rbfa","eaff","saff","caffa","wc"}
+# FIFA three-letter country codes and two-letter codes, as
+# feed league names carry them: ENG Premier League, NGA NPFL.
+_LEAGUE_COUNTRY_CODES={"afg","alb","dza","asa","and","ang","aia","atg","arg","arm","aru","aus","aut","aze","bah","bhr","ban","brb","blr","bel","blz","ben","ber","bhu","bol","bih","bot","bra","ivb","bru","bul","bfa","bdi","cpv","khm","cmr","can","cay","cta","cha","chi","chn","tpe","col","com","cgo","cod","cok","crc","civ","cro","cub","cuw","cyp","cze","den","dji","dma","dom","ecu","egy","slv","eng","eqg","eri","est","eth","fro","fij","fin","fra","gab","gam","geo","ger","gha","gib","gre","grn","gua","gum","gui","gnb","guy","hai","hon","hkg","hun","isl","ind","idn","irq","irl","isr","ita","jam","jpn","jor","kaz","ken","prk","kor","kos","kuw","kgz","lao","lva","lbn","les","lbr","lby","lie","ltu","lux","mad","maw","mas","mdv","mli","mlt","mtn","mri","mex","fsm","mda","mco","mng","mne","msr","mar","moz","mya","nam","nep","ned","ncl","nzl","nca","nig","nir","nga","mkd","nor","oma","pak","ple","pan","png","par","per","phi","pol","por","pur","qat","rou","rus","rwa","skn","lca","vin","sam","smr","stp","ksa","sco","sen","srb","sey","sle","sin","sxm","svk","svn","sol","som","rsa","ssd","esp","sri","sdn","sur","swz","swe","sui","syr","tah","tjk","tan","tha","tls","tog","tga","tri","tun","tur","tkm","tca","uga","ukr","uae","usa","uru","uzb","van","ven","vie","vir","wal","yem","zam","zim","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu","mx"}
+# Association first tokens that may precede a competition
+# abbreviation with no title word: FA WSL, UEFA UCL.
+_LEAGUE_ASSOCIATION_FIRST={"fa","uefa","caf","afc","fifa","ofc","concacaf","conmebol"}
 _LEAGUE_DIGIT_TOKENS={"laliga1","laliga2","ligue1","ligue2","seriea","serieb","bundesliga2","liga1","liga2","liga3"}
 def _honest_league(text):
     """Honest league or competition name, abbreviations included.
@@ -351,9 +357,12 @@ def _honest_league(text):
     a youth or letter-digit division, a named digit-suffix
     league, or a lawful year or division number. An unknown
     uppercase fragment such as XYZ is not a league name, so a
-    split alias code cannot hide in the league field. Identity
-    fragments are still refused by the identity scan, which
-    collects every string in the row.
+    split alias code cannot hide in the league field. Country
+    code prefixes in feed format serve, ENG Premier League and
+    NGA NPFL. A run of single letters, country codes with no
+    league named, and abbreviation joins such as MLS EPL are
+    not league names and refuse, so a split identity or alias
+    code cannot hide across league values either.
     """
     if not isinstance(text,str) or not text.strip() \
             or len(text)>80:
@@ -366,8 +375,13 @@ def _honest_league(text):
     for i,tok in enumerate(toks):
         low=tok.lower()
         if low in _LEAGUE_ABBREV or low in _CLUB_ABBREV \
+                or low in _LEAGUE_COUNTRY_CODES \
                 or low in _FRAGMENT_WORDS or low in _HONEST_LONG \
                 or low in _HONEST_SIX or low in _LEAGUE_DIGIT_TOKENS:
+            continue
+        digit_suffix=re.fullmatch(r"([A-Za-z]{2,6})\d",tok)
+        if digit_suffix and digit_suffix.group(1).lower() \
+                in _LEAGUE_ABBREV:
             continue
         if len(tok)==1 and tok.isalpha():
             continue
@@ -385,6 +399,38 @@ def _honest_league(text):
                     and toks[i-1].lower() in ("under","league",
                         "division","group","round","tier","level"))):
             continue
+        return False
+    # One single letter at most, beside other tokens: Serie A,
+    # K League, NB I. A run of single letters or digits spells
+    # a split identity or alias code, never a league name.
+    if sum(1 for t in toks if len(t)==1 and t.isalpha())>1:
+        return False
+    if len(toks)==1 and len(toks[0])==1:
+        return False
+    # At least one substantive token beyond country codes,
+    # single letters, digits and youth divisions: ENG alone and
+    # NG GH KE are country codes with no league named.
+    if not any(len(t)>=2 and not t.isdigit()
+               and (t.lower() not in _LEAGUE_COUNTRY_CODES
+                    or t.lower() in ("isl","mtn","usa","uae"))
+               and not re.fullmatch(r"[Uu](1[3-9]|2[0-4])",t)
+               for t in toks):
+        return False
+    # Abbreviation joins: at most two all-uppercase abbreviation
+    # tokens, and two with no title word need a country code or
+    # association first, USA MLS, FA WSL, UEFA UCL. MLS EPL and
+    # NG GH KE join to a code shape and name no league.
+    abbrev_toks=[t for t in toks if len(t)>=2 and t.isupper()
+                 and (t.lower() in _LEAGUE_ABBREV
+                      or t.lower() in _LEAGUE_COUNTRY_CODES)]
+    if len(abbrev_toks)>=3:
+        return False
+    if len(abbrev_toks)==2 and not any(
+            len(t)>=3 and _is_title_word(t) for t in toks) \
+            and abbrev_toks[0].lower() \
+                not in _LEAGUE_COUNTRY_CODES \
+            and abbrev_toks[0].lower() \
+                not in _LEAGUE_ASSOCIATION_FIRST:
         return False
     return True
 def _long_suffix_code(text,underscore=False):

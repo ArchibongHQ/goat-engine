@@ -1845,3 +1845,32 @@ test('round45 short splits repeats keys generation receipts', () => {
     sharp_odds: { 'Over 1.5': 1.8, Other: 2.1 } })],
     generation_id: 'g1' })), true);
 });
+
+test('round46 country code leagues receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const league of ['ENG Premier League', 'ESP LaLiga',
+      'NGA NPFL', 'KOR K League 1', 'LaLiga', 'LaLiga EA Sports',
+      'Sky Bet Championship', 'MTN8', 'WSL2', 'HNL', 'NB I',
+      'FKF Premier League', 'Copa do Brasil', 'USA MLS', 'FA WSL',
+      'MTN FA Cup', 'UEFA UCL']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+  for (const patch of [
+      { legs: [leg({ league: 'W H A T S' }), leg({ league: 'A P P' })] },
+      { legs: [leg({ league: 'T E S T 0 9' })] },
+      { legs: [leg({ league: 'NG GH KE' })] },
+      { legs: [leg({ league: 'MLS EPL' })] },
+      { legs: [leg({ league: 'ENG' })] },
+      { legs: [leg({ league: 'XYZ Cup' })] }]) {
+    assert.equal(ok(row(patch)), false, JSON.stringify(patch));
+  }
+});
