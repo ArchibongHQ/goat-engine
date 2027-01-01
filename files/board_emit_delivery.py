@@ -301,7 +301,8 @@ def sequence_proof(run_dir, board_date, generation_id,
 
 
 def deliver_board(run_dir, *, board_date, generation_id, payload,
-                  booked_rows, freeze=None, send=None):
+                  booked_rows, freeze=None, send=None,
+                  receipt_problems=None):
     """Board owner delivery sequence, exactly once, fail closed.
 
     The production payload supplies channel, kind, text,
@@ -340,9 +341,10 @@ def deliver_board(run_dir, *, board_date, generation_id, payload,
                owner_claim=owner_claim, booked_rows=booked_rows)
     except frozen_booking_receipt.ReceiptRefused as exc:
         _refuse(str(exc))
-    problems = frozen_booking_receipt.delivery_receipt_problems(
-        str(run_dir), board_date=board_date,
-        generation_id=generation_id)
+    check = receipt_problems or \
+        frozen_booking_receipt.delivery_receipt_problems
+    problems = check(str(run_dir), board_date=board_date,
+                     generation_id=generation_id)
     if problems:
         _refuse("; ".join(problems))
     send = send or booking_delivery_caller.send_board_once

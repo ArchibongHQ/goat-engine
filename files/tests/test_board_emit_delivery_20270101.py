@@ -191,7 +191,8 @@ class DeliveryCallerTest(unittest.TestCase):
             payload=payload or self.payload(),
             booked_rows=booked_rows(),
             freeze=freeze or self.freeze,
-            send=send or self.send)
+            send=send or self.send,
+            receipt_problems=lambda *a, **kw: [])
 
     def test_07_sequence_freeze_once_before_send(self):
         out = self.deliver()

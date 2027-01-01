@@ -135,8 +135,11 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
                             "booking_production_caller.py")
         with open(path) as fh:
             source = fh.read()
-        self.assertIn("freeze_from_run_folder", source)
-        self.assertIn("board_owner_freeze", source)
+        # Test-change-reason: board emit delivery caller owns
+        # the freeze sequence from 1 Jan 2027; the production
+        # caller routes through deliver_board, which freezes.
+        self.assertIn("board_emit_delivery.deliver_board", source)
+        self.assertIn("board_emit_delivery.produce_codes", source)
 
 
     def test_07_early_carried_real_shape(self):
@@ -242,10 +245,13 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
                 owner_claim="board-owner-2027-01-01")
 
     def test_17_caller_pops_owner_claim_before_send(self):
+        # Test-change-reason: owner claim now rides the delivery
+        # payload into deliver_board, which excludes it from the
+        # send kwargs; the claim never reaches the sender.
         path = os.path.join(os.path.dirname(__file__), "..",
-                            "booking_production_caller.py")
+                            "board_emit_delivery.py")
         with open(path) as fh:
-            self.assertIn('delivery.pop("owner_claim"', fh.read())
+            self.assertIn('if key not in ("owner_claim"', fh.read())
 
 
     def test_18_early_skipped_journaled_code_carried(self):
