@@ -1807,3 +1807,41 @@ test('121 real code split across fields scrubs feed sanitize withheld', () => {
   assert.ok(!/abc123/i.test(JSON.stringify(withheld)));
   assert.ok(!JSON.stringify(withheld.unknownRows).includes('"abc"'));
 });
+
+test('122 fused middle pieces and final served payload split scrub', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, note: 'form ABC today',
+    coverage: { note: 'form 123 today',
+      problems: [{ eventId: 'sr:1', issue: '123' }] },
+    fixtures: [{ eventId: 'sr:match:1', home: 'Chelsea',
+      away: 'Arsenal', league: 'Premier League',
+      explanation: { story: 'ABC', missing: ['123'] } }],
+    slips: [{ category: 'steady_2', status: 'booked', code: 'ABC123',
+      legs: 3, label: 'Booked.' },
+    { category: 'three_odds', status: 'booked', code: 'XYZ789',
+      legs: 3, label: 'ABC', shortfall: '123' }],
+    freeTrialSlip: { category: 'three_odds', status: 'booked',
+      code: 'XYZ789', legs: 3, label: 'ABC', shortfall: '123' },
+    earlyOvernight: { category: 'overnight', status: 'booked',
+      code: 'ABC123', legs: 3, label: 'ABC', shortfall: '123' } },
+  'odogwu', { freeTrialSlip: { category: 'three_odds',
+    status: 'booked', code: 'XYZ789', legs: 3, label: 'ABC' } });
+  const text = JSON.stringify(view);
+  assert.ok(!text.includes('form ABC today'));
+  assert.ok(!text.includes('form 123 today'));
+  assert.ok(!text.includes('"ABC"'));
+  assert.ok(text.includes('Chelsea'));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ rationale: 'form ABC today' },
+      { rationale: 'form 123 today' }] });
+  assert.ok(!JSON.stringify(clean).includes('form ABC'));
+  assert.ok(!JSON.stringify(clean).includes('form 123'));
+  const withheld = boardForTier({ status: 'withheld', reason: 'abc',
+    slips: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    unknownRows: [{ category: 'mystery', name: '123' }] }, 'jjc');
+  assert.equal(withheld.reason, 'no_board_published');
+  assert.ok(!JSON.stringify(withheld.unknownRows).includes('"123"'));
+});

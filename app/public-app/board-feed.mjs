@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, scrubServedPayload, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -1035,7 +1035,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       .includes(field(safe, 'status')) ? field(safe, 'status') : 'unknown';
     const counts = boundCounts(field(safe, 'counts'));
     const withheldCodes = collectBoardCodes(safe);
-    return { status,
+    return scrubServedPayload({ status,
       reason: (() => { const r = boundText(field(safe, 'reason'),
         'no_board_published');
         return carriesBoardCode(r, withheldCodes)
@@ -1065,7 +1065,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         date: boundDate(field(safe, 'date')), access: 'none',
         sections: [], categories: [], counts,
         board51: dashboard51Surface({}, { tier: 'free-trial' }),
-        note: 'No board published yet. Empty is honest, never padded.' } };
+        note: 'No board published yet. Empty is honest, never padded.' } },
+    withheldCodes);
   }
   // Served slip rows are rebuilt from the shared allowlist:
   // bounded name, label, legs and odds, link rebuilt from the
@@ -1274,14 +1275,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const paidSlips = threeOdds?.code && !userSlips.some((x) => x.category === 'three_odds' && x.code) ? [...userSlips, threeOdds] : userSlips;
     const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     const board51 = surfaceFor(knownTier);
-    return { ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
+    return scrubServedPayload({ ...view, categories: userSlips, tier: knownTier, access: 'full', slips, board51,
       board63: dashboard63Surface({ categories: slips,
         freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
         earlyOvernight: overnight, featured12: view.featured12,
         unknownRows: view.unknownRows }, { tier: knownTier }),
       freeTrialSlip: trialRaw ? cleanSlip(trialRaw) : null,
       dailyReport: dailyReport(view, knownTier, userSlips, null, board51),
-      earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
+      earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky },
+    collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(safe)));
   }
   const revealedSnap = freeTrialSlip && typeof freeTrialSlip === 'object'
     ? { category: field(freeTrialSlip, 'category'),
@@ -1302,7 +1304,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'
     : freeTrialRevealState || ((validBookingCode(field(field(safe, 'freeTrialSlip'), 'code')) || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
-  return {
+  return scrubServedPayload({
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
     synthetic: view.synthetic, codeLabel: view.codeLabel,
@@ -1328,7 +1330,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     dailyReport: dailyReport(view, 'free-trial', [], revealed,
       surfaceFor('free-trial', revealed)),
     feelingLucky,
-  };
+  }, collectBoardCodes(freeTrialSlip, 0, collectBoardCodes(safe)));
 }
 
 // Grounded chat prompt: the model may only use this bundle. Every

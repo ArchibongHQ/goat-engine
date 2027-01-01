@@ -465,9 +465,12 @@ export const carriesBoardCode = (text, codes) => {
   return [...codes].some((code) => squashed.includes(code));
 };
 // Split carriage across fields: pieces of a real code or the
-// exact Feeling Lucky identity, in order, separated by honest
-// fields, still carry the target. A piece is an exact chunk,
-// a fused suffix chunk, or a fused prefix chunk. Returns the
+// exact Feeling Lucky identity, in any order, fused anywhere
+// inside a field, separated by honest fields, still carry the
+// target. Bounded scan: each target has at most 15 chunks of
+// length 3 or more, so work is texts times targets times 15
+// substring checks, never fields squared. Exact short pieces
+// under 3 characters count only as whole fields. Returns the
 // indexes of contributing texts so only those fields scrub.
 export const splitTargetContributors = (texts, targets) => {
   const squash = (v) => typeof v === 'string'
@@ -475,51 +478,119 @@ export const splitTargetContributors = (texts, targets) => {
   const squashed = texts.map(squash);
   const found = new Set();
   for (const target of targets) {
-    for (let start = 0; start < squashed.length; start += 1) {
-      let pos = 0;
-      const contributors = [];
-      for (let i = start; i < squashed.length && pos < target.length; i += 1) {
-        const sq = squashed[i];
-        if (!sq) continue;
-        const remaining = target.slice(pos);
-        let advance = 0;
-        if (pos > 0 && sq.startsWith(remaining)) advance = remaining.length;
-        else if (sq.length < target.length
-          && remaining.startsWith(sq)) advance = sq.length;
-        else {
-          for (let k = Math.min(sq.length, remaining.length); k >= 2; k -= 1) {
-            if (sq.endsWith(remaining.slice(0, k))
-              || (pos > 0 && sq.startsWith(remaining.slice(0, k)))) {
-              advance = k; break;
-            }
-          }
-        }
-        if (advance) { pos += advance; contributors.push(i); }
-      }
-      if (pos === target.length && contributors.length > 1) {
-        contributors.forEach((i) => found.add(i));
-        break;
+    const chunks = [];
+    const minChunk = target.length > 6 ? 4 : 3;
+    for (let at = 0; at < target.length; at += 1) {
+      for (let len = minChunk; len < target.length && at + len <= target.length; len += 1) {
+        chunks.push([at, target.slice(at, at + len)]);
       }
     }
-    // Order independent exact chunks: Feeling beside Lucky in
-    // any traversal order still carries the identity.
     const covered = new Array(target.length).fill(false);
-    const chunkOwners = [];
+    const owners = [];
     squashed.forEach((sq, i) => {
-      if (sq.length < 2 || sq.length >= target.length) return;
-      const at = target.indexOf(sq);
-      if (at < 0) return;
+      if (!sq || sq.length >= target.length && sq === target) return;
       let fresh = false;
-      for (let n = at; n < at + sq.length; n += 1) {
-        if (!covered[n]) { covered[n] = true; fresh = true; }
+      if (sq.length < minChunk) {
+        const at = target.indexOf(sq);
+        if (at >= 0 && sq.length < target.length) {
+          for (let n = at; n < at + sq.length; n += 1) {
+            if (!covered[n]) { covered[n] = true; fresh = true; }
+          }
+        }
+      } else {
+        for (const [at, chunk] of chunks) {
+          if (!sq.includes(chunk)) continue;
+          for (let n = at; n < at + chunk.length; n += 1) {
+            if (!covered[n]) { covered[n] = true; fresh = true; }
+          }
+        }
       }
-      if (fresh) chunkOwners.push(i);
+      if (fresh) owners.push(i);
     });
-    if (covered.every(Boolean) && chunkOwners.length > 1) {
-      chunkOwners.forEach((i) => found.add(i));
+    if (covered.every(Boolean) && owners.length > 1) {
+      squashed.forEach((sq, i) => {
+        if (sq && (sq.length < minChunk
+          ? target.includes(sq) && sq.length < target.length
+          : chunks.some(([, chunk]) => sq.includes(chunk)))) {
+          found.add(i);
+        }
+      });
     }
   }
   return found;
+};
+// Final served payload fence: judge split and whole carriage
+// once over the allowlisted object actually served for a tier,
+// including derived rows rebuilt after earlier fences. Only
+// contributing free text fields scrub; canonical code, link,
+// category identity and fixed honest copy are protected.
+export const scrubServedPayload = (root, codes) => {
+  if (!root || typeof root !== 'object') return root;
+  const targets = [...(codes ?? []), 'FEELINGLUCKY'];
+  const protectedKeys = new Set(['status', 'code', 'loadUrl',
+    'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
+    'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+    'categoryVersion', 'version', 'generation_id', 'tier',
+    'access', 'section']);
+  const fixed = new Set(['Booked.',
+    'Lottery ticket: long slip, honest hit rate is low.',
+    'Empty today: no clean legs qualified. Ships empty, never padded.',
+    'Named exception: no code or link on this row.',
+    'Board withheld: no code is served on any tier.',
+    'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.',
+    'Clean slips ship short or empty, never padded.',
+    'Coverage is stated from the board audit, never estimated.',
+    'No board published yet. Empty is honest, never padded.',
+    INVALID_CODE_LABEL,
+    ...BOARD_51_DEFS.map((d) => d.name),
+    ...FEATURED12_DEFS.map(([, n]) => n)]);
+  const entries = [];
+  const walk = (value, key, parent, depth) => {
+    if (depth > 14) return;
+    if (typeof value === 'string') {
+      const contractCategory = key === 'category'
+        && (BOARD_51_DEFS.some((d) => d.category === value)
+          || FEATURED12_DEFS.some(([k]) => k === value)
+          || ['three_odds', 'overnight', 'mystery_slip',
+            'feeling_lucky_whatsapp', 'unknown'].includes(value));
+      if (!protectedKeys.has(key) && !contractCategory
+        && !fixed.has(value)) {
+        entries.push({ text: value, key, parent });
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((v, i) => walk(v, i, value, depth + 1));
+      return;
+    }
+    if (value && typeof value === 'object') {
+      let pairs = [];
+      try { pairs = Object.entries(value); } catch { return; }
+      for (const [k, v] of pairs) walk(v, k, value, depth + 1);
+    }
+  };
+  walk(root, '', null, 0);
+  const scrubbed = splitTargetContributors(
+    entries.map((e) => e.text), targets);
+  entries.forEach((e, i) => {
+    const whole = carriesBoardCode(e.text, codes)
+      || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
+        .includes('FEELINGLUCKY')
+        && !e.text.includes('Feeling Lucky is sent on WhatsApp'));
+    if (!whole && !scrubbed.has(i)) return;
+    if (e.key === 'category') e.parent.category = 'unknown';
+    else if (e.key === 'name' || e.key === 'display_name') {
+      const def = BOARD_51_DEFS.find((d) => d.category === e.parent.category);
+      e.parent[e.key] = def?.name ?? 'Unnamed category';
+    } else if (e.key === 'label') {
+      e.parent.label = e.parent.code ? 'Booked.'
+        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
+    } else if (e.key === 'reason') e.parent.reason = 'no_board_published';
+    else if (e.key === 'note') {
+      e.parent.note = 'Clean slips ship short or empty, never padded.';
+    } else e.parent[e.key] = null;
+  });
+  return root;
 };
 export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   if (!root || typeof root !== 'object' || depth > 12) return out;
