@@ -667,9 +667,9 @@ class SignedFinalBoardProofTests(unittest.TestCase):
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
-        self.assertEqual(len(manifest["import_closure"]), 854)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(manifest["import_closure"]), 855)  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 918)
+        self.assertEqual(len(unique), 919)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),
