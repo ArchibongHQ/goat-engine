@@ -2947,3 +2947,26 @@ test('round51 shuffled split club league long token', () => {
   assert.equal(served(longRows).includes('TEST09'), false);
   assert.equal(client(longRows).includes('TEST09'), false);
 });
+
+test('round52 invisible repeat caps sponsor', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const client = (rows) => clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: 'Single Pick (Anchor)',
+    code: r.booking_code, legs: r.legs })));
+  for (const [fixture, league] of [["ARSENAL v CHELSEA", "ENG Premier League"], ["REAL MADRID v BARCELONA", "ESP LaLiga"], ["Arsenal v Chelsea", "BOT FNB Premiership"], ["Arsenal v Chelsea", "CASTLE LAGER League"]]) {
+    const rows = [row({ legs: [leg({ fixture, league })] })];
+    assert.equal(served(rows).includes('TEST09'), true, fixture);
+    assert.equal(client(rows).includes('TEST09'), true, fixture);
+  }
+  for (const league of ["ENG᠎ESP League", "ENG͏ESP League", "MLS᠎EPL League", "ShaaareCode League", "ShareeeCode League", "ShareeeeCode League", "SportyyyBet League"]) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, league);
+    assert.equal(client(rows).includes('TEST09'), false, league);
+  }
+});

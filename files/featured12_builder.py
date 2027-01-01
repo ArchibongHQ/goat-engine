@@ -172,8 +172,8 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
- "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","de","da","do","dos","das","di","du","des","le","les","la","las","los","el","bin","ibn","van","von","der","den","ter","ten","het","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","division","group","round","not","race","title","sharp","event","after",
+ "shown","eligible","fixture","ambiguous","found","arsenal","chelsea","barcelona","liverpool","tottenham","newcastle","manchester","juventus","leverkusen","marseille","feyenoord","galatasaray","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
+_FRAGMENT_HONEST={"lager","asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","de","da","do","dos","das","di","du","des","le","les","la","las","los","el","bin","ibn","van","von","der","den","ter","ten","het","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","division","group","round","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -305,7 +305,7 @@ def _forbidden_text_inner(text):
                     and slot_words[i]+slot_words[j] in ("slot12","510t12"):
                 return True
     return False
-_HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
+_HONEST_SIX={"castle","bolton","oxford","fulham","palace","united","madrid",
  "celtic","wolves","forest","hearts","galaxy","munich","market",
  "closed","before","single","double","chance","steady","basket",
  "lawful","strict","filled","target","source","within","padded",
@@ -415,7 +415,7 @@ _LEAGUE_COUNTRY_LEAGUES={
  "syr":{"sfa"},"ple":{"pfa"},"mlt":{"bov"},"mt":{"bov"},
  "lux":{"bgl"},"lu":{"bgl"},"cyp":{"cfa"},"cy":{"cfa"},
  "phi":{"pfl"},"ph":{"pfl"},"bd":{"bpl"},"lk":{"slc"},
- "np":{"npl"},"pk":{"ppl"},"bw":{"bpl"},"na":{"npl"},
+ "np":{"npl"},"pk":{"ppl"},"bw":{"bpl","fnb"},"bot":{"fnb"},"bwa":{"fnb"},"na":{"npl"},
  "rw":{"rpl"},"et":{"epl"}}
 # Association to its own competitions: FA WSL and UEFA UCL
 # serve, FA EPL and UEFA MLS refuse.
@@ -488,7 +488,8 @@ def _league_phrase_refuse(text):
     extra letter, and an invisible separator between coded
     tokens is a split, never a league name.
     """
-    if any(c in text for c in "\u200b\u200c\u200d\u2060\u00ad\ufeff"):
+    if any(c in text for c in "\u200b\u200c\u200d\u2060\u00ad\ufeff\u180e\u034f") \
+            or any(unicodedata.category(c)=="Cf" for c in text):
         return True
     toks=[t.lower() for t in _code_tokens(text)]
     targets=("whatsapp","feelinglucky","sharecode","sportybet",
@@ -503,6 +504,16 @@ def _league_phrase_refuse(text):
            for a,b in zip(toks,toks[1:])):
         return True
     compact="".join(toks)
+    # Repeat-stretched phrases are the same phrase:
+    # ShaaareCode and SportyyyBet collapse onto the
+    # target before the window check.
+    collapsed=_collapse_repeats(compact)
+    for target in targets:
+        folded=_collapse_repeats(target)
+        for width in (len(folded)-1,len(folded),len(folded)+1):
+            for i in range(0,len(collapsed)-width+1):
+                if _edit_within(collapsed[i:i+width],folded,1):
+                    return True
     for target in targets:
         for width in (len(target)-1,len(target),len(target)+1):
             for i in range(0,len(compact)-width+1):

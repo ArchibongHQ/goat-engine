@@ -2644,3 +2644,33 @@ class ReviewRound12(unittest.TestCase):
         html = f.render_featured12_html({"slips": [row(
             generation_id="z" * 400000)]})
         self.assertNotIn("TEST09", html)
+
+    def test_round52_invisible_repeat_caps_sponsor(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        for fixture, league in [('ARSENAL v CHELSEA', 'ENG Premier League'), ('REAL MADRID v BARCELONA', 'ESP LaLiga'), ('Arsenal v Chelsea', 'BOT FNB Premiership'), ('Arsenal v Chelsea', 'CASTLE LAGER League')]:
+            with self.subTest(honest=fixture, league=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(fixture=fixture, league=league)])]})
+                self.assertIn("TEST09", html)
+        for league in ['ENG\u180eESP League', 'ENG͏ESP League', 'MLS\u180eEPL League', 'ShaaareCode League', 'ShareeeCode League', 'ShareeeeCode League', 'SportyyyBet League']:
+            with self.subTest(forged=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(league=league)])]})
+                self.assertNotIn("TEST09", html)

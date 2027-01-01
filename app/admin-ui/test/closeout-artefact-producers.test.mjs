@@ -2029,3 +2029,25 @@ test('round51 shuffled split club league long token receipts', () => {
   }
   assert.equal(ok(row({ generation_id: 'z'.repeat(400000) })), false);
 });
+
+test('round52 invisible repeat caps sponsor receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const [fixture, league] of [["ARSENAL v CHELSEA", "ENG Premier League"], ["REAL MADRID v BARCELONA", "ESP LaLiga"], ["Arsenal v Chelsea", "BOT FNB Premiership"], ["Arsenal v Chelsea", "CASTLE LAGER League"]]) {
+    assert.equal(ok(row({ legs: [leg({ fixture, league })] })),
+      true, fixture + ' ' + league);
+  }
+  for (const league of ["ENG᠎ESP League", "ENG͏ESP League", "MLS᠎EPL League", "ShaaareCode League", "ShareeeCode League", "ShareeeeCode League", "SportyyyBet League"]) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false,
+      league);
+  }
+});
