@@ -110,8 +110,19 @@ class FrozenReceiptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
+        self._env = {k: os.environ.get(k) for k in
+                     ("GOAT_RELEASE_SHA", "GOAT_RELEASE_DIGEST",
+                      "GOAT_RELEASE_RECORD")}
+        os.environ["GOAT_RELEASE_SHA"] = HEAD
+        os.environ["GOAT_RELEASE_DIGEST"] = "d" * 64
+        os.environ.pop("GOAT_RELEASE_RECORD", None)
 
     def tearDown(self):
+        for key, value in self._env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.tmp.cleanup()
 
     def test_01_delivery_refuses_without_receipt(self):
@@ -401,6 +412,127 @@ class FrozenReceiptTest(unittest.TestCase):
     def test_20_heads_must_agree(self):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             build(self.dir, live_head="a" * 40)
+
+    def _forged_problems(self, mutate):
+        doc = build(self.dir)
+        mutate(doc)
+        doc["content_hash"] = receipt_mod.content_hash(doc)
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(self.dir, doc)
+        return problems
+
+    def test_24_crash_shapes_refuse_by_name(self):
+        cases = [
+            lambda d: d["artefacts"]["codes"].update(sha256=12345),
+            lambda d: d["rows"][13].update(
+                canonical_row_id=["adopted:1:adopted_1"]),
+            lambda d: d["rows"][12].pop("code"),
+            lambda d: d["rows"][12].pop("link"),
+        ]
+        for mutate in cases:
+            problems = self._forged_problems(mutate)
+            self.assertTrue(problems, mutate)
+        doc = build(self.dir)
+        doc["supersedes"] = {}
+        doc["supersedes"]["self"] = doc["supersedes"]
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(self.dir, doc)
+
+    def test_25_copied_text_and_extra_fields_refuse(self):
+        big = "Feeling Lucky " + "x" * 5000
+        cases = [
+            lambda d: d.update(extra=big),
+            lambda d: d["rows"][0].update(extra=big),
+            lambda d: d["signed_final_coverage"].update(extra=big),
+            lambda d: d["arbiter"].update(extra=big),
+            lambda d: d["enrichment"].update(extra=big),
+            lambda d: d["rows"][12].update(reload_drift=[big]),
+            lambda d: d.update(supersedes={"note": big}),
+            lambda d: d.update(early_carried=[{
+                "code": "XYZ789", "source_generation": "early-gen",
+                "reason": big, "reload_verified": True}]),
+            lambda d: d.update(early_carried=[{
+                "code": "XYZ789", "source_generation": ["early"],
+                "reason": "carried", "reload_verified": True}]),
+            lambda d: d["rows"][0].update(
+                reason="Feeling Lucky route"),
+            lambda d: d.update(arbiter={"x": 1}),
+        ]
+        for mutate in cases:
+            problems = self._forged_problems(mutate)
+            self.assertTrue(problems, mutate)
+
+    def test_26_loose_shapes_refuse(self):
+        cases = [
+            lambda d: d["rows"][12].update(
+                booked_leg_count=1, requested_leg_count=True,
+                reload_leg_count=True),
+            lambda d: d.update(reload_calls=True),
+            lambda d: d["rows"][0].update(code=False, link=0),
+            lambda d: d["signed_final_coverage"].update(
+                uncovered=False),
+            lambda d: d.update(board_date="2027-02-99"),
+            lambda d: d["artefacts"]["codes"].update(bytes=True),
+        ]
+        for mutate in cases:
+            problems = self._forged_problems(mutate)
+            self.assertTrue(problems, mutate)
+
+    def test_27_builder_refuses_duplicate_sets_and_bad_odds(self):
+        rows = rows63()
+        rows[13] = dict(rows[13], state="alias")
+        rows[14] = dict(rows[14], state="booked", code="XYZ789",
+                        legs=[LEG, LEG2], combined_odds=3.42,
+                        reload_verified=True, reload_leg_count=2,
+                        reload_drift=[], journal_entry_id="j2")
+        rows[14].pop("reason", None)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows, reload_calls=2)
+        rows = rows63()
+        rows[12] = dict(rows[12], combined_odds="3.42")
+        rows[13] = dict(rows[13], combined_odds="3.42")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, rows=rows)
+
+    def test_28_builder_artefact_identity_and_size(self):
+        paths = artefacts(self.dir)
+        outside = os.path.join(self.dir, "elsewhere.json")
+        with open(outside, "wb") as fh:
+            fh.write(b"outside\n")
+        paths["codes"] = outside
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, artefact_paths=paths)
+
+    def test_29_release_binding_never_run_folder_alone(self):
+        doc = build(self.dir)
+        receipt_mod.freeze_receipt(self.dir, doc)
+        os.environ.pop("GOAT_RELEASE_SHA", None)
+        os.environ.pop("GOAT_RELEASE_DIGEST", None)
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(any("unproven" in p for p in problems),
+                        problems)
+        os.environ["GOAT_RELEASE_SHA"] = HEAD
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems, problems)
+
+    def test_30_symlinked_run_folder_and_fifo_refuse(self):
+        doc = build(self.dir)
+        link = os.path.join(self.dir, "linkdir")
+        os.symlink(self.dir, link)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(link, doc)
+        path = receipt_mod.receipt_path(self.dir, DATE)
+        os.mkfifo(path)
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems)
 
 
 if __name__ == "__main__":

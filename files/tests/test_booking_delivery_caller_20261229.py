@@ -73,8 +73,11 @@ def freeze_test_receipt(run_dir):
                      "state": "lawful_empty",
                      "reason": "thin pool, ships short"})
     head = "a" * 40
-    write_json(os.path.join(run_dir, "release_sha.json"),
-               {"sha": head, "manifest_digest": "d" * 64})
+    # Trusted release binding: environment pair only, never the
+    # run folder record beside the receipt.
+    os.environ["GOAT_RELEASE_SHA"] = head
+    os.environ["GOAT_RELEASE_DIGEST"] = "d" * 64
+    os.environ.pop("GOAT_RELEASE_RECORD", None)
     doc = frozen_booking_receipt.build_receipt(
         board_date=DATE, generation_id=GEN, settled_head=head,
         live_head=head, manifest_digest="d" * 64,
@@ -1683,6 +1686,10 @@ class ReviewFixesTest(TempDirCase):
         for bad_id in (None, "", "  ", 0, True, {"id": "x"}, 1.5):
             with self.subTest(bad_id=repr(bad_id)):
                 bad_dir = self.ready_run()
+                # Test-change-reason: board sends refuse without a
+                # frozen receipt from 1 Jan 2027, so the bad-id
+                # sender path needs the receipt fixture first.
+                freeze_test_receipt(bad_dir)
                 delivery_receipts.declare_correction(
                     bad_dir, correction_id="board-2026-12-29",
                     generation_id=GEN)
@@ -1739,8 +1746,9 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(manifest["import_closure"]), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(names), 916)
+        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 917 unique.
+        self.assertEqual(len(manifest["import_closure"]), 853)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(names), 917)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 
