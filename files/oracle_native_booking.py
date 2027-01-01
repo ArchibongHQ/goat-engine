@@ -356,7 +356,7 @@ def _checked_legs(entry):
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
         leg = journal_leg(raw)
-        raw_story = str(raw.get("story") or "").upper() \
+        raw_story = str(raw.get("story") or "").strip().upper() \
             if type(raw) is dict else ""
         if raw_story == "PLAYER_SHOTS" \
                 or "player" in leg["market"].lower():
@@ -371,6 +371,8 @@ def _checked_legs(entry):
         for name in ("CARDS", "FOULS", "OFFSIDES"):
             if name.lower().rstrip("s") in leg["market"].lower():
                 market_story = name
+        if "booking" in leg["market"].lower():
+            market_story = "CARDS"
         basis_story = raw_story if raw_story in (
             "CARDS", "FOULS", "OFFSIDES") else (
                 market_story or kind_story)

@@ -701,7 +701,7 @@ def _bookable_leg(leg):
     together, so relabelling one field never bypasses it."""
     if not isinstance(leg, dict) or not leg.get("eventId"):
         return False
-    story = str(leg.get("story") or "").upper()
+    story = str(leg.get("story") or "").strip().upper()
     book = leg.get("book_as")
     book = book if isinstance(book, dict) else {}
     market = str(book.get("market_name") or leg.get("market")
@@ -715,6 +715,8 @@ def _bookable_leg(leg):
     for name in BASIS_STORIES:
         if name.lower().rstrip("s") in lowered:
             market_story = name
+    if "booking" in lowered:
+        market_story = "CARDS"
     basis_story = story if story in BASIS_STORIES else market_story
     if basis_story and not _basis_ok(leg, basis_story):
         return False
@@ -803,7 +805,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     def _sound(c):
         return isinstance(c, dict) and c.get("eventId") \
             and _num(c.get("odds")) is not None \
-            and _num(c.get("p_stats")) is not None
+            and _num(c.get("p_stats")) is not None \
+            and _num(c.get("p_stats_win")) is not None
     raw_chosen = list(chosen or [])
     chosen = [dict(c, book_as=c.get("book_as")
                    if isinstance(c.get("book_as"), dict) else {})
