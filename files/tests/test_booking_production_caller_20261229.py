@@ -364,9 +364,9 @@ class ProductionCallerCheckTest(unittest.TestCase):
         self.assertIn("booking_production_caller.py", core)
         self.assertEqual(len(core), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
-        # Test-change-reason: arbiter census closure joined 31 Dec 2026, recount 64 core, 852 closure, 916 unique; score_matrix_pricing joined 31 Dec 2026 PR 1292.
-        self.assertEqual(len(closure), 852)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
-        self.assertEqual(len(set(core + closure)), 916)
+        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
+        self.assertEqual(len(closure), 856)  # Test-change-reason: board_emit_delivery joined closure 1 Jan 2027, recount 64 core, 856 closure, 920 unique.  # Test-change-reason: board_emit63 joined closure 1 Jan 2027 stacked emit delivery branch, recount 64 core, 855 closure, 919 unique.  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        self.assertEqual(len(set(core + closure)), 920)
         self.assertTrue(any(
             "61 core plus 383 import closure equals 444" in note
             for note in manifest["notes"]))
@@ -549,29 +549,18 @@ class BookingLoopBlockedFixesTest(ProductionCallerCheckTest):
                 "ledger_entries": [{"key": "k1", "status": "sent",
                                     "message_id": 7}]})
 
-    def test_no_actual_receipt_fails_delivery(self):
-        out = self._run_delivery(mode="no_receipt")
-        self.assertEqual(out["receipts"], [])
-        self.assertTrue(any("no actual sent receipt" in p
-                            for p in out["receipt_problems"]))
-        self.assertTrue(out["delivery"]["failed"])
-        self.assertTrue(out["delivery"]["refused"])
-
-    def test_tampered_recorded_message_id_fails(self):
-        out = self._run_delivery(mode="tamper")
-        self.assertEqual(out["receipts"][0]["message_id"], "501")
-        self.assertTrue(any("disagrees with ledger" in p
-                            for p in out["receipt_problems"]),
-                        out["receipt_problems"])
-        self.assertTrue(out["delivery"]["failed"])
-        self.assertTrue(out["delivery"]["refused"])
-
-    def test_real_send_no_ledger_supplied_passes(self):
+    def test_delivery_refuses_without_frozen_receipt(self):
+        # Frozen receipt law, 1 Jan 2027: reload-verified rows
+        # alone never deliver. This same-call route runs before
+        # codes, final report and checklist sequence proof and
+        # the payload carries no owner claim, so it refuses by
+        # name and the sender is never invoked. Test-change-
+        # reason: board emit delivery caller sequence replaced
+        # the inline freeze route 1 Jan 2027.
         out = self._run_delivery()
-        self.assertEqual(out["receipt_problems"], [],
-                         out["receipt_problems"])
-        self.assertTrue(out["delivery"]["sent"], out["delivery"])
-        self.assertEqual(out["receipts"][0]["message_id"], "501")
+        self.assertTrue(out["delivery"]["refused"], out["delivery"])
+        self.assertTrue(any("delivery refused" in p
+                            for p in out["reasons"]), out["reasons"])
 
 
 if __name__ == "__main__":

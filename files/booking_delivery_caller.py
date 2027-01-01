@@ -63,6 +63,7 @@ import booking_journal
 import booking_links
 import delivery_guard
 import delivery_receipts
+import frozen_booking_receipt
 import leg_parity
 import oracle_native_booking as native_booking
 from oracle_native_slips import DISPLAY
@@ -2340,6 +2341,16 @@ def _send_board_once_locked(
         run_dir, board_date=board_date, generation_id=generation_id)
     if not report["ready"]:
         return _refuse_send(report["reasons"], report=report)
+    if str(kind or "").strip().lower() in delivery_receipts.BOARD_KINDS + ("all_fixtures",):
+        # Frozen receipt gate: no board send before the receipt
+        # freezes after the final report. Absent, malformed, stale
+        # or mismatched refuses by name before sender invocation.
+        receipt_problems = \
+            frozen_booking_receipt.delivery_receipt_problems(
+                run_dir, board_date=board_date,
+                generation_id=generation_id)
+        if receipt_problems:
+            return _refuse_send(receipt_problems, report=report)
     try:
         doc = delivery_receipts.load_delivery_receipts(run_dir)
     except delivery_receipts.ReceiptError:
