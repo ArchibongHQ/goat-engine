@@ -100,6 +100,12 @@ def _rows(run_dir, generation_id):
             or len(set(keys)) != 63:
         _refuse("codes emit row identity duplicated; "
                 "freeze refused")
+    identity = json.dumps(
+        [{k: row.get(k) for k in
+          ("source_key", "display_name", "reason")}
+         for row in rows], ensure_ascii=False)
+    if any(ord(ch) > 127 for ch in identity):
+        _refuse("codes emit identity non-ascii; freeze refused")
     folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
         "NFKD", json.dumps(rows, ensure_ascii=False).lower()).encode(
             "ascii", "ignore").decode())
@@ -166,6 +172,10 @@ def _early_carried(run_dir, generation_id, rows):
             isinstance(s, dict) for s in slips):
         _refuse("early carried record malformed; freeze refused")
     for slip in slips:
+        if any(ord(ch) > 127 for ch in json.dumps(
+                slip, ensure_ascii=False)):
+            _refuse("early carried identity non-ascii; "
+                    "freeze refused")
         folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
             "NFKD", json.dumps(slip, ensure_ascii=False).lower()).encode(
                 "ascii", "ignore").decode())

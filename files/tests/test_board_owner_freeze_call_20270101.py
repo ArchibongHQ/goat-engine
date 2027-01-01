@@ -368,5 +368,20 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
                     booked_rows=booked)
 
 
+    def test_26_feeling_lucky_variants_refuse(self):
+        for name in ("F\u00e9eling Lucky",
+                     "F\u0435\u0435ling Lucky"):
+            rows = rows63()
+            rows[0] = dict(rows[0], display_name=name)
+            with open(os.path.join(self.dir, "codes.json"),
+                      "w") as fh:
+                json.dump({"generation_id": GEN, "rows": rows},
+                          fh)
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                freeze_call.assemble_freeze_inputs(
+                    self.dir, board_date=DATE, generation_id=GEN,
+                    owner_claim="board-owner-2027-01-01")
+
+
 if __name__ == "__main__":
     unittest.main()
