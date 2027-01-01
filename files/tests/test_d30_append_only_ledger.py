@@ -157,22 +157,22 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
         # case: a scratch AMBIGUOUS entry, 0 attempts resolved).
         key3 = dl.record_intent(
             self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
-            content=dl.proof_for_text("codes"))
+            content=dl.proof_for_text("codes for 999"))
         dl.record_result(self.ledger, key3, ok=False, http_code=500,
                          kind="http_5xx",
-                         content=dl.proof_for_text("codes"))
+                         content=dl.proof_for_text("codes for 999"))
         self.assertEqual(self._entry(key3)["status"], dl.AMBIGUOUS)
         with self.assertRaises(dl.UnresolvedAttemptError):
             dl.record_intent(
                 self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
-                content=dl.proof_for_text("codes"))
+                content=dl.proof_for_text("codes for 999"))
         # ... but resolve_attempt is its ONLY settlement path, exactly
         # once: not-sent, then a fresh intent is allowed.
         dl.resolve_attempt(self.ledger, key3, "not-sent")
         self.assertEqual(self._entry(key3)["status"], dl.NOT_SENT)
         key4 = dl.record_intent(
             self.ledger, self.date, dl.ARTIFACT_CODES_TEXT, "999",
-            content=dl.proof_for_text("codes"))
+            content=dl.proof_for_text("codes for 999"))
         self.assertNotEqual(key4, key3)
 
     def test_content_hash_and_length(self):
@@ -210,7 +210,7 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
         # A missing result digest when the intent had one is AMBIGUOUS.
         key3 = dl.record_intent(
             self.ledger, self.date, dl.ARTIFACT_REPORT, "777",
-            content=dl.proof_for_text("report bytes"))
+            content=dl.proof_for_text("report bytes for 777"))
         status = dl.record_result(self.ledger, key3, ok=True,
                                   message_id=3102)
         self.assertEqual(status, dl.AMBIGUOUS)
