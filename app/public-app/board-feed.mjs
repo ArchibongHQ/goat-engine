@@ -929,7 +929,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
-    featured12: cleanFeatured12(field(safe, 'featured12')),
+    featured12: cleanFeatured12(field(safe, 'featured12'), field(safe, 'booking_reload_records') ?? field(safe, 'reload_records')),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');

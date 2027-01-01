@@ -60,7 +60,7 @@ def _normalise_identity_text(value):
 
 def _is_feeling_lucky(value):
     text=_normalise_identity_text(value)
-    return any(text==form or text.startswith(form+" ")
+    return any((" "+text+" ").find(" "+form+" ")>=0
                for form in _FEELING_LUCKY_FORMS)
 
 def resolve_identity(value,section=None):
@@ -573,6 +573,20 @@ def build_featured12(raw_legs,now=None):
       "presentation_order":[s["row_id"] for s in slips],
       "probability_label":"judgement, calibration proof pending"}
     board["presentation_html"]=render_featured12_html(board)
+    for slip in (board or {}).get("slips") or []:
+        if not isinstance(slip,dict): continue
+        for index,sub in enumerate(slip.get("subentries") or []):
+            if not isinstance(sub,dict): continue
+            entry=proof.get("%s#%d"%(slip.get("row_id"),index))
+            leg=(slip.get("legs") or [None]*99)[index] \
+                if index < len(slip.get("legs") or []) else None
+            sub["booking_reload_exact"]=bool(entry and leg
+                and entry[0]==sub.get("code")
+                and isinstance(entry[1],list) and len(entry[1])==1
+                and isinstance(entry[1][0],dict)
+                and entry[1][0].get("fixture")==leg.get("fixture")
+                and entry[1][0].get("market")==leg.get("market")
+                and entry[1][0].get("outcome")==leg.get("outcome"))
     return board
 
 def _slip_identity(slip):
@@ -760,7 +774,10 @@ def render_featured12_html(board):
         raw_count=len(slip.get("legs")) if isinstance(
             slip.get("legs"),list) else 0
         alias_ok=True
-        owners=sorted(code_owners.get(code) or [],
+        owners=sorted([x for x in (code_owners.get(code) or [])
+          if x.get("status") in ("BOOKED","SHORT_SHIPPED")
+          and x.get("booking_reload_exact") is True
+          and x.get("primary_state") in ("bookable","alias")],
           key=lambda x: (_slip_identity(x)[0] or {}).get("slot",99))
         if len(owners)>1 and slip.get("primary_state")=="bookable" \
                 and owners[0] is not slip:
@@ -780,9 +797,10 @@ def render_featured12_html(board):
             and slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
             and slip.get("booking_reload_exact") is True \
             and len(set(_leg_set(slip)))==raw_count \
-            and all(isinstance(l,dict) and isinstance(l.get("fixture"),str)
-                    and isinstance(l.get("market"),str)
-                    and isinstance(l.get("outcome"),str)
+            and all(isinstance(l,dict)
+                    and isinstance(l.get("fixture"),str) and l["fixture"].strip()
+                    and isinstance(l.get("market"),str) and l["market"].strip()
+                    and isinstance(l.get("outcome"),str) and l["outcome"].strip()
                     for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
@@ -799,7 +817,10 @@ def render_featured12_html(board):
                 if len(subs)!=raw_count or not sub_codes \
                         or sub_codes[0]!=code \
                         or len(set(sub_codes))!=len(sub_codes) \
-                        or any(c in other_codes for c in sub_codes[1:]):
+                        or any(c in other_codes for c in sub_codes[1:]) \
+                        or not all(isinstance(sub,dict)
+                                   and sub.get("booking_reload_exact") is True
+                                   for sub in subs):
                     subs=[]
                 for sub in subs[:8]:
                     sub_code=sub.get("code") if isinstance(sub,dict) else None
@@ -966,15 +987,20 @@ def apply_reload_proof(board,records):
         generation=record.get("generation_id") or record.get("generationId")
         board_generation=(board or {}).get("generation_id") \
             or (board or {}).get("generationId")
-        if board_generation and generation!=board_generation: continue
+        if not board_generation or generation!=board_generation: continue
         if isinstance(category,str) and isinstance(code,str):
-            proof[category]=(code,record.get("legs_count"))
+            proof[category]=(code,record.get("legs"))
     for slip in (board or {}).get("slips") or []:
         if not isinstance(slip,dict): continue
         entry=proof.get(slip.get("row_id"))
         slip["booking_reload_exact"]=bool(
             slip.get("booking_code") and entry
             and entry[0]==slip.get("booking_code")
-            and (entry[1] is None
-                 or len(slip.get("legs") or [])==entry[1]))
+            and isinstance(entry[1],list)
+            and sorted((str(l.get("fixture") or ""),str(l.get("market") or ""),
+                        str(l.get("outcome") or ""))
+                       for l in slip.get("legs") or [] if isinstance(l,dict))
+                ==sorted((str(l.get("fixture") or ""),str(l.get("market") or ""),
+                          str(l.get("outcome") or ""))
+                         for l in entry[1] if isinstance(l,dict)))
     return board

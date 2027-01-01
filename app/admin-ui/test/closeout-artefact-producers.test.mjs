@@ -159,7 +159,7 @@ test('booking receipts prove completeness over the booked population', () => {
       { category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
       { category: 'single_pick', code: 'ABC123', status: 'booked', legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes' }] },
     ],
-    board51: board.board51,
+    board51: board.board51.map((r) => r.category === 'single_pick' ? { category: 'single_pick', code: 'ABC123', status: 'booked', legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes' }] } : r),
   };
   // A partial set refuses: value_six was booked but never verified.
   assert.equal(
@@ -196,7 +196,7 @@ test('alias codes and featured rows join the booked population', () => {
       { category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
       { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
     ],
-    board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] } : r),
+    board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] } : r.category === 'steady_5' ? { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] } : r),
     featured12: {
       slips: [
         { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes' })) },

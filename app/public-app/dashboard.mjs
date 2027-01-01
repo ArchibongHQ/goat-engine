@@ -219,7 +219,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           ? emptyFeatured12('unknown_tier')
           : !paidTier
             ? emptyFeatured12('free_trial_summary')
-            : cleanFeatured12(board.featured12);
+            : cleanFeatured12(board.featured12, board.booking_reload_records ?? board.reload_records);
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,

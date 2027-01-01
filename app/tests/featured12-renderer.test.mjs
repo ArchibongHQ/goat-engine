@@ -17,6 +17,7 @@ import { parseFeaturedRenderer } from
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
+  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] }],
   slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
@@ -93,14 +94,14 @@ test('subscriber files render featured before adopted 51', () => {
 test('empty, unavailable and invalid-code rows serve no legs', () => {
   const leg = { fixture: 'A v B', market: 'Over', outcome: 'Yes',
     bookie_odds: 1.9 };
-  const featured = cleanFeatured12({ slips: [
+  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) }], slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
       shortfall_reason: 'No strict value today', legs: [leg] },
     { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
       combined_odds: 1.8, legs: [leg] },
     { key: 'steady_5', row_id: 'featured12_steady_5', section: 'featured12', slot: 5, source_key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
       shortfall_reason: 'Not publicly available', legs: [leg] },
-    { key: 'consensus_8', status: 'SHORT_SHIPPED',
+    { key: 'consensus_8', row_id: 'featured12_consensus_8', section: 'featured12', slot: 6, source_key: 'consensus_8', name: 'Consensus 8', status: 'SHORT_SHIPPED',
       booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
       shortfall_reason: 'Only 5 strict legs', legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
         market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
@@ -128,10 +129,10 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
   const board = { status: 'published', date: '2026-12-29',
     source: 'test', slips: [], fixtures: [],
     counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
-    featured12: cleanFeatured12({ slips: [
+    featured12: cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) }], slips: [
       { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY',
         shortfall_reason: 'No strict value today', legs: [] },
-      { key: 'consensus_8', status: 'SHORT_SHIPPED',
+      { key: 'consensus_8', row_id: 'featured12_consensus_8', section: 'featured12', slot: 6, source_key: 'consensus_8', name: 'Consensus 8', status: 'SHORT_SHIPPED',
         booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
         shortfall_reason: 'Only 5 strict legs',
         legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
@@ -508,7 +509,7 @@ test('paren field, comment terminator, keyword name leak nothing',
 test('primary state and alias survive the served allowlist', () => {
   const legs = [0, 1, 2, 3].map((i) => ({
     fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }));
-  const featured = cleanFeatured12({ slips: [
+  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
       name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
@@ -558,7 +559,7 @@ test('alias pointer must name earlier row with same code', () => {
     key, row_id: 'featured12_' + key, section: 'featured12', slot,
     source_key: key, name, status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
     legs: legsFor(n), ...extra });
-  const mutual = cleanFeatured12({ slips: [
+  const mutual = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
     claim('steady_5', 5, 'Steady 5', 4,
       { alias_of: 'featured12_goal_rush' }),
     claim('goal_rush', 8, 'Goal Rush', 4,
@@ -568,13 +569,13 @@ test('alias pointer must name earlier row with same code', () => {
   assert.equal(mutual.slips[4].shortfallReason,
     'ALIAS_TARGET_REFUSED');
   assert.equal(mutual.slips[7].primary_state, 'named_exception');
-  const lawful = cleanFeatured12({ slips: [
+  const lawful = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
     claim('steady_5', 5, 'Steady 5', 4),
     claim('goal_rush', 8, 'Goal Rush', 4,
       { alias_of: 'featured12_steady_5' }),
   ] });
   assert.equal(lawful.slips[7].primary_state, 'alias');
-  const diffLegs = cleanFeatured12({ slips: [
+  const diffLegs = cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_steady_5', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: legsFor(4) }, { category: 'featured12_goal_rush', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: legsFor(4).map((leg) => ({ ...leg, fixture: leg.fixture + 'x' })) }], slips: [
     claim('steady_5', 5, 'Steady 5', 4),
     claim('goal_rush', 8, 'Goal Rush', 4,
       { alias_of: 'featured12_steady_5',

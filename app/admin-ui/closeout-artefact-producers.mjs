@@ -212,7 +212,7 @@ const isFeelingLuckyClaim = (row) => [
 ].some((form) => [row?.row_id, row?.source_key, row?.key,
   row?.category, row?.name]
   .some((value) => { const text = normaliseIdentityText(value);
-    return text === form || text.startsWith(form + ' '); }));
+    return (' ' + text + ' ').includes(' ' + form + ' '); }));
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
@@ -356,6 +356,12 @@ function bookedPopulation(board) {
     if (!isFeatured && (!Array.isArray(legs) || legs.length === 0)) {
       return 'booking_receipts_board_row_malformed';
     }
+    if (Array.isArray(legs) && legs.length > 0
+        && legs.some((leg) => { const l = obj(leg) || {};
+          return ![l.fixture ?? l.event_id, l.market, l.outcome]
+            .every((v) => typeof v === 'string' && v.trim()); })) {
+      return 'booking_receipts_board_row_malformed';
+    }
     if (!isFeatured && Array.isArray(legs)) {
       const keys = legs.map((leg) => { const l = obj(leg) || {};
         return JSON.stringify([l.fixture, l.event_id, l.market,
@@ -382,7 +388,9 @@ function bookedPopulation(board) {
           && featuredCodeLegs.get(code) !== legSet) {
         return 'booking_receipts_board_code_conflict';
       }
-      if (featuredCodeLegs.has(code) && primaryState !== 'alias') {
+      if (featuredCodeLegs.has(code) && primaryState !== 'alias'
+          && !rows.some((row) => row[7] && row[1] === code
+            && row[8] === 'alias' && row[9] === category)) {
         return 'booking_receipts_board_code_conflict';
       }
       if (allCodeLegs.has(code) && allCodeLegs.get(code) !== legSet) {
@@ -474,7 +482,15 @@ function bookedPopulation(board) {
       || new Set(board51Cats).size !== 51
       || board51Cats.some((cat) => !ADOPTED_51.has(cat))
       || rows.filter((row) => row[12] === 0)
-        .some((row) => row[0] != null && !ADOPTED_51.has(row[0]))) {
+        .some((row) => row[0] != null && !ADOPTED_51.has(row[0]))
+      || new Set(rows.filter((row) => row[12] === 0 && row[0] != null)
+          .map((row) => row[0])).size
+        !== rows.filter((row) => row[12] === 0 && row[0] != null).length
+      || rows.filter((row) => row[12] === 0 && row[0] != null)
+        .some((row) => { const mirror = rows.find(
+            (x) => x[12] === 1 && x[0] === row[0]);
+          return !mirror || mirror[1] !== row[1]
+            || mirror[2] !== row[2]; })) {
     return 'booking_receipts_board_row_malformed';
   }
   const byCode = new Map();
