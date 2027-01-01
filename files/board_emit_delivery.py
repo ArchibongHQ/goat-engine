@@ -255,6 +255,9 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             if not isinstance(slips, list):
                 _refuse("preserved slips malformed; emit refused")
             seen_codes = set()
+            seen_codeless = set()
+            codeless_rows = [row for row in out_rows
+                             if not row.get("code")]
             keep_fields = {"category", "display_name", "name",
                            "code", "loadUrl", "link", "load_url",
                            "share_url", "url", "leg_count",
@@ -284,11 +287,46 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                                 None, owner["display_name"]):
                             _refuse("preserved slip name forged; "
                                     "emit refused")
+                if not code:
+                    category = slip.get("category")
+                    names = {slip.get("display_name"),
+                             slip.get("name")} - {None}
+                    matches = [row for row in codeless_rows
+                               if category in (None,
+                                               row["source_key"])
+                               and names <= {
+                                   row["display_name"]}]
+                    identity = category or tuple(sorted(names))
+                    if not matches or not identity \
+                            or identity in seen_codeless:
+                        _refuse("preserved codeless slip forged; "
+                                "emit refused")
+                    seen_codeless.add(identity)
+                    owner = matches[0]
+                for count_key in ("leg_count", "legs_count"):
+                    value = slip.get(count_key)
+                    if value is not None and (
+                            not isinstance(value, int)
+                            or isinstance(value, bool)
+                            or value != owner["leg_count"]):
+                        _refuse("preserved slip leg count forged; "
+                                "emit refused")
+                odds = slip.get("combined_odds")
+                if odds is not None and (
+                        not isinstance(odds, (int, float))
+                        or isinstance(odds, bool)
+                        or not math.isfinite(odds)
+                        or abs(odds - (owner.get(
+                            "combined_odds") or 0)) > 0.005):
+                    _refuse("preserved slip odds forged; "
+                            "emit refused")
                 for link_key in ("loadUrl", "link", "load_url",
                                  "share_url", "url"):
                     link = slip.get(link_key)
-                    if link and (not code or link !=
-                                 booking_links.load_url(code)):
+                    if link is not None and (
+                            not isinstance(link, str)
+                            or (link and (not code or link !=
+                                booking_links.load_url(code)))):
                         _refuse("preserved slip link forged; "
                                 "emit refused")
                 cleaned.append(slip)
@@ -309,7 +347,8 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                         _refuse("preserved codes map key forged; "
                                 "emit refused")
                     seen_values.add(value)
-                elif key not in displays:
+                elif key not in {row["display_name"] for row in
+                                 out_rows if not row.get("code")}:
                     _refuse("preserved codes map key forged; "
                             "emit refused")
     doc.update({"date": board_date, "generation_id": generation_id,

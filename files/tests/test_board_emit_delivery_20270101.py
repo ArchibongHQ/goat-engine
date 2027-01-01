@@ -125,7 +125,7 @@ class ProducerTest(unittest.TestCase):
         with open(os.path.join(self.dir, "codes.json"), "w") as fh:
             json.dump({"generation_id": GEN,
                        "codes": {"3 odds": "XYZ789"},
-                       "slips": [{"category": "three_odds"}]}, fh)
+                       "slips": [{"category": "three_odds", "code": "XYZ789"}]}, fh)
         doc = self.produce()
         self.assertEqual(doc["codes_map"], {"3 odds": "XYZ789"})
         self.assertEqual(doc["slips"],
@@ -208,6 +208,20 @@ class ProducerTest(unittest.TestCase):
                                  {"code": "ABC123"}]}, fh)
         with self.assertRaises(emit_delivery.EmitRefused):
             self.produce()
+
+
+    def test_06f_codeless_and_odds_forged_refuse(self):
+        for slip in ({"category": "feeling_lucky"},
+                     {"category": "three_odds"},
+                     {"code": "ABC123", "leg_count": 99},
+                     {"code": "ABC123",
+                      "combined_odds": {"status": "x"}}):
+            with open(os.path.join(self.dir, "codes.json"),
+                      "w") as fh:
+                json.dump({"generation_id": GEN, "codes": {},
+                           "slips": [slip]}, fh)
+            with self.assertRaises(emit_delivery.EmitRefused):
+                self.produce()
 
 
 class DeliveryCallerTest(unittest.TestCase):
