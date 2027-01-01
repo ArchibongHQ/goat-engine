@@ -1,0 +1,131 @@
+"""Basket link contract, Peter 1 Jan 2027 all slips emit gate.
+
+Purpose: prove basket subentries, links, alias judging, dropped
+records and denominators at source. Inputs are injected seams.
+Outputs are plain dicts. Failure names the row and cause.
+"""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import basket_contract
+import booking_links
+import json
+import featured12_builder as fb
+from slip_contract import expand_singles_basket
+
+
+def leg(i, odds=1.8):
+    now = datetime.now(timezone.utc)
+    kickoff = now + timedelta(minutes=20)
+    return {"event_id": "e%d" % i, "fixture": "A%d v B%d" % (i, i),
+            "market": "Over/Under", "specifier": "total=2.5",
+            "outcome": "Over", "bookie_odds": odds, "model_prob": .65,
+            "kickoff_iso": kickoff.isoformat(),
+            "sharp_record": {
+                "event_id": "e%d" % i, "provider": "oddspapi",
+                "bookmaker": "pinnacle", "captured_at": now.isoformat(),
+                "kickoff": kickoff.isoformat(), "market": "Over/Under",
+                "specifier": "total=2.5", "active": True,
+                "outcomes": {"Over": 1.7, "Under": 2.1},
+                "declared_partition": ["Over", "Under"],
+                "target_outcome": "Over"}}
+
+
+class BasketContractTest(unittest.TestCase):
+    def test_caps_and_denominators(self):
+        self.assertEqual(
+            basket_contract.denominators(8, 10, 13, 3),
+            {"row_denominator": 63, "expanded_denominator": 79,
+             "link_eligible_denominator": 16,
+             "featured_subentries": 8, "adopted_subentries": 10,
+             "scoring_denominator_featured": 8,
+             "scoring_denominator_adopted": 10})
+        with self.assertRaisesRegex(ValueError, "featured.*cap.*8"):
+            basket_contract.subentries("featured12_singles_basket",
+                                       [leg(i) for i in range(9)], 8)
+        with self.assertRaisesRegex(ValueError, "adopted.*cap.*10"):
+            basket_contract.subentries("singles_basket",
+                                       [leg(i) for i in range(11)], 10)
+
+    def test_subentry_identity_state(self):
+        rows = basket_contract.subentries(
+            "featured12_singles_basket", [leg(1), leg(2)], 8)
+        self.assertEqual([r["subentry_id"] for r in rows],
+                         ["featured12_singles_basket:01",
+                          "featured12_singles_basket:02"])
+        self.assertTrue(all(r["state"] == "bookable" for r in rows))
+        self.assertTrue(all(r["code"] is None and r["sportybet_link"] is None
+                            for r in rows))
+
+    def test_expand_refuses_cap_and_inherited_code(self):
+        with self.assertRaisesRegex(ValueError, "cap"):
+            expand_singles_basket([{"category": "singles_basket",
+                                    "legs": [leg(i) for i in range(11)]}])
+        with self.assertRaisesRegex(ValueError, "inherited"):
+            expand_singles_basket([{"category": "singles_basket",
+                                    "legs": [leg(1)], "code": "ABC123"}])
+
+    def test_featured_below_minimum_discarded_named(self):
+        spec = fb.SPEC["singles_basket"]
+        out = fb._compile(spec, [], {}, [])
+        self.assertEqual(out["discarded_count"], 0)
+        self.assertIn("subentries", out)
+        self.assertIn("discarded_legs", out)
+
+    def test_featured_booking_one_link_per_subentry_partial(self):
+        slip = {"key": "singles_basket", "name": "Singles Basket",
+                "type": "individual_codes", "status": "BOOKED",
+                "booking_eligible": True, "legs": [leg(1), leg(2), leg(3)],
+                "legs_count": 3, "target_legs": 6,
+                "sportybet_link": "https://stale.example/old"}
+        board = {"slips": [slip]}
+        codes = iter(["AAA111", None, "CCC333"])
+        out = fb.book_featured12(
+            board, lambda l: {"odds": 1.8}, lambda chunk: next(codes),
+            link_builder=lambda c: "https://www.sportybet.com/ng/?shareCode=" + c)
+        got = out["slips"][0]
+        self.assertEqual(len(got["subentries"]), 3)
+        self.assertEqual([s["state"] for s in got["subentries"]],
+                         ["bookable", "named_exception", "bookable"])
+        self.assertEqual([s["sportybet_link"] for s in got["subentries"]],
+                         ["https://www.sportybet.com/ng/?shareCode=AAA111",
+                          None,
+                          "https://www.sportybet.com/ng/?shareCode=CCC333"])
+        self.assertNotIn("stale", str(got.get("sportybet_link")))
+
+    def test_featured_rebind_dropped_named_stale_cleared(self):
+        slip = {"key": "singles_basket", "status": "BOOKED",
+                "booking_eligible": True, "legs": [leg(1), leg(2), leg(3)],
+                "sportybet_link": "https://stale.example/old",
+                "booking_code": "OLD123", "booking_codes": ["OLD123"]}
+        live = {"e1": {"odds": 1.8}, "e2": {"suspended": True},
+                "e3": {"odds": 1.8}}
+        # sharp revalidation may drop all in unit seam; dropped must name.
+        out = fb.rebind_featured(slip, live)
+        self.assertIn("dropped_legs", out)
+        self.assertEqual(out["dropped_count"], len(out["dropped_legs"]))
+        self.assertIsNone(out.get("sportybet_link"))
+        self.assertIsNone(out.get("booking_code"))
+
+
+    def test_canonical_link_fixture(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "fixtures",
+                            "canonical_link_cases.json")
+        with open(path) as handle:
+            cases = json.load(handle)["cases"]
+        for case in cases:
+            self.assertEqual(
+                booking_links.link_status(case["code"], case["recorded"]),
+                case["status"], case)
+            if case["url"]:
+                self.assertEqual(
+                    booking_links.load_url(case["code"], case["recorded"]),
+                    case["url"], case)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -150,6 +150,7 @@
     "arbiter_producers.py",
     "arbiter_slips.py",
     "best40_builder.py",
+    "basket_contract.py",
     "featured12_builder.py",
     "best40_replay.py",
     "audit_live_wiring.py",

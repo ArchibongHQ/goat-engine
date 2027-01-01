@@ -524,8 +524,13 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     legs: boundLegs(readField(row, 'legs')),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
-    status: code ? 'booked'
+    status: code && (readField(row, 'alias_target')
+        ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'))
+      ? 'alias'
+      : code ? 'booked'
       : (['empty', 'short', 'alias'].includes(status) ? status : 'empty'),
+    aliasTarget: code ? boundText(readField(row, 'alias_target')
+      ?? readField(row, 'aliasOf') ?? readField(row, 'alias_of'), 120) : null,
     label: code ? boundLabel(readField(row, 'label'),
         cat === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.')
@@ -762,6 +767,33 @@ export function cleanFeatured12(raw) {
         loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
         shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
     }
+    if (key === 'singles_basket') {
+      const rawSubs = snapshotRows(readField(slip, 'subentries'), 8);
+      const subentries = rawSubs.map((sub, i) => {
+        const rawSubCode = readField(sub, 'code');
+        const subCode = validBookingCode(rawSubCode);
+        const state = subCode
+          ? (readField(sub, 'alias_target') ? 'alias' : 'bookable')
+          : 'named_exception';
+        return { subentryId: `featured12_singles_basket:${String(i + 1).padStart(2, '0')}`,
+          subentryIndex: i + 1, state, code: subCode,
+          loadUrl: sportyBetLoadUrl(subCode),
+          linkStatus: linkStatusFor(rawSubCode,
+            [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
+          aliasTarget: subCode ? boundText(readField(sub, 'alias_target'), 120) : null,
+          reason: subCode ? null : boundFeaturedText(readField(sub, 'reason'), 240),
+          legs: subCode ? snapshotRows(readField(sub, 'legs'), 1)
+            .map(cleanFeaturedLeg).filter(Boolean) : [] };
+      });
+      const anyCode = subentries.some((x) => x.code);
+      return { key, name, status: anyCode ? 'BOOKED' : 'EMPTY',
+        code: null, loadUrl: null, subentries,
+        legs: subentries.flatMap((x) => x.legs),
+        legsCount: subentries.filter((x) => x.code).length,
+        combinedOdds: null,
+        shortfallReason: anyCode ? null : boundFeaturedText(
+          readField(slip, 'shortfall_reason'), 240) };
+    }
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
@@ -810,7 +842,7 @@ export function canonicalFeatured12(...raws) {
 export const emptyFeatured12 = (reason) => ({
   status: 'empty', reason,
   slips: cleanFeatured12(null).slips.map((x) => ({
-    ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
+    ...x, code: null, loadUrl: null, subentries: [], legs: [], legsCount: 0,
     combinedOdds: null,
     status: x.key === 'feeling_lucky_whatsapp'
       ? 'whatsapp_only' : 'EMPTY' })),

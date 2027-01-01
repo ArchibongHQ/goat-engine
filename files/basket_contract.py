@@ -1,0 +1,92 @@
+"""Basket subentry, link and denominator contract.
+
+Purpose: one source for Singles Basket subentry identity, caps,
+primary states and board denominators. Inputs are plain leg dicts
+and counts. Outputs are plain dicts for emit, booking, dashboard
+and frozen receipt. Failure raises ValueError naming row and cap.
+Alias subentries count toward cap, expanded denominator and link
+instances, and add zero to scoring denominator and booking calls.
+"""
+from copy import deepcopy
+
+FEATURED_BASKET_ROW = "featured12_singles_basket"
+ADOPTED_BASKET_ROW = "singles_basket"
+FEATURED_CAP = 8
+ADOPTED_CAP = 10
+ROW_DENOMINATOR = 63
+
+
+def leg_identity(leg):
+    """Booking identity tuple for one leg, never id alone."""
+    leg = leg or {}
+    return (leg.get("event_id") or leg.get("eventId"),
+            leg.get("market"),
+            str(leg.get("specifier") or ""),
+            str(leg.get("outcome") or ""))
+
+
+def _cap_name(row_id):
+    return "featured" if str(row_id).startswith("featured") else "adopted"
+
+
+def subentries(row_id, legs, cap, state="bookable"):
+    """Subentry records for one basket row, refusing above cap."""
+    legs = list(legs or [])
+    if len(legs) > cap:
+        raise ValueError(
+            "%s basket cap %d exceeded: %d subentries for %s"
+            % (_cap_name(row_id), cap, len(legs), row_id))
+    out = []
+    for index, leg in enumerate(legs, 1):
+        out.append({
+            "row_id": row_id,
+            "subentry_id": "%s:%02d" % (row_id, index),
+            "subentry_index": index,
+            "state": state,
+            "legs": [deepcopy(leg)],
+            "leg_identity": list(leg_identity(leg)),
+            "code": None,
+            "sportybet_link": None,
+            "alias_target": None,
+            "reason": None,
+        })
+    return out
+
+
+def denominators(featured_count, adopted_count, booked_claims=0,
+                 verified_aliases=0, featured_aliases=0,
+                 adopted_aliases=0):
+    """Three denominators, never blended, caps enforced."""
+    if featured_count > FEATURED_CAP:
+        raise ValueError("featured basket cap 8 exceeded: %d"
+                         % featured_count)
+    if adopted_count > ADOPTED_CAP:
+        raise ValueError("adopted basket cap 10 exceeded: %d"
+                         % adopted_count)
+    if min(featured_count, adopted_count, booked_claims,
+           verified_aliases, featured_aliases, adopted_aliases) < 0:
+        raise ValueError("basket denominator count below zero")
+    return {
+        "row_denominator": ROW_DENOMINATOR,
+        "expanded_denominator": 61 + max(1, featured_count)
+        + max(1, adopted_count),
+        "link_eligible_denominator": booked_claims + verified_aliases,
+        "featured_subentries": featured_count,
+        "adopted_subentries": adopted_count,
+        "scoring_denominator_featured": featured_count - featured_aliases,
+        "scoring_denominator_adopted": adopted_count - adopted_aliases,
+    }
+
+
+def scoring_denominator(entries):
+    """Unique shipped singles only, alias entries excluded."""
+    seen = set()
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("state") == "alias" or entry.get("alias_target"):
+            continue
+        code = entry.get("code") or entry.get("booking_code")
+        if code:
+            seen.add(code)
+    return len(seen)

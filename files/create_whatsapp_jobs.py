@@ -270,7 +270,10 @@ def slip_lines(run_dir, date_str):
     codes_data = load_json(os.path.join(run_dir, "codes.json"))
     codes = codes_data.get("codes", {}) if isinstance(codes_data, dict) else {}
     slips = codes_data.get("slips", []) if isinstance(codes_data, dict) else []
-    by_category = {s.get("category"): s for s in slips if isinstance(s, dict)}
+    by_category = {}
+    for item in slips:
+        if isinstance(item, dict):
+            by_category.setdefault(item.get("category"), []).append(item)
     config = {}
     config_path = os.path.join(run_dir, "slips_config.json")
     if os.path.exists(config_path):
@@ -291,8 +294,9 @@ def slip_lines(run_dir, date_str):
             booking = {}
     lines = []
     for name in board_order(config, slips, codes):
-        code = codes.get(name) or (by_category.get(name) or {}).get("code") or ""
-        entry = by_category.get(name) or {}
+        entries = by_category.get(name) or []
+        entry = entries.pop(0) if entries else {}
+        code = entry.get("code") or codes.get(name) or ""
         if code:
             _count = codes_leg_count(entry)
             legs = _count if _count is not None else "?"

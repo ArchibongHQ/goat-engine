@@ -837,14 +837,19 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     name, display, n = SINGLES_BASKET
     pool, exclusions = _eligible_pool(name, verdicts, booking_time)
     singles = []
-    for leg in pool[:n]:
+    for index, leg in enumerate(pool[:n], 1):
         assert_slip_contract(name, [leg], requested=1,
                              booking_time=booking_time,
                              display_name=display, cfg=cfg)
         _stamp_clean_floor(leg)
         metrics = slip_metrics([leg])
         singles.append({
-            "category": name, "legs": [leg], "metrics": metrics,
+            "category": name, "row_id": name,
+            "subentry_id": "%s:%02d" % (name, index),
+            "subentry_index": index, "state": "bookable",
+            "code": None, "sportybet_link": None,
+            "alias_target": None, "reason": None,
+            "legs": [leg], "metrics": metrics,
             "metrics_line": metrics_line(name, [leg], metrics, cfg),
             "label_class": "clean",
             "notes": _below_floor_notes(name, [leg],
@@ -853,6 +858,7 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     built[name] = {
         "category": name, "display_name": disp,
         "requested_legs": n, "legs": [], "singles": singles,
+        "subentries": singles,
         "qualified": len(pool),
         "empty_reason": (None if singles else
                          _empty_reason(len(pool), exclusions)),
@@ -887,9 +893,20 @@ def expand_singles_basket(slips):
                 slip.get("category") != "singles_basket":
             out.append(slip)
             continue
+        inherited = [field for field in
+                     ("code", "booking_code", "sportybet_link", "loadUrl")
+                     if slip.get(field)]
+        if inherited:
+            raise ValueError(
+                "adopted basket inherited code or link refused: %s"
+                % ",".join(inherited))
         legs = slip.get("legs") or [
             s["legs"][0] for s in slip.get("singles") or []
             if s.get("legs")]
+        if len(legs) > 10:
+            raise ValueError(
+                "adopted basket cap 10 exceeded: %d subentries"
+                % len(legs))
         if not legs:
             empty = dict(slip)
             empty["legs"] = []
@@ -910,6 +927,15 @@ def expand_singles_basket(slips):
                 "singles_basket", [leg],
                 display_name=one["name"])
             one.pop("singles", None)
+            one.pop("subentries", None)
+            one["row_id"] = "singles_basket"
+            one["subentry_id"] = "singles_basket:%02d" % i
+            one["subentry_index"] = i
+            one["state"] = "bookable"
+            one["code"] = None
+            one["sportybet_link"] = None
+            one["alias_target"] = None
+            one["reason"] = None
             one["singles_index"] = i
             one["slip_id"] = stable_slip_id("singles_basket", i)
             one["p_category"] = "P7"
