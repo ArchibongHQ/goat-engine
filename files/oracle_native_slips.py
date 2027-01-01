@@ -196,7 +196,12 @@ def banned_direction(market, outcome, specifier=""):
         or "btts" in market_tokens
         or {"gg", "ng"} <= market_tokens
         or market_n in ("gg", "ng"))
-    if btts_market and outcome_set & {"no", "ng"}:
+    # Mixed half GG outcomes Yes/No and No/Yes name a GG
+    # half beside an NG half and stay lawful. A plain No
+    # or NG outcome is GG-No and stays banned.
+    if btts_market and outcome_set & {"no", "ng"} \
+            and outcome_tokens not in (["yes", "no"],
+                                       ["no", "yes"]):
         return True
     if outcome_tokens in (["no", "goal"], ["no", "goals"],
                           ["0", "goals"], ["zero", "goals"]):
@@ -549,6 +554,12 @@ def _identity_allowlisted(market, outcome, specifier, story):
     mtokens = set(m.split())
     if not mtokens & _MARKET_KEYWORDS:
         return False
+    # Or Under combos win on the Under leg alone, whatever
+    # outcome is written on them. Only the totals market
+    # named Over or Under has a lawful Over side.
+    if "or under" in m and not (
+            "over or under" in m and o.startswith("over")):
+        return False
     # Specifier line and outcome line must agree where both
     # name one, so a stepped or relabelled line cannot ride.
     spec_line = re.search(r"total=(\d+(?:\.\d+)?)",
@@ -579,20 +590,22 @@ def _identity_allowlisted(market, outcome, specifier, story):
         return o == "no" and bool(line_15)
     if mtokens & {"btts"} or {"gg", "ng"} <= mtokens \
             or {"both", "teams", "score"} <= mtokens:
-        return o in ("gg", "yes")
+        return o in ("gg", "yes", "yes no", "no yes")
     if {"correct", "score"} <= mtokens \
             or "multiscores" in mtokens:
         if score_ok:
             return True
         pairs = re.findall(r"(\d+) (\d+)", o)
-        return bool(re.fullmatch(r"\d+ \d+ or \d+ \d+", o)) \
+        return bool(re.fullmatch(
+            r"\d+ \d+(?:(?: or)? \d+ \d+)+", o)) \
             and any(int(a) or int(b) for a, b in pairs)
     if {"double", "chance"} <= mtokens:
         return combo
     if "clean" in mtokens and mtokens & {"sheet", "sheets"}:
         # Both clean sheets name 0-0. One side clean sheet
         # Yes, and its No complement, stay lawful.
-        if "both" in mtokens and o == "yes":
+        if mtokens & {"both", "each", "double", "twin"} \
+                and o == "yes":
             return False
         return o in ("yes", "no")
     if "either" in mtokens and "half" in mtokens:
@@ -605,11 +618,13 @@ def _identity_allowlisted(market, outcome, specifier, story):
             or "no bet" in m:
         # Outcome is a team name or Draw on SportyBet; a
         # banned word outcome is not a team.
-        return o not in ("no", "ng", "under", "none", "")
+        return o not in ("no", "ng", "under", "none",
+                         "neither", "")
     if "which" in mtokens or {"team", "to", "score"} <= mtokens:
         return o in ("home", "away", "both", "yes")
     if "scorer" in mtokens or "goalscorer" in mtokens:
-        return o not in ("no", "ng", "none", "")
+        return o not in ("no", "ng", "none", "neither", "") \
+            and not o.startswith("no ")
     if mtokens & {"exact", "bounds", "multigoals", "range"}:
         bounds = [int(x) for x in re.findall(r"\d+", o)]
         # A bound topping out at one goal from zero is
@@ -619,7 +634,15 @@ def _identity_allowlisted(market, outcome, specifier, story):
             and o not in ("0", "0 0") \
             and not (bounds and "or more" not in o
                      and min(bounds) == 0
-                     and max(bounds) <= 1)
+                     and max(bounds) <= 1) \
+            and not (len(bounds) >= 2
+                     and "or more" not in o
+                     and max(bounds) <= 2)
+    if "excluded" in mtokens:
+        # Excluding one exact count, zero included, is
+        # lawful. Excluding an open tail settles below it.
+        return bool(re.fullmatch(r"\d+", o)) \
+            and "+" not in str(outcome or "")
     if mtokens & {"total", "goals", "goal", "corners",
                   "cards", "shots", "fouls", "offsides",
                   "bookings", "saves", "substitutions"}:

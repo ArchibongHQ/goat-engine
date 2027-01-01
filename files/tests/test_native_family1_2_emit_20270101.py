@@ -498,10 +498,63 @@ class StructuralIdentityTest(unittest.TestCase):
                 market="Home Team Clean Sheet", outcome="Yes",
                 specifier=""),
             leg("e1", "GOALS", 1.80, market="Multigoals",
-                outcome="1-2", specifier=""),
+                outcome="1-3", specifier=""),
             leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
                 market="Correct Score",
                 outcome="0:0 or 1:1", specifier=""),
+        ]
+        for row in lawful:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
+
+    def test_structural_rereview2_identity_parity(self):
+        # Register parity shapes: low goal bounds, Or Under
+        # combos, no-scorer and both-sides clean sheet name
+        # banned directions; mixed half GG, multiscores
+        # lists and excluded exact counts stay lawful.
+        cases = [
+            leg("e1", "GOALS", 1.80, market="Goal Bounds",
+                outcome="0-2", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Goal Bounds - Away",
+                outcome="1-2", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Multigoals",
+                outcome="1-2", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Home Team Or Under X.5",
+                outcome="Over 2.5", specifier="total=2.5"),
+            leg("e1", "GOALS", 1.80,
+                market="Anytime Goalscorer",
+                outcome="No Goalscorer", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Each Team Clean Sheet",
+                outcome="Yes", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Excluded Goals",
+                outcome="5+", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="1X2", outcome="Neither",
+                specifier=""),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
+        lawful = [
+            leg("e1", "GOALS", 1.80, market="Goal Bounds",
+                outcome="0-3", specifier=""),
+            leg("e1", "BTTS", 1.80, market="GG/NG",
+                outcome="Yes/No", specifier=""),
+            leg("e1", "BTTS", 1.80, market="GG/NG",
+                outcome="No/Yes", specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Multiscores",
+                outcome="1:0, 2:0 or 3:0", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Excluded Goals",
+                outcome="0", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Clean Sheet",
+                outcome="Yes", specifier=""),
         ]
         for row in lawful:
             self.assertEqual(self.state(row), "bookable",
