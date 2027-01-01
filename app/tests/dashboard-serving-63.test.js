@@ -2008,13 +2008,16 @@ test('128 suffix varied five filler lookalikes', () => {
       rationale: 'stuvwx3' },
     { home: 'xxxxxA', away: 'xxxxxBC', market: 'xxxxx12',
       rationale: 'xxxxx3' },
-    { home: '\u0391\u0392C123', away: '\u0391BC\uFF11\uFF12\uFF13',
-      market: '\uFF21\uFF22\uFF23\uFF11\uFF12\uFF13',
+    { home: String.fromCodePoint(913, 914) + 'C123',
+      away: String.fromCodePoint(913) + 'BC'
+        + String.fromCodePoint(0xFF11, 0xFF12, 0xFF13),
+      market: String.fromCodePoint(0xFF21, 0xFF22, 0xFF23,
+        0xFF11, 0xFF12, 0xFF13),
       rationale: 'Chelsea form' }] });
   const text = JSON.stringify(clean.selections);
   assert.ok(!text.includes('BCxxxxxx'));
   assert.ok(!text.includes('ghijklBC'));
   assert.ok(!text.includes('xxxxxBC'));
-  assert.ok(!text.includes('\u0391\u0392C123'));
-  assert.ok(!text.includes('\uFF21\uFF22\uFF23'));
+  assert.ok(!text.includes(String.fromCodePoint(913, 914)));
+  assert.ok(!text.includes(String.fromCodePoint(0xFF21)));
 });
