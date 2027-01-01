@@ -272,6 +272,13 @@ STAGE_FILES = (
     "aimode_cloud_dispatch.py",
     "aimode_pack_producer.py",
     "aimode_consumed_producer.py",
+    # 1 Jan 2027: slip_builder hard imports board_emit63 for the
+    # exactly 63 ordered board rows. It was in the gate module
+    # manifest but missing from this staging list, so a staged
+    # run folder died on import at the slips step and the early
+    # suite went red. It imports only the standard library, so
+    # staging it closes the chain.
+    "board_emit63.py",
 )
 
 
