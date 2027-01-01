@@ -2142,3 +2142,32 @@ test('131 fence variants: status, trial, collect, feeling name', () => {
     assert.ok(!JSON.stringify(served).includes('TEST09'));
   }
 });
+
+test('132 shared status feeling and collect variants', () => {
+  const board = boardFromCodes(codes63());
+  for (const status of ['unknown', 'empty', 'draft']) {
+    const trial = tierReadModel({ ...board, status }, 'free-trial',
+      { freeTrialSlip: { category: 'three_odds', code: 'TEST03',
+        legs: 3 } });
+    assert.ok(!JSON.stringify(trial).includes('TEST03'), status);
+    assert.ok(dashboard51Surface({ ...board, status },
+      { tier: 'jjc' }).every((r) => !r.code), status);
+    assert.ok(dashboard63Surface({ ...board, status },
+      { tier: 'odogwu' }).every((r) => !r.code), status);
+  }
+  for (const shape of [
+    { sportybet_link: 'https://x/?shareCode=TEST09' },
+    { shareUrl: 'https://x/?shareCode=TEST09' },
+    { bookingCodes: { primary: 'TEST09' } },
+    { bookingCodes: [{ code: 'TEST09' }] },
+    { bookingCodes: [[[[['TEST09']]]]] },
+    { code: ['TEST09'] },
+    { url: ['https://x/?shareCode=TEST09'] }]) {
+    assert.ok(collectBoardCodes(shape).has('TEST09'),
+      JSON.stringify(shape));
+  }
+  const labelClaim = dashboard51Surface({ status: 'published',
+    categories: [{ category: 'goal_rush', label: 'Feeling Lucky',
+      status: 'booked', code: 'TEST08', legs: 3 }] }, { tier: 'jjc' });
+  assert.ok(!labelClaim.some((r) => r.code === 'TEST08'));
+});

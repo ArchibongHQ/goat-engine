@@ -10,7 +10,7 @@ import { loadBoard, boardForTier, attachReloadRecords, cleanFeatured12, emptyFea
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
-import { CATEGORY_DEFS, cleanServedRow, collectBoardCodes, dashboard51Surface, dashboard63Surface, scrubServedPayload, validBookingCode } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, cleanServedRow, collectBoardCodes, dashboard51Surface, dashboard63Surface, rowFeelingClaim, scrubServedPayload, validBookingCode } from '../board-product/src/index.js';
 const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
@@ -259,9 +259,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
                 .replace(/[ _]+/g, '-'))))
         && !(trialRaw?.aliasOf ?? trialRaw?.alias_of
           ?? trialRaw?.aliasTarget ?? trialRaw?.alias_target)
-        && ![trialRaw?.name, trialRaw?.display_name,
-          trialRaw?.label].some((v) => typeof v === 'string'
-            && /feeling[^a-z0-9]*lucky/i.test(v))
+        && !rowFeelingClaim(trialRaw)
         && validBookingCode(trialRaw?.code)
         ? cleanServedRow(trialRaw) : null;
       const safeFixtures = fenced ? (board.fixtures || []).map((f) => ({
