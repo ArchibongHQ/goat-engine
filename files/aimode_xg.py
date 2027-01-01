@@ -559,6 +559,25 @@ def _stamp_xg_presence(event):
     return True
 
 
+def _clean_urls(urls):
+    """Https source urls with a host and no userinfo only."""
+    from urllib.parse import urlparse
+    out = []
+    for url in urls or []:
+        if not isinstance(url, str) or len(url) > 300:
+            continue
+        if any(c in url for c in " \t\r\n\\"):
+            continue
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or not parsed.hostname \
+                or parsed.username or parsed.password:
+            continue
+        out.append(url)
+        if len(out) == 5:
+            break
+    return out
+
+
 def join_applied_xg(events, applied):
     """Join applied AI Mode xG into the analysis input rows.
 
@@ -640,7 +659,8 @@ def join_applied_xg(events, applied):
             if xgf is None or xga is None or sample is None \
                     or not RATE_MIN <= xgf <= RATE_MAX \
                     or not RATE_MIN <= xga <= RATE_MAX \
-                    or sample < SAMPLE_MIN or sample > 200:
+                    or sample < SAMPLE_MIN or sample > 200 \
+                    or not _clean_urls(block.get("source_urls")):
                 if existing_src == "google_ai":
                     pair.pop(side, None)
                     event["xg"] = pair
@@ -651,11 +671,8 @@ def join_applied_xg(events, applied):
                 "competition": str(block.get("competition") or "")[:120]
                 or None,
                 "season": str(block.get("season") or "")[:40] or None,
-                "source_urls": [
-                    str(url)[:300] for url in
-                    (block.get("source_urls") or [])
-                    if isinstance(url, str)
-                    and url.startswith("https://")][:5],
+                "source_urls": _clean_urls(
+                    block.get("source_urls")),
                 "src": "google_ai", "kind": "proxy",
                 "weight": 0.5, "measured": False,
                 "low_confidence": True}

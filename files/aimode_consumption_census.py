@@ -1728,6 +1728,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     for record in unit_rows:
         field = _field_name(record.get("field")
                             or record.get("name"))
+        record.pop("_xg_reader_proof", None)
+        record.pop("_xg_claim_vetoed", None)
         unit = _unit_id(record, field)
         event_id = _event_id(record)
         if unit or event_id:
@@ -1776,6 +1778,11 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         denominator = _denominator(record, field)
         key = (field, denominator)
         rec = fields.setdefault(key, _new_field(field, denominator))
+        record.pop("_xg_reader_proof", None)
+        _v0 = verdict_by_id.get(_event_id(record))
+        if field == "expected_goals" and _v0 is not None:
+            record["_xg_reader_proof"] = bool(
+                _xg_reader_consumed(_v0, record, field))
         if record.get("_summary_count") and field not in fields_with_units:
             rec["_aggregate_only"] = True
         if field in claim_by_field:

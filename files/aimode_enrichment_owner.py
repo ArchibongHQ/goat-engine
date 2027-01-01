@@ -2164,46 +2164,46 @@ def run_enrichment_owner(run_dir, board_date, generation_id, pack,
                     verdicts = json.load(_h)
             except (OSError, ValueError):
                 verdicts = None
-            if verdicts is not None:
-                _rows = verdicts.get("verdicts") \
-                    if isinstance(verdicts, dict) else verdicts
-                _by_id = {}
-                for _v in _rows or []:
-                    if isinstance(_v, dict):
-                        _by_id.setdefault(str(
-                            _v.get("eventId")
-                            or _v.get("event_id") or ""), _v)
-                reader_ids = []
-                for _task in tasks_from_tiers(pack):
-                    if _task.get("field") not in (
-                            "xg", "expected_goals"):
-                        continue
-                    if consumed_ids is not None and \
-                            _task["task_id"] not in consumed_ids:
-                        continue
-                    _v = _by_id.get(str(_task.get("event_id") or ""))
-                    _side = _task.get("side")
-                    if not _v or _side not in ("home", "away"):
-                        continue
-                    _gen = str(_v.get("generation_id")
-                               or _v.get("generation") or "")
-                    _src = str(_v.get("xg_%s_source" % _side)
-                               or "").lower()
-                    _pair_src = str(_v.get("xg_src")
-                                    or _v.get("xg_source")
-                                    or "").lower()
-                    try:
-                        _w = float(_v.get("xg_w_" + _side))
-                    except (TypeError, ValueError):
-                        _w = 0
-                    if _gen == str(generation_id) and str(
-                            _v.get("xg_kind") or "").lower() \
-                            == "proxy" and (
-                            _src == "google_ai" or (
-                                not _src
-                                and _pair_src == "google_ai")) \
-                            and _w == _w and 0 < _w <= 0.5:
-                        reader_ids.append(_task["task_id"])
+        if verdicts is not None:
+            _rows = verdicts.get("verdicts") \
+                if isinstance(verdicts, dict) else verdicts
+            _by_id = {}
+            for _v in _rows or []:
+                if isinstance(_v, dict):
+                    _by_id.setdefault(str(
+                        _v.get("eventId")
+                        or _v.get("event_id") or ""), _v)
+            reader_ids = []
+            for _task in tasks_from_tiers(pack):
+                if _task.get("field") not in (
+                        "xg", "expected_goals"):
+                    continue
+                if consumed_ids is not None and \
+                        _task["task_id"] not in consumed_ids:
+                    continue
+                _v = _by_id.get(str(_task.get("event_id") or ""))
+                _side = _task.get("side")
+                if not _v or _side not in ("home", "away"):
+                    continue
+                _gen = str(_v.get("generation_id")
+                           or _v.get("generation") or "")
+                _src = str(_v.get("xg_%s_source" % _side)
+                           or "").lower()
+                _pair_src = str(_v.get("xg_src")
+                                or _v.get("xg_source")
+                                or "").lower()
+                try:
+                    _w = float(_v.get("xg_w_" + _side))
+                except (TypeError, ValueError):
+                    _w = 0
+                if _gen == str(generation_id) and str(
+                        _v.get("xg_kind") or "").lower() \
+                        == "proxy" and (
+                        _src == "google_ai" or (
+                            not _src
+                            and _pair_src == "google_ai")) \
+                        and _w == _w and 0 < _w <= 0.5:
+                    reader_ids.append(_task["task_id"])
     try:
         result = run_caller(run_dir, board_date, generation_id, pack,
                             agent_id, evidence,

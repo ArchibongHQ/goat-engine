@@ -303,7 +303,8 @@ class AcquisitionJob:
                 milestones.append(state)
         return dict(task)
 
-    def note_milestone(self, agent_id, task_id, stage, now):
+    def note_milestone(self, agent_id, task_id, stage, now,
+                       verified=False):
         """Record one funnel milestone from a validator or apply record.
 
         Accepted and joined may be backfilled after a task already
@@ -318,6 +319,17 @@ class AcquisitionJob:
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError("unknown task_id: %r" % (task_id,))
+        if stage == "reader_consumed" and not verified:
+            raise ValueError(
+                "reader_consumed milestone for task %r needs "
+                "verified same-generation verdict proof"
+                % (task_id,))
+        if stage == "affected" and task.get("field") in (
+                "xg", "expected_goals") and "reader_consumed" \
+                not in (task.get("milestones") or []):
+            raise ValueError(
+                "affected milestone for expected-goals task %r "
+                "needs reader_consumed proof first" % (task_id,))
         if stage in ("reader_consumed", "affected") \
                 and task["state"] != "consumed":
             raise ValueError(

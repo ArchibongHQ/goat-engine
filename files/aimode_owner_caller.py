@@ -468,7 +468,8 @@ def _record_stage(job, agent_id, task_ids, stage, now):
         if stage in prior and task["state"] == prior[stage]:
             job.record(agent_id, task_id, stage, now)
         else:
-            job.note_milestone(agent_id, task_id, stage, now)
+            job.note_milestone(agent_id, task_id, stage, now,
+                               verified=(stage == "reader_consumed"))
 
 
 def gate_only(run_dir, now=None):
@@ -744,6 +745,16 @@ def _bound_consumed_record(consumed_path, pack_raw, pack=None):
     return lists
 
 
+def _load_verdicts(path):
+    """Verdicts JSON with regular file and size cap, or None."""
+    if not path:
+        return None
+    if not os.path.isfile(path) or os.path.getsize(path) > 20000000:
+        raise ValueError("verdicts file refused by name: %r" % path)
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def main(argv=None):
     """Command line entry the cron owner step invokes."""
     parser = argparse.ArgumentParser(
@@ -814,8 +825,7 @@ def main(argv=None):
         affected_ids=_ids(args.affected, "affected_task_ids"),
         reader_ids=_ids(args.reader_consumed,
                         "reader_consumed_task_ids"),
-        verdicts=(json.load(open(args.verdicts, encoding="utf-8"))
-                  if args.verdicts else None))
+        verdicts=_load_verdicts(args.verdicts))
     _print_result(result)
     if result["refused_unknown_queries"]:
         print("refused unknown evidence queries: %r"

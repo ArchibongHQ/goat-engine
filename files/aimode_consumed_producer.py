@@ -93,10 +93,14 @@ def _write_json_atomic(path, payload):
 
 def _load_json(path, label):
     """Parsed JSON and file digest, refusing by name."""
-    if not os.path.exists(path):
+    if not os.path.isfile(path):
         raise ValueError("%s missing: %r" % (label, path))
+    if os.path.getsize(path) > 20000000:
+        raise ValueError("%s oversized: %r" % (label, path))
     with open(path, "rb") as handle:
-        raw = handle.read()
+        raw = handle.read(20000001)
+    if len(raw) > 20000000:
+        raise ValueError("%s oversized: %r" % (label, path))
     try:
         return json.loads(raw.decode("utf-8")), \
             hashlib.sha256(raw).hexdigest()
@@ -330,7 +334,11 @@ def load_joined_events(run_dir):
     packet, _digest = _load_json(events_path, "joined analysis input")
     rows = packet.get("events") or packet.get("fixtures") or [] \
         if isinstance(packet, dict) else packet
-    return rows if isinstance(rows, list) else []
+    if not isinstance(rows, list):
+        raise ValueError(
+            "joined analysis input holds no events list: %r"
+            % (events_path,))
+    return rows
 
 
 def produce_consumed(run_dir, pack_path, evidence_path=None,

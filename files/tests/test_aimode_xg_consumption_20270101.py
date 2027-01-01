@@ -216,9 +216,10 @@ class AimodeXgConsumptionTest(unittest.TestCase):
             "home": {"xgf": 1.41, "xga": 1.45, "n": 9,
                      "src": "google_ai", "kind": "real",
                      "weight": 1.0, "measured": True,
-                     "extra": "ride along"},
+                     "extra": "ride along", "source_urls": ["https://example.com/x"]},
             "away": {"xgf": 1.79, "xga": 1.60, "n": 9,
-                     "src": "google_ai"}})]
+                     "src": "google_ai",
+                     "source_urls": ["https://example.com/y"]}})]
         rows = [event()]
         aimode_xg.join_applied_xg(rows, applied)
         block = rows[0]["xg"]["home"]
