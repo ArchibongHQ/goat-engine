@@ -111,6 +111,30 @@ class BasketContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 expand_singles_basket([slip])
 
+    def test_review_round_two_shapes(self):
+        booked = [{"eventId": "e1", "bound_market": "M",
+                   "bound_specifier": "s", "bound_outcome": "Over",
+                   "bound_odds": 1.8}]
+        self.assertEqual(scoring.score_booked_slips(
+            {"slips": {"x": {"code": "TEST01", "state": ["alias"],
+                             "booked_legs": booked}}}, {}), {})
+        self.assertEqual(
+            basket_contract.scoring_denominator([{"code": "ABC12É"}]), 0)
+        with self.assertRaises(ValueError):
+            expand_singles_basket([{"category": "singles_basket",
+                                    "legs": [{}]}])
+        with self.assertRaises(ValueError):
+            expand_singles_basket([{"category": "singles_basket", "legs": [
+                {**leg(1), "bookingCode": "TEST01"}]}])
+        out = expand_singles_basket([{
+            "category": "singles_basket", "legs": [leg(1)],
+            "requested_legs": -1, "shortfall": "TEST01",
+            "label_class": "lottery", "step_up_only": True}])
+        self.assertNotIn("requested_legs", out[0])
+        self.assertNotIn("shortfall", out[0])
+        self.assertEqual(out[0]["label_class"], "clean")
+        self.assertFalse(out[0]["step_up_only"])
+
     def test_featured_below_minimum_discarded_named(self):
         spec = fb.SPEC["singles_basket"]
         out = fb._compile(spec, [], {}, [])

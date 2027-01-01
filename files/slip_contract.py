@@ -889,6 +889,31 @@ def expand_singles_basket(slips):
     its own within-day slip id and P7 label."""
     if slips is not None and not isinstance(slips, (list, tuple)):
         raise ValueError("adopted basket slips must be a list")
+    def _leg_ident(leg):
+        if not isinstance(leg, dict):
+            return None
+        def part(*fields):
+            values = []
+            for field in fields:
+                if field not in leg or leg.get(field) in (None, ""):
+                    continue
+                value = leg.get(field)
+                if not isinstance(value, (str, int)) \
+                        or isinstance(value, bool):
+                    return None
+                text = str(value).strip().lower()
+                if text:
+                    values.append(text)
+            if not values:
+                return ""
+            return values[0] if all(x == values[0] for x in values) else None
+        event = part("event_id", "eventId", "fixture", "game")
+        market = part("market", "market_name", "marketName")
+        outcome = part("outcome", "selection")
+        specifier = part("specifier") if "specifier" in leg else None
+        if not event or not market or not outcome or specifier is None:
+            return None
+        return (event, market, specifier, outcome)
     out = []
     aggregate = 0
     seen_indexes = set()
@@ -929,11 +954,30 @@ def expand_singles_basket(slips):
             def _ident(leg):
                 if not isinstance(leg, dict):
                     return None
-                return (str(leg.get("event_id") or leg.get("eventId") or ""),
-                        str(leg.get("market") or leg.get("market_name")
-                            or leg.get("marketName") or ""),
-                        str(leg.get("specifier") or ""),
-                        str(leg.get("outcome") or leg.get("selection") or ""))
+                def part(*fields):
+                    values = []
+                    for field in fields:
+                        if field not in leg or leg.get(field) in (None, ""):
+                            continue
+                        value = leg.get(field)
+                        if not isinstance(value, (str, int)) \
+                                or isinstance(value, bool):
+                            return None
+                        text = str(value).strip().lower()
+                        if text:
+                            values.append(text)
+                    if not values:
+                        return ""
+                    return values[0] if all(
+                        x == values[0] for x in values) else None
+                event = part("event_id", "eventId", "fixture", "game")
+                market = part("market", "market_name", "marketName")
+                outcome = part("outcome", "selection")
+                specifier = part("specifier") if "specifier" in leg else None
+                if not event or not market or not outcome \
+                        or specifier is None:
+                    return None
+                return (event, market, specifier, outcome)
             if sorted(map(_ident, slip.get("legs"))) != sorted(map(_ident, single_legs)):
                 raise ValueError("adopted basket mixed legs and subentries refused")
             slip = {**slip, "legs": []}
@@ -965,10 +1009,24 @@ def expand_singles_basket(slips):
             for s in singles if s.get("legs")]
         if any(not isinstance(leg, dict) for leg in legs):
             raise ValueError("adopted basket leg must be an object")
+        def _nested_code(value):
+            if isinstance(value, dict):
+                return any(str(k).lower().replace("_", "") in
+                           ("code", "bookingcode", "sharecode", "loadurl",
+                            "sportybetlink", "aliasof", "aliastarget")
+                           or _nested_code(v) for k, v in value.items())
+            if isinstance(value, list):
+                return any(_nested_code(v) for v in value)
+            return False
         if any(leg.get(field) is not None for leg in legs for field in
-               ("code", "booking_code", "sportybet_link", "loadUrl",
-                "shareCode", "share_code", "alias_target", "alias_of",
-                "aliasTarget", "aliasOf")):
+               ("code", "booking_code", "bookingCode", "sportybet_link",
+                "sportybetLink", "loadUrl", "load_url", "shareCode",
+                "share_code", "booking_codes", "booking_link",
+                "bookingLink", "sportybet_url", "load_link", "url",
+                "link", "href", "booked_code", "codes", "links", "status",
+                "alias_target", "alias_of", "aliasTarget", "aliasOf")) \
+                or any(_nested_code(v) for leg in legs
+                       for v in leg.values()):
             raise ValueError("adopted basket leg inherited code refused")
         aggregate += len(legs)
         if aggregate > 10:
@@ -983,16 +1041,24 @@ def expand_singles_basket(slips):
             # Producer expansion rebuilds by allowlist. Malformed or
             # inherited code, link, alias and status fields cannot ride.
             kept = {}
-            for field in ("requested_legs", "qualified"):
-                if isinstance(slip.get(field), int) \
-                        and not isinstance(slip.get(field), bool):
-                    kept[field] = slip[field]
-            for field in ("empty_reason", "shortfall", "label_class"):
-                if isinstance(slip.get(field), str):
-                    kept[field] = slip[field][:500]
-            for field in ("step_up_only", "default"):
-                if isinstance(slip.get(field), bool):
-                    kept[field] = slip[field]
+            if isinstance(slip.get("requested_legs"), int) \
+                    and not isinstance(slip.get("requested_legs"), bool) \
+                    and 0 <= slip["requested_legs"] <= 10:
+                kept["requested_legs"] = slip["requested_legs"]
+            if isinstance(slip.get("qualified"), int) \
+                    and not isinstance(slip.get("qualified"), bool) \
+                    and 0 <= slip["qualified"] <= 10000:
+                kept["qualified"] = slip["qualified"]
+            for field in ("empty_reason", "shortfall"):
+                value = slip.get(field)
+                if isinstance(value, str) and "http" not in value.lower() \
+                        and not any(len(w) == 6 and w.isalnum()
+                                    and w.upper() == w
+                                    for w in value.replace("/", " ").split()):
+                    kept[field] = value[:500]
+            kept["label_class"] = "clean"
+            kept["step_up_only"] = False
+            kept["default"] = True
             return kept
         if not legs:
             empty = _allowlisted()
@@ -1017,10 +1083,9 @@ def expand_singles_basket(slips):
             if i in seen_indexes:
                 raise ValueError("adopted basket duplicate subentry index: %d" % i)
             seen_indexes.add(i)
-            leg_key = (str(leg.get("event_id") or leg.get("eventId") or ""),
-                       str(leg.get("market") or leg.get("market_name") or leg.get("marketName") or ""),
-                       str(leg.get("specifier") or ""),
-                       str(leg.get("outcome") or leg.get("selection") or ""))
+            leg_key = _leg_ident(leg)
+            if leg_key is None:
+                raise ValueError("adopted basket leg identity incomplete")
             if leg_key in seen_legs:
                 raise ValueError("adopted basket duplicate leg identity")
             seen_legs.add(leg_key)

@@ -8,6 +8,7 @@ Alias subentries count toward cap, expanded denominator and link
 instances, and add zero to scoring denominator and booking calls.
 """
 from copy import deepcopy
+import re
 
 FEATURED_BASKET_ROW = "featured12_singles_basket"
 ADOPTED_BASKET_ROW = "singles_basket"
@@ -17,13 +18,34 @@ ROW_DENOMINATOR = 63
 
 
 def leg_identity(leg):
-    """Booking identity tuple for one leg, never id alone."""
+    """Booking identity tuple for one leg, never id alone.
+
+    Alias spellings must agree after trim and case fold. A
+    malformed or conflicting part makes the identity incomplete,
+    which callers refuse rather than stringify into a new leg.
+    """
     leg = leg if isinstance(leg, dict) else {}
-    return (str(leg.get("event_id") or leg.get("eventId") or ""),
-            str(leg.get("market") or leg.get("market_name")
-                or leg.get("marketName") or ""),
-            str(leg.get("specifier") or ""),
-            str(leg.get("outcome") or leg.get("selection") or ""))
+    def part(*fields):
+        values = []
+        for field in fields:
+            if field not in leg or leg.get(field) in (None, ""):
+                continue
+            value = leg.get(field)
+            if not isinstance(value, (str, int)) or isinstance(value, bool):
+                return None
+            text = str(value).strip().lower()
+            if text:
+                values.append(text)
+        if not values:
+            return ""
+        return values[0] if all(x == values[0] for x in values) else None
+    event = part("event_id", "eventId", "fixture", "game")
+    market = part("market", "market_name", "marketName")
+    outcome = part("outcome", "selection")
+    specifier = part("specifier") if "specifier" in leg else None
+    if not event or not market or not outcome or specifier is None:
+        return ("", "", "", "")
+    return (event, market, specifier, outcome)
 
 
 def _cap_name(row_id):
@@ -53,6 +75,8 @@ def subentries(row_id, legs, cap, state="bookable"):
             raise ValueError("basket duplicate subentry index: %d" % index)
         seen_indexes.add(index)
         identity = leg_identity(leg)
+        if not any(identity):
+            raise ValueError("basket leg identity incomplete")
         if identity in seen_legs:
             raise ValueError("basket duplicate leg identity")
         seen_legs.add(identity)
@@ -117,15 +141,16 @@ def scoring_denominator(entries):
         if not isinstance(entry, dict):
             continue
         state = entry.get("state")
-        if (isinstance(state, str) and state.strip().lower() in
+        if (state is not None and not isinstance(state, str)) \
+                or (isinstance(state, str) and state.strip().lower() in
                 ("alias", "named_exception", "lawful_empty",
                  "reload_failed")) \
                 or any(entry.get(field) is not None for field in
                        ("alias_target", "alias_of", "aliasTarget",
                         "aliasOf")):
             continue
-        code = entry.get("code") or entry.get("booking_code")
-        if isinstance(code, str) and code and code.strip() == code \
-                and not any(ch.isspace() for ch in code):
+        code = entry.get("code")
+        if isinstance(code, str) \
+                and re.fullmatch(r"[A-Z0-9]+", code):
             seen.add(code)
     return len(seen)

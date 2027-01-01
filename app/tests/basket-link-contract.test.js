@@ -34,3 +34,23 @@ test('served basket refuses duplicate, missing, no-leg and multi-leg', () => {
     assert.ok(got.subentries.every((x) => x.state === 'named_exception'));
   }
 });
+
+test('served basket short status and blank or swapped ids fail closed', () => {
+  const short = cleanServedRow({ category: 'singles_basket', status: 'short',
+    subentries: [sub(1, 'TEST01'), sub(2, 'TEST01', [leg(2)])] },
+  { category: 'singles_basket' });
+  assert.equal(short.status, 'empty');
+  for (const subs of [
+    [sub(1, 'TEST01', [leg(1)], ' '), sub(2, 'TEST02', [leg(2)], '  ')],
+    [sub(1, 'TEST01', [leg(1)], 'singles_basket:02'),
+      sub(2, 'TEST02', [leg(2)], 'singles_basket:01')],
+    [sub(1, 'TEST01', [{ event_id: 'e1', market: 'M', specifier: 's',
+        outcome: 'Over', selection: 'Under' }]),
+      sub(2, 'TEST02', [{ event_id: 'e1', market: 'M', specifier: 's',
+        outcome: 'Under' }])],
+  ]) {
+    const got = row(subs);
+    assert.equal(got.status, 'empty');
+    assert.deepEqual(got.subentries.map((x) => x.code), [null, null]);
+  }
+});

@@ -777,7 +777,8 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
         # to scoring numerator, denominator and profit. A repeated
         # code is the same shipped single, never a second score.
         state = entry.get("state")
-        if (isinstance(state, str) and state.strip().lower() in
+        if (state is not None and not isinstance(state, str)) \
+                or (isinstance(state, str) and state.strip().lower() in
                 ("alias", "named_exception", "lawful_empty",
                  "reload_failed")) \
                 or any(entry.get(field) is not None for field in
@@ -785,8 +786,8 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
                         "aliasOf")):
             continue
         code = entry.get("code")
-        if not isinstance(code, str) or not code \
-                or code.strip() != code or any(ch.isspace() for ch in code) \
+        if not isinstance(code, str) \
+                or not re.fullmatch(r"[A-Z0-9]+", code) \
                 or code in seen_codes:
             continue
         booked = entry.get("booked_legs")
