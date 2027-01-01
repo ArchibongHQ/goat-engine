@@ -717,18 +717,35 @@ def _specifier_complete(leg):
     numeric specifier. Bare Over, 1st Half Over, Team 1 outcome,
     banana, NaN, boolean and non-positive total lines refuse."""
     text=(leg.get("market") or "")+" "+(leg.get("outcome") or "")
-    if not re.search(r"over|under|total|handicap|spread",text,re.I):
-        return True
-    if re.search(r"(over|under|total|handicap|spread)\s*[+-]?[0-9]+(\.[0-9]+)?",text,re.I):
-        return True
     spec=leg.get("specifier")
-    if isinstance(spec,bool) or spec is None:
+    text_spec="" if spec is None or isinstance(spec,bool) else str(spec).strip()
+    spec_ok=bool(re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?",text_spec)) \
+        and (not re.search(r"\b(over|under|total)\b",text,re.I)
+             or float(text_spec)>0)
+    if spec is not None and spec!="" and not spec_ok:
         return False
-    text_spec=str(spec).strip()
-    if not re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?",text_spec):
-        return False
-    if re.search(r"over|under|total",text,re.I) and float(text_spec)<=0:
-        return False
+    if not re.search(r"\b(over|under|total|handicap|spread)\b",text,re.I):
+        return True
+    parsed=re.search(
+        r"\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(\.[0-9]+)?)(?![A-Za-z0-9.])",
+        text,re.I)
+    if parsed and (not re.search(r"over|under|total",parsed.group(1),re.I)
+                   or float(parsed.group(2))>0):
+        return True
+    return spec_ok
+
+def _leg_text_clean(leg):
+    """Refuse a second code shaped token in leg text fields."""
+    text=" ".join(str(leg.get(k) or "") for k in
+                  ("fixture","market","outcome","event_id"))
+    for token in re.findall(r"\b[A-Za-z0-9]{6}\b",text):
+        if token.isdigit():
+            continue
+        if any(c.isalpha() for c in token) and any(c.isdigit() for c in token):
+            return False
+        if token.isupper() and token.isalpha() \
+                and not any(c in "AEIOU" for c in token):
+            return False
     return True
 
 def render_featured12_html(board):
@@ -848,7 +865,7 @@ def render_featured12_html(board):
                     and isinstance(l.get("bookie_odds",l.get("odds")),(int,float))
                     and not isinstance(l.get("bookie_odds",l.get("odds")),bool)
                     and l.get("bookie_odds",l.get("odds"))>1
-                    and _specifier_complete(l)
+                    and _specifier_complete(l) and _leg_text_clean(l)
                     for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
@@ -1037,9 +1054,18 @@ def apply_reload_proof(board,records):
         if exact_a is not True and exact_b is not True:
             continue
         category=record.get("category"); code=record.get("code")
-        generation=record.get("generation_id") or record.get("generationId")
-        board_generation=(board or {}).get("generation_id") \
-            or (board or {}).get("generationId")
+        def _gen(obj):
+            a=obj.get("generation_id"); b=obj.get("generationId")
+            if a is not None and b is not None \
+                    and str(a).strip()!=str(b).strip():
+                return None
+            value=a if a is not None else b
+            if value is None or isinstance(value,bool):
+                return None
+            text=str(value).strip()
+            return text if text and len(text)<=256 else None
+        generation=_gen(record)
+        board_generation=_gen(board or {})
         if not board_generation or generation!=board_generation: continue
         if isinstance(category,str) and isinstance(code,str):
             proof[category]=None if category in proof else (code,record.get("legs"))
@@ -1092,18 +1118,20 @@ def attach_reload_records(board,receipts):
         if not isinstance(r,dict): continue
         categories=r.get("categories")
         if isinstance(categories,str):
-            categories=[categories] if categories.strip() else []
+            categories=[categories.strip()] if categories.strip() else []
         elif isinstance(categories,(list,tuple)):
-            categories=[c for c in categories
+            categories=[c.strip() for c in categories
                         if isinstance(c,str) and c.strip()]
         else:
             categories=[]
         if not categories:
-            categories=[r.get("category")]
+            raw_category=r.get("category")
+            categories=[raw_category.strip()
+                        if isinstance(raw_category,str) else raw_category]
         gen_a=r.get("generation_id"); gen_b=r.get("generationId")
         generation=None if gen_a is not None and gen_b is not None \
-            and str(gen_a).strip()[:80]!=str(gen_b).strip()[:80] \
-            else (str(gen_a if gen_a is not None else gen_b).strip()[:80]
+            and str(gen_a).strip()!=str(gen_b).strip() \
+            else (str(gen_a if gen_a is not None else gen_b).strip()
                   if gen_a is not None or gen_b is not None else None)
         exact_a=r.get("booking_reload_exact"); exact_b=r.get("reload_exact")
         exact=False if exact_a is not None and exact_b is not None \

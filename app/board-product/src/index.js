@@ -794,9 +794,10 @@ const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
 };
 const canonicalGeneration = (value) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value).slice(0, 80);
+    return String(value).slice(0, 256);
   }
-  return boundFeaturedText(value, 80);
+  const text = boundFeaturedText(value, 300);
+  return text && text.length <= 256 ? text : null;
 };
 const exactClaim = (record) => {
   const a = readField(record, 'booking_reload_exact');
@@ -821,23 +822,32 @@ function cleanFeaturedLeg(leg) {
   const eventId = boundFeaturedText(readField(leg, 'event_id'), 80);
   const specifier = readField(leg, 'specifier');
   const lineText = (market || '') + ' ' + (outcome || '');
-  const needsSpecifier = /over|under|total|handicap|spread/i.test(lineText)
-    && !/(over|under|total|handicap|spread)\s*[+-]?[0-9]+(?:\.[0-9]+)?/i
-      .test(lineText);
+  const parsedLine = lineText.match(
+    /\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9.])/i);
+  const lineLawful = parsedLine
+    && (!/over|under|total/i.test(parsedLine[1])
+      || Number(parsedLine[2]) > 0);
+  const needsSpecifier = /\b(over|under|total|handicap|spread)\b/i
+    .test(lineText) && !lineLawful;
   const specifierText = typeof specifier === 'number'
     ? String(specifier)
     : typeof specifier === 'string' ? specifier.trim() : '';
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
-    && (!/over|under|total/i.test(lineText) || Number(specifierText) > 0);
-  const fixtureCodeToken = fixture
-    && [...fixture.matchAll(/\b[A-Za-z0-9]{6}\b/g)]
-      .some((match) => /[A-Za-z]/.test(match[0])
-        && /[0-9]/.test(match[0]));
+    && (!/\b(over|under|total)\b/i.test(lineText)
+      || Number(specifierText) > 0);
+  const legText = [fixture, market, outcome, eventId].join(' ');
+  const fixtureCodeToken = [...legText.matchAll(/\b[A-Za-z0-9]{6}\b/g)]
+    .some((match) => {
+      const token = match[0];
+      if (/^[0-9]{6}$/.test(token)) return false;
+      if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) return true;
+      return /^[A-Z]{6}$/.test(token) && !/[AEIOU]/.test(token);
+    });
   if (!fixture || !market || !outcome || !(odds > 1) || !eventId
       || fixtureCodeToken
       || (needsSpecifier && !hasSpecifier)
       || (specifier != null && specifier !== '' && !hasSpecifier
-        && /over|under|total|handicap|spread/i.test(lineText))) {
+        )) {
     return null;
   }
   return { fixture, market, outcome,
@@ -854,8 +864,7 @@ export function cleanFeatured12(raw, reloadRecords) {
   const doc = { ...doc0, slips: applyFeaturedReloadProof(
       snapshotRows(readField(doc0, 'slips'), 32),
       Array.isArray(records) ? records : [],
-      canonicalGeneration(readField(doc0, 'generation_id')
-        ?? readField(doc0, 'generationId'))) };
+      generationClaim(doc0)) };
   const byKey = new Map();
   const refused = new Map();
   let feelingClaimed = false;
@@ -1143,8 +1152,7 @@ export function cleanFeatured12(raw, reloadRecords) {
     }
   }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
-  const servedGeneration = canonicalGeneration(
-    readField(doc0, 'generation_id') ?? readField(doc0, 'generationId'));
+  const servedGeneration = generationClaim(doc0);
   const provedRecords = new Set();
   for (const row of slips) {
     if (!row.code) continue;
@@ -1250,8 +1258,9 @@ export function attachReloadRecords(board, receipts) {
       && rawCategories.trim() ? [rawCategories]
       : snapshotRows(rawCategories, 16)
         .filter((name) => typeof name === 'string' && name.trim());
-    const names = categories.length ? categories
-      : [readField(receipt, 'category')];
+    const names = (categories.length ? categories
+      : [readField(receipt, 'category')])
+      .map((name) => typeof name === 'string' ? name.trim() : name);
     return names.map((category) => ({
     category,
     code: readField(receipt, 'code'),

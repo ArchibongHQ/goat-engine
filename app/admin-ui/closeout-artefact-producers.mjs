@@ -268,16 +268,29 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       const textField = SAFE_TEXT_KEYS.has(key)
         || ['note', 'reason', 'shortfall_reason', 'shortfallReason',
           'date', 'generation_id', 'generationId'].includes(key);
-      for (const match of decoded.matchAll(/\b[A-Za-z0-9](?:-?[A-Za-z0-9]){5}\b/g)) {
-        const token = match[0].replace(/-/g, '');
-        if (allowed.has(token)) continue;
+      const tokenRefuses = (token) => {
+        if (allowed.has(token)) return false;
         const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
         const upperToken = /^[A-Z0-9]{6}$/.test(token);
-        if (key === 'event_id') continue;
-        const sequenceToken = upperToken && [...token].every((ch, i) =>
-          i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1);
-        if (letterDigit || (upperToken && (!textField || sequenceToken))) {
-          return true;
+        if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
+        const sequenceToken = upperToken && ([...token].every((ch, i) =>
+            i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
+          || [...token].every((ch, i) =>
+            i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
+          || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
+          || !/[AEIOU]/.test(token));
+        return letterDigit
+          || (upperToken && (!textField || sequenceToken));
+      };
+      for (const match of decoded.matchAll(/\b[A-Za-z0-9](?:[ ._-]*[A-Za-z0-9]){5}\b/g)) {
+        const token = match[0].replace(/[^A-Za-z0-9]/g, '');
+        if (token.length === 6 && tokenRefuses(token)) return true;
+      }
+      for (const match of decoded.matchAll(/\b[A-Za-z0-9]{7,}\b/g)) {
+        const word = match[0];
+        if (textField && !['note', 'reason'].includes(key)) continue;
+        for (let i = 0; i + 6 <= word.length; i += 1) {
+          if (tokenRefuses(word.slice(i, i + 6))) return true;
         }
       }
       const token = value.trim();
@@ -479,17 +492,21 @@ function bookedPopulation(board) {
     if (Array.isArray(legs) && legs.length > 0
         && legs.some((leg) => { const l = obj(leg) || {};
           const lineText = (l.market || '') + ' ' + (l.outcome || '');
-          const needsSpecifier = /over|under|total|handicap|spread/i
-              .test(lineText)
-            && !/(over|under|total|handicap|spread)\s*[+-]?[0-9]+(?:\.[0-9]+)?/i
-              .test(lineText);
+          const parsedLine = lineText.match(
+            /\b(over|under|total|handicap|spread)\s*([+-]?[0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9.])/i);
+          const lineLawful = parsedLine
+            && (!/over|under|total/i.test(parsedLine[1])
+              || Number(parsedLine[2]) > 0);
+          const needsSpecifier = /\b(over|under|total|handicap|spread)\b/i
+              .test(lineText) && !lineLawful;
           const specifierText = typeof l.specifier === 'number'
             ? String(l.specifier)
             : typeof l.specifier === 'string' ? l.specifier.trim() : '';
           const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/
               .test(specifierText)
-            && (!/over|under|total/i.test(lineText)
-              || Number(specifierText) > 0);
+            && (!/\b(over|under|total)\b/i.test(lineText)
+              || Number(specifierText) > 0)
+            && (l.specifier == null || l.specifier === '' || specifierText);
           return ![l.fixture, l.market, l.outcome]
             .every((v) => typeof v === 'string' && v.trim())
             || !((l.bookie_odds ?? l.odds) > 1)
