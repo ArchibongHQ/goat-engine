@@ -104,7 +104,7 @@ function clientRender() {
   const localStorage = { getItem: () => null };
   return new Function(
     'localStorage',
-    `${explainer}\n${render}\nreturn { sportyLink, slipCards };`,
+    `${explainer}\n${render}\nreturn { sportyLink, slipCards, featured12Cards, boardRenderContext, dailyBoardSummary };`,
   )(localStorage);
 }
 
@@ -135,4 +135,114 @@ test('client render refuses non grammar shapes, honest still books', () => {
     assert.ok(
       lottery.includes(`data-lottery-ack="${shape}"`), shape);
   }
+});
+
+
+// Basket blockers: counts from rendered units, one board-wide
+// duplicate set, verified alias targets, expiry-aware header.
+const sub = (id, index, code, extra = {}) => ({
+  subentryId: id, subentryIndex: index, code,
+  state: 'bookable', status: 'booked', ...extra,
+});
+const basket = (subs, extra = {}) => ({
+  name: 'Singles Basket', category: 'singles_basket',
+  status: 'booked', state: 'bookable', legs: subs.length,
+  subentries: subs, ...extra,
+});
+const featuredBasket = (subs) => ({
+  name: 'Featured Singles Basket', key: 'featured12_singles_basket',
+  status: 'BOOKED', state: 'bookable', subentries: subs,
+});
+
+test('daily text lists basket codes and counts rendered units', () => {
+  const { dailyBoardSummary } = clientRender();
+  const got = dailyBoardSummary({ slips: [
+    basket([
+      sub('singles_basket:01', 1, 'TEST01'),
+      sub('singles_basket:02', 2, 'TEST02'),
+    ]),
+    { name: 'Empty', status: 'empty', legs: 0 },
+  ] });
+  assert.equal(got.ready, 2);
+  assert.equal(got.empty, 1);
+  assert.match(got.lines[0], /TEST01/);
+  assert.match(got.lines[0], /TEST02/);
+  assert.doesNotMatch(got.lines[0], /no code, empty or gated/);
+});
+
+test('duplicate plain against basket subentry prints code once', () => {
+  const { slipCards } = clientRender();
+  const html = slipCards([
+    { name: 'Plain', status: 'booked', code: 'TEST01', legs: 1 },
+    basket([sub('singles_basket:01', 1, 'TEST01')]),
+  ]);
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /Alias of an earlier slip/);
+});
+
+test('duplicate Featured against adopted prints code once', () => {
+  const { featured12Cards, slipCards, boardRenderContext } =
+    clientRender();
+  const featured = { slips: [
+    featuredBasket([
+      sub('featured12_singles_basket:01', 1, 'TEST01')]),
+  ] };
+  const adopted = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias',
+      aliasTarget: 'featured12_singles_basket:01',
+    }),
+  ])];
+  const ctx = boardRenderContext([featured.slips, adopted]);
+  const html = featured12Cards(featured, ctx)
+    + slipCards(adopted, ctx);
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /alias of featured12_singles_basket:01/);
+});
+
+test('alias absent codeless and non-earliest targets refuse', () => {
+  const { slipCards, boardRenderContext } = clientRender();
+  const absent = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:02',
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(absent), /data-copy="TEST01"/);
+
+  const codeless = [
+    basket([sub('singles_basket:01', 1, null)]),
+    basket([sub('singles_basket:02', 2, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:01',
+    })]),
+  ];
+  assert.doesNotMatch(
+    slipCards(codeless, boardRenderContext([codeless])),
+    /data-copy="TEST01"/);
+
+  const nonEarliest = [
+    { name: 'Plain', status: 'booked', code: 'TEST01', legs: 1 },
+    basket([sub('singles_basket:01', 1, 'TEST01')]),
+    basket([sub('singles_basket:02', 2, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:01',
+    })]),
+  ];
+  const html = slipCards(
+    nonEarliest, boardRenderContext([nonEarliest]));
+  assert.equal(html.split('data-copy="TEST01"').length - 1, 1);
+  assert.match(html, /not the earliest live holder/);
+});
+
+test('mixed live expired Featured basket header counts live only', () => {
+  const { featured12Cards } = clientRender();
+  const html = featured12Cards({ slips: [
+    featuredBasket([
+      sub('featured12_singles_basket:01', 1, 'TEST01'),
+      sub('featured12_singles_basket:02', 2, 'TEST02', {
+        codeExpired: true,
+      }),
+    ]),
+  ] });
+  assert.match(html, /- 1 legs/);
+  assert.equal(html.split('data-copy=').length - 1, 1);
+  assert.doesNotMatch(html, /TEST02/);
 });
