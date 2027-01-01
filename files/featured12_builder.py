@@ -530,7 +530,7 @@ def _league_phrase_refuse(text,league=False):
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
                          "testing","tbd","unknown","anonymous","mock","stub",
-                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","chat","01","02","03","04","05","06","07","08","09","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
+                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","chat","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -2325,7 +2325,7 @@ def _forbidden_identity(slip,kind="feeling"):
             "stub","test","demo","mocks","stubs","tests","demos",
             "trial","fake","unknown","anonymous","placeholder",
             "sample","example","dummy","foobar","lorem","ipsum","acme","hosts","visitors","guest","guests","tba","anon","unnamed","pending","blank","opponent",
-            "testing","name","squad","three","four","five","first","second","opponents","bye","nobody","winner","loser","qualifier","finalist","null","void","empty","generic","default","seed","entrant","unknowns","nameless","awaiting","decided","yet","na","alpha","beta","gamma","delta","red","blue","green","doe","john","jane","hosts","visitors","guest","guests","tba","announced","no","rovers","town","city","tester","fl","wa","s12","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","bot","group","entry","athletic","reserve","standin","w1","w2","determined","anon","one","two","fc","united"}
+            "testing","name","squad","three","four","five","first","second","opponents","bye","nobody","winner","loser","qualifier","finalist","null","void","empty","generic","default","seed","entrant","unknowns","nameless","awaiting","decided","yet","na","alpha","beta","gamma","delta","red","blue","green","doe","john","jane","hosts","visitors","guest","guests","tba","announced","no","rovers","town","city","tester","fl","wa","s12","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","bot","group","entry","athletic","reserve","standin","w1","w2","chat","determined","anon","one","two","fc","united"}
         def _stem(t):
             cands=[t]
             for suf in ("fc","united","city","league","rovers","town"):
@@ -2346,7 +2346,7 @@ def _forbidden_identity(slip,kind="feeling"):
             toks=side.split()
             return bool(toks) and all(
                 t in _generic_side or _stem(t) in _generic_side
-                or len(t)==1 for t in toks) \
+                or len(t)==1 or re.fullmatch(r'0\d',t) for t in toks) \
                 and any(t in _generic_side or _stem(t) in _generic_side
                         for t in toks)
         for leg in legs:
@@ -3305,7 +3305,7 @@ def _cross_row_fragment_indexes(slips):
                     _norm=re.sub(r"[-_:.#]+"," ",_folded.lower())
                     _norm=re.sub(r"\s+"," ",_norm)
                     _compact=re.sub(r"[^a-z0-9]","",_folded.lower())
-                    if len(v)<=500 and re.search(
+                    if len(v)>500 or re.search(
                             r"\b(?:s12|sl ?12|slot ?12|twelfth|12th|"
                             r"watsap\w*|whatsap\w*|wapp|wa only|wa|"
                             r"extern\w*|mint\w*|dispatch\w*|"
