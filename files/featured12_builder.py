@@ -364,7 +364,7 @@ def _code_tokens(text):
 _LEAGUE_ABBREV={"mls","nwsl","usl","uslc","epl","npfl","nwfl","spl","spfl","wsl","swpl","wnl","wpl","nnl","nlo","gpl","psl","isl","csl","cpl","afcon","wafcon","chan","ucl","uel","uecl","uyl","uwcl","fa","usa","mx","loi","fifa","ofc","euro","kpl","tpl","zpl","bpl","mfl","vpl","npl","qsl","msl","pfl","nifl","cosafa","cecafa","aff","safc","waff","asean","ligamx","knvb","concacaf","conmebol","aleague","kleague","jleague","sleague","ileague","bri","dstv","mtn","azam","crdb","fufa","lpf","nbc","betway","uefa","caf","afc","efl","dfb","uae","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu","hnl","rpl","upl","zpsl","fkf","nb","ea","sky","do","dr","obos","sse","laliga","dfl","lfp","lnfp","fpf","apf","auf","nzf","kfa","jfa","cfa","vff","pff","bff","gfa","nff","tff","eff","fmf","fvf","sfv","pzpn","frf","hns","nfs","fff","rfef","rbfa","eaff","saff","caffa","wc","bpi","jd","pko","bp","otp","bkt","vbet","fnb","mg","faw","ofb","fnl","nsw","nm","bc","ii","iii","iv","next","supersport","hkpl","acl","sfa","ifa","fai","figc","dbu","svff","ksi","uaf","rfs","hff","facr","sfz","mlsz","bfu","fss","fscg","ffm","fshf","lff","ejl","abff","gff","ffa","affa","kff","ufa","aiff","pssi","fat","fam","fas","hkfa","cbf","afa","anfp","fcf","fef","fbf","jff","ttfa","fhf","qfa","uaefa","ifc","ofa","lfa","safa","efa","frmf","faf","ftf","fecafoot","fsf","fif","fmf","faz","zifa","tff","femafoot","fgf","fecofa","fecofoot","vic","qld","tas","act","nt","tim","bov","bgl","cfl","olimpbet","3f","wwin","topsport","epremier","proleague","superleague","premierleague","championsleague","europaleague","conferenceleague","footballleague","betpawa","betplay","startimes","ebay","we","wk","ligapro","lpf","ldf","tt","alg","ago","bwa","zan","mys","sgp","sau","irn","tha","ltu","svk","hrv","rou","mwi","mdg"}
 # FIFA three-letter country codes and two-letter codes, as
 # feed league names carry them: ENG Premier League, NGA NPFL.
-_LEAGUE_COUNTRY_CODES={"afg","alb","dza","asa","and","ang","aia","atg","arg","arm","aru","aus","aut","aze","bah","bhr","ban","brb","blr","bel","blz","ben","ber","bhu","bol","bih","bot","bra","ivb","bru","bul","bfa","bdi","cpv","khm","cmr","can","cay","cta","cha","chi","chn","tpe","col","com","cgo","cod","cok","crc","civ","cro","cub","cuw","cyp","cze","den","dji","dma","dom","ecu","egy","slv","eng","eqg","eri","est","eth","fro","fij","fin","fra","gab","gam","geo","ger","gha","gib","gre","grn","gua","gum","gui","gnb","guy","hai","hon","hkg","hun","isl","ind","idn","irq","irl","isr","ita","jam","jpn","jor","kaz","ken","prk","kor","kos","kuw","kgz","lao","lva","lbn","les","lbr","lby","lie","ltu","lux","mad","maw","mas","mdv","mli","mlt","mtn","mri","mex","fsm","mda","mco","mng","mne","msr","mar","moz","mya","nam","nep","ned","ncl","nzl","nca","nig","nir","nga","mkd","nor","oma","pak","ple","pan","png","par","per","phi","pol","por","pur","qat","rou","rus","rwa","skn","lca","vin","sam","smr","stp","ksa","sco","sen","srb","sey","sle","sin","sxm","svk","svn","sol","som","rsa","ssd","esp","sri","sdn","sur","swz","swe","sui","syr","tah","tjk","tan","tha","tls","tog","tga","tri","tun","tur","tkm","tca","uga","ukr","uae","usa","uru","uzb","van","ven","vie","vir","wal","yem","zam","zim","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu","mx","alg","ago","zaf","tza","zwe","ner","tgo","vnm","phl","brn","mmr","bgd","lka","btn","bgr","hrv","svk","ukr","rou","mwi","mdg","can","usa","gbr","deu","fra","esp","ita","prt","nld","bel","che","aut","swe","nor","dnk","fin","isl","irl","pol","cze","hun","grc","tur","rus","isr","cyp","mlt","lux","hrv","srb","bih","mne","mkd","alb","ltu","lva","est","blr","geo","arm","aze","kaz","uzb","kgz","tjk","tkm","afg","pak","ind","mdv","chn","jpn","kor","prk","idn","tha","mys","sgp","khm","lao","tls","aus","nzl","fji","png","sol","van","ncl","tah","sam","ton","kir","mhl","fsm","plw","nru","tuv","kna","lca","vin","grd","brb","atg","dma","guy","sur","guf","ven","col","ecu","per","bra","bol","pry","ury","arg","chl","mex","gtm","hnd","slv","nic","cri","pan","cub","jam","hti","dom","bhs","blz","tto","gmb","sen","gnb","gin","sle","lbr","civ","bfa","mli","gha","ben","nga","cmr","gab","cog","cod","ago","zmb","zwe","bwa","nam","moz","mdg","mus","syc","com","tza","ken","uga","rwa","bdi","eth","eri","dji","som","sdn","ssd","egy","lby","tun","dza","mar","mrt","cpv","stp","gnq","caf","tcd","ner","tgo","swz","lso","mwi","zaf","are","rom","zar","bul"}
+_LEAGUE_COUNTRY_CODES={"afg","alb","dza","asa","and","ang","aia","atg","arg","arm","aru","aus","aut","aze","bah","bhr","ban","brb","blr","bel","blz","ben","ber","bhu","bol","bih","bot","bra","ivb","bru","bul","bfa","bdi","cpv","khm","cmr","can","cay","cta","cha","chi","chn","tpe","col","com","cgo","cod","cok","crc","civ","cro","cub","cuw","cyp","cze","den","dji","dma","dom","ecu","egy","slv","eng","eqg","eri","est","eth","fro","fij","fin","fra","gab","gam","geo","ger","gha","gib","gre","grn","gua","gum","gui","gnb","guy","hai","hon","hkg","hun","isl","ind","idn","irq","irl","isr","ita","jam","jpn","jor","kaz","ken","prk","kor","kos","kuw","kgz","lao","lva","lbn","les","lbr","lby","lie","ltu","lux","mad","maw","mas","mdv","mli","mlt","mtn","mri","mex","fsm","mda","mco","mng","mne","msr","mar","moz","mya","nam","nep","ned","ncl","nzl","nca","nig","nir","nga","mkd","nor","oma","pak","ple","pan","png","par","per","phi","pol","por","pur","qat","rou","rus","rwa","skn","lca","vin","sam","smr","stp","ksa","sco","sen","srb","sey","sle","sin","sxm","svk","svn","sol","som","rsa","ssd","esp","sri","sdn","sur","swz","swe","sui","syr","tah","tjk","tan","tha","tls","tog","tga","tri","tun","tur","tkm","tca","uga","ukr","uae","usa","uru","uzb","van","ven","vie","vir","wal","yem","zam","zim","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu","mx","alg","ago","zaf","tza","zwe","ner","tgo","vnm","phl","brn","mmr","bgd","lka","btn","bgr","hrv","svk","ukr","rou","mwi","mdg","can","usa","gbr","deu","fra","esp","ita","prt","nld","bel","che","aut","swe","nor","dnk","fin","isl","irl","pol","cze","hun","grc","tur","rus","isr","cyp","mlt","lux","hrv","srb","bih","mne","mkd","alb","ltu","lva","est","blr","geo","arm","aze","kaz","uzb","kgz","tjk","tkm","afg","pak","ind","mdv","chn","jpn","kor","prk","idn","tha","mys","sgp","khm","lao","tls","aus","nzl","fji","png","sol","van","ncl","tah","sam","ton","kir","mhl","fsm","plw","nru","tuv","kna","lca","vin","grd","brb","atg","dma","guy","sur","guf","ven","col","ecu","per","bra","bol","pry","ury","arg","chl","mex","gtm","hnd","slv","nic","cri","pan","cub","jam","hti","dom","bhs","blz","tto","gmb","sen","gnb","gin","sle","lbr","civ","bfa","mli","gha","ben","nga","cmr","gab","cog","cod","ago","zmb","zwe","bwa","nam","moz","mdg","mus","syc","com","tza","ken","uga","rwa","bdi","eth","eri","dji","som","sdn","ssd","egy","lby","tun","dza","mar","mrt","cpv","stp","gnq","caf","tcd","ner","tgo","swz","lso","mwi","zaf","are","rom","zar","bul","en"}
 # Association first tokens that may precede a competition
 # abbreviation with no title word: FA WSL, UEFA UCL.
 _LEAGUE_ASSOCIATION_FIRST={"fa","uefa","caf","afc","fifa","ofc","concacaf","conmebol"}
@@ -386,7 +386,7 @@ _LEAGUE_COUNTRY_LEAGUES={
  "egy":{"epl"},"eg":{"epl"},"dza":{"ligue1"},"dz":{"ligue1"},"alg":{"ligue1"},"ago":{"girabola"},"ang":{"girabola"},
  "tun":{"ligue1"},"tn":{"ligue1"},"sen":{"ligue1"},"sn":{"ligue1"},
  "civ":{"ligue1"},"cod":{"ligue1"},"cgo":{"ligue1"},
- "eng":{"epl","efl","wsl","wnl","fa"},"gb":{"epl","efl","wsl","wnl"},
+ "eng":{"epl","efl","wsl","wnl","fa"},"en":{"epl","efl","wsl","wnl","fa"},"gb":{"epl","efl","wsl","wnl"},
  "uk":{"epl","efl","wsl","wnl"},"sco":{"spl","spfl","swpl","sfa","fa"},
  "wal":{"jd","faw"},"nir":{"nifl","ifa"},"irl":{"loi","fai"},
  "ie":{"loi","fai"},"esp":{"laliga","laliga2","rfef"},
@@ -2250,20 +2250,36 @@ def _forbidden_identity(slip,kind="feeling"):
             "team a","team b","team 1","team 2","home","away",
             "club","player","name","unknown","anonymous",
             "placeholder","sample","example","dummy","foobar",
-            "lorem","ipsum","testing","tbd","x","y"}
+            "lorem","ipsum","testing","tbd","x","y","acme","tbc",
+            "unnamed","pending","opponent","host","visitor",
+            "none","blank","mocks","stubs","tests","demos"}
+        _generic_side={"team","side","player","club","home","away",
+            "host","visitor","opponent","acme","tbc","unnamed",
+            "pending","none","blank","to","be","confirmed","mock",
+            "stub","test","demo","mocks","stubs","tests","demos",
+            "trial","fake","unknown","anonymous","placeholder",
+            "sample","example","dummy","foobar","lorem","ipsum",
+            "testing","name"}
+        def _filler_side(side):
+            side=side.strip()
+            if side in _filler_sides:
+                return True
+            toks=side.split()
+            return bool(toks) and all(
+                t in _generic_side or len(t)==1 for t in toks) \
+                and any(t in _generic_side for t in toks)
         for leg in legs:
             if not isinstance(leg,dict):
                 continue
             for field in ("home","away"):
-                if isinstance(leg.get(field),str) and \
-                        leg[field].strip().lower() in _filler_sides:
+                if isinstance(leg.get(field),str) and _filler_side(
+                        leg[field].strip().lower()):
                     return True
             if isinstance(leg.get("fixture"),str):
                 sides=re.split(r"\s+(?:v|vs)\.?\s+",
                                leg["fixture"].strip().lower())
                 if len(sides)>=2 and any(
-                        side.strip() in _filler_sides
-                        for side in sides):
+                        _filler_side(side) for side in sides):
                     return True
         if _league_phrase_refuse(leg_text):
             return True
@@ -3222,6 +3238,13 @@ def _cross_row_fragment_indexes(slips):
                             r"[A-Za-z0-9]{6}",w) and any(
                             c.isalpha() for c in w) and any(
                             c.isdigit() for c in w):
+                        slot12_whole[0]=True
+                    if index in slot12_indexes and parent in (
+                            "narrative_summary","shortfall_reason",
+                            "shortfallReason","reason") and re.search(
+                            r"\b(?:s12|sl12|slot-?12|watsapp|whatsapp\w*|"
+                            r"extern\w*|mint|dispatch|booking\s*code)\b",
+                            v.lower()):
                         slot12_whole[0]=True
                     if index in slot12_indexes and w.lower()=="twelve":
                         slot12_whole[0]=True

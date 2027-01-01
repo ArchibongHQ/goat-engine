@@ -3402,3 +3402,43 @@ test('round59 neighbour filler tail slot12 caps', () => {
     .includes('TEST09'), false);
   assert.ok(Date.now() - start < 2000, 'long reason timing');
 });
+
+test('round60 filler sides slot12 abbrev en', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const fixture of ['Acme v Chelsea', 'TBC v Chelsea',
+      'Team C v Team D', 'Side A v Side B', 'Club A v Club B',
+      'Home Team v Away Team', 'Mocks v Stubs',
+      'Unnamed v Chelsea', 'Host v Visitor', 'None v Chelsea',
+      'To Be Confirmed v Chelsea']) {
+    const rows = [row({ legs: [leg({ fixture })] })];
+    assert.equal(served(rows).includes('TEST09'), false, fixture);
+    assert.equal(clientCards(rows).includes('TEST09'), false, fixture);
+  }
+  for (const reason of ['s12', 'sl12', 'slot-12', 'watsapp',
+      'extern', 'mint code', 'dispatch only', 'booking code']) {
+    const rows = [row(), { ...slot12, shortfall_reason: reason }];
+    assert.equal(served(rows).includes('TEST09'), false, reason);
+    assert.equal(clientCards(rows).includes('TEST09'), false, reason);
+  }
+  const en = [row({ legs: [leg({ league: 'EN Premier League' })] })];
+  assert.equal(served(en).includes('TEST09'), true);
+  assert.equal(clientCards(en).includes('TEST09'), true);
+  const honest = [row(), { ...slot12,
+    shortfall_reason: 'Awaiting a category name' }];
+  assert.equal(served(honest).includes('TEST09'), true);
+  assert.equal(clientCards(honest).includes('TEST09'), true);
+});
