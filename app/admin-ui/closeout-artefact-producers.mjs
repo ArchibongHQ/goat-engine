@@ -1596,7 +1596,7 @@ const structuralRefuse = (slip) => {
             'booking_url', 'shareCode', 'share_code', 'event_id', 'eventId',
               'sharp_captured_at', 'captured_at', 'kickoff', 'kickoff_iso',
               'kickoff_wat', 'board_date', 'date', 'generation_id',
-              'generationId', 'specifier'].includes(k)) return true;
+              'generationId', 'specifier',...['target_legs','joint_hit_prob','slip_ev','bookingCode','bookingCodes','loadURL','booking_link','sportybet_link','sportyBetLink','share_url','booking_url','sportybetLink','targetLegs','jointHitProb','slipEv']].includes(k)) return true;
         }
         if (depth === 0 && ['id', 'slug', 'source', 'channel', 'product',
           'origin', 'title', 'kind', 'delivery', 'label', 'name',
