@@ -114,9 +114,16 @@ class WithholdingTests(unittest.TestCase):
 class ExceptionAndRowTests(unittest.TestCase):
     def test_closed_list_exception_is_lawful(self):
         doc = acr.fresh_census(
-            [row("sr:1", exception={
+            [row("sr:1", covered=False, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0,
+                 exception={
                 "exception_code": "signed_final_lottery_fence_exception",
-                "event_id": "sr:1"})],
+                "event_id": "sr:1",
+                "exact_identity": {"event_id": "sr:1",
+                                   "market": "Over/Under",
+                                   "specifier": "total=1.5",
+                                   "outcome": "Over 1.5"},
+                "reasons": ["lottery_odds_out_of_band"]})],
             "g", HASHES, True, True)
         self.assertEqual(doc["counts"]["exceptions"], 1)
         self.assertEqual(doc["exceptions"],
