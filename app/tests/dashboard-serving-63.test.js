@@ -1515,3 +1515,44 @@ test('102 board split cue remaining fields', () => {
       name: 'vouc', label: 'her' } }, 'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('103 split cue order independent and synonyms', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'vouc' }],
+    selections: [{ story: 'her' }, { pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  for (const cue of ['reference', 'credential', 'unlockcode', 'pass',
+    'reservation', 'order', 'invoice', 'payment']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('104 split cue long piece board reversed', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      label: 'verificati', shortfall: 'on' }],
+    selections: [{ pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'her',
+      away: 'vouc', league: 'teston' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('105 board split trimmer coverage event provenance', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, coverage: { status: 'incomplete', note: 'plain',
+      problems: [{ eventId: 'vouc', issue: 'her' }],
+      missingEventIds: ['vouc'], extraEventIds: ['her'] },
+    fixtures: [{ eventId: 'vouc', home: 'Arsenal', away: 'Chelsea',
+      league: 'teston', rationale: 'her' }],
+    slips: [{ category: 'steady_5', status: 'booked', code: 'ABC123',
+      label: 'plain', trimmer: { note: 'vouc', warning: 'her' } }] },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});

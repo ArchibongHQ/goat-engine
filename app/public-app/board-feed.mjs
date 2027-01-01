@@ -995,7 +995,9 @@ const codePhrasing = (t) => {
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt'];
+    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
+    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -1146,7 +1148,20 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     ...boardFixtures.flatMap((f) => [f.kickoffWat, f.explanation?.story,
       f.explanation?.alternative, f.explanation?.note,
       ...(f.explanation?.missing ?? [])]),
-    ...boardSlips.map((s) => s.name),
+    ...boardSlips.flatMap((s) => [s.name, s.trimmer?.note,
+      s.trimmer?.warning,
+      ...(s.trimmer?.weakestLegs ?? []).flatMap((l) => [l.game, l.market,
+        l.selection])]),
+    ...(view.coverage?.problems ?? []).flatMap((p) => [p.eventId, p.issue]),
+    ...(view.coverage?.missingEventIds ?? []),
+    ...(view.coverage?.extraEventIds ?? []),
+    ...(view.coverage?.duplicateEventIds ?? []),
+    ...boardFixtures.flatMap((f) => [f.eventId, f.xgProvenance?.xg_kind,
+      f.xgProvenance?.xg_source]),
+    field(field(field(safe, 'earlyOvernight'), 'trimmer'), 'note'),
+    field(field(field(safe, 'earlyOvernight'), 'trimmer'), 'warning'),
+    field(field(field(safe, 'freeTrialSlip'), 'trimmer'), 'note'),
+    field(field(field(safe, 'freeTrialSlip'), 'trimmer'), 'warning'),
     field(field(safe, 'freeTrialSlip'), 'name'),
     ...(view.featured12?.slips ?? []).flatMap((s) => [s.shortfallReason,
       ...(s.legs ?? []).flatMap((l) => [l.fixture, l.market, l.outcome])]),
@@ -1158,7 +1173,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const splitPieces = splitTexts
     .filter((t) => typeof t === 'string')
     .flatMap((t) => t.toLowerCase().split(/[^a-z]+/).filter(Boolean))
-    .filter((w) => w.length <= 9);
+    .filter((w) => w.length <= 11);
   let boardSplitCue = false;
   for (let i = 0; i < splitPieces.length; i += 1) {
     let acc = '';
@@ -1174,7 +1189,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
       'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
       'number', 'digits', 'sequence', 'link', 'confirmation',
-      'verification', 'receipt', 'id'];
+      'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice',
+      'transaction', 'activation', 'giftcard', 'wager', 'bet', 'stake',
+      'permit', 'admission', 'boarding', 'checkout', 'payment', 'id'];
     let partials = new Set(['']);
     for (const w of splitPieces) {
       const next = new Set(partials);
@@ -1184,6 +1201,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         if (stemList.some((stem) => stem.startsWith(joined))) next.add(joined);
       }
       partials = next;
+    }
+    const uniq = [...new Set(splitPieces)].slice(0, 200);
+    for (const a of uniq) for (const b of uniq) {
+      if (a !== b && stemList.includes(a + b)) boardSplitCue = true;
+      for (const c of uniq) {
+        if (c !== a && c !== b && stemList.includes(a + b + c)) {
+          boardSplitCue = true;
+        }
+      }
     }
   }
   if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'

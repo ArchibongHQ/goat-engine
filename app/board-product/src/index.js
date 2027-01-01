@@ -452,7 +452,9 @@ const codePhrasing = (t) => {
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
     'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt'];
+    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
+    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -872,7 +874,9 @@ const cleanAliasTarget = (value) => {
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt'];
+    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
+    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1581,7 +1585,9 @@ export function sanitizeBoardPayload(payload) {
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
     'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
     'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt'];
+    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
+    'activation', 'giftcard', 'wager', 'bet', 'stake', 'permit',
+    'admission', 'boarding', 'checkout', 'payment'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1613,7 +1619,7 @@ export function sanitizeBoardPayload(payload) {
     }
   }
   const allWords = entries.flatMap((e) => wordsOf(e.value)
-    .filter((w) => w.length <= 9).map((w) => ({ w, e })));
+    .filter((w) => w.length <= 11).map((w) => ({ w, e })));
   let partials = new Map([['', []]]);
   for (const { w, e } of allWords) {
     const next = new Map(partials);
@@ -1634,6 +1640,28 @@ export function sanitizeBoardPayload(payload) {
     }
     partials = next;
   }
+  {
+    const words = [...new Set(allWords.map((x) => x.w))].slice(0, 200);
+    const checkJoin = (joined, contributors) => {
+      if (stems.includes(joined) || joined === 'id') {
+        splitCue = true;
+        for (const c of contributors) {
+          if (!c.path.some((x) => ['rationale', 'name', 'display_name'].includes(x))) {
+            splitContributors.add(c);
+          }
+        }
+      }
+    };
+    for (const a of allWords) for (const b of allWords) {
+      if (a !== b) checkJoin(a.w + b.w, [a.e, b.e]);
+    }
+    for (const a of allWords) for (const b of allWords) {
+      if (a === b) continue;
+      for (const c of allWords) {
+        if (c !== a && c !== b) checkJoin(a.w + b.w + c.w, [a.e, b.e, c.e]);
+      }
+    }
+  }
   const rawTexts = [];
   const walkRaw = (value, depth = 0) => {
     if (depth > 6 || rawTexts.length > 500) return;
@@ -1644,7 +1672,7 @@ export function sanitizeBoardPayload(payload) {
     }
   };
   try { walkRaw(payload); } catch { /* hostile getter fails closed elsewhere */ }
-  const rawCue = rawTexts.some((t) => /^(link|confirmation|verification|receipt|identity|identifier|serial|number|digits|sequence)$/i
+  const rawCue = rawTexts.some((t) => /^(link|confirmation|verification|receipt|identity|identifier|serial|number|digits|sequence|reference|credential|passphrase|pass|reservation|order|invoice|transaction|activation|giftcard|wager|bet|stake|permit|admission|boarding|checkout|payment|[a-z]+code)$/i
     .test(t.trim()));
   const wholeJoin = (rawCue && payloadEntries.length > 0)
     || entries.some((e) => codePhrasing(e.value))
