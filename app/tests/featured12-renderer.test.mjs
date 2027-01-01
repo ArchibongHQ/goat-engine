@@ -705,3 +705,36 @@ test('structural rereview identity code link parity', () => {
   assert.doesNotMatch(
     clientCards([clientRow(), clientSlot12]), /TEST09|TEST99/);
 });
+
+test('structural rereview2 confusable and alias parity', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', bookie_odds: 1.8,
+    ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
+    section: 'featured12', slot: 1, source_key: 'single_pick',
+    type: 'single', status: 'BOOKED', booking_code: 'TEST09',
+    legs: [leg()], ...over });
+  for (const fixture of ['\u0422\u0415ST99 v Chelsea',
+    '\uff34\uff25\uff33\uff34\uff19\uff19 v Chelsea']) {
+    const out = cleanFeatured12({ slips: [row({
+      legs: [leg({ fixture })] })] }).slips[0];
+    assert.equal(out.code, null, fixture);
+    assert.equal(JSON.stringify(out).includes(fixture), false);
+    const client = clientCards([row({ code: 'TEST09',
+      legs: [{ fixture, market: 'Over 1.5', odds: 1.8 }] })]);
+    assert.doesNotMatch(client, /TEST09/);
+    assert.equal(client.includes(fixture), false);
+  }
+  const slot12 = { category: 'slot12_pending_category',
+    status: 'NAMED_EXCEPTION', shareCode: 'TEST99' };
+  assert.equal(cleanFeatured12(
+    { slips: [row(), slot12] }).slips[0].code, null);
+  assert.doesNotMatch(clientCards([
+    row({ code: 'TEST09',
+      legs: [{ fixture: 'Arsenal v Chelsea',
+        market: 'Over 1.5', odds: 1.8 }] }), slot12]),
+  /TEST09|TEST99/);
+  assert.equal(cleanFeatured12(
+    { slips: [row()] }).slips[0].code, 'TEST09');
+});

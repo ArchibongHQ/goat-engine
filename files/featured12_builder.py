@@ -101,7 +101,7 @@ def _leg_text_valid(v):
     if any(any(c.isdigit() for c in tok)
            and any(c.isalpha() for c in tok)
            for tok in re.findall(
-               r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",v)):
+               r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",folded)):
         return False
     if re.search(r"https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)",
                  folded,re.I):
@@ -211,19 +211,10 @@ def _identity_conflict(slip):
         codes.add(v)
     if len(codes)>1: return True
     row_code=next(iter(codes),None)
-    basket=slip.get("booking_codes")
-    if basket is None: basket=slip.get("bookingCodes")
-    if basket is not None:
-        if not isinstance(basket,(list,tuple)) or len(basket)>50:
-            return True
-        if any(not isinstance(c,str)
-               or not re.fullmatch(r"[A-Z0-9]{6}",c) for c in basket):
-            return True
-        if key=="singles_basket":
-            if len(basket)>_valid_leg_count(slip): return True
-            if row_code and basket and row_code not in basket:
-                return True
-        elif any(c!=row_code for c in basket): return True
+    # Basket code fields must agree with each other too: a
+    # disagreeing bookingCodes beside booking_codes is a second
+    # actual code claim, refused on every surface.
+    if _booking_codes_refuse(slip,row_code): return True
     # Link fields are never trusted: construction rebuilds the
     # canonical link from the row code and drops any other link,
     # so a forged link cannot ride and cannot refuse the row.
@@ -257,7 +248,14 @@ def _slot12_forged(slip):
     the admin receipts surface.
     """
     if not isinstance(slip,dict): return False
-    if slip.get("key")!="slot12_pending_category": return False
+    key=slip.get("key")
+    claimed=key=="slot12_pending_category" or (
+        key not in SLOT and any(
+            _canon_identity(slip.get(f)) in (
+                "slot_12_pending_category","featured_slot_12")
+            for f in ("category","source_key","sourceKey",
+                      "row_id","rowId","id","slug","name")))
+    if not claimed: return False
     if slip.get("status") in ("BOOKED","SHORT_SHIPPED"): return True
     return any(slip.get(f) not in (None,"",[],())
                for f in CODE_LINK_FIELDS)
@@ -284,11 +282,13 @@ def _code_shaped_text(v,reason=False,leg=False):
     words and split fragments are free text and serve.
     """
     if not isinstance(v,str): return False
-    if re.search(r"https?://|www\.|shareCode=",v): return True
+    folded=_fold_confusables(v)
+    if re.search(r"https?://|www\.|shareCode=",folded): return True
     return any(any(c.isdigit() for c in tok)
                and any(c.isalpha() for c in tok)
                for tok in re.findall(
-                   r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",v))
+                   r"(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])",
+                   folded))
 
 def _refuse_row(slip,reason):
     slip["status"]="NAMED_EXCEPTION"; slip["legs"]=[]
@@ -867,10 +867,12 @@ def render_featured12_html(board):
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
             if slip.get("key")=="singles_basket":
+                seen_extra={code}
                 for extra in (slip.get("booking_codes")
                         or slip.get("bookingCodes") or []):
-                    if isinstance(extra,str) and extra!=code \
+                    if isinstance(extra,str) and extra not in seen_extra \
                             and re.fullmatch(r"[A-Z0-9]{6}",extra):
+                        seen_extra.add(extra)
                         out.append('<p>Code %s</p>'%_esc(extra))
                         extra_link=("https://www.sportybet.com/ng/"
                                     "?shareCode="+extra)

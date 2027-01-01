@@ -795,7 +795,8 @@ const hasHostileValue = (v, depth = 0) => {
 };
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
-  && !(v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+  && !(foldConfusables(v)
+      .match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
     .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
   && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
@@ -837,9 +838,10 @@ const FEATURED_STATUSES = new Set(
 // refusal binds to row identity and actual code/link presence
 // in cleanFeatured12, and construction is allowlisted.
 const actualCodeOrLink = (value) => typeof value === 'string'
-  && (/https?:\/\/|www\.|shareCode=/.test(value)
-    || (value.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
-      .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok)));
+  && ((v) => /https?:\/\/|www\.|shareCode=/.test(v)
+    || (v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+      .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok)))(
+    foldConfusables(value));
 const boundFeaturedText = (value, max = 160) => {
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-')

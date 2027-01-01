@@ -256,5 +256,35 @@ class StructuralConvergence(unittest.TestCase):
                 self.assertNotIn("TEST09", html)
                 self.assertNotIn("TEST99", html)
 
+    def test_structural_rereview2_confusable_and_alias_parity(self):
+        # A confusable or fullwidth code token in leg text is an
+        # actual code claim, disagreeing basket code fields
+        # refuse, and slot 12 claimed by category alone with a
+        # share code refuses the whole board.
+        for fixture in ("\u0422\u0415ST99 v Chelsea",
+                        "\uff34\uff25\uff33\uff34\uff19\uff19 v Chelsea"):
+            leg = dict(self._row()["legs"][0], fixture=fixture)
+            html = f.render_featured12_html({"slips": [
+                self._row(legs=[leg])]})
+            self.assertNotIn("TEST09", html, fixture)
+            self.assertNotIn(fixture, html, fixture)
+        basket = self._row(
+            key="singles_basket", name="Singles Basket", slot=2,
+            source_key="singles_basket",
+            row_id="featured12_singles_basket",
+            type="individual_codes",
+            booking_codes=["TEST09"], bookingCodes=["TEST99"])
+        html = f.render_featured12_html({"slips": [basket]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST99", html)
+        slot12 = {"category": "slot12_pending_category",
+                  "status": "NAMED_EXCEPTION",
+                  "shareCode": "TEST99"}
+        html = f.render_featured12_html(
+            {"slips": [self._row(), slot12]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST99", html)
+        self.assertTrue(self._shown([self._row()]))
+
 if __name__ == "__main__":
     unittest.main()

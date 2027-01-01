@@ -553,3 +553,26 @@ test('structural rereview basket codes bound to cleaned legs', () => {
     { ...board, generationId: 'signalonly',
       featured12: { slips: [basket] } }, records).ok, false);
 });
+
+test('structural rereview2 confusable leg earns no receipt', () => {
+  const row = { key: 'singles_basket', name: 'Singles Basket',
+    row_id: 'featured12_singles_basket', section: 'featured12',
+    slot: 2, source_key: 'singles_basket',
+    type: 'individual_codes', status: 'BOOKED', code: 'TEST09',
+    booking_codes: ['TEST09', 'TEST99'],
+    legs: [
+      { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+        bookie_odds: 1.8 },
+      { fixture: '\u0422\u0415ST99 v Chelsea',
+        market: 'Over 1.5', bookie_odds: 1.8 }] };
+  const records = [
+    { category: 'steady_2', code: 'RETNXD',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket', code: 'TEST09',
+      generation_id: 'signalonly', booking_reload_exact: true },
+    { category: 'featured12:singles_basket_2', code: 'TEST99',
+      generation_id: 'signalonly', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(
+    { ...board, generationId: 'signalonly',
+      featured12: { slips: [row] } }, records).ok, false);
+});

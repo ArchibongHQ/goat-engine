@@ -33,9 +33,19 @@ const BOOKING_CODE = /^[A-Z0-9]{6}$/;
 // Structural helpers: identity folding for registry names only,
 // hostile-shape guard, and small shape readers. Free text is
 // never judged by spelling under structural convergence.
+const CONFUSABLES = { '\u0410': 'A', '\u0412': 'B',
+  '\u0415': 'E', '\u041a': 'K', '\u041c': 'M', '\u041d': 'H',
+  '\u041e': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T',
+  '\u0425': 'X', '\u0406': 'I', '\u0408': 'J', '\u0405': 'S',
+  '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0397': 'H',
+  '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N',
+  '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T', '\u03a7': 'X',
+  '\u0396': 'Z' };
 const foldConfusables = (v) => typeof v === 'string'
   ? v.normalize('NFKC').normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0391-\u03a9\u0406\u0408\u0405\u0410-\u042f]/g,
+      (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
 const hasHostileValue = (v, depth = 0) => {
@@ -58,7 +68,8 @@ const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const refuse = (reason) => ({ ok: false, reason, artefact: null });
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
-  && !(v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+  && !(foldConfusables(v)
+      .match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
     .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
   && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
