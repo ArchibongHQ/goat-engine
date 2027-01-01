@@ -44,22 +44,48 @@ const foldConfusables = (v) => typeof v === 'string'
       (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
-const identityVariants = (text) => {
-  const base = foldConfusables(text).toLowerCase()
-    .replace(/\btwelve\b/g, '12').replace(/\bxii\b/g, '12')
-    .replace(/[^a-z0-9@$!]/g, '');
-  const common = (t) => t.replace(/@/g, 'a').replace(/\$/g, 's')
-    .replace(/!/g, 'i').replace(/5/g, 's').replace(/7/g, 't')
-    .replace(/9/g, 'g').replace(/8/g, 'b').replace(/4/g, 'a')
-    .replace(/3/g, 'e').replace(/0/g, 'o')
-    .replace(/ph/g, 'f').replace(/vv/g, 'w').replace(/rn/g, 'm')
-    .replace(/cl/g, 'd').replace(/(.)\1+/g, '$1');
-  return [base.replace(/1/g, 'i'), base.replace(/1/g, 'l'),
-    base.replace(/l/g, '1'), base.replace(/z/g, '2')]
-    .map(common);
+const FORBIDDEN_PATTERNS = [
+  /(?:f|ph)[3e]+[1li]+[1li!]+n+[9g6]+/,
+  /(?:w|vv)h+[4a@]+[7t+]+[5s$z]+[4a@]+p+/,
+  /[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelve|xii)/,
+  /[3e]+x+[7t+]+[3e]+r+n+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]+c+h+/,
+  /n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]+[0o]+n+/,
+];
+const forbiddenText = (text) => {
+  if (typeof text !== 'string') return false;
+  const compact = foldConfusables(text).toLowerCase()
+    .replace(/\b(fans|market|and|the|legs|leg|slip|slips)\b/g, ' ')
+    .replace(/[^a-z0-9@$!+]/g, '');
+  return FORBIDDEN_PATTERNS.some((re) => re.test(compact));
 };
-const FORBIDDEN_TARGETS = ['feling', 'whatsap', 'slot12',
-  'externaldispatch', 'namedexception'];
+const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
+  'only', 'three', 'today', 'never', 'below', 'joint', 'floor', 'odds',
+  'value', 'strict', 'lawful', 'padded', 'target', 'rebind', 'source',
+  'within', 'before', 'market', 'single', 'double', 'chance', 'steady',
+  'basket', 'filled', 'closed', 'united', 'madrid', 'bolton', 'oxford',
+  'celtic', 'fulham', 'wolves', 'palace', 'forest', 'hearts', 'galaxy',
+  'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
+  'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
+  'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
+  'handicap', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your']);
+const fragmentPair = (text) => {
+  const toks = String(text).split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const frags = toks.filter((w) => w.length >= 2 && w.length <= 5
+    && /[A-Za-z]/.test(w)
+    && (w === w.toLowerCase() || w === w.toUpperCase()
+      || /\d/.test(w))
+    && !FRAGMENT_HONEST.has(w.toLowerCase()));
+  for (let i = 0; i < frags.length; i++) {
+    for (let j = i + 1; j < frags.length; j++) {
+      const joined = (frags[i] + frags[j]).toLowerCase();
+      if (joined.length === 6
+        && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial']
+          .includes(joined)) return true;
+    }
+  }
+  return false;
+};
 const forbiddenIdentity = (row) => {
   try {
     if (!row || typeof row !== 'object') return true;
@@ -80,38 +106,45 @@ const forbiddenIdentity = (row) => {
         }
       }
     }
+    if (Array.isArray(row.legs) && row.legs.length > 50) return true;
+    const legText = Array.isArray(row.legs)
+      ? row.legs.map((l) => l && typeof l === 'object'
+        ? [l.fixture, l.market, l.outcome, l.specifier]
+          .filter((x) => typeof x === 'string').join(' ')
+        : '').join(' ')
+      : '';
+    if (forbiddenText(legText) || fragmentPair(legText)) return true;
     const skipTop = new Set(['key', 'category', 'name', 'status',
       'type', 'shortfall_reason', 'shortfallReason', 'code',
-      'booking_code', 'loadUrl', 'load_url', 'link', 'href', 'url',
-      'shareCode', 'share_code']);
+      'booking_code', 'row_id', 'rowId', 'section', 'slot',
+      'source_key', 'sourceKey']);
     const skipFree = new Set(['shortfall_reason', 'shortfallReason',
       'fixture', 'market', 'outcome', 'selection', 'specifier']);
     const values = [];
-    const walk = (v, depth, top) => {
+    const walk = (v, depth, top, inLeg) => {
       if (depth > 20) { values.push('feeling'); return; }
       if (typeof v === 'string' || typeof v === 'number') {
         values.push(String(v)); return;
       }
-      if (Array.isArray(v)) { v.forEach((x) => walk(x, depth + 1, false)); return; }
+      if (Array.isArray(v)) {
+        v.forEach((x) => walk(x, depth + 1, false, inLeg)); return;
+      }
       if (v && typeof v === 'object') {
         for (const [k, x] of Object.entries(v)) {
-          if (skipFree.has(k)) continue;
           if (top && skipTop.has(k)) continue;
-          walk(x, depth + 1, false);
+          if (inLeg && skipFree.has(k)) continue;
+          values.push(k);
+          walk(x, depth + 1, false, k === 'legs' ? true : inLeg);
         }
       }
     };
-    walk(row, 0, true);
+    walk(row, 0, true, false);
     const joined = values.join(' ');
     if (joined.length > 20000) return true;
     if (/[^\x00-\x7f]/.test(foldConfusables(joined))) return true;
-    return identityVariants(joined).some(
-      (v) => FORBIDDEN_TARGETS.some((t) => v.includes(t)));
+    return forbiddenText(joined);
   } catch { return true; }
 };
-const forbiddenText = (text) => typeof text === 'string'
-  && identityVariants(text).some(
-    (v) => FORBIDDEN_TARGETS.some((t) => v.includes(t)));
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -153,6 +186,7 @@ function boardIdentity(board) {
   const date = nonEmpty(b.date) ? b.date : null;
   const generation = b.generation_id ?? b.generationId;
   if (!date || !nonEmpty(generation)) return null;
+  if (forbiddenText(generation)) return null;
   return { date, generation_id: generation };
 }
 

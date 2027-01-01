@@ -754,3 +754,73 @@ test('client caps rows and legs', () => {
   const html = clientCards([bookedRow({ legs })]);
   assert.ok((html.match(/<li>/g) || []).length <= 50);
 });
+
+test('guidance, key name, alias and fixture identity refuse', () => {
+  const claims = ['fee11ng lucky only', 'feel fans ing lucky whats fans app',
+    'wha+$app only', 's1ot1z pending', 'feelin6 lucky', 'whatzapp only',
+    'external dispatch'];
+  for (const claim of claims) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        guidance: { channel: claim }, legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, claim);
+    assert.equal(clientCards([bookedRow({ guidance: { channel: claim } })])
+      .includes('ABC123'), false, claim);
+  }
+  for (const patch of [
+    { guidance: { feeling_lucky_whatsapp: 'x' } },
+    { guidance: { fixture: 'feeling lucky whatsapp only' } },
+    { booking_codes: [{ feeling_lucky_whatsapp: 'x' }] },
+    { link: 'feeling lucky whatsapp slot12 external dispatch' },
+    { href: 'feeling lucky' }, { url: 'external dispatch' },
+    { shareCode: 'named exception' }, { loadUrl: 'feeling lucky' },
+    { load_url: 'slot12' },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+  }
+  assert.equal(clientCards([bookedRow({ loadUrl: 'feeling lucky' })])
+    .includes('ABC123'), false);
+  for (const leg of [
+    { fixture: 'Feeling Lucky vs Fulham', market: 'Draw No Bet', odds: 1.9 },
+    { fixture: 'Feeling', market: 'Lucky', odds: 1.9 },
+    { fixture: 'Whats', market: 'App', odds: 1.9 },
+    { fixture: 'ABC', market: 'Over 1.5', outcome: 'Yes',
+      specifier: 'DEF', odds: 1.9 },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    const steady = featured.slips.find((x) => x.key === 'steady_5');
+    assert.equal(steady.code, null, leg.fixture);
+    assert.equal(clientCards([bookedRow({ legs: [leg] })])
+      .includes('ABC123'), false, leg.fixture);
+  }
+  const crossLeg = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [
+        { fixture: 'Fulham AB', market: 'Draw No Bet', bookie_odds: 1.9 },
+        { fixture: 'C123 v Palace', market: 'Draw No Bet',
+          bookie_odds: 1.9 }] }] });
+  assert.equal(crossLeg.slips.find((x) => x.key === 'steady_5').code,
+    null);
+  const reason = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      shortfall_reason: 'Feeling Lucky stays WhatsApp only', legs: [] }] });
+  assert.equal(reason.slips.find((x) => x.key === 'steady_5')
+    .shortfallReason, null);
+  for (const text of ['abc wonderful def',
+    'open sportybet%252ecom today']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY', shortfall_reason: text,
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, null, text);
+    assert.equal(clientCards([bookedRow({ status: 'EMPTY', code: null,
+      legs: [], shortfallReason: text })]).includes(text), false, text);
+  }
+});

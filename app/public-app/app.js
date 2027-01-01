@@ -112,7 +112,10 @@ function featured12Cards(featured){
   const rawToks=v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if(rawToks.some(w=>w.length===6&&/[^\x00-\x7f]/.test(w)))return null;
   if(toks.some((w,i)=>w.length===6&&(/\d/.test(w)||(!honest.includes(w)&&(rawToks[i]===rawToks[i].toLowerCase()||rawToks[i]===rawToks[i].toUpperCase())))))return null;
-  if(/%2e/.test(t)||/\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/.test(t))return null;
+  if(/%[0-9a-f]{2}/.test(t)||/\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/.test(t))return null;
+  const fragHonest=new Set(['pool','at','live','left','legs','only','three','today','never','below','joint','floor','odds','value','strict','lawful','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich','over','under','draw','home','away','both','team','half','first','second','clean','sheet','goals','score','match','winner','totals','halves','result','cards','corners','handicap','versus','with','from','into','this','that','will','been','have','more','than','then','when','what','your']);
+  const frags=v.split(/[^A-Za-z0-9]+/).filter(w=>w.length>=2&&w.length<=5&&/[A-Za-z]/.test(w)&&(w===w.toLowerCase()||w===w.toUpperCase()||/\d/.test(w))&&!fragHonest.has(w.toLowerCase()));
+  for(let i=0;i<frags.length;i++)for(let j=i+1;j<frags.length;j++){const joined=(frags[i]+frags[j]).toLowerCase();if(joined.length===6&&!['drawno','homeor','ordraw','alahli','ahlial'].includes(joined))return null}
   const ftoks=toks.filter(w=>!['fans','market','and','the','legs','leg','slip','slips'].includes(w));
   for(let i=0;i<ftoks.length;i++){let j='';for(let k=i;k<ftoks.length;k++){j+=ftoks[k];if(j.length===6&&k>i&&!['drawno','homeor','ordraw','alahli','alert1'].includes(j))return null;if(j.length>6)break}}
   return v.trim()||null;
@@ -142,23 +145,27 @@ function featured12Cards(featured){
    if(s.type!==undefined&&s.type!==null&&s.type!=='')return unavailable;
    if(s.booking_code!==undefined&&s.booking_code!==null&&s.booking_code!==s.code)return unavailable;
    if(!['BOOKED','SHORT_SHIPPED','EMPTY','UNAVAILABLE'].includes(s.status))return unavailable;
-   // Identity scan: a nested object outside legs, or inside a
-   // leg outside the sharp record, is not honest row shape and
-   // refuses outright. Remaining identity values are scanned in
-   // compact form with leet and lookalike folding, free text
-   // excluded, so split or respelled claims earn nothing.
+   // Identity scan: a nested object outside legs, booking
+   // codes and guidance, or inside a leg outside the sharp
+   // record and Arbiter pick fields, refuses outright. Keys and
+   // values are scanned in compact form with leet-class
+   // patterns, leg free text is checked whole, and caps apply
+   // before scanning so breadth cannot stall the render.
+   if(Array.isArray(s.legs)&&s.legs.length>50)return unavailable;
    for(const[k,v]of Object.entries(s))if(k!=='legs'&&k!=='booking_codes'&&k!=='guidance'&&v&&typeof v==='object')return unavailable;
    if(Array.isArray(s.legs))for(const l of s.legs)if(l&&typeof l==='object')for(const[k,v]of Object.entries(l))if(!['sharp_record','oracle_pick','goat_pick','arbiter_scores','goal_verifier','sharp_market_odds'].includes(k)&&v&&typeof v==='object')return unavailable;
-   const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','loadUrl']);
+   const forbidden=t=>{const c=fold(t).replace(/\b(fans|market|and|the|legs|leg|slip|slips)\b/g,' ').replace(/[^a-z0-9@$!+]/g,'');return [/(?:f|ph)[3e]+[1li]+[1li!]+n+[9g6]+/,/(?:w|vv)h+[4a@]+[7t+]+[5s$z]+[4a@]+p+/,/[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelve|xii)/,/[3e]+x+[7t+]+[3e]+r+n+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]+c+h+/,/n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]+[0o]+n+/].some(re=>re.test(c))};
+   const legText=Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?[l.fixture,l.market,l.outcome,l.specifier].filter(x=>typeof x==='string').join(' '):'').join(' '):'';
+   if(forbidden(legText))return unavailable;
+   const legFrags=legText.split(/[^A-Za-z0-9]+/).filter(w=>w.length>=2&&w.length<=5&&/[A-Za-z]/.test(w)&&(w===w.toLowerCase()||w===w.toUpperCase()||/\d/.test(w))&&!['pool','at','live','left','legs','only','three','today','never','below','joint','floor','odds','value','strict','lawful','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich','over','under','draw','home','away','both','team','half','first','second','clean','sheet','goals','score','match','winner','totals','halves','result','cards','corners','handicap','versus','with','from','into','this','that','will','been','have','more','than','then','when','what','your'].includes(w.toLowerCase()));
+   for(let i=0;i<legFrags.length;i++)for(let j=i+1;j<legFrags.length;j++){const joined=(legFrags[i]+legFrags[j]).toLowerCase();if(joined.length===6&&!['drawno','homeor','ordraw','alahli','ahlial'].includes(joined))return unavailable}
+   const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','row_id','rowId','section','slot','source_key','sourceKey']);
    const skipFree=new Set(['shortfallReason','shortfall_reason','fixture','market','outcome','selection','specifier']);
-   const values=[];const walk=(v,depth,top)=>{if(depth>20){values.push('feeling');return}if(typeof v==='string'||typeof v==='number'){values.push(String(v));return}if(Array.isArray(v)){v.forEach(x=>walk(x,depth+1,false));return}if(v&&typeof v==='object')for(const[k,x]of Object.entries(v)){if(skipFree.has(k))continue;if(top&&skipTop.has(k))continue;walk(x,depth+1,false)}};
-   walk(s,0,true);
+   const values=[];const walk=(v,depth,top,inLeg)=>{if(depth>20){values.push('feeling');return}if(typeof v==='string'||typeof v==='number'){values.push(String(v));return}if(Array.isArray(v)){v.forEach(x=>walk(x,depth+1,false,inLeg));return}if(v&&typeof v==='object')for(const[k,x]of Object.entries(v)){if(top&&skipTop.has(k))continue;if(inLeg&&skipFree.has(k))continue;values.push(k);walk(x,depth+1,false,k==='legs'?true:inLeg)}};
+   walk(s,0,true,false);
    const joined=values.join(' ');
    if(joined.length>20000||/[^\x00-\x7f]/.test(fold(joined)))return unavailable;
-   const base=fold(joined).replace(/\btwelve\b/g,'12').replace(/\bxii\b/g,'12').replace(/[^a-z0-9@$!]/g,'');
-   const common=t=>t.replace(/@/g,'a').replace(/\$/g,'s').replace(/!/g,'i').replace(/5/g,'s').replace(/7/g,'t').replace(/9/g,'g').replace(/8/g,'b').replace(/4/g,'a').replace(/3/g,'e').replace(/0/g,'o').replace(/ph/g,'f').replace(/vv/g,'w').replace(/rn/g,'m').replace(/cl/g,'d').replace(/(.)\1+/g,'$1');
-   const variants=[base.replace(/1/g,'i'),base.replace(/1/g,'l'),base.replace(/l/g,'1'),base.replace(/z/g,'2')].map(common);
-   if(variants.some(v=>['feling','whatsap','slot12','externaldispatch','namedexception'].some(t=>v.includes(t))))return unavailable;
+   if(forbidden(joined))return unavailable;
    const validCode=(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
    const legRows=validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[];
    const legs=legRows.map(l=>{

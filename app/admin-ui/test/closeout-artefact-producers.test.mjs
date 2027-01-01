@@ -541,3 +541,39 @@ test('type, status, category identity and hostile rows refuse', () => {
   assert.doesNotThrow(() => produceBookingReceipts(hostile, reload));
   assert.equal(produceBookingReceipts(hostile, reload).ok, false);
 });
+
+test('guidance, alias, generation and category identity refuse', () => {
+  const featuredRow = (patch) => ({
+    ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'single_pick', status: 'BOOKED', code: 'ABC123', ...patch },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] },
+  });
+  const reloadRow = [{
+    category: 'featured12:single_pick', code: 'ABC123',
+    generation_id: 'g1', booking_reload_exact: true,
+  }];
+  for (const patch of [
+    { guidance: { channel: 'external dispatch' } },
+    { guidance: { channel: 'fee11ng lucky only' } },
+    { guidance: { feeling_lucky_whatsapp: 'x' } },
+    { link: 'feeling lucky' }, { link: 'external dispatch' },
+    { legs: [{ fixture: 'Feeling', market: 'Lucky' }] },
+    { legs: [{ fixture: 'ABC', market: 'Over 1.5', specifier: 'DEF' }] },
+  ]) {
+    assert.equal(produceBookingReceipts(featuredRow(patch), reloadRow).ok,
+      false, JSON.stringify(patch));
+  }
+  const gen = { ...featuredRow({}), generationId: 'feeling_lucky_whatsapp' };
+  assert.equal(produceBookingReceipts(gen, reloadRow).ok, false);
+  const adopted = { ...board,
+    slips: [{ category: 'fee11ng lucky', code: 'DEF456' }],
+    board51: [], featured12: { slips: [] } };
+  const produced = produceBookingReceipts(adopted, [{
+    category: 'fee11ng lucky', code: 'DEF456', generation_id: 'g1',
+    booking_reload_exact: true }]);
+  assert.equal(produced.ok, false);
+  assert.notEqual(produced.reason, 'booking_receipts_incomplete');
+});

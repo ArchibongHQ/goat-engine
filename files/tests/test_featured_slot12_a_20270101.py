@@ -235,3 +235,39 @@ class LeetNeighboursAndTypeBinding(unittest.TestCase):
         slip["legs"] = [{**self.LEG, "fixture": "ABC", "market": "DEF"}]
         html = f.render_featured12_html({"slips": [slip]})
         self.assertNotIn("<td>ABC</td>", html)
+
+class GuidanceAliasAndDuplicates(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_guidance_alias_fixture_identity_render_no_code(self):
+        for patch in ({"guidance": {"channel": "external dispatch"}},
+                      {"guidance": {"channel": "fee11ng lucky only"}},
+                      {"guidance": {"channel": "feelin6 lucky"}},
+                      {"booking_codes": ["external dispatch"]},
+                      {"link": "slot12"}, {"href": "slot 12"},
+                      {"shareCode": "named exception"}):
+            html = f.render_featured12_html({"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, patch)
+        slip = self._slip({})
+        slip["legs"] = [{**self.LEG, "fixture": "Feeling",
+                         "market": "Lucky"}]
+        self.assertNotIn("ABC123",
+                         f.render_featured12_html({"slips": [slip]}))
+    def test_duplicate_rows_and_bool_slot(self):
+        slip = self._slip({})
+        html = f.render_featured12_html({"slips": [slip, dict(slip)]})
+        self.assertEqual(html.count("Code ABC123"), 1)
+        slip2 = self._slip({"slot": True})
+        self.assertNotIn("ABC123",
+                         f.render_featured12_html({"slips": [slip2]}))
+    def test_fragment_pair_and_double_encoding(self):
+        self.assertTrue(f._code_shaped_text("abc wonderful def"))
+        self.assertTrue(f._code_shaped_text(
+            "open sportybet%252ecom today"))

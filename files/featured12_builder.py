@@ -80,10 +80,10 @@ def _fold_confusables(v):
 _FREE_TEXT_KEYS={"shortfall_reason","shortfallReason","fixture","market",
  "outcome","selection","specifier"}
 _TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
- "booking_code","loadUrl","load_url","link","href","url","shareCode",
- "share_code"}
-def _identity_region_strings(v,depth=0,top=True):
-    """Values in the identity region, free text excluded."""
+ "booking_code","shortfall_reason","shortfallReason","row_id","rowId",
+ "section","slot","source_key","sourceKey"}
+def _identity_region_strings(v,depth=0,top=True,in_leg=False):
+    """Keys and values in the identity region, leg free text out."""
     if depth>20: return ["feeling"]
     if isinstance(v,str): return [v]
     if isinstance(v,(int,float)) and not isinstance(v,bool):
@@ -91,53 +91,86 @@ def _identity_region_strings(v,depth=0,top=True):
     if isinstance(v,dict):
         out=[]
         for k,x in v.items():
-            if k in _FREE_TEXT_KEYS: continue
             if top and k in _TOP_IDENTITY_KEYS: continue
-            out+=_identity_region_strings(x,depth+1,False)
+            if in_leg and k in _FREE_TEXT_KEYS: continue
+            out.append(str(k))
+            out+=_identity_region_strings(x,depth+1,False,
+                                          in_leg or k=="legs")
         return out
     if isinstance(v,(list,tuple)):
-        return [s for x in v for s in _identity_region_strings(x,depth+1,False)]
+        return [s for x in v
+                for s in _identity_region_strings(x,depth+1,False,in_leg)]
     return []
-def _identity_variants(text):
-    base=re.sub(r"\btwelve\b","12",_fold_confusables(text).lower())
-    base=re.sub(r"\bxii\b","12",base)
-    base=re.sub(r"[^a-z0-9@$!]","",base)
-    def common(t):
-        for a,b in (("@","a"),("$","s"),("!","i"),("5","s"),("7","t"),
-                    ("9","g"),("8","b"),("4","a"),("3","e"),("0","o"),
-                    ("ph","f"),("vv","w"),("rn","m"),("cl","d")):
-            t=t.replace(a,b)
-        return re.sub(r"(.)\1+",r"\1",t)
-    return [common(base.replace("1","i")),common(base.replace("1","l")),
-            common(base.replace("l","1")),common(base.replace("z","2"))]
+_FORBIDDEN_PATTERNS=[re.compile(p) for p in (
+ r"(?:f|ph)[3e]+[1li]+[1li!]+n+[9g6]+",
+ r"(?:w|vv)h+[4a@]+[7t+]+[5s$z]+[4a@]+p+",
+ r"[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelve|xii)",
+ r"[3e]+x+[7t+]+[3e]+r+n+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]+c+h+",
+ r"n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]+[0o]+n+")]
+def _forbidden_text(text):
+    if not isinstance(text,str): return False
+    compact=re.sub(r"\b(fans|market|and|the|legs|leg|slip|slips)\b",
+                   " ",_fold_confusables(text).lower())
+    compact=re.sub(r"[^a-z0-9@$!+]","",compact)
+    return any(p.search(compact) for p in _FORBIDDEN_PATTERNS)
+_FRAGMENT_HONEST={"pool","at","live","left","legs","only","three",
+ "today","never","below","joint","floor","odds","value","strict",
+ "lawful","padded","target","rebind","source","within","before",
+ "market","single","double","chance","steady","basket","filled",
+ "closed","united","madrid","bolton","oxford","celtic","fulham",
+ "wolves","palace","forest","hearts","galaxy","munich","over",
+ "under","draw","home","away","both","team","half","first","second",
+ "clean","sheet","goals","score","match","winner","totals","halves",
+ "result","cards","corners","handicap","versus","with","from","into",
+ "this","that","will","been","have","more","than","then","when",
+ "what","your"}
+def _fragment_pair(text):
+    toks=[w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
+    frags=[w for w in toks if 2<=len(w)<=5
+           and any(c.isalpha() for c in w)
+           and (w==w.lower() or w==w.upper()
+                or any(c.isdigit() for c in w))
+           and w.lower() not in _FRAGMENT_HONEST]
+    for i in range(len(frags)):
+        for j in range(i+1,len(frags)):
+            joined=(frags[i]+frags[j]).lower()
+            if len(joined)==6 and joined not in (
+                    "drawno","homeor","ordraw","alahli","ahlial"):
+                return True
+    return False
 def _forbidden_identity(slip,kind="feeling"):
-    """True for a nested forbidden identity claim, any spelling.
+    """True for a forbidden identity claim, any spelling or shape.
 
     Same canonicalisation as the served and client surfaces:
-    confusable and accent fold, values-only compact form, leet
-    and lookalike variants. A nested object outside legs, or
-    inside a leg outside the sharp record, is not honest row
-    shape and refuses outright. An unlisted-script letter in
-    the identity region also refuses.
+    leet-class patterns over keys and values, leg free text
+    checked whole, nested objects outside honest row shape
+    refused, caps applied before scanning.
     """
     if not isinstance(slip,dict): return False
-    for k,v in slip.items():
-        if k not in ("legs","booking_codes","guidance") and isinstance(v,(dict,list,tuple)): return True
     legs=slip.get("legs")
+    if isinstance(legs,list) and len(legs)>50: return True
+    for k,v in slip.items():
+        if k not in ("legs","booking_codes","guidance") \
+                and isinstance(v,(dict,list,tuple)): return True
     if isinstance(legs,list):
         for leg in legs:
             if isinstance(leg,dict):
                 for k,v in leg.items():
-                    if k not in ("sharp_record","oracle_pick","goat_pick","arbiter_scores","goal_verifier","sharp_market_odds") and isinstance(v,(dict,list,tuple)):
+                    if k not in ("sharp_record","oracle_pick","goat_pick",
+                                 "arbiter_scores","goal_verifier",
+                                 "sharp_market_odds") \
+                            and isinstance(v,(dict,list,tuple)):
                         return True
+        leg_text=" ".join(str(leg.get(f) or "") for leg in legs
+                          if isinstance(leg,dict)
+                          for f in ("fixture","market","outcome",
+                                    "specifier"))
+        if _forbidden_text(leg_text) or _fragment_pair(leg_text):
+            return True
     joined=" ".join(_identity_region_strings(slip))
     if len(joined)>20000: return True
     if any(ord(c)>127 for c in _fold_confusables(joined)): return True
-    targets=("feling","whatsap") if kind=="feeling" else \
-        ("slot12","externaldispatch","namedexception")
-    if kind=="feeling":
-        targets=targets+("externaldispatch",)
-    return any(t in v for v in _identity_variants(joined) for t in targets)
+    return _forbidden_text(joined)
 
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
@@ -185,7 +218,8 @@ def _identity_conflict(slip):
     section=_canon_identity(slip.get("section"))
     if section and section!="featured12": return True
     slot=slip.get("slot")
-    if slot is not None and slot!=SLOT[key]: return True
+    if slot is not None and (isinstance(slot,bool)
+            or not isinstance(slot,int) or slot!=SLOT[key]): return True
     typ=slip.get("type")
     if typ is not None and typ!="" and typ!=SPEC[key][2]: return True
     name=_canon_identity(slip.get("name"))
@@ -241,7 +275,9 @@ def _code_shaped_text(v):
     t=_fold_confusables(v.strip())
     if re.search(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/\S*)?",t,re.I):
         return True
-    if re.search(r"%2e|\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b",t,re.I):
+    if re.search(r"%[0-9a-f]{2}|\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b",t,re.I):
+        return True
+    if _fragment_pair(v):
         return True
     ftoks=[w for w in re.split(r"[^a-z0-9]+",t.lower()) if w and w not in
            ("fans","market","and","the","legs","leg","slip","slips")]
@@ -805,7 +841,11 @@ def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
+    seen_keys=set()
     for slip in slips:
+        if isinstance(slip,dict) and slip.get("key") in SLOT:
+            if slip["key"] in seen_keys: continue
+            seen_keys.add(slip["key"])
         if not isinstance(slip,dict) or _is_feeling_lucky(slip) \
                 or _identity_conflict(slip):
             # Hard render refusal: allowlist only, omitted entirely.
@@ -820,7 +860,7 @@ def render_featured12_html(board):
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
           _esc(slip.get("status") if slip.get("status") in ("BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE","NAMED_EXCEPTION") else "EMPTY"),_f(slip.get("legs_count")) or 0,
           _esc(_f(slip.get("combined_odds"))),_esc(_f(slip.get("joint_hit_prob"))),_esc(_f(slip.get("slip_ev")))))
-        if slip.get("shortfall_reason") and not _code_shaped_text(str(slip["shortfall_reason"])):
+        if slip.get("shortfall_reason") and not _forbidden_text(str(slip["shortfall_reason"])) and not _code_shaped_text(str(slip["shortfall_reason"])):
             out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
         if slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
@@ -865,9 +905,15 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     """Book eligible featured slips via injected seams; alias identical sets.
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
+    seen_keys=set()
     for slip in result.get("slips") or []:
         if not isinstance(slip,dict):
             continue
+        if slip.get("key") in SLOT:
+            if slip["key"] in seen_keys:
+                _refuse_row(slip,"duplicate featured row, first row wins")
+                continue
+            seen_keys.add(slip["key"])
         if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):
             # Hard mint and link refusal, zero booking calls.
             _refuse_row(slip,
