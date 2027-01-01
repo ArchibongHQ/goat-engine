@@ -1197,3 +1197,44 @@ test('78 invalid label preserved every reset', () => {
   assert.match(JSON.stringify(clean), /invalid/i);
   assert.ok(!JSON.stringify(clean.codes.slips).includes('Booked.'));
 });
+
+test('79 unknown any position whole payload join', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categoryVersion: 'code',
+    categories: [{ category: 'mystery_row', name: 'testonx book' },
+      { category: 'book_row', name: 'testonx' },
+      { category: 'mystery_row', name: 'book tes ton' }],
+    selections: [{ labels: ['teston'] }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('80 board whole view join clears derived rows', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [{ category: 'steady_5', status: 'booked', code: 'ABC123',
+      legs: 3, label: 'teston' }],
+    fixtures: [{ eventId: 'sr:match:1', home: 'A', away: 'B', league: 'L',
+      runnerUp: 'teston', labels: ['teston'],
+      explanation: { story: 'teston' } }],
+    counts: {}, coverage: { missingEventIds: ['code'], problems: [],
+      note: 'plain' } }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('81 invalid label reentry alias trigger honest legs', () => {
+  const once = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'STATS_BEST', status: 'booked', code: 'bad!',
+      shortfall: 'thin pool' }] });
+  const twice = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: once.categories });
+  const row = twice.categories.find((c) => c.category === 'STATS_BEST');
+  assert.match(row.label, /invalid/i);
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_5', status: 'alias', code: 'ABC123',
+      aliasOf: 'code', shortfall: 'teston' }],
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'STATS_BEST', status: 'booked', code: 'ABC123',
+        label: 'Booked.', legs: [{ eventId: 'sr:match:1',
+          market: 'Over 2.5', outcome: 'Over' }] }] } });
+  assert.ok(!JSON.stringify(clean.categories).includes('"aliasOf":"code"'));
+  assert.equal(clean.codes.slips[0].legs[0].market, 'Over 2.5');
+});

@@ -590,8 +590,10 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
       ?? readField(row, 'combined_odds')) : null,
     status,
     ...(status === 'alias'
-      ? { aliasOf: safeCategory(aliasRaw) ?? boundId(aliasRaw) } : {}),
-    label: code ? boundLabel(readField(row, 'label'),
+      ? { aliasOf: cleanAliasTarget(aliasRaw) } : {}),
+    label: readField(row, 'label') === INVALID_CODE_LABEL
+      ? INVALID_CODE_LABEL
+      : code ? boundLabel(readField(row, 'label'),
         cat === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.')
       : (rawCode && !codeless ? INVALID_CODE_LABEL
@@ -727,22 +729,9 @@ export function unknownCategoryRow(entry) {
     && categoryCount
       + (explicitName ? upperDigitCount(derivedName) : 0) >= 6;
   const name = def51?.name
-    ?? (crossField || (() => {
-      const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
-        'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
-        'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
-        'password', 'secret', 'access', 'entry', 'login', 'passphrase',
-        'share', 'otp', 'auth', 'credential', 'passkey', 'promo'];
-      const nameWords = `${derivedName ?? ''}`.toLowerCase()
-        .split(/[^a-z0-9]+/).filter(Boolean);
-      const catWords = `${category ?? ''}`.toLowerCase()
-        .split(/[^a-z0-9]+/).filter(Boolean);
-      return nameWords.some((w, i) =>
-        stems.some((stem) => w.startsWith(stem))
-        && nameWords.some((x, j) => j > i && x.length >= 6))
-        || (catWords.length === 1 && stems.includes(catWords[0])
-          && nameWords.some((x) => x.length >= 6));
-    })() ? 'Unnamed category' : derivedName)
+    ?? (crossField || (codePhrasing(`${category ?? ''} ${derivedName ?? ''}`)
+      && !honestTitleForm(category ?? rawCategory, derivedName))
+      ? 'Unnamed category' : derivedName)
     ?? 'Unnamed category';
   return {
     category, name, layer: def51?.layer ?? null, code: null, legs: 0,
@@ -870,6 +859,17 @@ export const boundId = (value) => typeof value === 'string'
     }
     return false; })()
   && !scriptScheme(value))) ? value : null;
+const cleanAliasTarget = (value) => {
+  const target = safeCategory(value) ?? boundId(value);
+  if (!target) return null;
+  const stems = ['code', 'book', 'reference', 'voucher', 'coupon', 'slip',
+    'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token', 'key',
+    'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
+    'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
+    'credential', 'passkey', 'promo'];
+  return target.toLowerCase().split(/[^a-z0-9]+/)
+    .some((seg) => stems.includes(seg)) ? null : target;
+};
 const boundNum = (value) => Number.isFinite(value) ? value : null;
 const boundStrings = (value, max = 20) => Array.isArray(value)
   ? snapshotRows(value, max).map((v) => boundText(v, 120)).filter(Boolean) : null;
@@ -969,7 +969,10 @@ export function cleanFeatured12(raw) {
       .map(cleanFeaturedLeg).filter(Boolean) : [];
     const legsCount = code ? Math.max(legs.length,
       boundLegs(readField(slip, 'legsCount') ?? readField(slip, 'legs'))) : 0;
-    const shortfallReason = !code && rawCode
+    const shortfallReason = (readField(slip, 'shortfallReason')
+        ?? readField(slip, 'shortfall_reason')) === INVALID_CODE_LABEL
+      ? INVALID_CODE_LABEL
+      : !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       ? INVALID_CODE_LABEL
       : boundFeaturedText(readField(slip, 'shortfall_reason')
@@ -982,7 +985,7 @@ export function cleanFeatured12(raw) {
         l.specifier])].filter(Boolean).join(' '));
     return { key, name, status, code,
       ...(status === 'ALIAS'
-        ? { aliasOf: safeCategory(aliasRaw) ?? boundId(aliasRaw) } : {}),
+        ? { aliasOf: cleanAliasTarget(aliasRaw) } : {}),
       loadUrl: sportyBetLoadUrl(code), legs: slipJoin ? [] : legs,
       legsCount: slipJoin ? 0 : legsCount,
       linkStatus: linkStatusFor(code, recordedLinks(slip),
@@ -1213,7 +1216,7 @@ function cleanCodesDoc(doc) {
         legs: codeless || downgraded ? 0
           : boundLegs(readField(entry, 'legs')),
         ...(state === 'alias' && !codeless && validCode
-          ? { aliasOf: safeCategory(entryAlias) ?? boundId(entryAlias) } : {}),
+          ? { aliasOf: cleanAliasTarget(entryAlias) } : {}),
       };
     });
     codes = fenceAliases(codes.map((c) => ({ ...c,
@@ -1252,8 +1255,10 @@ function cleanCodesDoc(doc) {
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
     const slipRow = tuples && row.code ? { ...row, legs: tuples } : row;
     if (tuples && codePhrasing([
-      slipRow.label === INVALID_CODE_LABEL ? null : slipRow.label,
-      slipRow.name,
+      [INVALID_CODE_LABEL, 'Booked.'].includes(slipRow.label)
+        ? null : slipRow.label,
+      BOARD_51_DEFS.some((d) => d.name === slipRow.name)
+        ? null : slipRow.name,
       slipRow.shortfall, slipRow.aliasOf, slipRow.trimmer?.note,
       slipRow.trimmer?.warning,
       ...(slipRow.trimmer?.weakestLegs ?? []).flatMap((l) =>
@@ -1521,6 +1526,77 @@ export function sanitizeBoardPayload(payload) {
     readField(payload, 'shadowStripped'), shadow, 'shadow');
   out.retiredStripped = mergeStripped(
     readField(payload, 'retiredStripped'), retired, 'retired');
+  const fixedText = new Set([INVALID_CODE_LABEL, 'Booked.',
+    'Lottery ticket: long slip, honest hit rate is low.',
+    'Empty today: no clean legs qualified. Ships empty, never padded.',
+    'Named exception: no code or link on this row.',
+    'Board withheld: no code is served on any tier.',
+    'Rationale withheld: code shaped text refused.',
+    'Synthetic fixture codes. Not real booking codes, not bookable.',
+    ...BOARD_51_DEFS.map((d) => d.name),
+    ...FEATURED12_DEFS.map(([, n]) => n)]);
+  const fixedPrefix = /^(Alias refused:|Unknown category:|Featured 12 is|Feeling Lucky is|Locked on Free Trial|Overnight is an early|Named in the 51 contract|Free Trial is simple)/;
+  const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
+    'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId']);
+  const entries = [];
+  const collect = (value, key = '', parent = null, path = []) => {
+    if (typeof value === 'string') {
+      if (!protectedKeys.has(key) && !fixedText.has(value)
+        && !fixedPrefix.test(value)
+        && !(['name', 'display_name'].includes(key) && parent?.category
+          && honestTitleForm(parent.category, value))) {
+        entries.push({ path, value });
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((v, i) => collect(v, key, parent, [...path, i]));
+      return;
+    }
+    if (value && typeof value === 'object') {
+      Object.entries(value)
+        .forEach(([k, v]) => collect(v, k, value, [...path, k]));
+    }
+  };
+  collect(out);
+  const stems = ['code', 'book', 'reference', 'voucher', 'coupon', 'slip',
+    'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token', 'key',
+    'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
+    'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
+    'credential', 'passkey', 'promo'];
+  const wordsOf = (value) => value.toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+  const isCue = (value) => wordsOf(value)
+    .some((w) => stems.some((stem) => w.startsWith(stem)));
+  const isPayload = (value) => wordsOf(value)
+    .some((w) => w.length >= 6
+      && !stems.some((stem) => w.startsWith(stem)));
+  const cueEntries = entries.filter((e) => isCue(e.value));
+  const payloadEntries = entries.filter((e) => isPayload(e.value));
+  const wholeJoin = entries.some((e) => codePhrasing(e.value))
+    || (cueEntries.length && payloadEntries.length
+      && cueEntries.some((cue) => payloadEntries
+        .some((payload) => payload.path.join('.') !== cue.path.join('.'))));
+  if (wholeJoin) {
+    const scrubPaths = new Set([...cueEntries, ...payloadEntries]
+      .map((e) => e.path.join('.')));
+    const scrub = (value, key = '', parent = null, path = []) => {
+      if (typeof value === 'string') {
+        return scrubPaths.has(path.join('.')) ? null : value;
+      }
+      if (Array.isArray(value)) {
+        return value.map((v, i) => scrub(v, key, parent, [...path, i]))
+          .filter((v) => v !== null || typeof v === 'object');
+      }
+      if (value && typeof value === 'object') {
+        for (const k of Object.keys(value)) {
+          value[k] = scrub(value[k], k, value, [...path, k]);
+        }
+      }
+      return value;
+    };
+    scrub(out);
+  }
   return out;
 }
 export const BOOKMAKER_WALL = Object.freeze([
@@ -1769,10 +1845,10 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         return { ...base,
           status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
           ...(claimed === 'alias'
-            ? { aliasOf: safeCategory(readField(source, 'aliasOf') ?? readField(source, 'alias_of')
-                ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target'))
-                ?? boundId(readField(source, 'aliasOf') ?? readField(source, 'alias_of')
-                ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target')) } : {}),
+            ? { aliasOf: cleanAliasTarget(readField(source, 'aliasOf')
+                ?? readField(source, 'alias_of')
+                ?? readField(source, 'aliasTarget')
+                ?? readField(source, 'alias_target')) } : {}),
           code,
           bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
           linkStatus: linkStatusFor(code, recordedLinks(source),

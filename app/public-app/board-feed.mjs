@@ -1132,9 +1132,17 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     ...snapshotRows(field(field(safe, 'coverage'), 'extraEventIds'), 100),
     ...snapshotRows(field(field(safe, 'coverage'), 'duplicateEventIds'), 100),
     ...boardFixtures.flatMap((fixture) => [fixture.home, fixture.away,
-      fixture.league, fixture.pick, fixture.rationale]),
+      fixture.league, fixture.pick, fixture.rationale, fixture.runnerUp,
+      fixture.kickoffWat, ...(fixture.labels ?? []),
+      fixture.explanation?.story, fixture.explanation?.alternative,
+      fixture.explanation?.note,
+      ...(fixture.explanation?.missing ?? [])]),
+    ...view.unknownRows.flatMap((row) => [row.category, row.name]),
     ...boardSlips.flatMap((slip) => [
-      slip.label === 'Booked.' ? null : slip.label]),
+      slip.label === 'Booked.' ? null : slip.label, slip.shortfall,
+      slip.trimmer?.note, slip.trimmer?.warning,
+      ...(slip.trimmer?.weakestLegs ?? []).flatMap((l) =>
+        [l.game, l.market, l.selection])]),
     ...(view.coverage?.problems ?? []).flatMap((problem) =>
       [problem.eventId, problem.issue])]
     .filter(Boolean).join(' '))) {
@@ -1151,10 +1159,20 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       view.coverage.duplicateEventIds = [];
       view.freeTrialClaim = null;
     }
-    view.fixtures = boardFixtures.map((fixture) => ({ ...fixture,
-      home: null, away: null, league: null, pick: null, rationale: null,
-      runnerUp: null, labels: [], explanation: null }));
-    view.slips = [];
+    for (const fixture of boardFixtures) {
+      fixture.home = null; fixture.away = null; fixture.league = null;
+      fixture.pick = null; fixture.rationale = null;
+      fixture.runnerUp = null; fixture.labels = [];
+      fixture.explanation = null; fixture.kickoffWat = null;
+    }
+    for (const slip of boardSlips) {
+      slip.label = slip.code ? 'Booked.' : slip.label;
+      slip.shortfall = null; slip.trimmer = null;
+    }
+    view.unknownRows = view.unknownRows.map((row) => (
+      { ...row, name: 'Unnamed category' }));
+    view.fixtures = boardFixtures;
+    view.slips = boardSlips;
   }
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
   const userSlips = fenceAliases(boardSlips.filter(
