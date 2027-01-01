@@ -507,10 +507,13 @@ export const splitTargetContributors = (texts, targets) => {
         }
       }
     });
-    // Greedy cover preferring longest chunks.
+    const active = new Set(squashed.keys());
+    for (let round = 0; round < 8; round += 1) {
+    // Greedy cover in field order, longest chunk per field.
     const covered = new Array(target.length).fill(false);
     const used = [];
-    for (const o of [...occ].sort((a, b) => b.len - a.len)) {
+    for (const o of [...occ].filter((x) => active.has(x.owner))
+      .sort((a, b) => a.owner - b.owner || b.len - a.len)) {
       let fresh = false;
       for (let n = o.at; n < o.at + o.len; n += 1) {
         if (!covered[n]) fresh = true;
@@ -520,8 +523,16 @@ export const splitTargetContributors = (texts, targets) => {
       used.push(o);
       if (covered.every(Boolean)) break;
     }
-    if (!covered.every(Boolean)) continue;
+    if (!covered.every(Boolean)) break;
     const owners = new Set(used.map((o) => o.owner));
+    // Honest large payloads can cover a code with many small
+    // chunks by accident. Carriage is a compact cover: at most
+    // three owners and three chunks, and a two character piece
+    // needs a long complement or an exact whole field.
+    if (owners.size > 3 || used.length > 3) break;
+    if (used.some((o) => o.len < 3
+      && squashed[o.owner].length !== o.len
+      && !used.some((u) => u.len >= 4))) break;
     const singleDisjoint = owners.size === 1 && used.length > 1
       && used.some((a) => used.some((b) => a !== b
         && (a.to <= b.from || b.to <= a.from)));
@@ -529,7 +540,7 @@ export const splitTargetContributors = (texts, targets) => {
       || occ.some((o) => !owners.has(o.owner)
         && used.some((u) => o.at < u.at + u.len
           && u.at < o.at + o.len));
-    if (!singleDisjoint && !multiOwner) continue;
+    if (!singleDisjoint && !multiOwner) break;
     used.forEach((o) => found.add(o.owner));
     // Duplicate exact pieces of a used chunk scrub too.
     const usedChunks = new Set(used.map((o) =>
@@ -541,12 +552,13 @@ export const splitTargetContributors = (texts, targets) => {
       occ.forEach((o) => {
         const chunk = target.slice(o.at, o.at + o.len);
         if (usedChunks.has(chunk)
-          || (o.len >= 2 && squashed[o.owner].length >= 8
-            && used.some((u) => o.at < u.at + u.len
-              && u.at < o.at + o.len))) {
+          || (o.len >= 3 && used.some((u) => o.at < u.at + u.len
+            && u.at < o.at + o.len))) {
           found.add(o.owner);
         }
       });
+    }
+    owners.forEach((i) => active.delete(i));
     }
   }
   return found;
