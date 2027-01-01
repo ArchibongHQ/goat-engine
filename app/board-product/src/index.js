@@ -590,7 +590,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
           || `singles_basket:${String(idx).padStart(2, '0')}`,
         subentryIndex: idx, state: served ? state : 'named_exception',
         code: served, loadUrl: sportyBetLoadUrl(served), legIdentity,
-        invalidIdentity: Boolean(served && (rawId !== `singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || alias.invalid)),
+        invalidIdentity: Boolean(served && (rawId !== `singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || alias.invalid || subGateInvalid(sub))),
         aliasTarget: served ? aliasTarget : null,
         reason: served ? null : boundLabel(readField(sub, 'reason'),
           'No code. Empty today, never padded.') };
@@ -751,9 +751,18 @@ const aliasGate = (obj, state, ownId) => {
     .map((f) => readField(obj, f)).filter((v) => v !== null && v !== undefined);
   const target = vals.length && vals.every((v) => v === vals[0])
     && typeof vals[0] === 'string'
-    && /^(singles_basket|featured12_singles_basket):\d{2}$/.test(vals[0])
+    && /^(singles_basket:(0[1-9]|10)|featured12_singles_basket:0[1-8])$/.test(vals[0])
     && vals[0] !== ownId ? vals[0] : null;
   return { target, invalid: state === 'alias' ? !target : vals.length > 0 };
+};
+const subGateInvalid = (obj) => {
+  const st = readField(obj, 'status');
+  if (st !== null && st !== undefined
+    && !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(st)) return true;
+  const idA = readField(obj, 'subentry_id'); const idB = readField(obj, 'subentryId');
+  if (idA !== null && idA !== undefined && idB !== null && idB !== undefined && idA !== idB) return true;
+  const ixA = readField(obj, 'subentry_index'); const ixB = readField(obj, 'subentryIndex');
+  return ixA !== null && ixA !== undefined && ixB !== null && ixB !== undefined && ixA !== ixB;
 };
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -888,7 +897,7 @@ export function cleanFeatured12(raw) {
         return { subentryId: rawId
             || `featured12_singles_basket:${String(idx).padStart(2, '0')}`,
           subentryIndex: idx, state, code: subCode, legIdentity,
-          invalidIdentity: Boolean(subCode && (rawId !== `featured12_singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || alias.invalid)),
+          invalidIdentity: Boolean(subCode && (rawId !== `featured12_singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || alias.invalid || subGateInvalid(sub))),
           loadUrl: sportyBetLoadUrl(subCode),
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
@@ -1305,7 +1314,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
         ?? readField(slip, 'combinedOdds'),
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
-      status: readField(slip, 'status'),
+      status: readField(slip, 'status'), state: readField(slip, 'state'),
       subentries: readField(slip, 'subentries'),
     }, { category, name: approvedName });
   };
@@ -1392,7 +1401,9 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const rawSubs = snapshotRows(readField(sourceRow, 'subentries'), 32);
       const allRows = rawSubs.length ? rawSubs : numbered;
       const parentStatus = readField(sourceRow, 'status');
-      const eligible = !sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus);
+      const parentState = readField(sourceRow, 'state');
+      const eligible = (!sourceRow || ['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(parentStatus))
+        && (parentState === null || parentState === undefined || parentState === 'bookable');
       const rows = eligible && allRows.length <= 10 ? allRows : [];
       const subentries = rows.map((row, i) => {
         const rawCode = readField(row, 'code');
@@ -1403,7 +1414,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           .map((f) => readField(row, f)).filter((v) => v !== null && v !== undefined);
         const aliasTarget = aliasVals.length && aliasVals.every((v) => v === aliasVals[0])
           && typeof aliasVals[0] === 'string'
-          && /^(singles_basket|featured12_singles_basket):\d{2}$/.test(aliasVals[0])
+          && /^(singles_basket:(0[1-9]|10)|featured12_singles_basket:0[1-8])$/.test(aliasVals[0])
           ? aliasVals[0] : null;
         const aliasInvalid = state === 'alias' ? !aliasTarget : aliasVals.length > 0;
         const rawIdx = readField(row, 'subentry_index') ?? readField(row, 'subentryIndex')
@@ -1411,16 +1422,21 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
         const rawId = boundText(readField(row, 'subentry_id')
           ?? readField(row, 'subentryId'), 80);
-        const numberedId = /^singles_basket_\d+$/.test(
+        const catMatch = /^singles_basket_(\d+)$/.exec(
           String(readField(row, 'category') || ''));
+        const numberedId = Boolean(catMatch);
+        const flatBad = numberedId && (Number(catMatch[1]) !== idx
+          || !['booked', 'short', 'BOOKED', 'SHORT_SHIPPED'].includes(readField(row, 'status'))
+          || subGateInvalid(row));
         const legIdentity = servedLegIdentity(row);
         return { subentryId: rawId
             || `singles_basket:${String(idx).padStart(2, '0')}`,
           subentryIndex: idx, legIdentity,
           invalidIdentity: Boolean(code
             && ((rawId !== `singles_basket:${String(idx).padStart(2, '0')}`
-              && !(numberedId && !rawId)) || !legIdentity
-              || aliasInvalid || aliasTarget === rawId)),
+              && !(numberedId && !rawId)) || !legIdentity || flatBad
+              || subGateInvalid(row) || aliasInvalid
+              || (aliasTarget !== null && aliasTarget === rawId))),
           state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),

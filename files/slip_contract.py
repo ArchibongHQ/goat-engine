@@ -984,13 +984,16 @@ def expand_singles_basket(slips):
             slip = {**slip, "legs": []}
         parent_status = slip.get("status")
         parent_state = slip.get("state")
-        def _excepted(value):
+        def _bad_status(value):
             return value is not None and (
                 not isinstance(value, str)
-                or value.strip().lower() in
-                ("empty", "unavailable", "named_exception", "lawful_empty",
-                 "reload_failed", "alias", "withheld", "failed"))
-        if (_excepted(parent_status) or _excepted(parent_state)) \
+                or value.strip().lower() not in
+                ("booked", "short", "short_shipped"))
+        def _bad_state(value):
+            return value is not None and (
+                not isinstance(value, str)
+                or value.strip().lower() != "bookable")
+        if (_bad_status(parent_status) or _bad_state(parent_state)) \
                 and (singles or slip.get("legs")):
             raise ValueError("adopted basket empty status with legs refused")
         for single in singles:
@@ -1001,6 +1004,23 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket subentry must carry exactly one leg")
             if single.get("state") not in (None, "bookable"):
                 raise ValueError("adopted basket excepted subentry with leg refused")
+            _sst = single.get("status")
+            if _sst is not None and (not isinstance(_sst, str)
+                    or _sst.strip().lower() not in
+                    ("booked", "short", "short_shipped")):
+                raise ValueError("adopted basket subentry status refused")
+            for _a, _b in (("subentry_id", "subentryId"),
+                           ("subentry_index", "subentryIndex")):
+                if single.get(_a) is not None and single.get(_b) is not None \
+                        and single.get(_a) != single.get(_b):
+                    raise ValueError("adopted basket dual identity refused")
+            _cat = str(single.get("category") or "")
+            _cm = re.fullmatch(r"singles_basket_(\d+)", _cat)
+            _sidx = single.get("subentry_index")
+            if _sidx is None:
+                _sidx = single.get("subentryIndex")
+            if _cm and _sidx is not None and int(_cm.group(1)) != _sidx:
+                raise ValueError("adopted basket category index refused")
             if any(single.get(field) is not None for field in
                    ("code", "booking_code", "bookingCode", "sportybet_link",
                     "sportybetLink", "loadUrl", "load_url", "shareCode",

@@ -143,10 +143,12 @@ def scoring_denominator(entries):
         if not isinstance(entry, dict):
             continue
         state = entry.get("state")
-        if (state is not None and not isinstance(state, str)) \
-                or (isinstance(state, str) and state.strip().lower() in
-                ("alias", "named_exception", "lawful_empty",
-                 "reload_failed")) \
+        status = entry.get("status")
+        if (state is not None and (not isinstance(state, str)
+                or state.strip().lower() != "bookable")) \
+                or (status is not None and (not isinstance(status, str)
+                or status.strip().lower() not in
+                ("booked", "short", "short_shipped"))) \
                 or any(entry.get(field) is not None for field in
                        ("alias_target", "alias_of", "aliasTarget",
                         "aliasOf")):
