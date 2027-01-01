@@ -12,9 +12,14 @@ exactly once, then send exactly once, fail closed at every step.
 
 It never mints, reloads, stakes or invents a row, code or count.
 A claim row without a reload-verified booked row refuses by
-name. Basket sub-entries keep separate identity in the emit and
-refuse here until the frozen receipt carries sub-entry proof,
-because one aggregate basket code would be a false claim.
+name. Basket sub-entries keep separate identity through the codes
+document and frozen receipt, parent code and link null, because
+one aggregate basket code would be a false claim. Oracle audit:
+imported Oracle slips (files/oracle_imported/tools/hfpts_slips_v7.py)
+carry no singles basket; the basket is a core row whose adopted
+contract, files/slip_contract.py expand_singles_basket, books
+separate one-leg codes. This plumbing carries that proof, it
+does not reinvent the basket.
 """
 import json
 import math
@@ -62,6 +67,9 @@ def _booked_index(rows, booked_rows):
     if not isinstance(booked_rows, (list, tuple)):
         _refuse("booked rows malformed; emit refused")
     by_id = {row["row_id"]: row for row in rows}
+    for row in rows:
+        for sub in row.get("subentries") or []:
+            by_id[sub["subentry_id"]] = row
     key_count = {}
     for row in rows:
         key_count[row["source_key"]] = \
@@ -158,11 +166,77 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                 "named exception, reason printed on the board"
         else:
             if row.get("subentries"):
-                _refuse(
-                    "basket row %s books per sub-entry and the "
-                    "frozen receipt carries no sub-entry proof "
-                    "yet; emit refused, never one aggregate code"
-                    % row["row_id"])
+                entry["state"] = "booked" \
+                    if row["state"] == "claim" else "alias"
+                entry["code"] = None
+                entry["link"] = None
+                entry["legs"] = row["legs"]
+                entry["subentries"] = []
+                for sub in row["subentries"]:
+                    sub_entry = {
+                        "subentry_id": sub["subentry_id"],
+                        "index": sub["index"],
+                        "state": sub["state"],
+                        "alias_of": sub.get("alias_of"),
+                        "code": None, "link": None,
+                        "legs": sub["legs"],
+                        "reason": sub.get("reason")}
+                    if sub["state"] in ("claim", "alias"):
+                        want_sub = "booked" \
+                            if sub["state"] == "claim" else "alias"
+                        sub_record = booked.get(
+                            sub["subentry_id"])
+                        if sub_record is None or sub_record.get(
+                                "decision") != want_sub or \
+                                sub_record.get(
+                                    "reload_verified") is not True \
+                                or sub_record.get("legs") != \
+                                sub["leg_count"]:
+                            _refuse(
+                                "basket sub-entry %s without "
+                                "exact reload proof; emit refused"
+                                % sub["subentry_id"])
+                        try:
+                            sub_code = booking_links.\
+                                validate_share_code(
+                                    sub_record.get("code"))
+                        except ValueError:
+                            _refuse(
+                                "basket sub-entry %s code "
+                                "malformed; emit refused"
+                                % sub["subentry_id"])
+                        sub_entry.update({
+                            "state": want_sub, "code": sub_code,
+                            "link": booking_links.load_url(
+                                sub_code),
+                            "reload_verified": True,
+                            "reload_leg_count": sub["leg_count"],
+                            "combined_odds": _combined_odds(
+                                sub["legs"], sub["subentry_id"]),
+                            "reload_drift": sub_record.get(
+                                "reload_drift") or [],
+                            "journal_entry_id": sub_record.get(
+                                "category") or sub["subentry_id"]})
+                    entry["subentries"].append(sub_entry)
+                out_rows.append(entry)
+                codes.append({
+                    "position": row["position"],
+                    "row_id": row["row_id"], "section": section,
+                    "source_key": row["source_key"],
+                    "display": row["display"],
+                    "state": entry["state"],
+                    "alias_of": row.get("alias_of"),
+                    "code": None, "link": None,
+                    "reason": None,
+                    "leg_count": row["leg_count"],
+                    "subentries": [{
+                        "subentry_id": s["subentry_id"],
+                        "state": s["state"],
+                        "alias_of": s["alias_of"],
+                        "code": s["code"], "link": s["link"],
+                        "reason": s["reason"]}
+                        for s in entry["subentries"]]})
+                continue
             want = "booked" if row["state"] == "claim" else "alias"
             if record is None \
                     or record.get("decision") != want \
@@ -208,13 +282,19 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             "leg_count": row["leg_count"]})
     claims = {}
     for row in out_rows:
-        if row["state"] == "booked":
+        for sub in row.get("subentries") or []:
+            if sub["state"] == "booked":
+                if sub["code"] in claims:
+                    _refuse("duplicate canonical claim for one "
+                            "code; emit refused")
+                claims[sub["code"]] = sub
+        if row["state"] == "booked" and row.get("code"):
             if row["code"] in claims:
                 _refuse("duplicate canonical claim for one code; "
                         "emit refused")
             claims[row["code"]] = row
     for row in out_rows:
-        if row["state"] == "alias":
+        if row["state"] == "alias" and not row.get("subentries"):
             target = [r for r in out_rows
                       if r["row_id"] == row["canonical_row_id"]]
             if not target or target[0].get("code") != row["code"]:
@@ -254,7 +334,13 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                 by_code.setdefault(row["code"], []).append(row)
         displays = {row["display_name"] for row in out_rows}
         canonical = {row["code"]: row for row in out_rows
-                     if row["state"] == "booked"}
+                     if row["state"] == "booked" and row.get("code")}
+        for row in out_rows:
+            for sub in row.get("subentries") or []:
+                if sub["state"] == "booked":
+                    canonical[sub["code"]] = dict(
+                        sub, source_key=row["source_key"],
+                        display_name=row["display_name"])
         slips = doc.get("slips")
         if slips is not None:
             if not isinstance(slips, list):
@@ -370,8 +456,17 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
                                  out_rows if not row.get("code")}:
                     _refuse("preserved codes map key forged; "
                             "emit refused")
+    sub_total = sum(len(r.get("subentries") or [])
+                    for r in out_rows)
+    basket_parents = sum(1 for r in out_rows
+                         if r.get("subentries"))
     doc.update({"date": board_date, "generation_id": generation_id,
-                "rows": out_rows, "codes": codes})
+                "rows": out_rows, "codes": codes,
+                "denominators": {
+                    "row_denominator": len(out_rows),
+                    "subentry_denominator": sub_total,
+                    "expanded_denominator":
+                        len(out_rows) - basket_parents + sub_total}})
     return doc
 
 

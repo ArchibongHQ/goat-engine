@@ -224,6 +224,55 @@ class ProducerTest(unittest.TestCase):
                 self.produce()
 
 
+    def test_13_populated_basket_subentry_proof(self):
+        leg3 = dict(LEG, eventId="sr:match:3", odds=1.8)
+        doc_emit = board_emit63.emit_board(
+            adopted_slips={"singles_basket": {
+                "legs": [LEG2, leg3],
+                "singles": [{"legs": [LEG2]},
+                            {"legs": [leg3]}]}},
+            board_date=DATE, generation_id=GEN)
+        basket = [r for r in doc_emit["rows"]
+                  if r["source_key"] == "singles_basket"
+                  and r["subentries"]][0]
+        rows = [
+            {"row_id": s["subentry_id"],
+             "category": "singles_basket",
+             "decision": "booked", "code": code, "legs": 1,
+             "reload_verified": True}
+            for s, code in zip(basket["subentries"],
+                               ("BSK001", "BSK002"))]
+        doc = self.produce(rows=rows, doc=doc_emit)
+        parent = [r for r in doc["rows"]
+                  if r.get("subentries")][0]
+        self.assertIsNone(parent["code"])
+        self.assertIsNone(parent["link"])
+        self.assertEqual(
+            [s["code"] for s in parent["subentries"]],
+            ["BSK001", "BSK002"])
+        self.assertTrue(all(
+            s["link"].endswith(s["code"])
+            and s["reload_verified"] is True
+            and s["reload_leg_count"] == 1
+            for s in parent["subentries"]))
+        code_row = [c for c in doc["codes"]
+                    if c.get("subentries")][0]
+        self.assertIsNone(code_row["code"])
+        self.assertEqual(len(code_row["subentries"]), 2)
+        self.assertEqual(doc["denominators"], {
+            "row_denominator": 63, "subentry_denominator": 2,
+            "expanded_denominator": 64})
+        import frozen_booking_receipt
+        checked, counts, unique, groups = \
+            frozen_booking_receipt._validate_rows(
+                doc["rows"], reload_calls=2)
+        self.assertEqual(unique, ["BSK001", "BSK002"])
+        checked_parent = [r for r in checked
+                          if r.get("subentries")][0]
+        self.assertIsNone(checked_parent["code"])
+        self.assertEqual(len(checked_parent["subentries"]), 2)
+
+
 class DeliveryCallerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

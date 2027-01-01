@@ -175,10 +175,76 @@ def _row_id(row):
                          row.get("source_key"))
 
 
+def _checked_subentry(sub, booked, sub_aliases):
+    """Validate one basket sub-entry claim or codeless state.
+
+    Oracle audit: imported Oracle slips carry no singles basket;
+    the adopted basket contract books separate one-leg codes, so
+    each sub-entry carries its own code, link and exact reload
+    proof here and the parent never carries an aggregate code.
+    """
+    if not isinstance(sub, dict) \
+            or not isinstance(sub.get("subentry_id"), str) \
+            or "#" not in sub["subentry_id"]:
+        _refuse("basket sub-entry identity malformed")
+    state = sub.get("state")
+    entry = {"subentry_id": sub["subentry_id"],
+             "index": sub.get("index"), "state": state,
+             "alias_of": sub.get("alias_of"),
+             "code": None, "link": None}
+    if state in ("lawful_empty", "named_exception"):
+        if sub.get("code") or sub.get("link"):
+            _refuse("codeless sub-entry carries a code")
+        entry["reason"] = sub.get("reason")
+        return entry
+    if state not in ("booked", "alias"):
+        _refuse("basket sub-entry state unknown")
+    legs = sub.get("legs")
+    if not isinstance(legs, list) or len(legs) != 1:
+        _refuse("basket sub-entry is not exactly one leg")
+    try:
+        code = booking_links.validate_share_code(sub.get("code"))
+        leg_set = booking_journal.leg_set_hash(legs, category=None)
+        leg_identity = booking_journal.leg_identity_hash(
+            legs, category=None)
+    except ValueError:
+        _refuse("basket sub-entry code or leg identity invalid")
+    if sub.get("reload_verified") is not True \
+            or sub.get("reload_leg_count") != 1:
+        _refuse("basket sub-entry without exact reload proof")
+    odds = sub.get("combined_odds")
+    if not isinstance(odds, (int, float)) \
+            or isinstance(odds, bool) or odds <= 0 \
+            or odds > 1000000 or odds != odds \
+            or odds == float("inf"):
+        _refuse("basket sub-entry odds malformed")
+    if _drift_problems(sub.get("reload_drift") or []):
+        _refuse("basket sub-entry reload drift malformed")
+    entry.update({
+        "code": code, "link": booking_links.load_url(code),
+        "requested_leg_count": 1, "booked_leg_count": 1,
+        "leg_set_hash": leg_set,
+        "leg_identity_hash": leg_identity,
+        "combined_odds": odds, "reload_verified": True,
+        "reload_leg_count": 1,
+        "reload_drift": sub.get("reload_drift") or [],
+        "journal_entry_id": sub.get("journal_entry_id")})
+    if state == "booked":
+        if code in booked or any(
+                other["leg_set_hash"] == leg_set
+                for other in booked.values()):
+            _refuse("duplicate canonical claim for one code")
+        booked[code] = entry
+    else:
+        sub_aliases.append(entry)
+    return entry
+
+
 def _validate_rows(rows, reload_calls):
     if not isinstance(rows, list) or len(rows) != 63:
         _refuse("receipt rows must be exactly 63 ordered rows")
     seen, booked, aliases = set(), {}, []
+    sub_aliases, claim_by_id = [], {}
     counts = {state: 0 for state in STATES}
     out = []
     for index, row in enumerate(rows):
@@ -216,6 +282,23 @@ def _validate_rows(rows, reload_calls):
                     or len(reason) > 500 or _feeling_lucky(reason):
                 _refuse("codeless row carries no named reason")
             entry["reason"] = reason
+        elif row.get("subentries"):
+            if row.get("code") is not None \
+                    or row.get("link") is not None:
+                _refuse("basket parent carries an aggregate code")
+            if not isinstance(row["subentries"], list):
+                _refuse("basket sub-entries malformed")
+            entry["code"] = None
+            entry["link"] = None
+            entry["subentries"] = [
+                _checked_subentry(sub, booked, sub_aliases)
+                for sub in row["subentries"]]
+            for sub in entry["subentries"]:
+                if sub["state"] == "booked":
+                    claim_by_id[sub["subentry_id"]] = sub
+            claim_by_id[identity] = entry
+            if isinstance(row.get("emit_row_id"), str):
+                claim_by_id[row["emit_row_id"]] = entry
         else:
             legs = row.get("legs")
             if not isinstance(legs, list) or not legs:
@@ -265,6 +348,9 @@ def _validate_rows(rows, reload_calls):
                     _refuse("identical leg sets under different "
                             "codes; alias one code")
                 booked[code] = entry
+                claim_by_id[identity] = entry
+                if isinstance(row.get("emit_row_id"), str):
+                    claim_by_id[row["emit_row_id"]] = entry
             else:
                 if not isinstance(row.get("canonical_row_id"), str):
                     _refuse("alias row names no booked canonical "
@@ -292,6 +378,13 @@ def _validate_rows(rows, reload_calls):
             "code": canonical["code"], "link": canonical["link"],
             "alias_row_ids": []})["alias_row_ids"].append(
                 alias["row_id"])
+    for alias in sub_aliases:
+        canonical = claim_by_id.get(alias.get("alias_of") or "")
+        if canonical is None or canonical.get("code") != \
+                alias["code"] or canonical.get("link") != \
+                alias["link"] or canonical.get("leg_set_hash") != \
+                alias["leg_set_hash"]:
+            _refuse("basket sub-entry alias claim broken")
     unique_codes = sorted(booked)
     if reload_calls != len(unique_codes) \
             or isinstance(reload_calls, bool):
@@ -425,6 +518,13 @@ def build_receipt(*, board_date, generation_id, settled_head,
         "manifest_digest": manifest_digest,
         "owner_claim": owner_claim, "created_at": created_at,
         "rows": checked, "state_counts": counts,
+        "denominators": {
+            "row_denominator": len(checked),
+            "subentry_denominator": sum(
+                len(r.get("subentries") or []) for r in checked),
+            "expanded_denominator": len(checked) - sum(
+                1 for r in checked if r.get("subentries")) + sum(
+                len(r.get("subentries") or []) for r in checked)},
         "unique_codes": unique_codes, "reload_calls": reload_calls,
         "alias_groups": groups,
         "artefacts": _artefact_hashes(artefact_paths, board_date,
@@ -697,7 +797,8 @@ def validate_receipt_doc(doc):
     allowed = {"schema", "schema_version", "board_date",
                "generation_id", "settled_head", "live_head",
                "manifest_digest", "owner_claim", "created_at",
-               "rows", "state_counts", "unique_codes",
+               "rows", "state_counts", "denominators",
+               "unique_codes",
                "reload_calls", "alias_groups", "artefacts",
                "signed_final_coverage", "arbiter", "enrichment",
                "early_carried", "supersedes", "content_hash"}
@@ -773,6 +874,9 @@ def validate_receipt_doc(doc):
             "booked": coded_fields,
             "alias": coded_fields | {"canonical_row_id"},
         }.get(state) if state in STATES else None
+        if row.get("subentries"):
+            expected_fields = base_fields | {
+                "code", "link", "subentries"}
         if expected_fields is None or set(row) != expected_fields:
             problems.append("frozen receipt row extra fields")
         if state not in STATES:
@@ -802,6 +906,61 @@ def validate_receipt_doc(doc):
                     or len(row["reason"]) > 500 \
                     or _feeling_lucky(row["reason"]):
                 problems.append("codeless row reason absent")
+        elif row.get("subentries"):
+            if row.get("code") is not None \
+                    or row.get("link") is not None:
+                problems.append(
+                    "basket parent carries an aggregate code")
+            if not isinstance(row["subentries"], list):
+                problems.append("basket sub-entries malformed")
+            else:
+                for sub in row["subentries"]:
+                    if not isinstance(sub, dict):
+                        problems.append(
+                            "basket sub-entry is not a record")
+                        continue
+                    if sub.get("state") in (
+                            "lawful_empty", "named_exception"):
+                        if sub.get("code") or sub.get("link"):
+                            problems.append(
+                                "codeless sub-entry carries code")
+                        continue
+                    try:
+                        sub_code = booking_links.\
+                            validate_share_code(sub.get("code"))
+                    except ValueError:
+                        problems.append(
+                            "basket sub-entry code malformed")
+                        continue
+                    if sub.get("link") != \
+                            booking_links.load_url(sub_code) \
+                            or sub.get("reload_verified") is not True \
+                            or sub.get("reload_leg_count") != 1 \
+                            or sub.get("booked_leg_count") != 1:
+                        problems.append(
+                            "basket sub-entry reload proof absent")
+                    for field in ("leg_set_hash",
+                                  "leg_identity_hash"):
+                        if not isinstance(sub.get(field), str) \
+                                or not re.fullmatch(
+                                    r"[0-9a-f]{64}",
+                                    sub.get(field) or ""):
+                            problems.append(
+                                "basket sub-entry leg hash "
+                                "malformed")
+                    if sub.get("state") == "booked":
+                        if sub_code in booked or any(
+                                other.get("leg_set_hash") ==
+                                sub.get("leg_set_hash")
+                                for other in booked.values()):
+                            problems.append(
+                                "duplicate canonical claim")
+                        booked[sub_code] = sub
+                    elif sub.get("state") == "alias":
+                        aliases.append(sub)
+                    else:
+                        problems.append(
+                            "basket sub-entry state unknown")
         else:
             try:
                 code = booking_links.validate_share_code(
@@ -866,7 +1025,20 @@ def validate_receipt_doc(doc):
     by_id = {row.get("row_id"): row for row in rows
              if isinstance(row, dict)
              and isinstance(row.get("row_id"), str)}
+    sub_by_id = {sub.get("subentry_id"): sub
+                 for row in rows if isinstance(row, dict)
+                 for sub in row.get("subentries") or []
+                 if isinstance(sub, dict)}
     for alias in aliases:
+        if alias.get("subentry_id"):
+            canonical = sub_by_id.get(alias.get("alias_of")) \
+                or by_id.get(alias.get("alias_of"))
+            if canonical is None or canonical.get("code") != \
+                    alias.get("code") or canonical.get("link") != \
+                    alias.get("link") or canonical.get(
+                        "leg_set_hash") != alias.get("leg_set_hash"):
+                problems.append("basket sub-entry alias broken")
+            continue
         canonical_id = alias.get("canonical_row_id")
         canonical = by_id.get(canonical_id) \
             if isinstance(canonical_id, str) else None
@@ -883,6 +1055,21 @@ def validate_receipt_doc(doc):
                         "with booked rows")
     if doc.get("reload_calls") != len(booked) or isinstance(doc.get("reload_calls"), bool):
         problems.append("unique codes do not equal reload calls")
+    denominators = doc.get("denominators")
+    if denominators is not None:
+        sub_total = sum(len(row.get("subentries") or [])
+                        for row in rows if isinstance(row, dict))
+        parents = sum(1 for row in rows
+                      if isinstance(row, dict)
+                      and row.get("subentries"))
+        if denominators != {
+                "row_denominator": len(rows),
+                "subentry_denominator": sub_total,
+                "expanded_denominator":
+                    len(rows) - parents + sub_total}:
+            problems.append(
+                "frozen receipt denominators disagree; row and "
+                "expanded denominators stay separate")
     artefacts = doc.get("artefacts")
     if not isinstance(artefacts, dict) \
             or set(artefacts) != set(ARTEFACT_NAMES):
@@ -967,7 +1154,20 @@ def validate_receipt_doc(doc):
         problems.append("enrichment census generation mismatch")
     groups = doc.get("alias_groups")
     rebuilt = {}
+    sub_by_id = {sub.get("subentry_id"): sub
+                 for row in rows if isinstance(row, dict)
+                 for sub in row.get("subentries") or []
+                 if isinstance(sub, dict)}
     for alias in aliases:
+        if alias.get("subentry_id"):
+            canonical = sub_by_id.get(alias.get("alias_of")) \
+                or by_id.get(alias.get("alias_of"))
+            if canonical is None or canonical.get("code") != \
+                    alias.get("code") or canonical.get("link") != \
+                    alias.get("link") or canonical.get(
+                        "leg_set_hash") != alias.get("leg_set_hash"):
+                problems.append("basket sub-entry alias broken")
+            continue
         canonical_id = alias.get("canonical_row_id")
         canonical = by_id.get(canonical_id) \
             if isinstance(canonical_id, str) else None
