@@ -75,3 +75,34 @@ test('pick card renders label through esc, never raw html', () => {
   const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(app, /f\.xgLabel\?' '\+esc\(f\.xgLabel\)/);
 });
+
+test('forged stamp against provenance is dropped, per-side legit passes', () => {
+  const cases = [
+    { xg_kind: 'banana', xg_source: 'evil' },
+    { xg_kind: 'proxy_shots', xg_source: 'fotmob' },
+    { xg_kind: 'copied', xg_source: 'fotmob' },
+    { xg_kind: 'real', xg_source: 'unknown-source' },
+    { xg_kind: 'real', xg_source: 'fotmob' },
+    { xg_home_low_confidence: true },
+  ];
+  for (const extra of cases) {
+    const paid = boardForTier(boardWith([selection(extra)]), 'jjc');
+    assert.equal(paid.fixtures[0].xgLabel, null, JSON.stringify(extra));
+  }
+  const perSide = 'Expected goals data: home real from Understat weight 1.00 measured; away real from FotMob weight 1.00 measured.';
+  const paid = boardForTier(boardWith([selection({
+    xg_kind: undefined, xg_source: undefined,
+    xg_home_kind: 'real', xg_home_source: 'understat',
+    xg_away_kind: 'real', xg_away_source: 'fotmob',
+    xg_label: perSide,
+  })]), 'jjc');
+  assert.equal(paid.fixtures[0].xgLabel, perSide);
+});
+
+test('hand-built fixture label without provenance is dropped', () => {
+  const paid = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], counts: { fixtures: 1, selections: 1, noBets: 0, bookedSlips: 0 },
+    fixtures: [{ eventId: 'sr:match:9', home: 'A', away: 'B',
+      decision: 'selection', pick: 'Over 1.5 Yes', xgLabel: REAL }] }, 'jjc');
+  assert.equal(paid.fixtures[0].xgLabel, null);
+});

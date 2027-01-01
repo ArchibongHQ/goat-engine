@@ -645,13 +645,16 @@ def strongest_lines(run_dir):
 
     Purpose: WhatsApp prints the identical per-pick sentence the
     shared builder produces, matching Telegram strongest lines and
-    the report. Inputs: run folder holding verdicts.json with a
-    strongest_5 event id list. Outputs: display lines, empty when
-    no strongest list was recorded, never an invented ranking.
-    Failures: unreadable verdicts return empty; the board payload
-    counts step already refuses a missing verdicts file by name.
-    A stamped label in the verdict is never trusted here; the
-    builder sentence governs, so a forged stamp cannot print.
+    the report. Inputs: run folder holding verdicts.json. Outputs:
+    display lines for the headline pool only, the recorded
+    strongest_5 order honoured where its picks are pool members,
+    other slots refilled by combined score from the pool, exactly
+    as Telegram strongest_five. Failures: unreadable verdicts
+    return empty; the board payload counts step already refuses a
+    missing verdicts file by name. A stamped label in the verdict
+    is never trusted here; the builder sentence governs, so a
+    forged stamp cannot print. Display fields collapse whitespace
+    so external fixture text cannot forge an extra channel line.
     """
     try:
         data = load_json(os.path.join(run_dir, "verdicts.json"))
@@ -660,29 +663,54 @@ def strongest_lines(run_dir):
     if not isinstance(data, dict):
         return []
     verdicts = data.get("verdicts")
-    strongest = data.get("strongest_5")
-    if not isinstance(verdicts, list) or not isinstance(strongest, list):
+    if not isinstance(verdicts, list):
         return []
-    by_id = {v.get("eventId"): v for v in verdicts
-             if isinstance(v, dict) and v.get("eventId")}
-    lines = []
-    for event_id in strongest[:5]:
-        verdict = by_id.get(event_id)
-        if not isinstance(verdict, dict) \
-                or verdict.get("verdict") != "SELECTION":
-            continue
+    import board_presentation
+    from datetime import datetime, timezone
+    from market_register import is_under_direction
+    now = datetime.now(timezone.utc)
+    pool = [v for v in verdicts if isinstance(v, dict)
+            and board_presentation.headline_pass(v, now)
+            and not is_under_direction(
+                v.get("market"), v.get("outcome"),
+                v.get("market_family"))]
+    by_id = {v.get("eventId"): v for v in pool if v.get("eventId")}
+    ranked = sorted(pool, key=lambda v: (
+        v.get("combined_score") if isinstance(
+            v.get("combined_score"), (int, float))
+        and not isinstance(v.get("combined_score"), bool)
+        else v.get("confidence", 0)
+        if isinstance(v.get("confidence"), (int, float))
+        and not isinstance(v.get("confidence"), bool) else 0),
+        reverse=True)
+    chosen = []
+    strongest = data.get("strongest_5")
+    if isinstance(strongest, list):
+        for event_id in strongest:
+            verdict = by_id.get(event_id)
+            if verdict is not None and verdict not in chosen:
+                chosen.append(verdict)
+    for verdict in ranked:
+        if len(chosen) >= 5:
+            break
+        if verdict not in chosen:
+            chosen.append(verdict)
+    chosen = chosen[:5]
+    if not chosen:
+        return []
+    def _flat(value):
+        return " ".join(str(value or "?").split())
+    lines = ["Strongest picks:"]
+    for number, verdict in enumerate(chosen, 1):
         import xg_label as _xl
-        pick = " ".join(str(x) for x in (
+        pick = " ".join(_flat(x) for x in (
             verdict.get("market"), verdict.get("outcome")) if x)
         lines.append("%d. %s v %s - %s at %s odds" % (
-            len(lines) + 1, verdict.get("home", "?"),
-            verdict.get("away", "?"), pick,
+            number, _flat(verdict.get("home")),
+            _flat(verdict.get("away")), pick,
             fmt_odds(verdict.get("odds"))))
         lines.append("   " + _xl.verdict_label(verdict))
-    if not lines:
-        return []
-    return ["Strongest picks:"] + lines
-
+    return lines
 
 def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)

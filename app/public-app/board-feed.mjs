@@ -286,40 +286,114 @@ export function runFolderUniverse(dir) {
 }
 
 
-// Canonical expected-goals label shape, stamped by the Python
-// builder (files/xg_label.py verdict_label). The dashboard never
-// rebuilds provenance in JavaScript; it passes the stamped sentence
-// through only when it matches the exact builder grammar, so markup
-// or free text planted in the field is dropped, never rendered.
-const XG_SIDE = '(?:(?:basis|home|away) (?:real from (?:Understat|FotMob|Sofascore|FBref|football-data) weight 1\.00 measured|proxy from (?:Understat|FotMob|Sofascore|FBref|football-data) weight 0\.50 not measured|mirrored from (?:Understat|FotMob|Sofascore|FBref|football-data) weight 0\.25 not measured|Google AI Mode gapfill low confidence, weight 0\.50, not measured|Not publicly available weight 0\.00 not measured))';
-const XG_LABEL_SHAPE = new RegExp(`^Expected goals data: ${XG_SIDE}(?:; ${XG_SIDE})?\.$`);
-const XG_GOOGLE_LABEL = 'Expected goals data: basis Google AI Mode gapfill low confidence, weight 0.50, not measured.';
-const XG_UNAVAILABLE_LABEL = 'Expected goals data: basis Not publicly available weight 0.00 not measured.';
-function xgLabelForVerdict(v) {
-  // Selection only, exact builder shape only. Overall kind guards
-  // stop a forged measured stamp riding a google, proxy, mirrored
-  // or unavailable verdict; per-side stamps stay shape-bound.
-  if (!v || v.verdict !== 'SELECTION') return null;
-  const label = typeof v.xg_label === 'string' && XG_LABEL_SHAPE.test(v.xg_label)
-    ? v.xg_label : null;
-  if (!label) return null;
-  const kind = String(v.xg_kind || '').trim().toLowerCase();
-  const source = String(v.xg_source || '').toLowerCase();
-  if (kind === 'google_ai' || v.low_confidence === true
-    || v.xg_low_confidence === true
-    || /google|ai.?mode/.test(source)) {
-    return label === XG_GOOGLE_LABEL ? label : null;
+// Canonical expected-goals label, stamped by the Python builder
+// (files/xg_label.py verdict_label). The dashboard never trusts the
+// stamp alone: it derives the expected sentence from the verdict
+// provenance with the same rules and serves the stamp only on exact
+// equality, the same equality the report applies. A forged measured
+// stamp, markup, or a label without provenance is dropped, never
+// rendered. Keep this derivation in lockstep with verdict_label;
+// the dashboard label tests pin both against the builder shapes.
+const XG_SOURCE_NAMES = { understat: 'Understat', fotmob: 'FotMob',
+  sofascore: 'Sofascore', fbref: 'FBref', 'football-data': 'football-data',
+  google_ai: 'Google AI Mode gapfill' };
+const XG_WEIGHTS = { real: 1.0, proxy: 0.5, mirrored: 0.25, unavailable: 0.0 };
+function xgSourceKey(name) {
+  if (typeof name !== 'string') return null;
+  let key = name.trim().toLowerCase().replace(/_/g, '-');
+  const aliases = { footballdata: 'football-data',
+    'google-ai-mode': 'google_ai', 'google-ai': 'google_ai',
+    aimode: 'google_ai', 'ai-mode-gapfill': 'google_ai' };
+  if (key !== 'football-data') {
+    key = aliases[key] ?? key.replace(/-/g, '');
   }
-  if (!kind || kind === 'none' || kind === 'unavailable') {
-    return label === XG_UNAVAILABLE_LABEL ? label : null;
+  if (['understat', 'fotmob', 'sofascore', 'fbref', 'football-data',
+    'googleai', 'google-ai', 'google_ai'].includes(key)) {
+    return { googleai: 'google_ai', 'google-ai': 'google_ai' }[key] ?? key;
   }
-  if ((kind === 'proxy' || kind === 'mirrored')
-    && label.includes('weight 1.00 measured')) return null;
-  return label;
+  return null;
 }
-function xgLabelShape(value, decision) {
-  return decision === 'selection' && typeof value === 'string'
-    && XG_LABEL_SHAPE.test(value) ? value : null;
+const xgIsGoogle = (source) => {
+  const text = String(source ?? '').toLowerCase().replace(/[^a-z0-9+]/g, '');
+  return text.includes('googleai') || text.includes('aimode')
+    || xgSourceKey(source) === 'google_ai';
+};
+function xgSideText(side, kindRaw, source) {
+  let kind = String(kindRaw ?? 'unavailable').trim().toLowerCase();
+  kind = { measured: 'real', proxy_shots: 'proxy',
+    'shots-proxy': 'proxy', copied: 'mirrored' }[kind] ?? kind;
+  if (kind === 'google_ai' || xgIsGoogle(source)) {
+    return `${side} Google AI Mode gapfill low confidence, weight 0.50, not measured`;
+  }
+  let srcKey = xgSourceKey(source);
+  if (srcKey === null && typeof source === 'string' && source.includes('+')) {
+    const parts = source.split('+').map(xgSourceKey);
+    if (parts.length && parts.every(Boolean)) srcKey = parts[0];
+  }
+  if (srcKey === null || !(kind in XG_WEIGHTS) || kind === 'unavailable') {
+    return `${side} Not publicly available weight 0.00 not measured`;
+  }
+  return `${side} ${kind} from ${XG_SOURCE_NAMES[srcKey]} weight ${XG_WEIGHTS[kind].toFixed(2)} ${kind === 'real' ? 'measured' : 'not measured'}`;
+}
+function expectedXgLabel(v) {
+  const overallKind = String(v.xg_kind ?? '').trim().toLowerCase();
+  if (overallKind === 'google_ai' || xgIsGoogle(v.xg_source)
+    || v.low_confidence === true || v.xg_low_confidence === true) {
+    return `Expected goals data: ${xgSideText('basis', 'google_ai', 'google_ai')}.`;
+  }
+  const homeKind = v.xg_home_low_confidence === true ? 'google_ai'
+    : v.xg_home_kind || (xgIsGoogle(v.xg_home_source) ? 'google_ai' : null);
+  const homeSource = v.xg_home_low_confidence === true ? 'google_ai'
+    : v.xg_home_source;
+  const awayKind = v.xg_away_low_confidence === true ? 'google_ai'
+    : v.xg_away_kind || (xgIsGoogle(v.xg_away_source) ? 'google_ai' : null);
+  const awaySource = v.xg_away_low_confidence === true ? 'google_ai'
+    : v.xg_away_source;
+  if (v.xg_home_kind || v.xg_away_kind
+    || v.xg_home_low_confidence === true
+    || v.xg_away_low_confidence === true) {
+    if (overallKind && !['real', 'measured'].includes(overallKind)) {
+      return `Expected goals data: ${xgSideText('basis', overallKind, v.xg_source)}.`;
+    }
+    if (['real', 'measured'].includes(overallKind)
+      && xgSourceKey(v.xg_source) === null
+      && !(typeof v.xg_source === 'string' && v.xg_source.includes('+')
+        && v.xg_source.split('+').every((x) => xgSourceKey(x)))) {
+      return `Expected goals data: ${xgSideText('basis', 'unavailable', null)}.`;
+    }
+    return `Expected goals data: ${xgSideText('home', homeKind, homeSource)}; ${xgSideText('away', awayKind, awaySource)}.`;
+  }
+  let kind = String(v.xg_kind ?? 'unavailable').trim().toLowerCase();
+  if (kind === 'none') kind = 'unavailable';
+  return `Expected goals data: ${xgSideText('basis', kind, v.xg_source)}.`;
+}
+const XG_PROVENANCE_FIELDS = ['xg_kind', 'xg_source', 'xg_home_kind',
+  'xg_home_source', 'xg_away_kind', 'xg_away_source'];
+function xgProvenance(v) {
+  const out = {};
+  for (const key of XG_PROVENANCE_FIELDS) {
+    out[key] = typeof v?.[key] === 'string' && v[key].length <= 80
+      ? v[key] : null;
+  }
+  for (const key of ['low_confidence', 'xg_low_confidence',
+    'xg_home_low_confidence', 'xg_away_low_confidence']) {
+    out[key] = v?.[key] === true;
+  }
+  return out;
+}
+function xgLabelForVerdict(v) {
+  if (!v || v.verdict !== 'SELECTION') return null;
+  return typeof v.xg_label === 'string'
+    && v.xg_label === expectedXgLabel(v) ? v.xg_label : null;
+}
+function xgLabelShape(value, decision, provenance) {
+  // Hand-built fixtures carry no provenance, so no label rides in.
+  // Build-board fixtures carry bounded provenance and the stamp
+  // must still equal the derived sentence at this fence.
+  if (decision !== 'selection' || typeof value !== 'string'
+    || !provenance || typeof provenance !== 'object') return null;
+  const clean = xgProvenance(provenance);
+  return value === expectedXgLabel(clean) ? value : null;
 }
 
 function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
@@ -460,7 +534,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
     marketShrunkPct: num(v.confidence_market_shrunk_pct),
     lbEv: num(v.lb_ev), thinData: Boolean(v.thin_data),
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
-    xgLabel: xgLabelForVerdict(v),
+    xgLabel: xgLabelForVerdict(v), xgProvenance: xgProvenance(v),
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
     // Promise 25: presence only, raw research text stays in the bundle.
@@ -684,7 +758,8 @@ function cleanFixture(f) {
     thinData: field(f, 'thinData') === true,
     labels: snapshotRows(field(f, 'labels'), 20)
       .map((v) => boundFeedText(v, 120)).filter(Boolean),
-    xgLabel: xgLabelShape(field(f, 'xgLabel'), field(f, 'decision')),
+    xgLabel: xgLabelShape(field(f, 'xgLabel'), field(f, 'decision'), field(f, 'xgProvenance')),
+    xgProvenance: field(f, 'xgProvenance') && typeof field(f, 'xgProvenance') === 'object' ? xgProvenance(field(f, 'xgProvenance')) : null,
     rationale: boundFeedText(field(f, 'rationale'), 1000),
     runnerUp: boundFeedText(field(f, 'runnerUp'), 1000),
     explanation: explanation && typeof explanation === 'object' ? {

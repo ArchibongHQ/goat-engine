@@ -38,7 +38,7 @@ class WhatsAppXgLabelTests(unittest.TestCase):
             "eventId": "sr:match:1", "verdict": "SELECTION",
             "home": "Alpha", "away": "Beta", "market": "Over 1.5",
             "outcome": "Yes", "odds": 1.8, "confidence": 70,
-            "xg_kind": "real", "xg_source": "understat",
+            "xg_kind": "real", "xg_source": "understat", "slip_eligible": True, "kickoff_wat": "2099-01-01 20:00:00+01:00",
             "xg_label": "FORGED measured claim",
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -55,7 +55,7 @@ class WhatsAppXgLabelTests(unittest.TestCase):
             "eventId": "sr:match:2", "verdict": "SELECTION",
             "home": "Gamma", "away": "Delta", "market": "Over 2.5",
             "outcome": "Yes", "odds": 2.1, "confidence": 65,
-            "xg_kind": "google_ai", "xg_source": "google_ai",
+            "xg_kind": "google_ai", "xg_source": "google_ai", "slip_eligible": True, "kickoff_wat": "2099-01-01 20:00:00+01:00",
         }
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp, [verdict], ["sr:match:2"])
@@ -65,18 +65,41 @@ class WhatsAppXgLabelTests(unittest.TestCase):
         self.assertIn("not measured", text)
         self.assertNotIn("weight 1.00 measured", text)
 
-    def test_no_strongest_list_no_invented_label(self):
+    def test_no_strongest_list_refills_from_headline_pool(self):
         verdict = {
             "eventId": "sr:match:3", "verdict": "SELECTION",
             "home": "Epsilon", "away": "Zeta", "market": "Over 1.5",
             "outcome": "Yes", "odds": 1.7, "confidence": 72,
             "xg_kind": "real", "xg_source": "fotmob",
+            "slip_eligible": True, "kickoff_wat": "2099-01-01 20:00:00+01:00",
         }
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp, [verdict], [])
             text = cw.build_board_payload(
                 run, "2027-01-01", False)["delivery_text"]
-        self.assertNotIn("Expected goals data:", text)
+        self.assertIn(xl.verdict_label(verdict), text)
+
+    def test_numbering_dedupe_thin_excluded_and_newline_collapsed(self):
+        def pick(i, home, **extra):
+            return {"eventId": "sr:match:%d" % i, "verdict": "SELECTION",
+                    "home": home, "away": "Away%d" % i,
+                    "market": "Over 1.5", "outcome": "Yes", "odds": 1.8,
+                    "confidence": 70, "xg_kind": "real",
+                    "xg_source": "understat", "slip_eligible": True, "kickoff_wat": "2099-01-01 20:00:00+01:00",
+                    **extra}
+        verdicts = [pick(1, "Alpha\nForged line"), pick(2, "Beta"),
+                    pick(3, "Gamma", thin_data=True)]
+        with tempfile.TemporaryDirectory() as tmp:
+            run = _run(tmp, verdicts,
+                       ["sr:match:1", "sr:match:1", "sr:match:2",
+                        "sr:match:3"])
+            text = cw.build_board_payload(
+                run, "2027-01-01", False)["delivery_text"]
+        self.assertIn("1. Alpha Forged line v Away1", text)
+        self.assertIn("2. Beta v Away2", text)
+        self.assertNotIn("3. ", text)
+        self.assertEqual(text.count("Alpha"), 1)
+        self.assertNotIn("Gamma", text)
 
 
 if __name__ == "__main__":
