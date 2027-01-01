@@ -60,7 +60,7 @@ def row_identity(key):
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u0430","a")
+    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u0430","a").replace("\u0456","i").replace("\u0443","y")
     t="".join(c for c in t if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
     t="".join(c for c in unicodedata.normalize("NFD",t) if not unicodedata.combining(c))
     t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",t)
@@ -73,13 +73,20 @@ def _identity_values(slip):
     return [_canon_identity(slip.get(f)) for f in
       ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin","title","kind","delivery","label")]
 
+def _row_strings(v,depth=0):
+    if depth>20: return []
+    if isinstance(v,str): return [v]
+    if isinstance(v,dict): return [s for k,x in v.items() if k!="shortfall_reason" for s in _row_strings(x,depth+1)]
+    if isinstance(v,(list,tuple)): return [s for x in v for s in _row_strings(x,depth+1)]
+    return []
+
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
     if not isinstance(slip,dict): return False
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
     vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
-    vals+= [_canon_identity(str({k:v for k,v in slip.items() if k!='shortfall_reason'}))]
+    vals+= [_canon_identity(' '.join(str(x) for x in _row_strings(slip)))]
     return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
                for v in vals)
 
