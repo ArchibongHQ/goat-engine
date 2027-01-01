@@ -110,7 +110,7 @@ def _run_folder_unsafe(run_dir):
     compared with its real path instead.
     """
     given = os.path.normpath(os.path.abspath(str(run_dir)))
-    return given != os.path.realpath(given)
+    return given != os.path.realpath(str(run_dir))
 
 
 def _count_ok(value):
@@ -309,8 +309,8 @@ def _artefact_hashes(artefact_paths, board_date, run_dir=None):
                 or os.path.basename(path) != expected[name] \
                 or os.path.islink(path):
             _refuse("final artefact %s is absent or unsafe" % name)
-        if run_dir is not None and os.path.realpath(
-                os.path.dirname(os.path.abspath(path))) != \
+        if run_dir is not None and os.path.dirname(
+                os.path.realpath(path)) != \
                 os.path.realpath(str(run_dir)):
             _refuse("final artefact %s escapes the run folder"
                     % name)
@@ -473,13 +473,21 @@ def freeze_receipt(run_dir, doc):
         _refuse("receipt path escapes the run folder")
     if os.path.basename(path) in ARTEFACT_NAMES:
         _refuse("receipt path collides with a final artefact")
-    os.makedirs(folder, exist_ok=True)
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        _refuse("run folder is not a folder; freeze refused")
+    if not os.path.isdir(folder):
+        _refuse("run folder is not a folder; freeze refused")
     lock_path = path + ".lock"
     if os.path.islink(lock_path):
         _refuse("frozen receipt lock path is a symlink; refused")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR
-                 | os.O_NONBLOCK
-                 | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR
+                     | os.O_NONBLOCK
+                     | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError:
+        _refuse("frozen receipt lock path is not a file; refused")
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         _refuse("frozen receipt lock path is not a file; refused")
@@ -669,8 +677,11 @@ def validate_receipt_doc(doc):
     try:
         created = datetime.datetime.fromisoformat(
             doc.get("created_at") or "")
-        if created.tzinfo is None:
-            raise ValueError("no timezone")
+        board_day = datetime.date.fromisoformat(
+            doc.get("board_date") or "")
+        if created.tzinfo is None or abs(
+                (created.date() - board_day).days) > 1:
+            raise ValueError("outside board date window")
     except (ValueError, TypeError):
         problems.append("frozen receipt created_at is not a "
                         "real timestamp")
@@ -723,7 +734,7 @@ def validate_receipt_doc(doc):
             "named_exception": base_fields | {"reason"},
             "booked": coded_fields,
             "alias": coded_fields | {"canonical_row_id"},
-        }.get(state)
+        }.get(state) if state in STATES else None
         if expected_fields is None or set(row) != expected_fields:
             problems.append("frozen receipt row extra fields")
         if state not in STATES:
@@ -767,6 +778,7 @@ def validate_receipt_doc(doc):
                                       int) \
                     or isinstance(row.get("booked_leg_count"), bool) \
                     or row["booked_leg_count"] < 1 \
+                    or row["booked_leg_count"] > 50 \
                     or isinstance(row.get("reload_leg_count"), bool) \
                     or row.get("reload_leg_count") != \
                     row["booked_leg_count"]:
@@ -868,6 +880,10 @@ def validate_receipt_doc(doc):
                        ("signed_finals", "exact_covered",
                         "exact_exceptions", "uncovered")) \
             or coverage.get("uncovered") != 0 \
+            or coverage.get("signed_finals") != (
+                coverage.get("exact_covered", -1)
+                + coverage.get("exact_exceptions", -1)
+                + coverage.get("uncovered", -1)) \
             or coverage.get("recount_ok") is not True:
         problems.append("signed-final coverage not exact")
     arbiter = doc.get("arbiter")
@@ -880,7 +896,11 @@ def validate_receipt_doc(doc):
                        ("decided", "routed", "degraded_count")) \
             or not isinstance(arbiter.get("judge_claim_allowed"),
                               bool) \
+            or (arbiter.get("decided", 0)
+                + arbiter.get("degraded_count", 0)
+                > arbiter.get("routed", -1)) \
             or not isinstance(arbiter.get("label"), str) \
+            or not (arbiter.get("label") or "").strip() \
             or len(arbiter.get("label") or "") > 200 \
             or _feeling_lucky(arbiter.get("label")):
         problems.append("Arbiter authority record absent")
@@ -897,6 +917,13 @@ def validate_receipt_doc(doc):
                        for field in ("queried", "answered",
                                      "consumed", "pending",
                                      "unavailable")) \
+            or (enrichment.get("answered", 0)
+                + enrichment.get("pending", 0)
+                > enrichment.get("queried", -1)) \
+            or enrichment.get("consumed", 0) \
+            > enrichment.get("answered", -1) \
+            or enrichment.get("unavailable", 0) \
+            > enrichment.get("queried", -1) \
             or enrichment.get("generation_id") != \
             doc.get("generation_id"):
         problems.append("enrichment census generation mismatch")
@@ -960,7 +987,10 @@ def validate_receipt_doc(doc):
             or set(supersedes) - {"generation_id", "content_hash"}
             or ("generation_id" in supersedes and (
                 not isinstance(supersedes["generation_id"], str)
+                or not supersedes["generation_id"].strip()
                 or len(supersedes["generation_id"]) > 200
+                or supersedes["generation_id"]
+                == doc.get("generation_id")
                 or _feeling_lucky(supersedes["generation_id"])))
             or ("content_hash" in supersedes and (
                 not isinstance(supersedes["content_hash"], str)
@@ -996,10 +1026,12 @@ def expected_release(run_dir):
         if os.path.realpath(os.path.dirname(beside)) != \
                 os.path.realpath(str(run_dir)):
             record = beside
-    if not record or os.path.islink(record) \
-            or os.path.realpath(os.path.dirname(
-                os.path.abspath(record))) == \
-            os.path.realpath(str(run_dir)):
+    run_real = os.path.realpath(str(run_dir))
+    if not record or os.path.islink(record):
+        return None, None
+    record_real = os.path.realpath(record)
+    if record_real == run_real or record_real.startswith(
+            run_real + os.sep):
         return None, None
     try:
         fd = os.open(record, os.O_RDONLY | os.O_NONBLOCK

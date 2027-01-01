@@ -640,6 +640,75 @@ class FrozenReceiptTest(unittest.TestCase):
         with self.assertRaises(receipt_mod.ReceiptRefused):
             build(self.dir, artefact_paths=paths)
 
+    def test_36_unhashable_state_and_leg_count_cap(self):
+        cases = [
+            lambda d: d["rows"][0].update(state=["lawful_empty"]),
+            lambda d: d["rows"][0].update(state={"s": "lawful"}),
+            lambda d: d["rows"][12].update(
+                requested_leg_count=999999,
+                booked_leg_count=999999,
+                reload_leg_count=999999),
+            lambda d: d["arbiter"].update(decided=999999),
+            lambda d: d["signed_final_coverage"].update(
+                exact_covered=999999),
+            lambda d: d["enrichment"].update(answered=999999),
+            lambda d: d.update(created_at="9999-01-01T00:00:00+01:00"),
+            lambda d: d.update(supersedes={"generation_id": ""}),
+            lambda d: d.update(supersedes={"generation_id": GEN}),
+        ]
+        for mutate in cases:
+            self.assertTrue(self._forged_problems(mutate), mutate)
+
+    def test_37_symlink_dotdot_spellings_refuse(self):
+        doc = build(self.dir)
+        receipt_mod.freeze_receipt(self.dir, doc)
+        parent = tempfile.mkdtemp()
+        link = os.path.join(parent, "link")
+        os.symlink(self.dir, link)
+        spelling = os.path.join(link, "..", os.path.basename(self.dir))
+        # link/../<dir> resolves through the symlink target parent,
+        # a different folder than the spelling names.
+        problems = receipt_mod.delivery_receipt_problems(
+            spelling, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems, spelling)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(spelling, doc)
+        # Release record inside the run folder, dot-dot spelling.
+        with open(os.path.join(self.dir, "release_sha.json"),
+                  "w") as fh:
+            json.dump({"sha": HEAD, "manifest_digest": "d" * 64}, fh)
+        os.environ.pop("GOAT_RELEASE_SHA", None)
+        os.environ.pop("GOAT_RELEASE_DIGEST", None)
+        os.environ["GOAT_RELEASE_RECORD"] = os.path.join(
+            link, "..", os.path.basename(self.dir),
+            "release_sha.json")
+        problems = receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN)
+        self.assertTrue(problems, problems)
+        # Artefact spelled through a symlink out of the run folder.
+        outside = tempfile.mkdtemp()
+        os.makedirs(os.path.join(outside, "sub"))
+        with open(os.path.join(outside, "codes.json"), "wb") as fh:
+            fh.write(b"outside codes\n")
+        escape = os.path.join(self.dir, "escape")
+        os.symlink(os.path.join(outside, "sub"), escape)
+        paths = artefacts(self.dir)
+        paths["codes"] = os.path.join(escape, "..", "codes.json")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            build(self.dir, artefact_paths=paths)
+
+    def test_38_freeze_filesystem_shapes_refuse_by_name(self):
+        doc = build(self.dir)
+        lock = receipt_mod.receipt_path(self.dir, DATE) + ".lock"
+        os.makedirs(lock)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(self.dir, doc)
+        plain = os.path.join(self.dir, "plain_file")
+        with open(plain, "w") as fh:
+            fh.write("not a folder\n")
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            receipt_mod.freeze_receipt(plain, doc)
+
 
 if __name__ == "__main__":
     unittest.main()
