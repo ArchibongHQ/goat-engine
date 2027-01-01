@@ -759,8 +759,13 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
     || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t)
     || (() => { const toks = (t || '').split(/[^a-z0-9]+/i).filter(Boolean);
-        return toks.length >= 2 && toks.every((x) => x.length <= 3)
-          && toks.join('').length === 6; })();
+        for (let i = 0; i < toks.length; i++) { let total = 0;
+          for (let j = i; j < toks.length; j++) {
+            if (toks[j].length > 3) break;
+            total += toks[j].length;
+            if (total === 6 && j > i) return true;
+            if (total > 6) break; } }
+        return false; })();
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
@@ -805,7 +810,7 @@ export function cleanFeatured12(raw) {
     const identityConflict = ['source_key', 'sourceKey', 'row_id',
       'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
         const v = canonFeaturedIdentity(readField(slip, f));
-        return v.includes('feeling_lucky')
+        return v.includes('feeling_lucky') || v.includes('whatsapp')
           || (f !== 'name' && v && v !== canonFeaturedIdentity(key));
       })
       || (canonFeaturedIdentity(readField(slip, 'section'))

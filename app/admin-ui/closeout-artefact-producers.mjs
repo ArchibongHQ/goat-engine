@@ -236,7 +236,7 @@ function bookedPopulation(board) {
       const identityConflict = ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
           const v = canon(r?.[f]);
-          return v.includes('feeling_lucky')
+          return v.includes('feeling_lucky') || v.includes('whatsapp')
             || (f !== 'name' && v && v !== canon(key));
         })
         || (canon(r?.section) && canon(r?.section) !== 'featured12')

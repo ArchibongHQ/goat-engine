@@ -74,7 +74,7 @@ def _is_feeling_lucky(slip):
     if not isinstance(slip,dict): return False
     t=_canon_identity(slip.get("type"))
     if "external_dispatch" in t or "whatsapp" in t: return True
-    return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v
+    return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
                for v in _identity_values(slip))
 
 def _identity_conflict(slip):
@@ -151,8 +151,13 @@ def _code_shaped_text(v):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
             if len(tok.replace("-",""))==6: return True
     toks=[x for x in re.split(r"[^A-Za-z0-9]+",t) if x]
-    if len(toks)>=2 and all(len(x)<=3 for x in toks) and sum(len(x) for x in toks)==6:
-        return True
+    for i in range(len(toks)):
+        total=0
+        for j in range(i,len(toks)):
+            if len(toks[j])>3: break
+            total+=len(toks[j])
+            if total==6 and j>i: return True
+            if total>6: break
     return False
 
 def _refuse_row(slip,reason):
