@@ -30,8 +30,8 @@ const board = {
       odds: 2.1, confidencePct: 40, lbEv: null,
     },
   ],
-  slips: [{ category: 'steady_2', code: 'RETNXD' }],
-  board51: [{ category: 'steady_2', code: 'RETNXD' }],
+  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
+  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
   featured12: { slips: [] },
 };
 const capture = {

@@ -347,7 +347,7 @@ class ReviewBlockers(unittest.TestCase):
                    legs_count="<script>x</script>",
                    sportybet_link="https://evil.example/ABC123")
         forged = {"key": "feeling_lucky_whatsapp", "status": "BOOKED",
-                  "booking_code": "LUCKY1", "legs": row["legs"]}
+                  "booking_code": "LUCKY1", "booking_reload_exact": True, "legs": row["legs"]}
         html = f.render_featured12_html(
             {"slips": [row, forged], "rejected_audit_log": []})
         self.assertNotIn("<script>", html)
@@ -402,7 +402,7 @@ class ReviewBlockers(unittest.TestCase):
     def test_booking_tail_past_cap_refused_cleared(self):
         board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
         forged = [{"key": "feeling_lucky_whatsapp", "status": "BOOKED",
-                   "booking_code": "LUCKY1",
+                   "booking_code": "LUCKY1", "booking_reload_exact": True,
                    "sportybet_link": "https://evil.example/LUCKY1",
                    "legs": []} for _ in range(25)]
         board["slips"] = board["slips"] + forged

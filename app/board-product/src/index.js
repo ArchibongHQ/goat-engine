@@ -743,10 +743,12 @@ const FEATURED_LEG_BOUNDS = {
 const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
   ([key, name], index) => [key,
     { name, slot: index + 1, bounds: FEATURED_LEG_BOUNDS[key] }]));
-const normaliseIdentityText = (value) => typeof value === 'string'
-  && value.length <= 128
-  ? value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-    .replace(/\s+/g, ' ') : '';
+const normaliseIdentityText = (value) => {
+  if (typeof value !== 'string') return '';
+  const text = value.slice(0, 4096).toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  return text.length <= 128 ? text : '';
+};
 const isFeelingLuckyClaim = (value) => [
   'feeling lucky', 'feeling lucky whatsapp',
   'featured12 feeling lucky',
@@ -773,7 +775,8 @@ function cleanFeaturedLeg(leg) {
   const specifier = readField(leg, 'specifier');
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
-      specifier == null ? null : String(specifier), 32),
+      typeof specifier === 'string' ? specifier
+        : typeof specifier === 'number' ? String(specifier) : null, 32),
     odds };
 }
 export function cleanFeatured12(raw) {
@@ -862,13 +865,18 @@ export function cleanFeatured12(raw) {
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
-    const rawLegs = snapshotRows(readField(slip, 'legs'), 50)
-      .map(cleanFeaturedLeg).filter(Boolean);
+    const rawLegRows = snapshotRows(readField(slip, 'legs'), 50);
+    const rawLegs = rawLegRows.map(cleanFeaturedLeg).filter(Boolean);
     const [minLegs, maxLegs] = FEATURED_BY_KEY.get(key).bounds;
+    const legKeys = rawLegs.map((leg) => [leg.fixture, leg.market,
+      leg.specifier || '', leg.outcome || ''].join('|'));
     const lawfulLegs = rawLegs.length >= minLegs
-      && rawLegs.length <= maxLegs;
+      && rawLegs.length <= maxLegs
+      && rawLegRows.length === rawLegs.length
+      && new Set(legKeys).size === legKeys.length;
+    const reloadExact = readField(slip, 'booking_reload_exact') === true;
     const code = (claimed === 'BOOKED'
-      || claimed === 'SHORT_SHIPPED') && lawfulLegs
+      || claimed === 'SHORT_SHIPPED') && lawfulLegs && reloadExact
       ? validBookingCode(rawCode) : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
@@ -893,9 +901,13 @@ export function cleanFeatured12(raw) {
       && aliasRaw.startsWith('featured12_')
       && FEATURED_BY_KEY.has(aliasRaw.slice('featured12_'.length))
       && aliasRaw !== identity.row_id ? aliasRaw : null;
-    const primaryState = code
+    const derivedPrimary = code
       ? (aliasOf ? 'alias' : 'bookable')
       : status === 'EMPTY' ? 'lawful_empty' : 'named_exception';
+    const claimedPrimary = readField(slip, 'primary_state');
+    const primaryState = claimedPrimary != null
+      && claimedPrimary !== derivedPrimary
+      ? 'named_exception' : derivedPrimary;
     const rawBookingCodes = snapshotRows(
       readField(slip, 'booking_codes')
         ?? readField(slip, 'bookingCodes'), 50);
@@ -926,7 +938,7 @@ export function cleanFeatured12(raw) {
     // Basket codes bind to the leg set: one code per leg in
     // order, headline code first, subentries naming the same
     // codes. Anything else refuses the row by name below.
-    const basketBound = !code || (key === 'singles_basket'
+    const basketBound = primaryState !== 'named_exception' && (!code || (key === 'singles_basket'
       ? bookingCodes.length === legs.length
         && bookingCodes[0] === code
         && rawBookingCodes.length === bookingCodes.length
@@ -936,10 +948,10 @@ export function cleanFeatured12(raw) {
           && entry.aliasValid)
       : bookingCodes.length <= 1
         && (bookingCodes.length === 0 || bookingCodes[0] === code)
-        && rawSubentries.length === 0);
+        && rawSubentries.length === 0));
     return { key, ...identity,
       name, status, primary_state: primaryState, alias_of: aliasOf,
-      code, basketBound,
+      code, basketBound, booking_reload_exact: Boolean(code),
       bookingCodes: bookingCodes.length ? bookingCodes
         : code ? [code] : [],
       subentries: subentries.map(({ aliasValid, ...entry }) => entry),
@@ -956,6 +968,11 @@ export function cleanFeatured12(raw) {
   const legSet = (row) => JSON.stringify(row.legs.map((leg) =>
     [leg.fixture, leg.market, leg.specifier || '',
       leg.outcome || '']).sort());
+  const boundSet = (row) => row.source_key === 'singles_basket'
+    && row.legs.length
+    ? JSON.stringify([[row.legs[0].fixture, row.legs[0].market,
+        row.legs[0].specifier || '', row.legs[0].outcome || '']])
+    : legSet(row);
   const refuseRow = (row, reason) => Object.assign(row, {
     status: 'NAMED_EXCEPTION', primary_state: 'named_exception',
     alias_of: null, code: null, bookingCodes: [], subentries: [],
@@ -975,7 +992,7 @@ export function cleanFeatured12(raw) {
   }
   for (const group of byCode.values()) {
     if (group.length < 2) continue;
-    const sets = new Set(group.map(legSet));
+    const sets = new Set(group.map(boundSet));
     if (sets.size > 1) {
       for (const row of group) {
         refuseRow(row, 'DUPLICATE_CODE_REFUSED');
@@ -1000,9 +1017,40 @@ export function cleanFeatured12(raw) {
     if (!target || target.slot >= row.slot
         || target.code !== row.code
         || target.primary_state !== 'bookable'
-        || legSet(target) !== legSet(row)) {
+        || boundSet(target) !== boundSet(row)) {
       refuseRow(row, 'ALIAS_TARGET_REFUSED');
     }
+  }
+  for (const row of slips) {
+    if (!row.code || row.source_key !== 'singles_basket') continue;
+    const seenSub = new Map();
+    let bad = false;
+    row.subentries.forEach((entry, index) => {
+      const leg = row.legs[index];
+      const legKey = [leg.fixture, leg.market, leg.specifier || '',
+        leg.outcome || ''].join('|');
+      if (seenSub.has(entry.code) && seenSub.get(entry.code) !== legKey) {
+        bad = true;
+      }
+      seenSub.set(entry.code, legKey);
+      const other = slips.find((x) => x.row_id !== row.row_id
+        && x.code === entry.code);
+      if (other && boundSet(other) !== JSON.stringify(
+          [[leg.fixture, leg.market, leg.specifier || '',
+            leg.outcome || '']])) bad = true;
+      if (entry.alias_of) {
+        const target = slips.find((x) => x.row_id === entry.alias_of);
+        const targetCodes = target
+          ? [target.code, ...(target.bookingCodes || [])] : [];
+        const targetLegs = target ? target.legs.map((l) =>
+          [l.fixture, l.market, l.specifier || '', l.outcome || '']
+            .join('|')) : [];
+        if (!target || target.slot >= row.slot
+            || !targetCodes.includes(entry.code)
+            || !targetLegs.includes(legKey)) bad = true;
+      }
+    });
+    if (bad) refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
   }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,

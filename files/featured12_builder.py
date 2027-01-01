@@ -53,10 +53,10 @@ _FEELING_LUCKY_FORMS=frozenset({"feeling lucky",
   "featured12 feeling lucky whatsapp"})
 
 def _normalise_identity_text(value):
-    if not isinstance(value,str) or len(value)>128: return ""
-    text=value.lower()
-    text=re.sub(r"[^a-z0-9]+"," ",text)
-    return re.sub(r"\s+"," ",text).strip()
+    if not isinstance(value,str): return ""
+    text=re.sub(r"[^a-z0-9]+"," ",value[:4096].lower())
+    text=re.sub(r"\s+"," ",text).strip()
+    return text if len(text)<=128 else ""
 
 def _is_feeling_lucky(value):
     return _normalise_identity_text(value) in _FEELING_LUCKY_FORMS
@@ -625,7 +625,7 @@ def rebind_featured(slip,live,now=None):
         return {**slip,"status":"EMPTY","primary_state":"named_exception",
                 "alias_of":None,"legs":[],"legs_count":0,"combined_odds":0,
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,
-                "booking_codes":[],"sportybet_link":None,
+                "booking_codes":[],"subentries":[],"sportybet_link":None,
                 "booking_eligible":False,"shortfall_reason":refusal}
     spec=SPEC[identity["source_key"]]
     kept=[]; leagues={}; families={}; seen_events=set()
@@ -673,7 +673,7 @@ def rebind_featured(slip,live,now=None):
         return {**base,"status":"EMPTY","primary_state":"lawful_empty",
                 "alias_of":None,"legs":[],"legs_count":0,"combined_odds":0,
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,
-                "booking_codes":[],"sportybet_link":None,
+                "booking_codes":[],"subentries":[],"sportybet_link":None,
                 "booking_eligible":False,"shortfall_reason":reason}
     status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
     return {**base,"booking_code":None,"booking_codes":[],
@@ -710,12 +710,23 @@ def render_featured12_html(board):
           str(l.get("market") or ""),str(l.get("specifier") or ""),
           str(l.get("outcome") or ""))
           for l in legs if isinstance(l,dict)))
+    def _bound_set(slip):
+        legs=_leg_set(slip)
+        identity,_r=_slip_identity(slip)
+        if identity and identity["source_key"]=="singles_basket" and legs:
+            raw=slip.get("legs") if isinstance(slip.get("legs"),list) else []
+            first=raw[0] if raw and isinstance(raw[0],dict) else {}
+            return ((str(first.get("fixture") or ""),
+              str(first.get("market") or ""),
+              str(first.get("specifier") or ""),
+              str(first.get("outcome") or "")),)
+        return legs
     code_sets={}
     for slip in slips[:32]:
         if isinstance(slip,dict) and isinstance(
                 slip.get("booking_code"),str):
             code_sets.setdefault(slip["booking_code"],set()).add(
-                _leg_set(slip))
+                _bound_set(slip))
     conflict_codes={c for c,sets in code_sets.items() if len(sets)>1}
     by_row={}
     for slip in slips[:32]:
@@ -746,18 +757,34 @@ def render_featured12_html(board):
         alias_ok=True
         if slip.get("primary_state")=="alias":
             target=by_row.get(slip.get("alias_of") or "")
+            target_identity,_tr=_slip_identity(target) if target else (None,None)
             alias_ok=bool(target) and target.get("booking_code")==code \
-                and target.get("primary_state") in (None,"bookable") \
-                and _leg_set(target)==_leg_set(slip)
+                and target.get("primary_state")=="bookable" \
+                and target_identity and target_identity["slot"]<identity["slot"] \
+                and _bound_set(target)==_bound_set(slip)
         code=code if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) \
             and code not in conflict_codes and alias_ok \
             and spec[3]<=raw_count<=spec[5] \
             and slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
-            and slip.get("primary_state") in (None,"bookable","alias") else None
+            and slip.get("booking_reload_exact") is True \
+            and len(set(_leg_set(slip)))==raw_count \
+            and slip.get("primary_state") in ("bookable","alias") else None
         if code:
             out.append('<p>Code %s</p>'%_esc(code))
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+            if identity["source_key"]=="singles_basket":
+                subs=slip.get("subentries") if isinstance(
+                    slip.get("subentries"),list) else []
+                for sub in subs[:8]:
+                    sub_code=sub.get("code") if isinstance(sub,dict) else None
+                    if isinstance(sub_code,str) and re.fullmatch(
+                            r"[A-Z0-9]{6}",sub_code):
+                        sub_link=("https://www.sportybet.com/ng/"
+                            "?shareCode="+sub_code)
+                        out.append('<p>Subentry code %s <a href="%s" '
+                          'rel="noopener noreferrer">SportyBet slip</a></p>'
+                          %(_esc(sub_code),html.escape(sub_link,quote=True)))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         raw_legs=slip.get("legs") if code and isinstance(slip.get("legs"),list) else []
         for leg in raw_legs[:50]:
@@ -873,15 +900,21 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
             slip.update(status="EMPTY",primary_state="named_exception",
               alias_of=None,booking_code=None,booking_codes=[],
               subentries=[],sportybet_link=None,booking_eligible=False,
-              shortfall_reason=mint_refusal)
+              legs=[],legs_count=0,shortfall_reason=mint_refusal)
             continue
         slip["booking_codes"]=slip_codes
         if is_basket: slip["subentries"]=subentries
         slip["booking_code"]=next((c for c in slip_codes if c),None)
         slip["alias_of"]=alias_of
         slip["primary_state"]="alias" if alias_of and slip["booking_code"] else "bookable"
+        slip["booking_reload_exact"]=False
         if link_builder and slip["booking_code"]:
-            try: slip["sportybet_link"]=link_builder(slip["booking_code"])
+            try:
+                built=link_builder(slip["booking_code"])
+                slip["sportybet_link"]=built if isinstance(built,str) \
+                    and re.fullmatch(
+                      r"https://www\.sportybet\.com/[^\s<>]*",built) \
+                    and slip["booking_code"] in built else None
             except Exception: slip["sportybet_link"]=None
         else:
             slip["sportybet_link"]=None

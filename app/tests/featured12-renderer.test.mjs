@@ -18,7 +18,7 @@ import { parseFeaturedRenderer } from
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
   slips: [
-    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
       combined_odds: 1.9, presentation_html: '<script>x</script>',
       legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
@@ -101,7 +101,7 @@ test('empty, unavailable and invalid-code rows serve no legs', () => {
     { key: 'steady_5', row_id: 'featured12_steady_5', section: 'featured12', slot: 5, source_key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
       shortfall_reason: 'Not publicly available', legs: [leg] },
     { key: 'consensus_8', status: 'SHORT_SHIPPED',
-      booking_code: 'ABC123', combined_odds: 2.4,
+      booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
       shortfall_reason: 'Only 5 strict legs', legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
         market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
   ] });
@@ -132,7 +132,7 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
       { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY',
         shortfall_reason: 'No strict value today', legs: [] },
       { key: 'consensus_8', status: 'SHORT_SHIPPED',
-        booking_code: 'ABC123', combined_odds: 2.4,
+        booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
         shortfall_reason: 'Only 5 strict legs',
         legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
         market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
@@ -511,11 +511,11 @@ test('primary state and alias survive the served allowlist', () => {
   const featured = cleanFeatured12({ slips: [
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
-      name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123',
+      name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       legs },
     { key: 'goal_rush', row_id: 'featured12_goal_rush',
       section: 'featured12', slot: 8, source_key: 'goal_rush',
-      name: 'Goal Rush', status: 'BOOKED', booking_code: 'ABC123',
+      name: 'Goal Rush', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       primary_state: 'alias', alias_of: 'featured12_steady_5',
       legs },
   ] });
@@ -529,7 +529,7 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
   const claim = { key: 'single_pick', row_id: 'featured12_single_pick',
     section: 'featured12', slot: 1, source_key: 'single_pick',
     name: 'Single Pick (Anchor)', status: 'BOOKED',
-    booking_code: 'ABC123',
+    booking_code: 'ABC123', booking_reload_exact: true,
     legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] };
   const dup = cleanFeatured12({ slips: [claim,
     { ...claim, status: 'EMPTY', booking_code: null, legs: [] }] });
@@ -545,7 +545,7 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
     { ...claim, name: 'Lottery Ticket (Priority)' }] });
   assert.equal(wrongName.slips[0].code, null);
   const bare = cleanFeatured12({ slips: [
-    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       legs: claim.legs }] });
   assert.equal(bare.slips[0].code, null);
   assert.equal(bare.slips[0].primary_state, 'named_exception');
@@ -556,7 +556,7 @@ test('alias pointer must name earlier row with same code', () => {
     fixture: 'A' + i + ' v B' + i, market: 'Over', bookie_odds: 1.9 }));
   const claim = (key, slot, name, n, extra = {}) => ({
     key, row_id: 'featured12_' + key, section: 'featured12', slot,
-    source_key: key, name, status: 'BOOKED', booking_code: 'ABC123',
+    source_key: key, name, status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
     legs: legsFor(n), ...extra });
   const mutual = cleanFeatured12({ slips: [
     claim('steady_5', 5, 'Steady 5', 4,

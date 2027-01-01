@@ -26,7 +26,7 @@ const NOW = new Date('2026-12-24T05:00:00Z');
 
 const featuredRaw = {
   slips: [
-    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
       presentation_html: '<script>x</script>', combined_odds: 1.9,
       legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
@@ -222,7 +222,7 @@ test('dashboard service fences hand-made withheld and free boards', () => { // r
           legs: [{ fixture: 'E v F', market: 'Over',
             bookie_odds: 2 }] },
         { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED',
-          booking_code: 'ABC123',
+          booking_code: 'ABC123', booking_reload_exact: true,
           legs: [{ fixture: 'A v B', market: 'Over',
             bookie_odds: 1.9 }] },
       ] } };
@@ -265,7 +265,7 @@ test('dashboard unknown entitlement tier serves empty featured by name', () => {
       fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0,
         bookedSlips: 0 },
       featured12: { slips: [
-        { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+        { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
           sportybet_link: 'https://evil.example/ABC123',
           legs: [{ fixture: 'A v B', market: 'Over', bookie_odds: 1.9 }] },
       ] } };
