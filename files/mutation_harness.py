@@ -713,7 +713,14 @@ def run(seed=0, mutations=None, timeout=120.0):
                             "cause": verdict["cause"],
                             "tail": original["tail"]})
             continue
-        tree = _mutant_tree(rel, src.replace(old, new))
+        try:
+            tree = _mutant_tree(rel, src.replace(old, new))
+        except (ValueError, OSError) as exc:
+            results.append({"mutation": name, "module": rel,
+                            "state": "harness_error",
+                            "cause": "mutant_tree_refused",
+                            "tail": "%s: %s" % (type(exc).__name__, exc)})
+            continue
         try:
             mutant = _run_probe(tree, name, "mutant", probe,
                                 timeout=timeout)

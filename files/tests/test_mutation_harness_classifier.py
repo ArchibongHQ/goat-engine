@@ -592,5 +592,15 @@ class TestIntegration(unittest.TestCase):
             tempfile.tempdir = orig
             shutil.rmtree(holder, ignore_errors=True)
 
+    def test_76_traversal_entry_harness_error_report_continues(self):
+        muts = [("bad_path", "tests/../mutation_harness.py", "MARKER_LIMIT = 4096", "MARKER_LIMIT = 4097",
+                 "check('exp76', True)", "exp76"),
+                ("dot_path", ".", "x", "y",
+                 "check('exp76b', True)", "exp76b")]
+        rep = mh.run(seed=0, mutations=muts, timeout=5)
+        self.assertEqual(rep["specified"], 2)
+        self.assertEqual(rep["harness_errors"], 2)
+        self.assertEqual(rep["exit_code"], 2)
+
 if __name__ == "__main__":
     unittest.main()
