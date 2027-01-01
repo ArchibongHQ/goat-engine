@@ -246,3 +246,48 @@ test('mixed live expired Featured basket header counts live only', () => {
   assert.equal(html.split('data-copy=').length - 1, 1);
   assert.doesNotMatch(html, /TEST02/);
 });
+
+
+test('daily and context apply basket identity gates', () => {
+  const { dailyBoardSummary, slipCards, featured12Cards,
+    boardRenderContext } = clientRender();
+  const dupId = { slips: [basket([
+    sub('singles_basket:01', 1, 'TEST01'),
+    sub('singles_basket:01', 1, 'TEST02'),
+  ])] };
+  assert.equal(dailyBoardSummary(dupId).ready, 0);
+  assert.doesNotMatch(dailyBoardSummary(dupId).lines[0], /TEST0/);
+
+  const absentAlias = { slips: [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias', aliasTarget: 'singles_basket:02',
+    }),
+  ])] };
+  assert.equal(dailyBoardSummary(absentAlias).ready, 0);
+
+  const gatedTarget = { slips: [featuredBasket([
+    sub('featured12_singles_basket:01', 1, 'TEST01', {
+      name: 'featured12_singles_basket_02',
+    }),
+  ])] };
+  const adoptedAlias = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      state: 'alias',
+      aliasTarget: 'featured12_singles_basket:01',
+    }),
+  ])];
+  const ctx = boardRenderContext([gatedTarget.slips, adoptedAlias]);
+  const html = featured12Cards(gatedTarget, ctx)
+    + slipCards(adoptedAlias, ctx);
+  assert.doesNotMatch(html, /data-copy="TEST01"/);
+
+  const sameLeg = [basket([
+    sub('singles_basket:01', 1, 'TEST01', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+    sub('singles_basket:02', 2, 'TEST02', {
+      legIdentity: { eventId: 'e1', market: 'm', outcome: 'o' },
+    }),
+  ])];
+  assert.doesNotMatch(slipCards(sameLeg), /data-copy=/);
+});
