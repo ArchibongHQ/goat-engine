@@ -320,7 +320,10 @@ export const feelingClaimText = (value) => {
 export const rowFeelingClaim = (row) => {
   const fields = ['category', 'key', 'id', 'slug', 'name',
     'display_name', 'displayName', 'label', 'row_id', 'rowId',
-    'source_key', 'sourceKey', 'section', 'type', 'title'];
+    'source_key', 'sourceKey', 'section', 'type', 'title',
+    'heading', 'alias', 'kind', 'displayTitle', 'display_title',
+    'source_id', 'row_key', 'category_key', 'slip_id', 'group',
+    'variant', 'caption'];
   const perField = [];
   for (const f of fields) {
     let value;
@@ -352,6 +355,25 @@ export const rowFeelingClaim = (row) => {
       }
     }
   }
+  const fragments = squashed.flatMap((texts) => texts)
+    .filter((t) => t && t.length <= 12);
+  const target = 'feelinglucky';
+  const segment = (pos, used) => {
+    if (pos === target.length) return true;
+    for (let i = 0; i < fragments.length; i += 1) {
+      if (used.has(i)) continue;
+      const f = fragments[i];
+      if (target.startsWith(f, pos)
+        || f.startsWith(target.slice(pos))) {
+        used.add(i);
+        if (segment(Math.min(target.length, pos + f.length),
+          used)) return true;
+        used.delete(i);
+      }
+    }
+    return false;
+  };
+  if (segment(0, new Set())) return true;
   const joined = squashed.map((texts) => texts[0]).join('');
   const joinedKeys = squashed.map((texts) => texts[1]).join('');
   return claim(joined) || claim(joinedKeys)
@@ -992,11 +1014,13 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   const loss = () => out.add('\u0000collect-loss');
   const normKey = (k) => foldConfusables(String(k ?? ''))
     .toLowerCase().replace(/[^a-z0-9]/g, '');
-  const isCodeKey = (nk) => !['codelabel', 'linkstatus'].includes(nk)
+  const isCodeKey = (nk) => ['share', 'booking', 'coupon']
+    .includes(nk)
+    || (!['codelabel', 'linkstatus'].includes(nk)
     && (nk.startsWith('code')
     || nk.startsWith('codes') || nk.endsWith('code')
     || nk.endsWith('codes') || nk.includes('sharecode')
-    || nk.includes('bookingcode'));
+    || nk.includes('bookingcode')));
   const isLinkKey = (nk) => nk !== 'linkstatus'
     && ['link', 'url', 'href'].some(
     (w) => nk.startsWith(w) || nk.endsWith(w));
@@ -1021,6 +1045,7 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
       } catch { break; }
     }
     const folded = foldConfusables(text).toUpperCase();
+    if (/^[A-Z0-9]{6}$/.test(folded.trim())) addSquashed(folded);
     for (const m of folded.matchAll(
       /(?:SHARECODE|CODE)[^A-Z0-9]*((?:[A-Z0-9][^A-Z0-9]*){6})/g)) {
       addSquashed(m[1]);
@@ -1045,8 +1070,8 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
     if (value == null) continue;
     if (d > 64) { loss(); continue; }
     if (typeof value === 'string') {
-      if (context === 'code') addSquashed(value);
-      if (context === 'link' || context === 'code') fromLink(value);
+      if (context?.endsWith('code')) addSquashed(value);
+      if (context) fromLink(value);
       continue;
     }
     if (typeof value !== 'object') continue;
@@ -1067,32 +1092,36 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
       const symbols = Object.getOwnPropertySymbols(value);
       if (symbols.some((sym) => isCodeKey(normKey(sym.description))
         || isLinkKey(normKey(sym.description)))) loss();
-      const keys = Object.keys(value);
+      const keys = [];
+      for (const k in value) keys.push(k);
       if (names.some((n) => !keys.includes(n)
         && (isCodeKey(normKey(n)) || isLinkKey(normKey(n))))) loss();
       for (let i = keys.length - 1; i >= 0; i -= 1) {
         const k = keys[i];
         let v;
         try { v = value[k]; } catch { loss(); continue; }
-        const nk = normKey(k);
+        const nk = normKey(k).replace(/0/g, 'o')
+          .replace(/1/g, 'l');
         let child = null;
         let childInherit = 8;
-        if (isCodeKey(nk)) child = 'code';
-        else if (isLinkKey(nk)) child = 'link';
+        if (isCodeKey(nk)) {
+          child = nk === 'codes' || nk.endsWith('codes')
+            ? 'code' : 'strong-code';
+        } else if (isLinkKey(nk)) child = 'strong-link';
         else if (context && inherit > 0
           && (keys.length === 1
             || ['value', 'text', 'primary', 'href', 'target']
               .includes(nk))) {
           child = context;
           childInherit = inherit - 1;
-        } else if (context && inherit === 0 && v != null
-          && v !== '') {
+        } else if (context && v != null && v !== ''
+          && (inherit === 0 || context.startsWith('strong'))) {
           loss();
         }
-        if (context === 'code'
+        if (context?.endsWith('code')
           && /^[A-Za-z0-9]{6}$/.test(foldConfusables(k))) {
           addSquashed(k);
-        } else if (context === 'link' && k.includes('/')) {
+        } else if (context?.endsWith('link') && k.includes('/')) {
           stack.push([k, context, d + 1, 0]);
         }
         stack.push([v, child, d + 1, childInherit]);

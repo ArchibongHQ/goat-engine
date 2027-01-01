@@ -2313,3 +2313,29 @@ test('135 key value identity pattern collect loss split', () => {
   assert.ok(!JSON.stringify(clean).includes('t e s'));
   assert.ok(!JSON.stringify(clean).includes('t 0 9'));
 });
+
+test('136 sibling wrapper scrambled identity synonyms', () => {
+  for (const shape of [{ code: { a: 'TEST09', b: 1 } },
+    { link: { a: 'https://x/?shareCode=TEST09', b: 1 } },
+    { code: { link: 'TEST09' } }, { share: 'TEST09' },
+    { booking: 'TEST09' }, { coupon: 'TEST09' },
+    { c0de: 'TEST09' }]) {
+    const codes = collectBoardCodes(shape);
+    assert.ok(codes.has('TEST09')
+      || codes.has('\u0000collect-loss'), JSON.stringify(shape));
+  }
+  assert.ok(collectBoardCodes(Object.create({ code: 'TEST09' }))
+    .has('TEST09'));
+  const clean = sanitizeBoardPayload({ status: 'published',
+    categories: [{ category: 'goal_rush', name: 'feel',
+      label: 'ucky', title: 'ingl', status: 'booked',
+      code: 'TEST08', legs: 3 }] });
+  assert.ok(!JSON.stringify(clean).includes('TEST08'));
+  for (const field of ['heading', 'display_title', 'slip_id']) {
+    const row = { category: 'goal_rush', status: 'booked',
+      code: 'TEST08', legs: 3, [field]: 'Feeling Lucky' };
+    assert.ok(!JSON.stringify(sanitizeBoardPayload({
+      status: 'published', categories: [row] }))
+      .includes('TEST08'), field);
+  }
+});
