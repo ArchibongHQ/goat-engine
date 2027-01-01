@@ -412,6 +412,25 @@ class GroupedBasketTest(unittest.TestCase):
             emit.validate_emit(broken)
 
 
+class RegistryPinTest(unittest.TestCase):
+    def test_validate_refuses_relabelled_basket_row(self):
+        import copy
+        out = emit.emit_board(
+            adopted_slips={"singles_basket": {
+                "legs": [leg(1), leg(2)],
+                "singles": [{"legs": [leg(1)]},
+                            {"legs": [leg(2)]}]}})
+        broken = copy.deepcopy(out)
+        broken["rows"][49]["source_key"] = "steady_5"
+        broken["codes"][49]["source_key"] = "steady_5"
+        broken["rows"][49]["subentries"] = []
+        broken["codes"][49]["subentries"] = []
+        broken["rows"][49]["code"] = "AGGCODE"
+        broken["codes"][49]["code"] = "AGGCODE"
+        with self.assertRaises(ValueError):
+            emit.validate_emit(broken)
+
+
 class WiringTest(unittest.TestCase):
     def test_slip_builder_helper_emits_63(self):
         import slip_builder

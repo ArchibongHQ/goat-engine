@@ -186,7 +186,7 @@ def _subentries(reg, slip, booking, claims):
     if not isinstance(raw, list):
         raw = []
     out = []
-    for index, sub in enumerate(raw[:16]):
+    for index, sub in enumerate(raw):
         if not isinstance(sub, dict):
             continue
         legs = sub.get("legs") or []
@@ -451,7 +451,14 @@ def validate_emit(out):
     counts = {state: 0 for state in STATES}
     seen_claims = {}
     entries = {}
-    for row, code in zip(rows, codes):
+    for reg, row, code in zip(REGISTRY, rows, codes):
+        for field in ("row_id", "section", "slot", "source_key",
+                      "display", "position"):
+            if row.get(field) != reg[field] or code.get(
+                    field, reg[field]) != reg[field]:
+                raise ValueError(
+                    "emit63_registry_field_disagree:%s:%s"
+                    % (reg["row_id"], field))
         state = row.get("state")
         if state not in STATES:
             raise ValueError("emit63_row_stateless:%s"
@@ -539,7 +546,7 @@ def validate_emit(out):
                     "emit63_subentry_outside_row:%s"
                     % sub.get("subentry_id"))
             entries[sub["subentry_id"]] = sub
-        if row.get("source_key") == "singles_basket" and row.get(
+        if reg["source_key"] == "singles_basket" and row.get(
                 "legs"):
             if not row.get("subentries") or any(
                     sub.get("leg_count") != 1 for sub in
