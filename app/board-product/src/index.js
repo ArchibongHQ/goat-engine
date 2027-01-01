@@ -1229,9 +1229,6 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
     }, { category, name: approvedName });
   };
   const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
-  if (present.has('singles_basket')) {
-    categories.push(rowFor(['singles_basket', 'Singles Basket']));
-  }
   const synthetic = readField(codesJson, 'synthetic') === true;
   return {
     date, generatedAt: boundTimestamp(
