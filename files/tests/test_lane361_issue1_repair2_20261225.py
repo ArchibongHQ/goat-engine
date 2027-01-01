@@ -199,7 +199,8 @@ class OverrideProvenanceTest(unittest.TestCase):
         self.assertIn("mapped", by["STATS_BEST"]
                       ["booking_proof_reason"])
         self.assertFalse(by["NONSENIOR"]["booked_surface"])
-        self.assertIn("A5", by["NONSENIOR"]["print_only_reason"])
+        # Test-change-reason: Peter, 1 Jan 2027, supersedes A5.
+        self.assertNotIn("print_only_reason", by["NONSENIOR"])
 
 
 class ManifestMalformedTest(unittest.TestCase):
@@ -242,19 +243,19 @@ class CoverageArithmeticTest(unittest.TestCase):
         self.assertEqual(held["duplicate_final_identities"], 1)
         self.assertTrue(held["coverage_reconciles"])
 
-    def test_benchmark_only_pool_excluded_named_uncovered(self):
+    def test_price_only_row_now_counts_coverage(self):
+        # Test-change-reason: Peter, 1 Jan 2027, price-only row
+        # books, so finals it carries are covered, not benchmark
+        # only uncovered. Pool exclusion reasons still recorded
+        # in the artefact population records.
         held = native.build_held_artefact(
             [verdict(1, played_min=4), verdict(2, odds=1.22)],
             generation_id="gen-1")
         self.assertEqual(held["finals_mapped"], 2)
-        self.assertEqual(held["finals_covered"], 0)
-        self.assertEqual(len(held["uncovered_finals"]), 2)
-        self.assertEqual(held["finals_pool_excluded"], 2)
+        self.assertEqual(held["finals_covered"], 2)
+        self.assertEqual(len(held["uncovered_finals"]), 0)
+        self.assertEqual(held["benchmark_only_finals"], 0)
         self.assertTrue(held["coverage_reconciles"])
-        reasons = " ".join(u["reason"]
-                           for u in held["uncovered_finals"])
-        self.assertIn("benchmark", reasons)
-        self.assertIn("played_min", reasons)
 
 
 class LowShapeTest(unittest.TestCase):

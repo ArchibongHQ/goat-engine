@@ -2898,8 +2898,9 @@ def _joint_pct(value):
 # slot this list is reconciled to the one shared 51 contract
 # from slice A, never kept as a second source of truth.
 # Booking class: eligible rows may carry a booked code and its
-# SportyBet link. Print only and benchmark rows never carry a
-# code or link, even if one is planted for them in recorded data.
+# SportyBet link after exact reload. Peter ruled 1 Jan 2027
+# that NONSENIOR and TOP39_PRICE_ONLY book like every other
+# row; no print-only or benchmark row remains in this contract.
 REPORT51_CONTRACT = (
     ("STATS_BEST", "Stats Best 40", "oracle_native", "eligible"),
     ("STATS_BEST_TOP5", "Stats Best 40 (Top 5)", "oracle_native",
@@ -2941,9 +2942,9 @@ REPORT51_CONTRACT = (
     ("EVENING_KO", "Evening kickoffs", "oracle_native",
      "eligible"),
     ("NONSENIOR", "Women's, youth & reserve", "oracle_native",
-     "print_only"),
+     "eligible"),
     ("TOP39_PRICE_ONLY", "Top best 40 (price only)",
-     "oracle_native", "benchmark"),
+     "oracle_native", "eligible"),
     ("three_odds", "3 odds", "goat_core", "eligible"),
     ("lottery_ticket", "Lottery ticket", "goat_core", "eligible"),
     ("steady_2", "Double Pick", "goat_core", "eligible"),
@@ -2987,8 +2988,8 @@ _REPORT51_NEVER_BY_DISPLAY = {
 _REPORT51_BY_DISPLAY = {
     row[1].casefold(): row for row in REPORT51_CONTRACT}
 # Case folded contract lookup, with collisions removed. The one
-# collision is nonsenior: native NONSENIOR is print only and
-# GOAT nonsenior is eligible, so case alone can never decide it.
+# collision is nonsenior: native NONSENIOR and GOAT nonsenior
+# are separate eligible rows, so case alone can never decide it.
 _REPORT51_BY_FOLDED = {}
 for _contract_row in REPORT51_CONTRACT:
     _folded = _contract_row[0].casefold()
@@ -3053,23 +3054,31 @@ def _report51_chance_text(value):
 def _report51_resolve_category(category, name=""):
     """The contract row a recorded category and name prove.
 
-    Exact category first, so GOAT nonsenior stays eligible and
-    native NONSENIOR stays print only. A stripped or case
-    variant that names a print only or benchmark row resolves
-    to that row, so stray spaces or case can never bypass
-    never book by falling to an unknown row that links by
-    display name (lane 4891). The ambiguous nonsenior variant
-    resolves to GOAT only when the display name proves GOAT,
-    and fails closed to print only otherwise. A display name
-    that is the print only or benchmark display resolves the
-    same way when the category proves nothing eligible.
+    Exact category first, so GOAT nonsenior and native
+    NONSENIOR stay separate rows, both eligible since Peter
+    ruled 1 Jan 2027 that the native row books. The ambiguous
+    nonsenior case variant resolves by display name: the
+    native display proves the native row, NONSENIOR proves
+    GOAT, and no display proof fails closed to no row.
     """
     name_fold = " ".join(name.split()).casefold() \
         if type(name) is str else ""
     never_by_name = _REPORT51_NEVER_BY_DISPLAY.get(name_fold)
     if type(category) is str and category:
-        exact = _REPORT51_BY_CATEGORY.get(category) \
-            or _REPORT51_BY_CATEGORY.get(category.strip())
+        exact = _REPORT51_BY_CATEGORY.get(category)
+        if exact is None and category != category.strip():
+            # A padded variant is not exact identity: when the
+            # display name proves the folded-collision partner
+            # row, that row wins over the stripped spelling.
+            by_name = _REPORT51_BY_DISPLAY.get(name_fold)
+            stripped = _REPORT51_BY_CATEGORY.get(
+                category.strip())
+            if by_name is not None and stripped is not None \
+                    and by_name[0].casefold() \
+                    == stripped[0].casefold() \
+                    and by_name[0] != stripped[0]:
+                return by_name
+            exact = stripped
         if exact is not None:
             if exact[3] == "eligible" and never_by_name is not None \
                     and exact[0].casefold() \
@@ -3085,6 +3094,12 @@ def _report51_resolve_category(category, name=""):
         row = _REPORT51_BY_FOLDED.get(folded)
         if row is not None:
             return row
+        # Folded collision (nonsenior): display name decides
+        # between the native and GOAT rows, never case alone.
+        by_name = _REPORT51_BY_DISPLAY.get(name_fold)
+        if by_name is not None and \
+                by_name[0].casefold() == folded:
+            return by_name
         return never_by_name
     # A legacy row with no category at all proves identity
     # by its exact contract display name. A row carrying an

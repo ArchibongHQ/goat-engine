@@ -1187,8 +1187,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
 // order, every row with a state a user can read. Only a live
 // coded row already served to this tier carries a code, and its
 // SportyBet link is rebuilt from that code. Empty, short, alias
-// without a code, shadow, retired, unknown, not yet live, print
-// only, and benchmark rows print their reason with no code and
+// without a code, shadow, retired, unknown and not yet live
+// rows print their reason with no code and
 // no link, never padded and never invented. Tier fencing holds
 // exactly as today until the layer and tier table lands: Free
 // Trial names locked except the one revealed 3 odds slip passed
@@ -1224,14 +1224,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       return { ...base, status: 'locked',
         label: 'Overnight is an early Odogwu row only.' };
     }
-    if (def.category === 'TOP39_PRICE_ONLY') {
-      return { ...base, status: 'benchmark',
-        label: 'Price only benchmark. Never shown with a code or link.' };
-    }
-    if (def.category === 'NONSENIOR') {
-      return { ...base, status: 'print-only',
-        label: 'Print only row. Never shown with a code or link until booking is ruled.' };
-    }
+    // Peter, 1 Jan 2027: NONSENIOR and TOP39_PRICE_ONLY book
+    // with exact reload; no print-only dashboard row remains.
     if (SHADOW_IDS.has(def.category)) {
       return { ...base, status: 'shadow-stripped',
         label: 'Shadow category: stripped before signing, reported here, never counted or shown with a code.' };

@@ -1,8 +1,8 @@
 """Lane 4788 plus 4819, 4844, 4861, 4869, 4888, 4909, 4921 fixes.
 
-Slice B of the 51 order. Twenty three native entries are booking
-eligible in shape, NONSENIOR prints only under A5, and the price
-benchmark never books. A code is claimed only when the journal leg
+Slice B of the 51 order. Test-change-reason: Peter ruled
+1 Jan 2027 all twenty five native entries book with exact
+reload, superseding A5 print-only and benchmark never books. A code is claimed only when the journal leg
 set hash matches the current legs exactly and reload legs match the
 same identity set. Nothing here mints a code or calls a bookmaker.
 """
@@ -37,12 +37,13 @@ def entry(kind, legs, reason=None):
 
 
 class VocabularyTests(unittest.TestCase):
-    def test_twenty_three_eligible_a5_and_benchmark_print_only(self):
+    def test_all_twenty_five_eligible_no_print_only(self):
         self.assertEqual(len(native.DISPLAY), 25)
-        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 23)
-        self.assertNotIn("NONSENIOR", native_booking.BOOKING_ELIGIBLE)
-        self.assertNotIn("TOP39_PRICE_ONLY",
-                         native_booking.BOOKING_ELIGIBLE)
+        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 25)
+        self.assertIn("NONSENIOR", native_booking.BOOKING_ELIGIBLE)
+        self.assertIn("TOP39_PRICE_ONLY",
+                      native_booking.BOOKING_ELIGIBLE)
+        self.assertEqual(native_booking.PRINT_ONLY, {})
         self.assertIn("STATS_SHOTS", native_booking.BOOKING_ELIGIBLE)
 
 
@@ -79,11 +80,10 @@ class ResolverTests(unittest.TestCase):
         # Odds drift on reload is recorded, never a drop.
         self.assertEqual(len(rows[0]["reload_drift"]), 2)
 
-    def test_a5_and_benchmark_never_code_or_link(self):
+    def test_former_print_only_book_verified_exact_reload(self):
         for kind in ("NONSENIOR", "TOP39_PRICE_ONLY"):
             planted = entry(kind, [leg()])
-            with self.assertRaises(ValueError):
-                native_booking.journal_record_for(planted, "ABC123")
+            native_booking.journal_record_for(planted, "ABC123")
             journal = {"slips": {kind: {
                 "status": "booked", "code": "ABC123", "booked": 1,
                 "totalOdds": 1.9,
@@ -92,9 +92,9 @@ class ResolverTests(unittest.TestCase):
             rows = native_booking.resolve_native_booking(
                 [planted], journal,
                 reload_legs={"ABC123": [leg()]})
-            self.assertEqual(rows[0]["state"], "print_only", kind)
-            self.assertIsNone(rows[0]["code"], kind)
-            self.assertIsNone(rows[0]["sportybet_link"], kind)
+            self.assertEqual(rows[0]["state"], "booked_verified", kind)
+            self.assertEqual(rows[0]["code"], "ABC123", kind)
+            self.assertIn("ABC123", rows[0]["sportybet_link"], kind)
 
     def test_hash_mismatch_and_tombstone_and_corrupt_hold(self):
         shots = entry("STATS_SHOTS", [leg()])

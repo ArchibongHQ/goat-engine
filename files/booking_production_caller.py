@@ -72,7 +72,9 @@ import delivery_receipts
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
 VERDICTS_NAME = "verdicts.json"
-PRINT_ONLY_NATIVE = frozenset({"NONSENIOR", "TOP39_PRICE_ONLY"})
+# Peter, 1 Jan 2027: no print-only native rows; both book
+# with exact reload. Empty named contract, count zero.
+PRINT_ONLY_NATIVE = frozenset()
 # One shared journal with the old loop era: the dated journal
 # path run_date resolves, never a second journal beside it.
 JOURNAL_NAME = None
@@ -288,8 +290,11 @@ def _population_problems(goat_entries, native_entries):
                     "nothing booked" % where)
                 continue
             legs = entry.get("legs")
-            if label == "Oracle native" and entry.get(
-                    "category") in PRINT_ONLY_NATIVE:
+            if label == "Oracle native" and type(legs) in (
+                    list, tuple) and not legs:
+                # Lawful empty native row: thin ships short,
+                # never padded, and empty never mints. It is a
+                # named state, not a population refusal.
                 continue
             if type(legs) not in (list, tuple) or not legs:
                 problems.append(
@@ -497,7 +502,7 @@ def delivery_gate(rows):
     Delivery only after reload-verified codes and links: every
     booked or alias row must carry code, link and reload proof,
     and at least one such row must exist. Codeless named
-    exceptions (print-only, benchmark, retryable failures) do
+    exceptions (retryable failures) do
     not block, but reload failure and ambiguous journal holds do.
     """
     reasons = []
@@ -519,9 +524,13 @@ def delivery_gate(rows):
             reasons.append(
                 "%s is %s; delivery refused until resolved by "
                 "name" % (name, decision))
-        elif decision not in ("print_only", "benchmark",
-                              "failed_retryable", "bind_refused",
-                              "mint_failed"):
+        elif decision not in ("empty", "failed_retryable",
+                              "bind_refused", "mint_failed"):
+            # Lawful empty is a named codeless exception: thin
+            # ships short and never blocks delivery of the
+            # verified rows. Print-only and benchmark decisions
+            # no longer exist; Peter wired both rows to book on
+            # 1 Jan 2027, so either word now refuses as unknown.
             reasons.append(
                 "%s carries unknown decision %r; delivery "
                 "refused" % (name, decision))

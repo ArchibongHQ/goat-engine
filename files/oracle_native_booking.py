@@ -11,10 +11,11 @@ resolve_native_booking.
 
 Rules enforced here, in one place:
 
-- Twenty three native kinds are booking eligible in shape.
-  NONSENIOR prints only under decision A5 and TOP39_PRICE_ONLY is
-  a price benchmark. Neither ever carries a code or a SportyBet
-  link, whatever journal or reload evidence a caller supplies.
+- All twenty five native kinds are booking eligible in shape.
+  Peter ruled 1 Jan 2027 that NONSENIOR and TOP39_PRICE_ONLY
+  book with exact reload like every other row; no print-only
+  native row remains. A code and SportyBet link still require
+  journal hash match and exact reload proof.
 - A journal code is claimed only when the journal leg set hash
   matches the current entry legs exactly and the booked count
   matches. A hash mismatch, a cancelled code tombstone, or a
@@ -22,8 +23,8 @@ Rules enforced here, in one place:
 - Reload legs must match the entry identity set exactly, order
   free. Odds drift on reload is recorded and never drops a leg.
 - An identical leg set under a second eligible name aliases to
-  the first code, never a second code. The benchmark is exempt
-  because it never books.
+  the first code, never a second code, TOP39_PRICE_ONLY
+  included.
 - Specials keep exact identity. A shots on target leg resolves
   as that market, specifier and outcome, never renamed into a
   near market and never dropped silently.
@@ -76,11 +77,10 @@ import booking_links
 from market_register import is_simulated_fixture
 from oracle_native_slips import DISPLAY, banned_direction
 
-PRINT_ONLY = {
-    "NONSENIOR": ("nonsenior prints only and never books under "
-                  "decision A5"),
-    "TOP39_PRICE_ONLY": "price-only benchmark never books",
-}
+# Peter, 1 Jan 2027: no print-only native rows. The table stays
+# as an empty named contract so importers and census readers
+# state the count honestly as zero instead of guessing.
+PRINT_ONLY = {}
 
 BOOKING_ELIGIBLE = tuple(
     kind for kind in DISPLAY if kind not in PRINT_ONLY)
@@ -380,9 +380,8 @@ def _combined_odds(legs):
 def journal_record_for(entry, code, reload_verified=False):
     """Journal entry for one minted native code.
 
-    The caller seam mints the code. This builder refuses print
-    only and benchmark kinds, empty legs, unlawful legs and a
-    code that fails shape, and writes the existing booking
+    The caller seam mints the code. This builder refuses
+    empty legs, unlawful legs and a code that fails shape, and writes the existing booking
     journal schema so validate_journal_entry accepts it as is.
     """
     if type(entry) is not dict:
@@ -488,7 +487,7 @@ def resolve_native_booking(entries, journal, reload_legs=None,
     Returns one row per entry up to the 25 native kinds bound,
     in entry order, plus one held row naming the excess count
     when more entries are supplied. States: ready_to_book,
-    booked_verified, booked_unverified, alias, print_only, empty,
+    booked_verified, booked_unverified, alias, empty,
     held. Only booked and alias rows carry a code and a rebuilt
     SportyBet link. Nothing here mints, so a ready row is an
     instruction to the booking seam, never a booking claim.

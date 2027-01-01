@@ -146,24 +146,24 @@ class DefaultsFailClosedTest(unittest.TestCase):
         for token in ("6.5", "thin", "played_min"):
             self.assertIn(token, named)
 
-    def test_nonsenior_prints_only_until_ruling(self):
-        # Decision A5 adopted 25 Dec 2026: print only, never book.
+    def test_nonsenior_books_after_peter_ruling_artefact_held(self):
+        # Test-change-reason: Peter ruled 1 Jan 2027 nonsenior
+        # books with exact reload, superseding A5. This artefact
+        # itself still grants no booking surface.
         vs = [verdict(1), verdict(2, level="Youth")]
         entries, _ = self.entries(vs, ruling=ruling())
         ns = {e["category"]: e for e in entries}["NONSENIOR"]
         self.assertEqual(len(ns["legs"]), 1)
         self.assertFalse(ns["booked_surface"])
-        self.assertIn("prints only", ns["print_only_reason"])
-        self.assertIn("Peter ruling", ns["print_only_reason"])
-        # Contract change lane 361: A5 is absolute in this
-        # module. A caller passing nonsenior_booked cannot book
-        # the print-only slip against the recorded decision.
+        self.assertNotIn("print_only_reason", ns)
+        # A caller passing nonsenior_booked still cannot grant
+        # booking from shape alone in this module.
         entries, _ = self.entries(
             vs, ruling=ruling(nonsenior_booked=True))
         ns = {e["category"]: e for e in entries}["NONSENIOR"]
         self.assertEqual(len(ns["legs"]), 1)
         self.assertFalse(ns["booked_surface"])
-        self.assertIn("A5", ns["print_only_reason"])
+        self.assertNotIn("print_only_reason", ns)
 
     def test_rung_identical_suppressed_and_sliced_stamp(self):
         entries, _ = self.entries(

@@ -109,7 +109,10 @@ class LabelsTest(unittest.TestCase):
 
 
 class ClassificationTest(TempJournal):
-    def test_print_only_benchmark_empty_never_mint(self):
+    def test_former_print_only_mint_empty_never_mints(self):
+        # Test-change-reason: Peter, 1 Jan 2027, both rows book
+        # with exact reload; empty still never mints, and a mint
+        # whose reload proof fails prints no code or link.
         entries = [
             entry("NONSENIOR", [leg(1)]),
             entry("TOP39_PRICE_ONLY", [leg(2)]),
@@ -122,20 +125,19 @@ class ClassificationTest(TempJournal):
             mint=lambda legs, cat: calls.append(cat) or {
                 "code": "NOPE12", "loadUrl": None},
             reload=lambda code: {"legs": []})
-        self.assertEqual(calls, [])
-        self.assertEqual(result["minted"], 0)
+        self.assertEqual(calls, ["NONSENIOR", "TOP39_PRICE_ONLY"])
+        self.assertEqual(result["minted"], 2)
         self.assertEqual(result["verified"], 0)
         by = {r["category"]: r for r in result["rows"]}
-        self.assertEqual(by["NONSENIOR"]["decision"], "print_only")
-        self.assertIn("A5", by["NONSENIOR"]["reason"])
-        self.assertEqual(by["TOP39_PRICE_ONLY"]["decision"], "benchmark")
-        self.assertIn("benchmark", by["TOP39_PRICE_ONLY"]["reason"])
+        self.assertEqual(by["NONSENIOR"]["decision"],
+                         "reload_failed")
+        self.assertEqual(by["TOP39_PRICE_ONLY"]["decision"],
+                         "reload_failed")
         self.assertEqual(by["STATS_CORNERS"]["decision"], "empty")
         self.assertTrue(by["STATS_CORNERS"]["reason"])
         for row in result["rows"]:
             self.assertIsNone(row["code"])
             self.assertIsNone(row["loadUrl"])
-        self.assertFalse(os.path.exists(path))
 
     def test_mapped_provenance_awaits_a7_and_never_mints(self):
         mapped_leg = leg(1, provenance=caller.MAPPED_PROVENANCE_PREFIX
