@@ -165,7 +165,8 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "signal","method","reason","source","channel","family","level",
  "provider","bookmaker","winner","verdict","evidence","audit",
  "status","sharp","bonus","adjusted","shortfall","goals","proof",
- "support","recorded","example","invalid","empty","today","ships",
+ "support","historical","repetition","relegation","battle",
+ "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible"}
 _FRAGMENT_HONEST={"not","proof","bonus","terms","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -361,7 +362,7 @@ def _whole_code_in(toks,unknown,title_exempt):
         (any(c.isdigit() for c in tok) or tok.isupper()
          or tok.islower() or tok.lower() not in _HONEST_SIX)
         if unknown else tok.lower() not in _HONEST_SIX
-        and not (tok.isupper() and tok.lower() in _HONEST_LONG)
+        and tok.lower() not in _HONEST_LONG
         and (not title_exempt
              or any(c.isdigit() for c in tok)
              or not _is_title_word(tok))) for tok in toks)

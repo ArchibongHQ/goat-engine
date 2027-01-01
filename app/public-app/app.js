@@ -417,7 +417,8 @@ function featured12Cards(featured){
   'winner', 'verdict', 'evidence', 'audit', 'status', 'sharp',
   'bonus', 'adjusted', 'shortfall', 'expected', 'goals', 'proof',
   'support', 'defined', 'parameter', 'stronger', 'verified', 'terms',
-  'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
+  'historical', 'repetition', 'relegation', 'battle', 'champions',
+  'league', 'race', 'record', 'approved', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
   'required', 'otherwise', 'publicly', 'available', 'motivation',
   'combined', 'expected', 'judgement', 'calibration', 'pending']);
 const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
@@ -485,7 +486,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
          || tok === tok.toLowerCase()
          || !HONEST_SIX.has(tok.toLowerCase()))
        : !HONEST_SIX.has(tok.toLowerCase())
-         && !(tok === tok.toUpperCase() && HONEST_LONG.has(tok.toLowerCase()))
+         && !HONEST_LONG.has(tok.toLowerCase())
          && (!titleExempt || /\d/.test(tok)
            || !isTitleWord(tok))));
  };

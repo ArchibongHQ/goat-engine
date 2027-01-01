@@ -839,3 +839,35 @@ class ReviewRound12(unittest.TestCase):
             for value in ("Abcdefg", "https://x.example/Abcdefg"):
                 with self.subTest(field=field, value=value):
                     self.assertNotIn("TEST09", render(row(**{field: value})))
+
+    def test_round19_honest_narrative_motivation_sharp_serve(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        honest = [
+            ("narrative_summary",
+             "combined expected goals 2.5; expected goals source "
+             "understat; historical repetition 80%; motivation "
+             "Not publicly available"),
+            ("motivation_signal", "relegation battle"),
+            ("motivation_signal", "champions league race"),
+            ("sharp_reason", "SHARP_RECORD_MISSING"),
+            ("sharp_reason", "SHARP_PROVIDER_NOT_APPROVED"),
+        ]
+        for field, value in honest:
+            with self.subTest(field=field, value=value):
+                self.assertIn("TEST09", f.render_featured12_html(
+                    {"slips": [row(legs=[leg(**{field: value})])]}))

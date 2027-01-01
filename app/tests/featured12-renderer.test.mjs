@@ -1533,3 +1533,30 @@ test('round18 mixed title padded strict and link refused', () => {
     }
   }
 });
+
+test('round19 honest narrative motivation sharp words serve', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const honest = [
+    ['narrative_summary', 'combined expected goals 2.5; expected goals '
+      + 'source understat; historical repetition 80%; motivation '
+      + 'Not publicly available'],
+    ['motivation_signal', 'relegation battle'],
+    ['motivation_signal', 'champions league race'],
+    ['sharp_reason', 'SHARP_RECORD_MISSING'],
+    ['sharp_reason', 'SHARP_PROVIDER_NOT_APPROVED'],
+  ];
+  for (const [field, value] of honest) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ [field]: value })] })] }).slips[0].code, 'TEST09',
+      field + ' ' + value);
+    assert.equal(client({ legs: [leg({ [field]: value })] })
+      .includes('TEST09'), true, field + ' ' + value);
+  }
+});
