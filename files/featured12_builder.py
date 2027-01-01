@@ -524,7 +524,7 @@ def _league_phrase_refuse(text,league=False):
             or re.search(r"[A-Za-z]+:(?![0-9])",text) \
             or (league and ("(" in text or ")" in text)) \
             or any(t in ("javascript","vbscript","foo",
-                         "bar","baz","tes","t09","qwerty","asdfgh","foobar",
+                         "bar","baz","tes","t09","qwerty","asdfgh","foobar","acme","hosts","visitors","guest","guests","tba","anon","unnamed","pending","blank","opponent",
                          "lorem","ipsum","dummy","placeholder",
                          "bazqux","sample","example","test","demo",
                          "examples","samples","dummies",
@@ -617,7 +617,7 @@ def _honest_league(text):
             continue
         if len(tok)==1 and tok.isalpha():
             continue
-        if len(tok)==2 and tok.isupper() and tok.isalpha():
+        if len(tok)==2 and tok.isalpha() and tok.lower() not in ("de","la","le","el","da","do","di","of","in","on","at","st","fc","sc","ac","sv","cd","us","az","we","wk","tt","jd","mx","nb"):
             return False
         if len(tok)>=3 and _is_title_word(tok) and vowel_word(tok) \
                 and not _sequence_word(tok):
@@ -806,7 +806,7 @@ def _league_refuse(text):
     if _honest_league(text):
         return False
     toks=_code_tokens(text)
-    if any(len(t)==2 and t.isupper() and t.isalpha()
+    if any(len(t)==2 and t.isalpha()
            and t.lower() not in _LEAGUE_ABBREV
            and t.lower() not in _LEAGUE_COUNTRY_CODES
            and t.lower() not in _LEAGUE_PARTICLES
@@ -2258,8 +2258,8 @@ def _forbidden_identity(slip,kind="feeling"):
             "pending","none","blank","to","be","confirmed","mock",
             "stub","test","demo","mocks","stubs","tests","demos",
             "trial","fake","unknown","anonymous","placeholder",
-            "sample","example","dummy","foobar","lorem","ipsum",
-            "testing","name"}
+            "sample","example","dummy","foobar","lorem","ipsum","acme","hosts","visitors","guest","guests","tba","anon","unnamed","pending","blank","opponent",
+            "testing","name","hosts","visitors","guest","guests","tba","announced","determined","anon","one","two","fc","united"}
         def _filler_side(side):
             side=side.strip()
             if side in _filler_sides:
@@ -3242,8 +3242,8 @@ def _cross_row_fragment_indexes(slips):
                     if index in slot12_indexes and parent in (
                             "narrative_summary","shortfall_reason",
                             "shortfallReason","reason") and re.search(
-                            r"\b(?:s12|sl12|slot-?12|watsapp|whatsapp\w*|"
-                            r"extern\w*|mint|dispatch|booking\s*code)\b",
+                            r"\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|"
+                            r"extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link only)\b",
                             v.lower()):
                         slot12_whole[0]=True
                     if index in slot12_indexes and w.lower()=="twelve":

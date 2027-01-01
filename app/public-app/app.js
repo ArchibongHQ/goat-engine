@@ -495,7 +495,7 @@ const crossRowIdentityKeys = (rows) => {
           if (slot12Indexes.has(index)
               && ['narrative_summary', 'shortfall_reason',
                 'shortfallReason', 'reason'].includes(parent)
-              && /\b(?:s12|sl12|slot-?12|watsapp|whatsapp\w*|extern\w*|mint|dispatch|booking\s*code)\b/
+              && /\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link only)\b/
                 .test(v.toLowerCase())) {
             slot12Whole = true;
           }
@@ -1072,7 +1072,7 @@ const leaguePhraseRefuse = (text, league = false) => {
   if (/\bgeo:/i.test(text) || /[A-Za-z]+:(?![0-9])/.test(text)
       || (league && /[()]/.test(text))
       || toks.some((t) => ['javascript', 'vbscript',
-        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'acme', 'hosts', 'visitors', 'guest', 'guests', 'tba', 'anon', 'unnamed', 'pending', 'blank', 'opponent', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
       || (league && toks.some((t) => ['data', 'chrome',
         'about', 'intent', 'market'].includes(t)))
       || ['qwerty', 'asdfgh', 'zxcvbn']
@@ -1151,7 +1151,9 @@ const honestLeague = (text) => {
     if (low === 'abc' && i + 1 < toks.length
         && toks[i + 1].toLowerCase() === 'motsepe') return true;
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
-    if (tok.length === 2 && /^[A-Z]+$/.test(tok)) return false;
+    if (tok.length === 2 && /^[A-Za-z]+$/.test(tok)
+        && !['de','la','le','el','da','do','di','of','in','on','at','st','fc','sc','ac','sv','cd','us','az','we','wk','tt','jd','mx','nb']
+          .includes(tok.toLowerCase())) return false;
     if (tok.length >= 3 && isTitleWord(tok) && vowelWord(tok)
         && !sequenceWord(tok)) return true;
     if (/^(?:Mc[A-Z][a-z]+|Super[A-Z][a-z]+|[A-Z][a-z]+Liga|HaAl)$/.test(tok)
@@ -1304,7 +1306,7 @@ const leagueRefuse = (text) => {
   if (leaguePhraseRefuse(text, true)) return true;
   if (honestLeague(text)) return false;
   const toks = codeTokens(text);
-  if (toks.some((t) => t.length === 2 && /^[A-Z]+$/.test(t)
+  if (toks.some((t) => t.length === 2 && /^[A-Za-z]+$/.test(t)
       && !LEAGUE_ABBREV.has(t.toLowerCase())
       && !LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
       && !LEAGUE_PARTICLES.has(t.toLowerCase())
@@ -2204,8 +2206,8 @@ const bookingCodesRefuse = (slip, rowCode) => {
    const legText=Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?[l.fixture,l.home,l.away,l.league,l.market,l.outcome,l.specifier,l.selection].filter(x=>typeof x==='string').join(' '):'').join(' '):'';
    if(legText.length>5000)return unavailable;
    if(Array.isArray(s.legs)&&s.legs.some(l=>l&&typeof l==='object'&&['fixture','home','away','league','market','outcome','specifier','selection','target_outcome'].some(f=>typeof l[f]==='string'&&l[f].length>240)))return unavailable;
-   const fillerSides=new Set(['test','demo','mock','stub','trial','fake','team a','team b','team 1','team 2','home','away','club','player','name','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','testing','tbd','x','y','acme','tbc','unnamed','pending','opponent','host','visitor','none','blank','mocks','stubs','tests','demos']);
-   const genericSide=new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','testing','name']);
+   const fillerSides=new Set(['test','demo','mock','stub','trial','fake','team a','team b','team 1','team 2','home','away','club','player','name','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','acme','hosts','visitors','guest','guests','tba','anon','unnamed','pending','blank','opponent','testing','tbd','x','y','acme','tbc','unnamed','pending','opponent','host','visitor','none','blank','mocks','stubs','tests','demos']);
+   const genericSide=new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','testing','name','hosts','visitors','guest','guests','tba','announced','determined','anon','one','two','fc','united']);
    const fillerSide=(side)=>{side=side.trim();if(fillerSides.has(side))return true;const toks=side.split(/\s+/).filter(Boolean);return toks.length>0&&toks.every(t=>genericSide.has(t)||t.length===1)&&toks.some(t=>genericSide.has(t))};
    if(Array.isArray(s.legs)&&s.legs.some(l=>{if(!l||typeof l!=='object')return false;if(['home','away'].some(f=>typeof l[f]==='string'&&fillerSide(l[f].trim().toLowerCase())))return true;if(typeof l.fixture!=='string')return false;const sides=l.fixture.trim().toLowerCase().split(/\s+(?:v|vs)\.?\s+/);return sides.length>=2&&sides.some(side=>fillerSide(side))}))return unavailable;
    for(const f of ['name','title','label','status','type','key','category','source_key','sourceKey','row_id','rowId','slug','id','channel','source','origin','product','kind','delivery','generation_id','generationId','reason','narrative_summary','summary','note'])if(typeof s[f]==='string'&&s[f].length>500)return unavailable;

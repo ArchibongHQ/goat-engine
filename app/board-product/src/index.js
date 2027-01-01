@@ -1080,7 +1080,7 @@ const leaguePhraseRefuse = (text, league = false) => {
   if (/\bgeo:/i.test(text) || /[A-Za-z]+:(?![0-9])/.test(text)
       || (league && /[()]/.test(text))
       || toks.some((t) => ['javascript', 'vbscript',
-        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
+        'foo', 'bar', 'baz', 'tes', 't09', 'qwerty', 'asdfgh', 'foobar', 'lorem', 'ipsum', 'acme', 'hosts', 'visitors', 'guest', 'guests', 'tba', 'anon', 'unnamed', 'pending', 'blank', 'opponent', 'dummy', 'placeholder', 'bazqux', 'sample', 'example', 'test', 'demo', 'examples', 'samples', 'dummies', 'placeholders', 'foobars', 'bazquxes', 'testing', 'tbd', 'unknown', 'anonymous', 'mock', 'stub', 'trial', 'fake'].includes(t))
       || (league && toks.some((t) => ['data', 'chrome',
         'about', 'intent', 'market'].includes(t)))
       || ['qwerty', 'asdfgh', 'zxcvbn']
@@ -1159,7 +1159,9 @@ const honestLeague = (text) => {
     if (low === 'abc' && i + 1 < toks.length
         && toks[i + 1].toLowerCase() === 'motsepe') return true;
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
-    if (tok.length === 2 && /^[A-Z]+$/.test(tok)) return false;
+    if (tok.length === 2 && /^[A-Za-z]+$/.test(tok)
+        && !['de','la','le','el','da','do','di','of','in','on','at','st','fc','sc','ac','sv','cd','us','az','we','wk','tt','jd','mx','nb']
+          .includes(tok.toLowerCase())) return false;
     if (tok.length >= 3 && isTitleWord(tok) && vowelWord(tok)
         && !sequenceWord(tok)) return true;
     if (/^(?:Mc[A-Z][a-z]+|Super[A-Z][a-z]+|[A-Z][a-z]+Liga|HaAl)$/.test(tok)
@@ -1312,7 +1314,7 @@ const leagueRefuse = (text) => {
   if (leaguePhraseRefuse(text, true)) return true;
   if (honestLeague(text)) return false;
   const toks = codeTokens(text);
-  if (toks.some((t) => t.length === 2 && /^[A-Z]+$/.test(t)
+  if (toks.some((t) => t.length === 2 && /^[A-Za-z]+$/.test(t)
       && !LEAGUE_ABBREV.has(t.toLowerCase())
       && !LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
       && !LEAGUE_PARTICLES.has(t.toLowerCase())
@@ -2723,7 +2725,7 @@ const crossRowIdentityKeys = (rows) => {
           if (slot12Indexes.has(index)
               && ['narrative_summary', 'shortfall_reason',
                 'shortfallReason', 'reason'].includes(parent)
-              && /\b(?:s12|sl12|slot-?12|watsapp|whatsapp\w*|extern\w*|mint|dispatch|booking\s*code)\b/
+              && /\b(?:s12|sl-?12|slot-?12|watsapp|whatsapp\w*|wapp|wa only|extern\w*|mint|dispatch\w*|booking\s*codes?|lucky only|off board|never booked|unbookable|codeless|chat only|no code|link only)\b/
                 .test(v.toLowerCase())) {
             slot12Whole = true;
           }
@@ -2871,7 +2873,7 @@ const forbiddenIdentity = (slip) => {
       'home', 'away', 'club', 'player', 'name', 'unknown',
       'anonymous', 'placeholder', 'sample', 'example', 'dummy',
       'foobar', 'lorem', 'ipsum', 'testing', 'tbd', 'x', 'y', 'acme', 'tbc', 'unnamed', 'pending', 'opponent', 'host', 'visitor', 'none', 'blank', 'mocks', 'stubs', 'tests', 'demos']);
-    const genericSide = new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','testing','name']);
+    const genericSide = new Set(['team','side','player','club','home','away','host','visitor','opponent','acme','tbc','unnamed','pending','none','blank','to','be','confirmed','mock','stub','test','demo','mocks','stubs','tests','demos','trial','fake','unknown','anonymous','placeholder','sample','example','dummy','foobar','lorem','ipsum','acme','hosts','visitors','guest','guests','tba','anon','unnamed','pending','blank','opponent','testing','name','hosts','visitors','guest','guests','tba','announced','determined','anon','one','two','fc','united']);
     const fillerSide = (side) => {
       side = side.trim();
       if (fillerSides.has(side)) return true;
