@@ -414,9 +414,14 @@ class EnrichmentOwnerTest(unittest.TestCase):
         score_notes = [note for note in manifest["notes"]
                        if note.startswith("Score matrix record-only")]
         self.assertTrue(score_notes)
-        self.assertIn("853 import closure", score_notes[-1])
-        self.assertIn("917 unique names", score_notes[-1])
-        self.assertEqual(manifest["notes"][-1], score_notes[-1])
+        self.assertIn("852 import closure", score_notes[-1])
+        self.assertIn("916 unique names", score_notes[-1])
+        basket_notes = [note for note in manifest["notes"]
+                        if note.startswith("Basket link contract")]
+        self.assertTrue(basket_notes)
+        self.assertIn("853 import closure", basket_notes[-1])
+        self.assertIn("917 unique names", basket_notes[-1])
+        self.assertEqual(manifest["notes"][-1], basket_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
