@@ -575,3 +575,51 @@ class ReviewRound12(unittest.TestCase):
                           legs=[{}, {}])
         self.assertNotIn("TEST02",
                          f.render_featured12_html({"slips": [basket]}))
+
+    def test_round13_honest_clubs_and_known_field_escapes(self):
+        def leg(**over):
+            base = {"fixture": "KAA Gent v RSC Anderlecht",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "specifier": "1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick", "section": "featured12",
+                    "slot": 1, "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for fixture in ("KAA Gent v RSC Anderlecht",
+                        "1. FC Köln v 1. FSV Mainz 05",
+                        "Arsenal U21 v Chelsea U21"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(legs=[leg(fixture=fixture)])))
+        for data_tier in ("te-st09", "test 09", "xtest09", "test09x"):
+            with self.subTest(data_tier=data_tier):
+                text = render(row(legs=[leg(data_tier=data_tier)]))
+                self.assertNotIn("TEST09", text)
+                self.assertNotIn(data_tier, text)
+        for field in ("p_win", "raw_prob", "implied_probability",
+                      "confidence_calibrated", "p_model_pct",
+                      "weaker_engine_prob", "fair_odds", "coherence_gap",
+                      "story_strength", "data_completeness",
+                      "xg_sample_matches", "league_over15_rate",
+                      "repetition_rate", "historical_repetition_frequency"):
+            with self.subTest(field=field):
+                text = render(row(legs=[leg(**{field: 123456})]))
+                self.assertNotIn("TEST09", text)
+                self.assertNotIn("123456", text)
+        text = render(row(guidance={"bonus_adjusted_ev": 123456}))
+        self.assertNotIn("TEST09", text)
+        for over in ({"section": 123456},
+                     {"legs": [leg(event_id=123456)]}):
+            text = render(row(**over))
+            self.assertNotIn("TEST09", text)
+            self.assertNotIn("123456", text)

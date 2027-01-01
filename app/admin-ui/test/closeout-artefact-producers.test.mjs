@@ -836,3 +836,37 @@ test('review round 12 admin valid legs structural honest clubs', () => {
   assert.equal(produceBookingReceipts(mk([basket]), reloadRow).ok,
     false);
 });
+
+test('round13 admin honest clubs and known-field escapes', () => {
+  const leg = (over = {}) => ({ fixture: 'KAA Gent v RSC Anderlecht',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1', booking_reload_exact: true }];
+  for (const fixture of ['KAA Gent v RSC Anderlecht',
+      '1. FC Köln v 1. FSV Mainz 05', 'Arsenal U21 v Chelsea U21']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ fixture })] })]), reloadRow).ok, true, fixture);
+  }
+  for (const data_tier of ['te-st09', 'test 09', 'xtest09', 'test09x']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ data_tier })] })]), reloadRow).ok, false, data_tier);
+  }
+  for (const field of ['p_win', 'raw_prob', 'implied_probability',
+      'confidence_calibrated', 'p_model_pct', 'weaker_engine_prob',
+      'fair_odds', 'coherence_gap', 'story_strength', 'data_completeness',
+      'xg_sample_matches', 'league_over15_rate', 'repetition_rate',
+      'historical_repetition_frequency']) {
+    assert.equal(produceBookingReceipts(
+      mk([row({ legs: [leg({ [field]: 123456 })] })]), reloadRow).ok, false, field);
+  }
+  assert.equal(produceBookingReceipts(mk([row({
+    guidance: { bonus_adjusted_ev: 123456 } })]), reloadRow).ok, false);
+  assert.equal(produceBookingReceipts(mk([row({ section: 123456 })]),
+    reloadRow).ok, false);
+  assert.equal(produceBookingReceipts(
+    mk([row({ legs: [leg({ event_id: 123456 })] })]), reloadRow).ok, false);
+});

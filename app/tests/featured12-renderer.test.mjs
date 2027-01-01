@@ -1270,3 +1270,46 @@ test('review round 12 honest clubs valid legs structural', () => {
     ? bookedRow({ code: r.booking_code }) : r)).includes('ABC123'),
   false);
 });
+
+test('round13 honest clubs and known-field code or numeric escapes', () => {
+  const leg = (over = {}) => ({ fixture: 'KAA Gent v RSC Anderlecht',
+    market: 'Over 1.5', outcome: 'Over 1.5', specifier: '1.5',
+    bookie_odds: 1.8, odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const fixture of ['KAA Gent v RSC Anderlecht',
+      '1. FC Köln v 1. FSV Mainz 05', 'Arsenal U21 v Chelsea U21']) {
+    assert.equal(cleanFeatured12({ slips: [row({ legs: [leg({ fixture })] })] })
+      .slips[0].code, 'TEST09', fixture);
+    assert.ok(client({ legs: [leg({ fixture })] }).includes('TEST09'), fixture);
+  }
+  for (const data_tier of ['te-st09', 'test 09', 'xtest09', 'test09x']) {
+    assert.equal(cleanFeatured12({ slips: [row({ legs: [leg({ data_tier })] })] })
+      .slips[0].code, null, data_tier);
+    assert.equal(client({ legs: [leg({ data_tier })] }).includes('TEST09'),
+      false, data_tier);
+  }
+  assert.equal(client({ channel: 'test 09' }).includes('TEST09'), false);
+  for (const field of ['p_win', 'raw_prob', 'implied_probability',
+      'confidence_calibrated', 'p_model_pct', 'weaker_engine_prob',
+      'fair_odds', 'coherence_gap', 'story_strength', 'data_completeness',
+      'xg_sample_matches', 'league_over15_rate', 'repetition_rate',
+      'historical_repetition_frequency']) {
+    assert.equal(cleanFeatured12({ slips: [row({ legs: [leg({ [field]: 123456 })] })] })
+      .slips[0].code, null, field);
+    assert.equal(client({ legs: [leg({ [field]: 123456 })] })
+      .includes('TEST09'), false, field);
+  }
+  assert.equal(cleanFeatured12({ slips: [row({
+    guidance: { bonus_adjusted_ev: 123456 } })] }).slips[0].code, null);
+  assert.equal(client({ guidance: { bonus_adjusted_ev: 123456 } })
+    .includes('TEST09'), false);
+  for (const over of [{ section: 123456 },
+      { legs: [leg({ event_id: 123456 })] }]) {
+    assert.equal(cleanFeatured12({ slips: [row(over)] }).slips[0].code, null);
+    assert.equal(client(over).includes('TEST09'), false);
+  }
+});

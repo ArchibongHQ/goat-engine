@@ -296,7 +296,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv"}
+ "ain","al","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -320,7 +320,7 @@ def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
             if len(frag)>5 or len(joined)+len(frag)>6: continue
             nxt=joined+frag
             nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
-            nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]|[0-9]{2,4}",frag) else 0)
+            nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]{1,2}|[0-9]{2,4}",frag) else 0)
             nxt_exempt=exempt or (not unknown and (
                 (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
@@ -406,7 +406,7 @@ _CONTAINER_CTX={"legs":"leg","guidance":"guidance",
  "declared_partition":"freeArray"}
 _LEG_FREE={"fixture","market","outcome","selection","specifier",
  "home","away","league","target_outcome","reason"}
-_STRICT_FREE={"family","source","audit_status","audit_verdict",
+_STRICT_FREE={"family","source","channel","audit_status","audit_verdict",
  "evidence_verdict","provider","bookmaker","xg_source",
  "sharp_source","level","arbiter_winner","arbiter_reason",
  "bonus_adjusted_ev","presentation_html","shortfall_reason",
@@ -556,6 +556,24 @@ def _structural_refuse(slip):
                             any(c.isdigit() for c in folded)
                             or folded not in honest_upper):
                         return True
+                    compact=re.sub(r"[^A-Z0-9]","",folded)
+                    if 6<=len(compact)<=8 and any(c.isdigit() for c in compact) \
+                            and any(c.isalpha() for c in compact) and parent not in (
+                            "declared_partition","partition","outcomes","markets") and k not in (
+                            "fixture","market","outcome","selection",
+                            "shortfall_reason","shortfallReason",
+                            "presentation_html","home","away","league",
+                            "reason","target_outcome","target_market",
+                            "event_id","eventId","sharp_captured_at",
+                            "captured_at","kickoff_iso","kickoff_wat",
+                            "board_date","date","generation_id","generationId"):
+                        return True
+                if k=="section" and x is not None \
+                        and not isinstance(x,str):
+                    return True
+                if k in ("event_id","eventId") and x is not None \
+                        and not isinstance(x,str):
+                    return True
                 if k in ("event_id","eventId") and isinstance(x,str) \
                         and x and not re.fullmatch(r"sr:match:\d+",x) \
                         and not re.fullmatch(r"[a-z]{1,3}\d+",x):
@@ -572,6 +590,17 @@ def _structural_refuse(slip):
                             r"\uab70-\uabbf\u1400-\u167f\u2fff-\uffff]",x):
                     return True
                 if isinstance(x,(int,float)) and not isinstance(x,bool):
+                    if x!=x or abs(x)>=100000: return True
+                    if k in ("p_win","raw_prob","implied_probability",
+                             "confidence_calibrated","p_model_pct",
+                             "weaker_engine_prob","coherence_gap",
+                             "story_strength","data_completeness",
+                             "league_over15_rate","repetition_rate",
+                             "historical_repetition_frequency") \
+                            and (x<0 or x>100): return True
+                    if k=="fair_odds" and (x<0 or x>1000): return True
+                    if isinstance(k,str) and k.endswith("_ev") \
+                            and abs(x)>10: return True
                     if k in ("combined_odds","combinedOdds") \
                             and x>10000: return True
                     if k in ("odds","bookie_odds") and x>1000:
@@ -844,7 +873,7 @@ def _code_shaped_text(v,reason=False,leg=False):
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3} [A-Za-z0-9]{3}(?![A-Za-z0-9])",t):
         return True
     for tok in re.findall(r"[A-Za-z0-9]+[ _/][A-Za-z0-9]+",t):
-        if len(re.sub(r"[ _/]","",tok))==6 and re.sub(r"[ _/]","",tok).lower() not in ("drawno","homeor","ordraw","alahli","ahlial","betbet","drawal","noahli","asroma","rclens","ognice","aldraw","ahlino") and not tok.lower().startswith(("pool","legs","never","padded","lawful","strict")) and not any(part in ("v","vs") for part in re.split(r"[ _/]",tok.lower())):
+        if len(re.sub(r"[ _/]","",tok))==6 and re.sub(r"[ _/]","",tok).lower() not in ("drawno","homeor","ordraw","alahli","ahlial","betbet","drawal","noahli","asroma","rclens","ognice","aldraw","ahlino","fckoln") and not tok.lower().startswith(("pool","legs","never","padded","lawful","strict")) and not any(part in ("v","vs") for part in re.split(r"[ _/]",tok.lower())):
             return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
