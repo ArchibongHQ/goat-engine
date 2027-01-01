@@ -80,7 +80,12 @@ PROOF_EVENTS = [{
     "xg": {side: {"xgf": 1.62, "xga": 1.08, "src": "google_ai",
                   "kind": "proxy", "weight": 0.5,
                   "measured": False}
-           for side in ("home", "away")}}]
+           for side in ("home", "away")}},
+    {"eventId": "sr:breach", "home": "Other FC", "away": "Breach FC",
+     "xg": {side: {"xgf": 1.40, "xga": 1.10, "src": "google_ai",
+                   "kind": "proxy", "weight": 0.5,
+                   "measured": False}
+            for side in ("home", "away")}}]
 
 
 def census_with_proof(**kwargs):
