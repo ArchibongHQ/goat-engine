@@ -133,6 +133,27 @@ class ProducerTest(unittest.TestCase):
         self.assertEqual(len(doc["codes"]), 63)
 
 
+    def test_06b_preserved_forged_fields_refuse(self):
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN,
+                       "codes": {"Feeling Lucky": "ABC123"},
+                       "slips": []}, fh)
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.produce()
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"codes": {}, "slips": []}, fh)
+        with self.assertRaises(emit_delivery.EmitRefused):
+            self.produce()
+
+    def test_06c_symlinked_run_folder_refuses(self):
+        link = os.path.join(self.dir, "link")
+        os.symlink(self.dir, link)
+        with self.assertRaises(emit_delivery.EmitRefused):
+            emit_delivery.produce_codes(
+                link, board_date=DATE, generation_id=GEN,
+                emit_doc=emit_doc(), booked_rows=booked_rows())
+
+
 class DeliveryCallerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

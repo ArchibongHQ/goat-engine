@@ -19,6 +19,8 @@ because one aggregate basket code would be a false claim.
 import json
 import math
 import os
+import re
+import stat
 
 import board_emit63
 import board_owner_freeze
@@ -201,18 +203,104 @@ def build_codes_document(*, board_date, generation_id, emit_doc,
             "reason": entry.get("reason"),
             "leg_count": row["leg_count"]})
     doc = {}
-    if isinstance(existing, dict):
-        if existing.get("generation_id") not in (
-                None, generation_id):
+    if isinstance(existing, dict) and existing:
+        if existing.get("generation_id") != generation_id:
             _refuse("existing codes generation mismatch; "
                     "emit refused")
-        doc = {key: value for key, value in existing.items()
-               if key not in ("rows", "codes", "generation_id",
-                              "date")}
+        # Allowlist only. Stale or forged fields never ride into
+        # the current generation beside clean 63 rows.
+        keep = ("slips", "booking_manifest", "drop_summary",
+                "drops", "fixture_universe_event_ids",
+                "generated_at_utc")
+        doc = {key: existing[key] for key in keep
+               if key in existing}
         if isinstance(existing.get("codes"), dict):
             doc["codes_map"] = existing["codes"]
+        elif "codes" in existing and not isinstance(
+                existing["codes"], list):
+            _refuse("existing codes map malformed; emit refused")
+        booked_codes = {row["code"] for row in out_rows
+                        if row.get("code")}
+        folded = re.sub(r"[^a-z]", "", json.dumps(
+            doc, ensure_ascii=False, default=str).lower())
+        if "feelinglucky" in folded:
+            _refuse("preserved codes carry Feeling Lucky; "
+                    "emit refused")
+        slips = doc.get("slips")
+        if slips is not None and (
+                not isinstance(slips, list) or any(
+                    not isinstance(slip, dict)
+                    or (slip.get("code")
+                        and slip["code"] not in booked_codes)
+                    for slip in slips)):
+            _refuse("preserved slips disagree with booked rows; "
+                    "emit refused")
+        codes_map = doc.get("codes_map")
+        if codes_map is not None and any(
+                not isinstance(key, str)
+                or not isinstance(value, str)
+                or (value and value not in booked_codes)
+                for key, value in codes_map.items()):
+            _refuse("preserved codes map disagrees with booked "
+                    "rows; emit refused")
     doc.update({"date": board_date, "generation_id": generation_id,
                 "rows": out_rows, "codes": codes})
+    return doc
+
+
+MAX_ARTEFACT_BYTES = 64 * 1024 * 1024
+
+
+def _run_dir_ok(run_dir):
+    if not isinstance(run_dir, str) or not run_dir.strip() \
+            or "\x00" in run_dir or os.path.islink(run_dir):
+        _refuse("run folder malformed or symlink; refused")
+
+
+def _strict_object(pairs):
+    doc = {}
+    for key, value in pairs:
+        if key in doc:
+            raise ValueError("duplicate key")
+        doc[key] = value
+    return doc
+
+
+def _strict_load(run_dir, name, label):
+    _run_dir_ok(run_dir)
+    path = os.path.join(run_dir, name)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW
+                     | os.O_NONBLOCK)
+    except OSError:
+        _refuse("%s absent or unsafe; refused" % label)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) \
+                or info.st_size > MAX_ARTEFACT_BYTES:
+            _refuse("%s malformed; refused" % label)
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fd, 1048576)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_ARTEFACT_BYTES:
+                _refuse("%s oversized; refused" % label)
+            chunks.append(chunk)
+    except EmitRefused:
+        raise
+    except OSError:
+        _refuse("%s unreadable; refused" % label)
+    finally:
+        os.close(fd)
+    try:
+        doc = json.loads(b"".join(chunks).decode("utf-8"),
+                         object_pairs_hook=_strict_object)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        _refuse("%s unreadable; refused" % label)
+    if not isinstance(doc, dict):
+        _refuse("%s malformed; refused" % label)
     return doc
 
 
@@ -224,16 +312,12 @@ def produce_codes(run_dir, *, board_date, generation_id, emit_doc,
     The legacy codes map and slips list survive beside the new
     rows and 63-entry codes list. Returns the written document.
     """
+    _run_dir_ok(str(run_dir))
     path = os.path.join(str(run_dir), "codes.json")
     existing = None
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                existing = json.load(fh)
-        except (OSError, ValueError):
-            _refuse("existing codes unreadable; emit refused")
-        if not isinstance(existing, dict):
-            _refuse("existing codes malformed; emit refused")
+    if os.path.lexists(path):
+        existing = _strict_load(str(run_dir), "codes.json",
+                                "existing codes")
     doc = build_codes_document(
         board_date=board_date, generation_id=generation_id,
         emit_doc=emit_doc, booked_rows=booked_rows,
@@ -243,16 +327,7 @@ def produce_codes(run_dir, *, board_date, generation_id, emit_doc,
 
 
 def _load_json(run_dir, name, label):
-    path = os.path.join(str(run_dir), name)
-    try:
-        with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError):
-        _refuse("%s absent or unreadable; delivery refused"
-                % label)
-    if not isinstance(doc, dict):
-        _refuse("%s malformed; delivery refused" % label)
-    return doc
+    return _strict_load(str(run_dir), name, label)
 
 
 def sequence_proof(run_dir, board_date, generation_id,
@@ -269,10 +344,16 @@ def sequence_proof(run_dir, board_date, generation_id,
             or len(codes["codes"]) != 63):
         _refuse("codes emit is not the 63-row generation shape; "
                 "delivery refused")
+    _run_dir_ok(str(run_dir))
     report = os.path.join(str(run_dir), "report.html")
-    if not os.path.isfile(report) \
-            or os.path.getsize(report) == 0:
+    try:
+        info = os.lstat(report)
+    except OSError:
         _refuse("final report absent; delivery refused")
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0 \
+            or info.st_size > MAX_ARTEFACT_BYTES:
+        _refuse("final report absent or unsafe; "
+                "delivery refused")
     checklist = _load_json(run_dir, "checklist.json", "checklist")
     if checklist.get("generation_id") != generation_id:
         _refuse("checklist generation mismatch; "
