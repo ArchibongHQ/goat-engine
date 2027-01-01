@@ -1586,3 +1586,22 @@ test('round35 digit scripts boolean link clubs fair receipts', () => {
   assert.equal(ok(row({ legs: [leg({
     narrative_summary: 'fair value today' })] })), true);
 });
+
+test('round36 alias specifier hostile honest prose receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  assert.equal(ok(row({ bookingCode: 'ab12' })), false);
+  assert.equal(ok(row({ legs: [leg({ specifier: 'ab',
+    outcome: 'Over 12' })] })), false);
+  assert.equal(ok(row({ family: NaN })), false);
+  assert.equal(ok(row({ family: new Date(0) })), false);
+  assert.equal(ok(row({ legs: [leg({
+    narrative_summary: 'season 2026-2027 form' })] })), true);
+});

@@ -300,7 +300,7 @@ const foldConfusables=(v)=>String(v).normalize('NFKC').normalize('NFD').replace(
    editWithinCache.set(key, result);
    return result;
  };
- const FRAGMENT_HONEST=new Set(['pool','at','live','left','legs','only','three','today','never','below','joint','floor','odds','value','strict','lawful','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich','over','under','draw','home','away','both','team','half','first','second','clean','sheet','goals','score','match','winner','totals','halves','result','cards','corners','handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair','versus','with','from','into','this','that','will','been','have','more','than','then','when','what','your','as','roma','rc','lens','og','nice','ain','fc','ac','sv','cd','us','az','real','west','ham','vale','york','city','town','bury','elche','eibar','inter','milan','aston','villa','leeds','barca','betis','porto','lecce','genoa','parma','como','pisa','bari','lazio','monza','hull','luton','stoke','derby','ross','dundee','st','mirren','county','albion','gent','koln','ajax','ahli','mainz','genk','sofia','ahly','lech','nassr','zenit','legia','bodo','glimt','molde','young','boys','basel','rapid','wien','salzburg','celta','vigo','girona','brest','reims','paok','aris','brann','paris','laval','jong','man','shots','on','super','lig','hove','saint','teams','to','time','full','nil','win','miami','new','red','bulls','san','jose','timbers','salt','lake','rapids','union','wanderers','athletic','rovers']);
+ const FRAGMENT_HONEST=new Set(['pool','at','live','left','legs','only','three','today','never','below','joint','floor','odds','value','strict','lawful','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich','over','under','draw','home','away','both','team','half','first','second','clean','sheet','goals','score','match','winner','totals','halves','result','cards','corners','handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against','versus','with','from','into','this','that','will','been','have','more','than','then','when','what','your','as','roma','rc','lens','og','nice','ain','fc','ac','sv','cd','us','az','real','west','ham','vale','york','city','town','bury','elche','eibar','inter','milan','aston','villa','leeds','barca','betis','porto','lecce','genoa','parma','como','pisa','bari','lazio','monza','hull','luton','stoke','derby','ross','dundee','st','mirren','county','albion','gent','koln','ajax','ahli','mainz','genk','sofia','ahly','lech','nassr','zenit','legia','bodo','glimt','molde','young','boys','basel','rapid','wien','salzburg','celta','vigo','girona','brest','reims','paok','aris','brann','paris','laval','jong','man','shots','on','super','lig','hove','saint','teams','to','time','full','nil','win','miami','new','red','bulls','san','jose','timbers','salt','lake','rapids','union','wanderers','athletic','rovers']);
  // Identity matching by subsequence: an ordinary word between
  // fragments does not break the join, so feel today ing lucky and
  // whats value app still refuse. Words are capped before scanning.
@@ -420,7 +420,7 @@ const foldConfusables=(v)=>String(v).normalize('NFKC').normalize('NFD').replace(
    'identity', 'completeness', 'strength', 'fotmob', 'totals',
    'league', 'senior', 'junior', 'signed', 'halves', 'winner',
    'reason', 'family', 'final', 'other', 'active', 'weakly',
-   'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1', 'season']);
+   'result', 'second', 'exceed', 'demand', 'supply', 'rushes', 'zvezda', 'poznan', 'alert1', 'season', 'sheets']);
  const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', 'available',
   'judgement', 'calibration', 'multiplicative', 'pinnacle', 'supported',
   'arbiter', 'guidance', 'booking', 'identity', 'completeness',
@@ -438,7 +438,7 @@ const foldConfusables=(v)=>String(v).normalize('NFKC').normalize('NFD').replace(
   'event', 'mismatch', 'specifier', 'target', 'partition',
   'incomplete', 'undeclared', 'inactive', 'timestamp', 'kickoff',
   'after', 'stale', 'bookmaker', 'historical', 'repetition', 'relegation', 'battle', 'champions',
-  'league', 'race', 'record', 'approved', 'qualified', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible', 'fixture', 'ambiguous', 'found', 'nashville', 'philadelphia', 'colorado', 'earthquakes', 'portland', 'percent', 'stepped',
+  'league', 'race', 'record', 'approved', 'qualified', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'against', 'shown', 'eligible', 'fixture', 'ambiguous', 'found', 'nashville', 'philadelphia', 'colorado', 'earthquakes', 'portland', 'percent', 'stepped',
   'required', 'otherwise', 'publicly', 'available', 'motivation',
   'combined', 'expected', 'judgement', 'calibration', 'pending']);
 const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
@@ -618,7 +618,8 @@ const digitSequenceLawful = (match, field) => {
     if (['0', '00', '25', '5', '50', '75'].includes(frac)
         && (whole.length <= 2 || (whole === '100'
           && (frac === '0' || frac === '00')))) return true;
-    return !struct && whole.length === 1 && frac.length === 2;
+    return !struct && ((whole.length === 1 && frac.length === 2)
+      || (whole === '0' && frac.length === 3));
   }
   if (struct) {
     if (['fixture', 'home', 'away', 'league'].includes(field)
@@ -636,6 +637,10 @@ const digitSequenceLawful = (match, field) => {
   }
   if (total < 4) return chunks.every((c) => c.length === 1);
   if (/^\d{4}-\d{2}(-\d{2})?$/.test(match)) return true;
+  if (/^\d{4}-\d{4}$/.test(match)) return true;
+  if (/^\d{4}\/\d{2}\/\d{2}$/.test(match)) return true;
+  if (/^\d{2}-\d{2}-\d{4}$/.test(match)) return true;
+  if (/^\d+\.\d+\s*-\s*\d+\.\d+$/.test(match)) return true;
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(match)) return true;
   if (/^\d+\.\d+-\d+\.\d+$/.test(match)) return true;
   if (new Set(chunks).size === 1 && [':', '/', '-'].includes(chunks[0])
@@ -648,6 +653,8 @@ const digitSequenceCode = (text, field) => {
   let folded = foldConfusables(String(text));
   if (!LEG_STRUCT_FIELDS.has(field)) {
     folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
+    folded = folded.replace(/\b[WDL]\d\b/g, ' odds ')
+      .replace(/\b\d+\s+wins\s+from\s+\d+\b/gi, ' odds ');
   }
   return [...folded.matchAll(/(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~'|\\]+\s*\d+)+(?![A-Za-z0-9])/g)]
     .some((m) => !digitSequenceLawful(m[0], field));
@@ -656,6 +663,8 @@ const scrubDigitSequences = (text, field) => {
   let folded = foldConfusables(String(text));
   if (!LEG_STRUCT_FIELDS.has(field)) {
     folded = folded.replace(/\b\d+(?:\.\d+)?\s*(?:%|percent\b)/gi, ' odds ');
+    folded = folded.replace(/\b[WDL]\d\b/g, ' odds ')
+      .replace(/\b\d+\s+wins\s+from\s+\d+\b/gi, ' odds ');
   }
   return folded.replace(/(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~'|\\]+\s*\d+)+(?![A-Za-z0-9])/g,
     (m) => (digitSequenceLawful(m, field) ? ' odds ' : m));
@@ -867,7 +876,20 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
   'devig_method', 'literal_tier', 'sharp_reason',
   'shortfall_reason', 'date', 'board_date', 'home', 'away',
    'shortfallReason', 'shortfall', 'kickoff', 'kickoff_iso', 'kickoff_wat']);
- const classifyCodeRefuse = (slip, rowCode) => {
+ const hasHostileValue = (v, depth = 0) => {
+  if (typeof v === 'number') return !Number.isFinite(v);
+  if (typeof v === 'bigint' || typeof v === 'function'
+      || typeof v === 'symbol') return true;
+  if (!v || typeof v !== 'object') return false;
+  if (v instanceof Date) return true;
+  if (depth > 20) return true;
+  if (Object.getOwnPropertySymbols(v).length) return true;
+  return Object.keys(v).some((k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    return d && 'value' in d && hasHostileValue(d.value, depth + 1);
+  });
+};
+const classifyCodeRefuse = (slip, rowCode) => {
    const unknownToks = [];
    const freeTexts = [];
    let nodes = 0;
@@ -902,6 +924,9 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
               || codeTokens(x).some((tok) => tok.length >= 6
                 && /\d/.test(tok) && /[A-Z]/.test(tok)))) return true;
         const known0 = KNOWN_BY_CTX[ctx];
+        if (['bookingCode', 'booking_code_alias', 'alias_code'].includes(k)
+            && x !== null && x !== undefined && x !== ''
+            && x !== rowCode) return true;
         const shortToks = typeof x === 'string' ? codeTokens(x) : [];
         const shortVal = (typeof x === 'boolean'
             && (STRICT_FREE.has(k) || !known0 || !known0.has(k)))
@@ -1026,6 +1051,8 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
      if (toks.length > 200) return true;
     for (let ti = 0; ti < toks.length; ti++) {
       const tok = toks[ti];
+      if (entry.field === 'specifier' && /^[A-Za-z]+$/.test(tok)
+          && tok !== 'odds') return true;
       const ordinal = /^(\d+)(st|nd|rd|th)$/i.exec(tok);
       if (LEG_STRUCT_FIELDS.has(entry.field) && ordinal
           && Number(ordinal[1]) > 4) return true;
@@ -1052,7 +1079,8 @@ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
           && !(Number(tok) >= 13 && Number(tok) <= 24 && ti > 0
             && toks[ti - 1].toLowerCase() === 'under')) return true;
     }
-    if (toks.length === 1 && entry.field !== 'specifier'
+    if (toks.length === 1 && !(entry.field === 'specifier'
+        && (/^\d+$/.test(toks[0]) || toks[0] === 'odds'))
         && toks[0].length >= 1 && toks[0].length <= 5
         && !FRAGMENT_WORDS.has(toks[0].toLowerCase())
         && !HONEST_LONG.has(toks[0].toLowerCase())
@@ -1137,10 +1165,11 @@ const bookingCodesRefuse = (slip, rowCode) => {
   if(wholeCodeIn(safeToks,null,false,!reason)||splitCodeIn(safeToks,null,false,!reason))return null;
   return v.trim()||null;
  };
- let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'TEST99'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'TEST99'}}})}catch{slips=[]}
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,256).map(x=>{try{if(x&&typeof x==='object'&&(hasHostileValue(x)||Object.keys(x).length>100||(()=>{const d=Object.getOwnPropertyDescriptor(x,'guidance');return d&&d.value&&typeof d.value==='object'&&Object.keys(d.value).length>50})()))return{key:x.key??x.category,note:'TEST99'};return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'TEST99'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
+ const forgedBoard=slips.some(x=>x&&typeof x==='object'&&((x.key==='slot12_pending_category'&&(x.booking_code||x.code||['BOOKED','SHORT_SHIPPED'].includes(x.status)))));
  const dupKeys=new Set();const firstByKey={};
  for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??x.name)){const dk=(()=>{const nk=defs.find(d=>d[1]===x.name)?.[0];const raw=x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??nk;return typeof raw==='string'?raw.toLowerCase().replace(/^featured12[:_]/,''):raw})();if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
@@ -1155,7 +1184,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
    const name=defs[idx][1];
    if(s.key==='slot12_pending_category')return slot12;
    const unavailable='<div class="card featured-slip"><b>'+esc(name)+'</b> <small>Unavailable. No code.</small></div>';
-   if(overCap||dupKeys.has(s.key))return unavailable;
+   if(forgedBoard||overCap||dupKeys.has(s.key))return unavailable;
    if(s.name!==undefined&&s.name!==null&&s.name!==name)return unavailable;
    if(s.rowId!==undefined&&s.rowId!==null&&s.rowId!=='featured12_'+s.key)return unavailable;
    if(s.row_id!==undefined&&s.row_id!==null&&s.row_id!=='featured12_'+s.key)return unavailable;

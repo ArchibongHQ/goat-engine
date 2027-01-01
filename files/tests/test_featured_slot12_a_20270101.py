@@ -1678,3 +1678,52 @@ class ReviewRound12(unittest.TestCase):
                 {"legs": [leg(is_senior=True, thin_data=False)]}):
             with self.subTest(patch=patch):
                 self.assertIn("TEST09", render(row(**patch)))
+
+    def test_round36_alias_specifier_duplicate_honest_prose(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"bookingCode": "ab12"}, {"bookingCode": "a"},
+                {"bookingCode": "1234"}, {"bookingCode": 1234},
+                {"legs": [leg(specifier="ab", outcome="Over 12")]},
+                {"legs": [leg(specifier="over", outcome="Over 12")]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        slot = {"key": "slot12_pending_category",
+                "name": "Featured Slot 12",
+                "row_id": "featured12_slot12_pending_category",
+                "section": "featured12", "slot": 12,
+                "source_key": "slot12_pending_category",
+                "type": "named_exception", "status": "BOOKED",
+                "booking_code": "TEST09", "legs": []}
+        self.assertNotIn("TEST09", f.render_featured12_html(
+            {"slips": [row(), slot]}))
+        for value in ("season 2026-2027 form",
+                      "date 2027/01/01 today",
+                      "date 01-01-2027 today",
+                      "range 1.5 - 2.5 today",
+                      "form W3 D1 L1 today",
+                      "form 3 wins from 5 today",
+                      "clean sheets 3/5 today",
+                      "probability 0.625 today",
+                      "expected goals 1.25 against 0.85 today"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(narrative_summary=value)])))

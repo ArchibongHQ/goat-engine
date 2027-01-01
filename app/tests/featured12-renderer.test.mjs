@@ -2284,3 +2284,45 @@ test('round35 digit scripts boolean link clubs fair', () => {
     assert.equal(client(patch), true, JSON.stringify(patch));
   }
 });
+
+test('round36 alias specifier duplicate hostile honest prose', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [
+      { bookingCode: 'ab12' }, { bookingCode: 'a' },
+      { bookingCode: '1234' }, { bookingCode: 1234 },
+      { legs: [leg({ specifier: 'ab', outcome: 'Over 12' })] },
+      { legs: [leg({ specifier: 'over', outcome: 'Over 12' })] },
+      { family: NaN }, { family: Infinity },
+      { family: new Date(0) },
+      { [Symbol('x')]: 'ab12' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  const slot = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12', status: 'BOOKED', code: 'TEST09',
+    booking_code: 'TEST09', legs: [] };
+  assert.equal(cleanFeatured12({ slips: [row(), slot] }).slips[0].code,
+    null);
+  assert.equal(clientCards([bookedRow({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', code: 'TEST09', legs: [leg()] }),
+    slot]).includes('TEST09'), false);
+  for (const value of ['season 2026-2027 form',
+      'date 2027/01/01 today', 'date 01-01-2027 today',
+      'range 1.5 - 2.5 today', 'form W3 D1 L1 today',
+      'form 3 wins from 5 today', 'clean sheets 3/5 today',
+      'probability 0.625 today',
+      'expected goals 1.25 against 0.85 today']) {
+    assert.equal(served(row({ legs: [leg({ narrative_summary: value })] })),
+      'TEST09', value);
+    assert.equal(client({ legs: [leg({ narrative_summary: value })] }),
+      true, value);
+  }
+});

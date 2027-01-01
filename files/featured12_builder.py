@@ -169,9 +169,9 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "title","event","mismatch","specifier","target","partition",
  "incomplete","undeclared","inactive","timestamp","kickoff",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
- "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
+ "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -311,7 +311,7 @@ _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "identity","completeness","strength","fotmob","totals","league",
  "senior","junior","signed","halves","winner","reason","family",
  "final","other","active","weakly","result","second","exceed",
- "demand","supply","rushes","zvezda","poznan","alert1","season"}
+ "demand","supply","rushes","zvezda","poznan","alert1","season","sheets"}
 _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "cd","us","az","st","ain"})|{"no","bet","yes","btts","final",
  "signed","league","senior","other","or","active","weakly","result",
@@ -537,7 +537,8 @@ def _digit_sequence_lawful(match,field):
                 len(whole)<=2 or (whole=="100"
                                   and frac in ("0","00"))):
             return True
-        return not struct and len(whole)==1 and len(frac)==2
+        return not struct and ((len(whole)==1 and len(frac)==2)
+            or (whole=="0" and len(frac)==3))
     if struct:
         if field in ("fixture","home","away","league") \
                 and len(chunks)==1 and chunks[0]==":" \
@@ -556,6 +557,11 @@ def _digit_sequence_lawful(match,field):
     if total<4:
         return all(len(c)==1 for c in chunks)
     if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?",match): return True
+    if re.fullmatch(r"\d{4}-\d{4}",match): return True
+    if re.fullmatch(r"\d{4}/\d{2}/\d{2}",match): return True
+    if re.fullmatch(r"\d{2}-\d{2}-\d{4}",match): return True
+    if re.fullmatch(r"\d+\.\d+\s*-\s*\d+\.\d+",match): return True
+    if re.fullmatch(r"0\.\d{3}",match): return True
     if re.fullmatch(r"\d{2}/\d{2}/\d{4}",match): return True
     if re.fullmatch(r"\d+\.\d+-\d+\.\d+",match): return True
     if len(set(chunks))==1 and chunks[0] in (":","/","-") \
@@ -580,6 +586,9 @@ def _scrub_digit_sequences(text,field):
     folded=_fold_confusables(str(text))
     if field not in _LEG_STRUCT_FIELDS:
         folded=re.sub(r"\b\d+(?:\.\d+)?\s*(?:%|percent\b)",
+                      " odds ",folded,flags=re.I)
+        folded=re.sub(r"\b[WDL]\d\b"," odds ",folded)
+        folded=re.sub(r"\b\d+\s+wins\s+from\s+\d+\b",
                       " odds ",folded,flags=re.I)
     return re.sub(
         r"(?<![A-Za-z0-9])\d+(?:\s*[.,:;/_+\-=~\'|\\]+\s*\d+)+(?![A-Za-z0-9])",
@@ -976,6 +985,8 @@ def _classify_code_refuse(slip):
         toks=_code_tokens(text)
         if len(toks)>200: return True
         for _i,tok in enumerate(toks):
+            if field=="specifier" and tok.isalpha() and tok!="odds":
+                return True
             if field in _LEG_STRUCT_FIELDS and re.fullmatch(
                     r"(\d+)(st|nd|rd|th)",tok,re.I) and int(
                     re.fullmatch(r"(\d+)(st|nd|rd|th)",tok,re.I)
@@ -984,6 +995,8 @@ def _classify_code_refuse(slip):
             if any(c.isalpha() for c in tok) \
                     and any(c.isdigit() for c in tok) \
                     and tok.lower()!="alert1" \
+                    and not (not is_leg and re.fullmatch(
+                        r"[WDL]\d",tok)) \
                     and not re.fullmatch(
                         r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
                         r"|1[xX]2|1[xX]|[xX]2",tok,re.I) \
@@ -1013,7 +1026,9 @@ def _classify_code_refuse(slip):
                     and not (13<=int(tok)<=24 and _i>0
                              and toks[_i-1].lower()=="under"):
                 return True
-        if len(toks)==1 and field!="specifier" \
+        if len(toks)==1 and not (
+                field=="specifier" and (toks[0].isdigit()
+                                       or toks[0]=="odds")) \
                 and 1<=len(toks[0])<=5 \
                 and toks[0].lower() not in _FRAGMENT_WORDS \
                 and toks[0].lower() not in _HONEST_LONG \
@@ -1282,6 +1297,9 @@ def _forbidden_identity(slip,kind="feeling"):
                 and _forbidden_text(reason_text))):
         return True
     row_code=slip.get("booking_code") or slip.get("code")
+    for k in ("bookingCode","booking_code_alias","alias_code"):
+        if k in slip and slip.get(k) not in (None,"",row_code):
+            return True
     for k in ("link","href","url","loadUrl","load_url","loadURL",
               "shareCode","share_code","sportybet_link",
               "sportyBetLink","sportybetLink","booking_link",
@@ -2044,6 +2062,11 @@ def render_featured12_html(board):
                 '<p>Unavailable. No code.</p></section>')
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen_keys=set(); dup_keys=_duplicate_disagree_keys(slips)
+    forged_board=any(isinstance(x,dict) and (
+            x.get("key")=="slot12_pending_category" and (
+                x.get("booking_code") or x.get("code")
+                or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
+        for x in slips)
     for slip in slips:
         if isinstance(slip,dict) and slip.get("key") in SLOT:
             if slip["key"] in seen_keys: continue
@@ -2052,7 +2075,10 @@ def render_featured12_html(board):
                 or _identity_conflict(slip):
             # Hard render refusal: allowlist only, omitted entirely.
             continue
-        if slip.get("key") in dup_keys:
+        if forged_board:
+            slip=_refuse_row(dict(slip),
+              "forged featured row, refused")
+        elif slip.get("key") in dup_keys:
             slip=_refuse_row(dict(slip),
               "duplicate featured row, refused")
         elif _is_named_exception_row(slip):
@@ -2110,6 +2136,11 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     seen_keys=set()
+    forged_board=any(isinstance(x,dict) and (
+            x.get("key")=="slot12_pending_category" and (
+                x.get("booking_code") or x.get("code")
+                or x.get("status") in ("BOOKED","SHORT_SHIPPED")))
+        for x in result.get("slips") or [])
     dup_keys=_duplicate_disagree_keys(result.get("slips") or [])
     for slip in result.get("slips") or []:
         if not isinstance(slip,dict):
@@ -2119,6 +2150,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
                 _refuse_row(slip,"duplicate featured row, first row wins")
                 continue
             seen_keys.add(slip["key"])
+        if forged_board:
+            _refuse_row(slip,"forged featured row, refused")
+            continue
         if slip.get("key") in dup_keys:
             _refuse_row(slip,"duplicate featured row, refused")
             continue
