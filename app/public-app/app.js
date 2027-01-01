@@ -166,7 +166,7 @@ function featured12Cards(featured){
  // and pieces used, so four-way, six-way and filler
  // separated splits refuse the same way pairs and triples
  // do, and a long fragment list cannot make it slow.
- const fragmentSequenceClaim = (fragments) => {
+ const fragmentSequenceClaimOrdered = (fragments) => {
    const collapsed = fragments.map(collapseRepeats);
    return IDENTITY_TARGETS_COLLAPSED.some((target) => {
      let states = new Set(['0,0,0']);
@@ -197,11 +197,14 @@ function featured12Cards(featured){
      return false;
    });
  };
+ const fragmentSequenceClaim = (fragments) =>
+   fragmentSequenceClaimOrdered(fragments)
+   || fragmentSequenceClaimOrdered([...fragments].reverse());
  // Row keys whose fragments join to a target in order.
  // Same bounded programming, carrying the union of rows in
  // every witness reaching each state, so every row
  // carrying a piece of a cross-row split is marked.
- const fragmentSequenceRows = (fragments) => {
+ const fragmentSequenceRowsOrdered = (fragments) => {
    const marked = new Set();
    for (const target of IDENTITY_TARGETS_COLLAPSED) {
      let states = new Map([['0,0,0', new Set()]]);
@@ -239,14 +242,19 @@ function featured12Cards(featured){
    }
    return marked;
  };
+ const fragmentSequenceRows = (fragments) => new Set([
+   ...fragmentSequenceRowsOrdered(fragments),
+   ...fragmentSequenceRowsOrdered([...fragments].reverse())]);
  const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
+  let overCap = false;
   const collect = (v, depth = 0, parent = null) => {
-    if (depth > 20 || fragments.length > 200) return;
+    if (depth > 20 || overCap) return;
     if (typeof v === 'string') {
       for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
         if (isIdentityFragment(w.toLowerCase())) {
+          if (fragments.length >= 200) { overCap = true; return; }
           fragments.push(w.toLowerCase());
         }
       }
@@ -266,13 +274,18 @@ function featured12Cards(featured){
     }
   };
   collect(slip);
-  return fragments.some((a, i) => fragments.slice(i + 1)
+  if (overCap) return true;
+  const unique = [...new Set(fragments)];
+  return unique.some((w) => fragments.filter((x) => x === w).length > 1
+      && fragmentPairClaim(w, w))
+    || unique.some((a, i) => unique.slice(i + 1)
       .some((b) => fragmentPairClaim(a, b)))
     || fragmentSequenceClaim(fragments);
 };
 
 const crossRowIdentityKeys = (rows) => {
   const fragments = [];
+  let overCap = false;
   (rows || []).forEach((slip, index) => {
     if (!slip || typeof slip !== 'object') return;
     const key = slip.key ?? slip.category;
@@ -280,10 +293,13 @@ const crossRowIdentityKeys = (rows) => {
       && !slip.booking_code && !slip.code
       && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)) return;
     const collect = (v, depth = 0, parent = null) => {
-      if (depth > 20 || fragments.length > 2000) return;
+      if (depth > 20 || overCap) return;
       if (typeof v === 'string') {
         for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
           if (isIdentityFragment(w.toLowerCase())) {
+            if (fragments.length >= 2000) {
+              overCap = true; return;
+            }
             fragments.push([w.toLowerCase(), index,
               typeof key === 'string'
                 ? key.toLowerCase().replace(/^featured12[:_]/, '')
@@ -308,14 +324,38 @@ const crossRowIdentityKeys = (rows) => {
     };
     collect(slip);
   });
+  if (overCap) {
+    return new Set((rows || []).filter((slip) => slip
+      && typeof slip === 'object'
+      && !((slip.key ?? slip.category) === 'slot12_pending_category'
+        && !slip.booking_code && !slip.code
+        && !['BOOKED', 'SHORT_SHIPPED'].includes(slip.status)))
+      .map((slip) => {
+        const key = slip.key ?? slip.category;
+        return typeof key === 'string'
+          ? key.toLowerCase().replace(/^featured12[:_]/, '') : key;
+      }));
+  }
   const marked = new Set();
-  fragments.forEach(([a, i, ka], n) => {
-    fragments.slice(n + 1).forEach(([b, j, kb]) => {
-      if (j !== i && fragmentPairClaim(a, b)) {
-        marked.add(ka); marked.add(kb);
+  const keysByWord = new Map();
+  for (const [word, , key] of fragments) {
+    if (!keysByWord.has(word)) keysByWord.set(word, new Set());
+    keysByWord.get(word).add(key);
+  }
+  const uniqueWords = [...keysByWord.keys()];
+  for (const word of uniqueWords) {
+    if (keysByWord.get(word).size > 1
+        && fragmentPairClaim(word, word)) {
+      keysByWord.get(word).forEach((k) => marked.add(k));
+    }
+  }
+  uniqueWords.forEach((a, n) => {
+    uniqueWords.slice(n + 1).forEach((b) => {
+      if (fragmentPairClaim(a, b)) {
+        keysByWord.get(a).forEach((k) => marked.add(k));
+        keysByWord.get(b).forEach((k) => marked.add(k));
       }
     });
-
   });
   fragmentSequenceRows(fragments)
     .forEach((k) => marked.add(k));
@@ -687,7 +727,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
    'active', 'weakly', 'result', 'second', 'alert', 'and']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc']);
+   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc', 'ado', 'ldu', 'hd', 'lask', 'bsc', 'agf', 'ob', 'aab', 'kfum', 'aif', 'gais', 'sjk', 'vps', 'eif', 'gks', 'mfk', 'dac', 'kfc', 'vsc', 'mtk', 'te', 'vtk', 'eto', 'osk', 'uta', 'csm', 'tsc', 'imt', 'ofk', 'ofi', 'nfc', 'apoel', 'ael', 'en', 'paeek', 'lnz', 'belaz', 'bate', 'agmk', 'psm', 'psis', 'pss', 'psbs', 'bg', 'pdrm', 'dpmm', 'hkfc']);
  const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
    'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
    'ognice', 'aldraw', 'ahlino', 'alert1']);

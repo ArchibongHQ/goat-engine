@@ -1920,3 +1920,36 @@ test('round48 league joins and honest names receipts', () => {
     assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
   }
 });
+
+test('round49 reversed split caps club abbreviations receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  assert.equal(ok(row({ narrative_summary: 'cky lu' })), true);
+  const reversed = produceBookingReceipts(mk([
+    row({ narrative_summary: 'cky lu' }),
+    row({ key: 'double_pick', code: 'TEST66',
+      narrative_summary: 'ing el fe' })]), [
+    ...reloadRow,
+    { category: 'featured12:double_pick', code: 'TEST66',
+      generation_id: 'g1', booking_reload_exact: true }]);
+  assert.equal(reversed.ok, false);
+  assert.equal(ok(row({
+    generation_id: Array(201).fill('el').join(' ') })), false);
+  for (const [fixture, league] of [
+      ['De Graafschap v ADO Den Haag', 'NED Eerste Divisie'],
+      ['El Nacional v LDU Quito', 'ECU Liga Pro'],
+      ['Ulsan HD v Jeonbuk Hyundai', 'KOR K League 1'],
+      ['Crvena Zvezda v Partizan', 'SRB SuperLiga']]) {
+    assert.equal(ok(row({ legs: [leg({ fixture, league })] })),
+      true, fixture);
+  }
+});

@@ -2487,3 +2487,58 @@ class ReviewRound12(unittest.TestCase):
             row(legs=[leg(league="ENG ESP League")]), other]})
         self.assertNotIn("TEST09", html)
         self.assertNotIn("TEST66", html)
+
+    def test_round49_reversed_split_caps_club_abbreviations(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(key="single_pick", name="Single Pick (Anchor)",
+                slot=1, code="TEST09", **over):
+            base = {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key,
+                    "type": "single" if key == "single_pick"
+                    else "accumulator",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        # Reversed many-piece split across rows refuses both.
+        html = f.render_featured12_html({"slips": [
+            row(narrative_summary="cky lu"),
+            row("double_pick", "Double Pick", 4, "TEST66",
+                narrative_summary="ing el fe")]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)
+        # Fragment caps refuse over-cap rows before pair claims.
+        html = f.render_featured12_html({"slips": [
+            row(generation_id=" ".join(["el"] * 201))]})
+        self.assertNotIn("TEST09", html)
+        rows = []
+        keys = [("single_pick", "Single Pick (Anchor)", 1, "TEST09"),
+                ("double_pick", "Double Pick", 4, "TEST66"),
+                ("steady_5", "Steady 5", 5, "TEST55"),
+                ("value_six", "Value Six (EV+)", 7, "TEST77")]
+        for i in range(12):
+            key, name, slot, code = keys[i % len(keys)]
+            rows.append(row(key, name, slot, code,
+                            generation_id=" ".join(["el"] * 167)))
+        html = f.render_featured12_html({"slips": rows})
+        for code in ("TEST09", "TEST66", "TEST55", "TEST77"):
+            self.assertNotIn(code, html)
+        # Honest club abbreviations serve.
+        for fixture, league in (
+                ("De Graafschap v ADO Den Haag", "NED Eerste Divisie"),
+                ("El Nacional v LDU Quito", "ECU Liga Pro"),
+                ("Ulsan HD v Jeonbuk Hyundai", "KOR K League 1"),
+                ("Crvena Zvezda v Partizan", "SRB SuperLiga")):
+            with self.subTest(fixture=fixture, league=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(fixture=fixture, league=league)])]})
+                self.assertIn("TEST09", html)

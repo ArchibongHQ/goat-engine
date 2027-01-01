@@ -2824,3 +2824,40 @@ test('round48 league joins and honest names', () => {
     assert.equal(client(patch), false, league);
   }
 });
+
+test('round49 reversed split caps club abbreviations', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const servedRows = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const clientRows = (rows) => clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: r.key === 'single_pick'
+      ? 'Single Pick (Anchor)' : 'Double Pick',
+    code: r.booking_code, legs: r.legs,
+    narrative_summary: r.narrative_summary,
+    generation_id: r.generation_id })));
+  const reversed = [row({ narrative_summary: 'cky lu' }),
+    row({ key: 'double_pick', booking_code: 'TEST66',
+      narrative_summary: 'ing el fe' })];
+  assert.equal(servedRows(reversed).includes('TEST09'), false);
+  assert.equal(servedRows(reversed).includes('TEST66'), false);
+  assert.equal(clientRows(reversed).includes('TEST09'), false);
+  assert.equal(clientRows(reversed).includes('TEST66'), false);
+  const overCap = [row({
+    generation_id: Array(201).fill('el').join(' ') })];
+  assert.equal(servedRows(overCap).includes('TEST09'), false);
+  assert.equal(clientRows(overCap).includes('TEST09'), false);
+  for (const [fixture, league] of [
+      ['De Graafschap v ADO Den Haag', 'NED Eerste Divisie'],
+      ['El Nacional v LDU Quito', 'ECU Liga Pro'],
+      ['Ulsan HD v Jeonbuk Hyundai', 'KOR K League 1'],
+      ['Crvena Zvezda v Partizan', 'SRB SuperLiga']]) {
+    const patch = { legs: [leg({ fixture, league })] };
+    assert.equal(servedRows([row(patch)]).includes('TEST09'), true, fixture);
+    assert.equal(clientRows([row(patch)]).includes('TEST09'), true,
+      fixture);
+  }
+});

@@ -320,7 +320,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","dc","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
+ "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","dc","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc","ado","ldu","hd","lask","bsc","agf","ob","aab","kfum","aif","gais","sjk","vps","eif","gks","mfk","dac","kfc","vsc","mtk","te","vtk","eto","osk","uta","csm","tsc","imt","ofk","ofi","nfc","apoel","ael","en","paeek","lnz","belaz","bate","agmk","psm","psis","pss","psbs","bg","pdrm","dpmm","hkfc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -1747,7 +1747,7 @@ def _fragment_pair_claim(a,b):
                and _edit_within(joined,target,1)
                for joined in (ca+cb,cb+ca)
                for target in _IDENTITY_TARGETS_COLLAPSED)
-def _fragment_sequence_claim(fragments):
+def _fragment_sequence_claim_ordered(fragments):
     """Any number of fragments, in collected order, joining to
     a target repeat-collapsed within one edit.
 
@@ -1779,7 +1779,17 @@ def _fragment_sequence_claim(fragments):
                    for pos,edits,pieces in states):
                 return True
     return False
-def _fragment_sequence_rows(fragments):
+def _fragment_sequence_claim(fragments):
+    """Sequence claim in collected or reversed order.
+
+    A split read backwards across rows spells the same
+    forbidden identity on the board, so the reversed
+    fragment list is checked with the same bounded claim.
+    """
+    return _fragment_sequence_claim_ordered(fragments) \
+        or _fragment_sequence_claim_ordered(
+            list(reversed(fragments)))
+def _fragment_sequence_rows_ordered(fragments):
     """Row indexes whose fragments join to a target in order.
 
     Same bounded programming as the within-row claim, carrying
@@ -1812,6 +1822,11 @@ def _fragment_sequence_rows(fragments):
                 if pieces>=2 and edits+(len(target)-pos)<=1:
                     marked.update(rows)
     return marked
+def _fragment_sequence_rows(fragments):
+    """Cross-row sequence claim in either reading order."""
+    return _fragment_sequence_rows_ordered(fragments) | \
+        _fragment_sequence_rows_ordered(
+            list(reversed(fragments)))
 
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
@@ -1932,12 +1947,14 @@ def _forbidden_identity(slip,kind="feeling"):
         return True
     if slip.get("key")=="slot12_pending_category":
         return False
-    fragments=[]
+    fragments=[]; over_cap=[False]
     def collect(v,depth=0,parent=None):
-        if depth>20 or len(fragments)>200: return
+        if depth>20 or over_cap[0]: return
         if isinstance(v,str):
             for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
                 if _is_identity_fragment(w.lower()):
+                    if len(fragments)>=200:
+                        over_cap[0]=True; return
                     fragments.append(w.lower())
         elif isinstance(v,dict):
             for k,x in v.items():
@@ -1951,9 +1968,15 @@ def _forbidden_identity(slip,kind="feeling"):
         elif isinstance(v,(list,tuple)):
             for x in v: collect(x,depth+1,parent)
     collect(slip)
-    if any(_fragment_pair_claim(fragments[i],fragments[j])
-           for i in range(len(fragments))
-           for j in range(i+1,len(fragments))):
+    if over_cap[0]:
+        return True
+    unique=list(dict.fromkeys(fragments))
+    if any(fragments.count(w)>1
+           and _fragment_pair_claim(w,w) for w in unique):
+        return True
+    if any(_fragment_pair_claim(unique[i],unique[j])
+           for i in range(len(unique))
+           for j in range(i+1,len(unique))):
         return True
     if _fragment_sequence_claim(fragments):
         return True
@@ -2675,7 +2698,7 @@ def _cross_row_fragment_indexes(slips):
     forbidden identity on the rendered board, so both rows lose
     their code. The lawful slot 12 named-exception row is exempt.
     """
-    fragments=[]
+    fragments=[]; over_cap=[False]
     for index,slip in enumerate(slips or []):
         if not isinstance(slip,dict): continue
         if slip.get("key")=="slot12_pending_category" and not (
@@ -2683,11 +2706,13 @@ def _cross_row_fragment_indexes(slips):
                 or slip.get("status") in ("BOOKED","SHORT_SHIPPED")):
             continue
         def collect(v,depth=0,parent=None):
-            if depth>20 or len(fragments)>2000: return
+            if depth>20 or over_cap[0]: return
             if isinstance(v,str):
                 for w in re.findall(r"[A-Za-z]+",
                                     _fold_confusables(v)):
                     if _is_identity_fragment(w.lower()):
+                        if len(fragments)>=2000:
+                            over_cap[0]=True; return
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):
                 for k,x in v.items():
@@ -2701,12 +2726,29 @@ def _cross_row_fragment_indexes(slips):
             elif isinstance(v,(list,tuple)):
                 for x in v: collect(x,depth+1,parent)
         collect(slip)
+    if over_cap[0]:
+        return {index for index,slip in enumerate(slips or [])
+                if isinstance(slip,dict)
+                and not (slip.get("key")=="slot12_pending_category"
+                         and not (slip.get("booking_code")
+                                  or slip.get("code")
+                                  or slip.get("status") in (
+                                      "BOOKED","SHORT_SHIPPED")))}
     marked=set()
-    for n in range(len(fragments)):
-        for m in range(n+1,len(fragments)):
-            (a,i),(b,j)=fragments[n],fragments[m]
-            if i!=j and _fragment_pair_claim(a,b):
-                marked.add(i); marked.add(j)
+    rows_by_word={}
+    for word,index in fragments:
+        rows_by_word.setdefault(word,set()).add(index)
+    unique=list(rows_by_word)
+    for word in unique:
+        if len(rows_by_word[word])>1 \
+                and _fragment_pair_claim(word,word):
+            marked.update(rows_by_word[word])
+    for n in range(len(unique)):
+        for m in range(n+1,len(unique)):
+            a,b=unique[n],unique[m]
+            if _fragment_pair_claim(a,b):
+                marked.update(rows_by_word[a])
+                marked.update(rows_by_word[b])
     marked.update(_fragment_sequence_rows(fragments))
     return marked
 
