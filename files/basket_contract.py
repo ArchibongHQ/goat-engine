@@ -88,6 +88,11 @@ def denominators(featured_count, adopted_count, booked_claims=0,
     if featured_aliases + featured_exceptions > featured_count \
             or adopted_aliases + adopted_exceptions > adopted_count:
         raise ValueError("basket alias count above subentry count")
+    if verified_aliases != featured_aliases + adopted_aliases:
+        raise ValueError("basket verified aliases must equal allocated aliases")
+    if booked_claims > featured_count + adopted_count \
+            - verified_aliases - featured_exceptions - adopted_exceptions:
+        raise ValueError("basket booked claims above claim slots")
     if booked_claims + verified_aliases > featured_count + adopted_count:
         raise ValueError("basket link eligible above subentry count")
     return {

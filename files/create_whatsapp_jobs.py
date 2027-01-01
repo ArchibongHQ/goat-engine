@@ -379,12 +379,28 @@ def slip_lines(run_dir, date_str):
         if name == "singles_basket":
             ids = [e.get("subentry_id") for e in nested]
             codes_seen = [e.get("code") for e in nested if e.get("code")]
-            indexes = [e.get("subentry_index") or e.get("subentryIndex")
-                       for e in nested
-                       if (e.get("subentry_index") or e.get("subentryIndex")) is not None]
+            indexes = []
+            for e in nested:
+                idx = e.get("subentry_index")
+                if idx is None:
+                    idx = e.get("subentryIndex")
+                if idx is not None:
+                    indexes.append(idx)
+            leg_keys = []
+            for e in nested:
+                legs = e.get("legs") or []
+                if legs:
+                    leg = legs[0]
+                    leg_keys.append((str(leg.get("event_id") or leg.get("eventId") or ""),
+                                     leg.get("market") or leg.get("market_name"),
+                                     str(leg.get("specifier") or ""),
+                                     str(leg.get("outcome") or leg.get("selection") or "")))
+                elif e.get("leg_identity"):
+                    leg_keys.append(tuple(e["leg_identity"]))
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
                     or len(indexes) != len(set(indexes)) \
+                    or len(leg_keys) != len(set(leg_keys)) \
                     or any(isinstance(i, bool) or not isinstance(i, int)
                            or i < 1 or i > 10 for i in indexes):
                 nested = []

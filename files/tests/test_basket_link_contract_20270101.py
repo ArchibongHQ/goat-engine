@@ -38,12 +38,12 @@ def leg(i, odds=1.8):
 class BasketContractTest(unittest.TestCase):
     def test_caps_and_denominators(self):
         self.assertEqual(
-            basket_contract.denominators(8, 10, 13, 3),
+            basket_contract.denominators(8, 10, 13, 3, featured_aliases=1, adopted_aliases=2),
             {"row_denominator": 63, "expanded_denominator": 79,
              "link_eligible_denominator": 16,
              "featured_subentries": 8, "adopted_subentries": 10,
-             "scoring_denominator_featured": 8,
-             "scoring_denominator_adopted": 10})
+             "scoring_denominator_featured": 7,
+             "scoring_denominator_adopted": 8})
         with self.assertRaisesRegex(ValueError, "featured.*cap.*8"):
             basket_contract.subentries("featured12_singles_basket",
                                        [leg(i) for i in range(9)], 8)
