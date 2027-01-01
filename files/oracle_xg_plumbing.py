@@ -1218,9 +1218,10 @@ def apply_football_data(events, payload):
             if _ek is None or _ek.lower() in _missing_spellings \
                     or _ek in matched_keys or _ek in refused_keys:
                 continue
-            ev = by_id.get(_ek) or {}
-            if ev:
-                refused_keys.update(_identity(ev)[0])
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
             refused_keys.add(_ek)
             counts["refused_fixtures"].append({
                 "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),

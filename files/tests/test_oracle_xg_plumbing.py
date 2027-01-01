@@ -354,6 +354,15 @@ class FootballDataTests(unittest.TestCase):
                 str(bad): block}})
             self.assertEqual(c["matched"], 0, bad)
             self.assertNotIn("oracle_football_data", evs[0])
+        # Invented refused key naming no fixture cannot close
+        # a coverage gap.
+        c = o.apply_football_data(
+            [{"eventId": 123, "home": "Alpha", "away": "Beta"}],
+            {"covered": 1, "features": {},
+             "refused_covered": {"999": "invented"}})
+        self.assertEqual(c["refused_fixtures"], [])
+        self.assertFalse(c["reconciliation"]["reconciles"])
+        self.assertEqual(c["reconciliation"]["gap_count"], 1)
         reasons = {r["reason"] for r in counts["refused_fixtures"]}
         self.assertIn("event_identity_missing", reasons)
         self.assertIn("duplicate_conflicting_fixture", reasons)
