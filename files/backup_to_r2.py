@@ -1202,6 +1202,15 @@ def repo_bundle(repo, day):
     commit), dirty tracked patch, untracked files minus secrets and
     junk, and small live pipeline state JSONs. Secrets never included:
     .env files, credentials, keys are excluded by _backup_excluded.
+
+    The bundle binds fetched origin main, never the local checkout
+    head alone: origin main is fetched into its remote-tracking ref
+    only, so the shared checkout branch and files never move. A
+    fetch failure, a missing origin main ref, or a finished bundle
+    without the fetched sha refuses by name and uploads nothing, so
+    the caller reports a named partial backup instead of success
+    with a stale bundle. Local HEAD still describes the dirty patch
+    and untracked list, and both heads are recorded.
     """
     import tarfile
     repo = Path(repo)
@@ -1211,16 +1220,35 @@ def repo_bundle(repo, day):
         if r.returncode:
             raise RuntimeError(f"git {' '.join(args)}: {r.stderr[-500:]}")
         return r.stdout
+    try:
+        git("fetch", "origin",
+            "+refs/heads/main:refs/remotes/origin/main")
+        origin_main = git("rev-parse",
+                          "refs/remotes/origin/main").strip()
+    except RuntimeError:
+        # No git stderr here: a remote address can carry credentials.
+        raise RuntimeError(
+            "repo bundle refused: origin main not fetched, "
+            "refusing stale head") from None
     head = git("rev-parse", "HEAD").strip()
-    key = repo_bundle_key(day, head)
+    key = repo_bundle_key(day, origin_main)
     if key in manifest():
         log(f"skip repo bundle {key} in manifest")
         return None
     stage = base.STAGING / f"repo-bundle-{day}"
     stage.mkdir(parents=True, exist_ok=True)
     bundle = stage / "goat-engine.bundle"
+    bundle.unlink(missing_ok=True)
     git("bundle", "create", str(bundle), "--all")
+    listed = {line.split()[0] for line in
+              git("bundle", "list-heads", str(bundle)).splitlines()
+              if line.split()}
+    if origin_main not in listed:
+        raise RuntimeError(
+            f"repo bundle refused: bundle missing origin main "
+            f"{origin_main}, refusing upload")
     (stage / "HEAD.txt").write_text(head + "\n")
+    (stage / "ORIGIN-MAIN.txt").write_text(origin_main + "\n")
     excludes = _lfs_diff_excludes(repo)
     patch = git("diff", "HEAD", "--", ".", *excludes)
     if excludes:
@@ -1235,7 +1263,7 @@ def repo_bundle(repo, day):
     for p in sorted(HIDDEN.glob("*.json")):
         if p.stat().st_size < 20_000_000 and not _backup_excluded(p.name):
             live.append(p)
-    out = base.STAGING / f"repo-{day}-{head[:12]}.tar.xz"
+    out = base.STAGING / f"repo-{day}-{origin_main[:12]}.tar.xz"
     with tarfile.open(out, "w:xz", preset=1) as tar:
         for p in sorted(stage.iterdir()):
             tar.add(p, arcname=f"repo/{p.name}")
@@ -1246,10 +1274,12 @@ def repo_bundle(repo, day):
         for p in live:
             tar.add(p, arcname=f"live-state/{p.name}")
     log(f"repo bundle {out} size={out.stat().st_size} head={head} "
-        f"untracked={len(untracked)} live_state={len(live)}")
+        f"origin_main={origin_main} untracked={len(untracked)} "
+        f"live_state={len(live)}")
     man = upload_split(out, key, extra={
         "snapshot_kind": "repo-bundle-daily",
         "repo_head_sha": head,
+        "origin_main_sha": origin_main,
         "backup_day": day,
     })
     out.unlink(missing_ok=True)
