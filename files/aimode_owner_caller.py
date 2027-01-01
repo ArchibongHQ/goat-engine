@@ -760,8 +760,11 @@ def _load_verdicts(path):
         return None
     if not os.path.isfile(path) or os.path.getsize(path) > 20000000:
         raise ValueError("verdicts file refused by name: %r" % path)
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    with open(path, "rb") as handle:
+        raw = handle.read(20000001)
+    if len(raw) > 20000000:
+        raise ValueError("verdicts file oversized: %r" % path)
+    return json.loads(raw.decode("utf-8"))
 
 
 def main(argv=None):

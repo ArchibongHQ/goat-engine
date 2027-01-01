@@ -2326,7 +2326,7 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         _onames = [_name(e) for e in event_rows
                    if e.get("oracle_xg")]
         _vnames = [n for n in _vnames if n]
-        _onames = [n for n in _onames if n and n in _vnames]
+        _onames = [n for n in _onames if n]
         if _vnames:
             _xg_reconcile = reconcile_xg_counts(
                 _vnames, _onames,

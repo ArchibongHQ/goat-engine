@@ -1019,9 +1019,13 @@ def _validate_apply(run_dir, pack, evidence, board_date, pack_path=None):
     events = []
     packet = None
     events_path = os.path.join(run_dir, "events.json")
-    if os.path.exists(events_path):
-        with open(events_path, encoding="utf-8") as handle:
-            packet = json.load(handle)
+    if os.path.isfile(events_path) \
+            and os.path.getsize(events_path) <= 20000000:
+        with open(events_path, "rb") as handle:
+            _raw = handle.read(20000001)
+        if len(_raw) > 20000000:
+            raise ValueError("joined events oversized")
+        packet = json.loads(_raw.decode("utf-8"))
         events = packet.get("events") or packet.get(
             "fixtures") or [] if isinstance(packet, dict) else packet
     if not isinstance(events, list):
