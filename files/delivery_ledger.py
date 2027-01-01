@@ -742,12 +742,16 @@ def _later_settled_attempt(ledger, entry_key):
             continue
         if (o_date, o_artifact, o_chat) == (run_date, artifact, chat_id) \
                 and o_attempt > attempt \
-                and other.get("run_date") == run_date \
-                and _canonical_artifact(other.get("artifact")) \
-                == _canonical_artifact(artifact) \
-                and _canonical_label(
-                    other.get("channel") or other.get("chat_id")) \
-                == _canonical_label(chat_id):
+                and other.get("run_date") in (None, run_date) \
+                and (not other.get("artifact")
+                     or _canonical_artifact(other.get("artifact"))
+                     == _canonical_artifact(artifact)) \
+                and (not (other.get("channel")
+                          or other.get("chat_id"))
+                     or _canonical_label(
+                         other.get("channel")
+                         or other.get("chat_id"))
+                     == _canonical_label(chat_id)):
             return True
     return False
 
