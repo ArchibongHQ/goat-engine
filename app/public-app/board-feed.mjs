@@ -8,9 +8,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, attachReloadRecords, cleanFeatured12, cleanServedRow, dashboard51Surface, emptyFeatured12, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, recordedLinkSources, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
-export { cleanFeatured12, emptyFeatured12 };
+export { attachReloadRecords, cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
@@ -929,7 +929,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
     bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
-    featured12: cleanFeatured12(field(safe, 'featured12'), field(safe, 'booking_reload_records') ?? field(safe, 'reload_records')),
+    featured12: (() => {
+      const receipts = field(safe, 'booking_receipts')
+        ?? field(safe, 'receipts');
+      const attached = Array.isArray(receipts)
+        ? attachReloadRecords(safe, receipts) : safe;
+      return cleanFeatured12(field(attached, 'featured12'),
+        field(attached, 'booking_reload_records')
+          ?? field(attached, 'reload_records'));
+    })(),
   };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');

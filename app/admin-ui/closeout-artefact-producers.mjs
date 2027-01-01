@@ -198,7 +198,7 @@ const FEATURED_REGISTRY = new Map([
   ['lottery_ticket', ['Lottery Ticket (Priority)', 11, 12, 20]],
   ['signed_final_4', ['Signed Final 4', 12, 3, 4]],
 ]);
-const ADOPTED_51 = new Set(["STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10", "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS", "STATS_RESULT_HANDICAP", "STATS_HALVES", "STATS_CORRECT_SCORE", "STATS_CORNERS", "STATS_CARDS", "STATS_SHOTS", "STATS_FOULS", "STATS_OFFSIDES", "STATS_PLAYER_SHOTS", "LADDER_OVER15", "LADDER_OVER25", "LADDER_WEH", "STATS_TOP20", "STATS_ODDS100", "STATS_ODDS1000", "MORNING_KO", "EVENING_KO", "NONSENIOR", "TOP39_PRICE_ONLY", "three_odds", "lottery_ticket", "steady_5", "bold_10", "bold_20", "long_50", "long_100", "goal_rush", "corners_10", "banker_treble", "single_pick", "singles_basket", "three_odds_enhanced", "halves_10", "value_picks", "clean_sheet", "ev_plus_six", "xg_10", "nonsenior", "overnight", "oracle_best_40", "goat_best_40", "oracle_goat_best_40", "agreement_best_40", "arbiter_best_40", "steady_2"]);
+const ADOPTED_51 = new Set(["STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10", "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS", "STATS_RESULT_HANDICAP", "STATS_HALVES", "STATS_CORRECT_SCORE", "STATS_CORNERS", "STATS_CARDS", "STATS_SHOTS", "STATS_FOULS", "STATS_OFFSIDES", "STATS_PLAYER_SHOTS", "LADDER_OVER15", "LADDER_OVER25", "LADDER_WEH", "STATS_TOP20", "STATS_ODDS100", "STATS_ODDS1000", "MORNING_KO", "EVENING_KO", "NONSENIOR", "TOP39_PRICE_ONLY", "three_odds", "lottery_ticket", "steady_2", "steady_5", "bold_10", "bold_20", "long_50", "long_100", "goal_rush", "corners_10", "banker_treble", "single_pick", "singles_basket", "three_odds_enhanced", "halves_10", "value_picks", "clean_sheet", "ev_plus_six", "xg_10", "nonsenior", "overnight", "oracle_best_40", "goat_best_40", "oracle_goat_best_40", "agreement_best_40", "arbiter_best_40"]);
 const normaliseIdentityText = (value) => {
   if (typeof value !== 'string') return '';
   const text = value.trim().slice(0, 4096).toLowerCase()
@@ -206,26 +206,76 @@ const normaliseIdentityText = (value) => {
   return text.length <= 4096 ? text : text.slice(0, 4096);
 };
 const isFeelingLuckyClaim = (row) => {
-  const values = [];
-  const walk = (value, depth) => {
-    if (depth > 12 || values.length > 512) return;
-    if (typeof value === 'string') values.push(value);
-    else if (Array.isArray(value)) value.slice(0, 512)
-      .forEach((v) => walk(v, depth + 1));
-    else if (value && typeof value === 'object') {
-      Object.entries(value).slice(0, 512).flat()
-        .forEach((v) => walk(v, depth + 1));
+  const seen = new WeakSet();
+  const stack = [row];
+  let nodes = 0;
+  while (stack.length) {
+    const value = stack.pop();
+    nodes += 1;
+    if (nodes > 100000) return true;
+    if (typeof value === 'string') {
+      const text = value.toLowerCase().normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
+          (ch) => ({ '\u0430': 'a', '\u0435': 'e', '\u043e': 'o',
+            '\u0440': 'p', '\u0441': 'c', '\u0445': 'x',
+            '\u0456': 'i', '\u0458': 'j' })[ch])
+        .toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (text.includes('feelinglucky')) return true;
+    } else if (Array.isArray(value)) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (const item of value) stack.push(item);
+    } else if (value && typeof value === 'object') {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (const [key, item] of Object.entries(value)) {
+        stack.push(key, item);
+      }
     }
-  };
-  walk(row, 0);
-  return values.some((value) => value.toLowerCase().normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
-      (ch) => ({ '\u0430': 'a', '\u0435': 'e', '\u043e': 'o',
-        '\u0440': 'p', '\u0441': 'c', '\u0445': 'x',
-        '\u0456': 'i', '\u0458': 'j' })[ch])
-    .toLowerCase().replace(/[^a-z0-9]/g, '')
-    .includes('feelinglucky'));
+  }
+  return false;
+};
+const SAFE_TEXT_KEYS = new Set(['category', 'row_id', 'source_key',
+  'key', 'section', 'name', 'status', 'primary_state', 'alias_of',
+  'generation_id', 'generationId', 'fixture', 'market', 'outcome',
+  'selection', 'event_id', 'league', 'home', 'away',
+  'shortfall_reason', 'shortfallReason', 'reason', 'note']);
+const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
+  if (!rawRow || typeof rawRow !== 'object') return false;
+  const allowed = new Set([...allowedCodes, category,
+    'BOOKED', 'EMPTY', 'ALIAS', 'SHORT', 'SHORT_SHIPPED']);
+  const seen = new WeakSet();
+  const stack = [[rawRow, null]];
+  let nodes = 0;
+  while (stack.length) {
+    const [value, key] = stack.pop();
+    nodes += 1;
+    if (nodes > 100000) return true;
+    if (typeof value === 'string') {
+      for (const match of value.matchAll(/shareCode=([A-Za-z0-9]{6})/g)) {
+        if (!allowed.has(match[1])) return true;
+      }
+      const token = value.trim();
+      if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
+        const codeLikeKey = key && /code|share|link|url|href/i.test(key);
+        const bareToken = /[A-Za-z]/.test(token) && /[0-9]/.test(token)
+          && !SAFE_TEXT_KEYS.has(key);
+        if (codeLikeKey || bareToken) return true;
+      }
+    } else if (Array.isArray(value)) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (const item of value) stack.push([item, key]);
+    } else if (value && typeof value === 'object') {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (const [childKey, item] of Object.entries(value)) {
+        stack.push([item, childKey]);
+      }
+    }
+  }
+  return false;
 };
 function bookedPopulation(board) {
   const featured = board?.featured12;
@@ -321,6 +371,19 @@ function bookedPopulation(board) {
     }
     const legBearing = (Array.isArray(legs) && legs.length > 0) // rule-map: D36 effect=cap
       || (typeof legs === 'number' && legs > 0); // rule-map: D36 effect=cap
+    const allowedCodes = new Set();
+    if (typeof code === 'string' && code) allowedCodes.add(code);
+    if (isFeatured && featuredKey === 'singles_basket'
+        && Array.isArray(subentries)) {
+      for (const entry of subentries) {
+        if (typeof obj(entry)?.code === 'string') {
+          allowedCodes.add(entry.code);
+        }
+      }
+    }
+    if (hasExtraCodeClaim(rawRow, allowedCodes, category)) {
+      return 'booking_receipts_board_row_malformed';
+    }
     if (!nonEmpty(category)) {
       if (codeless && EXPLICIT_EMPTY_STATUSES.has(status)
         && !legBearing) {
@@ -373,31 +436,12 @@ function bookedPopulation(board) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!isFeatured && primaryState != null
-        && !['bookable', 'alias', 'lawful_empty', 'named_exception']
-          .includes(primaryState)) {
+        && !['bookable', 'alias'].includes(primaryState)) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!isFeatured && codeless && primaryState != null
         && primaryState !== 'lawful_empty'
         && primaryState !== 'named_exception') {
-      return 'booking_receipts_board_row_malformed';
-    }
-    const extraCodes = [];
-    const scanCodes = (value, depth) => {
-      if (depth > 6 || extraCodes.length > 8) return;
-      if (typeof value === 'string'
-          && /^[A-Z0-9]{6}$/.test(value) && value !== code
-          && value !== category && !['BOOKED','EMPTY','ALIAS','SHORT'].includes(value)) extraCodes.push(value);
-      else if (Array.isArray(value)) value.slice(0, 64)
-        .forEach((v) => scanCodes(v, depth + 1));
-      else if (value && typeof value === 'object') {
-        Object.entries(value).slice(0, 64).forEach(([k, v]) => {
-          if (k !== 'legs' && k !== 'subentries') scanCodes(v, depth + 1);
-        });
-      }
-    };
-    if (rawRow) scanCodes(rawRow, 0);
-    if (extraCodes.length > 0) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!isFeatured && (!Array.isArray(legs) || legs.length === 0)) {
@@ -480,7 +524,7 @@ function bookedPopulation(board) {
           && ![...byCategory].some(([cat, c]) => c === code
             && cat === category)) {
         const group = rows.filter((row) => !row[7] && row[1] === code);
-        const order = [...ADOPTED_51].sort((a,b)=>(a==='steady_2'?26:[...ADOPTED_51].indexOf(a))-(b==='steady_2'?26:[...ADOPTED_51].indexOf(b)));
+        const order = [...ADOPTED_51];
         const earliest = group.map((row) => row[0])
           .sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
         if (category !== earliest) {
@@ -544,7 +588,7 @@ function bookedPopulation(board) {
   }
   for (const group of adoptedCodeGroups.values()) {
     if (group.length > 1) {
-      const order = [...ADOPTED_51].sort((a,b)=>(a==='steady_2'?26:[...ADOPTED_51].indexOf(a))-(b==='steady_2'?26:[...ADOPTED_51].indexOf(b)));
+      const order = [...ADOPTED_51];
       const sorted = [...group].sort((a, b) =>
         order.indexOf(a[0]) - order.indexOf(b[0]));
       const primaries = group.filter((row) =>

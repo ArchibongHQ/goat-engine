@@ -436,5 +436,39 @@ class ReviewBlockers(unittest.TestCase):
         self.assertNotIn("shareCode", html)
 
 
+    def test_round13_python_proof_type_and_render_completeness(self):
+        board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
+        row = slot12(board)
+        row.update(status="BOOKED", booking_code="ABC123",
+                   primary_state="bookable", booking_reload_exact=True)
+        record_legs = [dict(leg, specifier=2.5) for leg in row["legs"]]
+        row["legs"] = [dict(leg, specifier="2.5") for leg in row["legs"]]
+        proof_board = {"generation_id": "g1", "slips": [row]}
+        f.apply_reload_proof(proof_board, [{
+            "category": row["row_id"], "code": "ABC123",
+            "generation_id": "g1", "booking_reload_exact": True,
+            "legs": record_legs}])
+        self.assertFalse(row["booking_reload_exact"])
+        row["legs"] = [dict(leg, specifier="2.5", bookie_odds=None,
+                            odds=None, event_id="")
+                       for leg in row["legs"]]
+        html = f.render_featured12_html({
+            "generation_id": "g1", "slips": [row],
+            "reload_records": [{
+                "category": row["row_id"], "code": "ABC123",
+                "generation_id": "g1", "booking_reload_exact": True,
+                "legs": row["legs"]}],
+            "rejected_audit_log": []})
+        self.assertNotIn("shareCode=ABC123", html)
+        deep = {"key": "signed_final_4"}
+        cursor = deep
+        for _ in range(13):
+            cursor["deep"] = {}
+            cursor = cursor["deep"]
+        cursor["note"] = "Feeling Lucky"
+        self.assertEqual(f._slip_identity(deep)[1],
+                         "FEELING_LUCKY_BOARD_REFUSED")
+
+
 if __name__ == "__main__":
     unittest.main()

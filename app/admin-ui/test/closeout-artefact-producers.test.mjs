@@ -443,3 +443,41 @@ test('a minted result under the wrong kind refuses and clears stale', () => {
   assert.equal(
     closeoutArtefactLoaders(() => dir).loadBookingReceipts(), null);
 });
+
+test('round 13 extra code claims and deep feeling lucky refuse', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const cases = [
+    (row) => { if (row.category === 'steady_2') row.shareCode = 'abc123'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode=XYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].shareCode = 'XYZ789'; },
+    (row) => { if (row.category === 'steady_5') { row.shareCode = 'XYZ789'; row.loadUrl = 'https://example.invalid/?shareCode=XYZ789'; } },
+    (row) => { if (row.category === 'steady_2') row.deep = { a: { b: { c: { d: { e: { f: { g: 'XYZ789' } } } } } } }; },
+    (row) => { if (row.category === 'steady_2') row.primary_state = 'lawful_empty'; },
+    (row) => { if (row.category === 'steady_2') row.deep = { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: { m: 'Feeling Lucky' } } } } } } } } } } } } }; },
+    (row) => { if (row.category === 'steady_2') row.tags = [...Array(512).fill('x'), 'Feeling Lucky']; },
+  ];
+  for (const mutate of cases) {
+    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, false);
+  }
+  const reversedAlias = mirror((row) => {
+    if (row.category === 'steady_2') {
+      row.status = 'alias';
+      row.primary_state = 'alias';
+      row.alias_of = 'steady_5';
+    }
+    if (row.category === 'steady_5') {
+      row.code = 'RETNXD';
+      row.status = 'booked';
+      row.primary_state = 'bookable';
+      row.legs = [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }];
+    }
+  });
+  assert.equal(produceBookingReceipts(reversedAlias, reload).ok, false);
+});

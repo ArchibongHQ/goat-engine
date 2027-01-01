@@ -594,13 +594,21 @@ def _slip_identity(slip):
         if slip.get(field) is not None and not isinstance(
                 slip.get(field),str):
             return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-    def _scan(value,depth=0):
-        if depth>12: return False
-        if isinstance(value,str): return _is_feeling_lucky(value)
-        if isinstance(value,dict):
-            return any(_scan(v,depth+1) for pair in list(value.items())[:512] for v in pair)
-        if isinstance(value,list):
-            return any(_scan(v,depth+1) for v in value[:512])
+    def _scan(root_value):
+        seen=set(); stack=[root_value]; nodes=0
+        while stack:
+            value=stack.pop(); nodes+=1
+            if nodes>100000: return True
+            if isinstance(value,str):
+                if _is_feeling_lucky(value): return True
+            elif isinstance(value,dict):
+                if id(value) in seen: continue
+                seen.add(id(value))
+                for key,item in value.items():
+                    stack.append(key); stack.append(item)
+            elif isinstance(value,(list,tuple)):
+                if id(value) in seen: continue
+                seen.add(id(value)); stack.extend(value)
         return False
     if _scan(slip):
         return None,"FEELING_LUCKY_BOARD_REFUSED"
@@ -744,7 +752,7 @@ def render_featured12_html(board):
         if identity and identity["source_key"]=="singles_basket" and legs:
             raw=slip.get("legs") if isinstance(slip.get("legs"),list) else []
             first=raw[0] if raw and isinstance(raw[0],dict) else {}
-            def _t(v): return v if isinstance(v,str) else ""
+            def _t(v): return v if isinstance(v,str) else "" if v is None else type(v).__name__+":"+str(v)
             return ((_t(first.get("fixture")),_t(first.get("market")),
               _t(first.get("specifier")),_t(first.get("outcome")),
               _t(first.get("event_id"))),)
@@ -817,6 +825,10 @@ def render_featured12_html(board):
                     and isinstance(l.get("fixture"),str) and l["fixture"].strip()
                     and isinstance(l.get("market"),str) and l["market"].strip()
                     and isinstance(l.get("outcome"),str) and l["outcome"].strip()
+                    and isinstance(l.get("event_id"),str) and l["event_id"].strip()
+                    and isinstance(l.get("bookie_odds",l.get("odds")),(int,float))
+                    and not isinstance(l.get("bookie_odds",l.get("odds")),bool)
+                    and l.get("bookie_odds",l.get("odds"))>1
                     for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
@@ -1014,20 +1026,19 @@ def apply_reload_proof(board,records):
             target=proof.get(slip.get("alias_of"))
             if target and target[0]==slip.get("booking_code"):
                 entry=target
+        def _tag(v):
+            return "" if v is None or v=="" else "str:"+v if isinstance(v,str) else type(v).__name__+":"+str(v)
+        def _leg_key(l):
+            return (_tag(l.get("fixture")),_tag(l.get("market")),
+                    _tag(l.get("outcome") if l.get("outcome") is not None else l.get("selection")),
+                    _tag(l.get("specifier")),_tag(l.get("event_id")))
         slip["booking_reload_exact"]=bool(
             slip.get("booking_code") and entry
             and entry[0]==slip.get("booking_code")
             and isinstance(entry[1],list)
-            and sorted((str(l.get("fixture") or ""),str(l.get("market") or ""),
-                        str(l.get("outcome") or ""),
-                        str(l.get("specifier") or ""),
-                        str(l.get("event_id") or ""))
-                       for l in slip.get("legs") or [] if isinstance(l,dict))
-                ==sorted((str(l.get("fixture") or ""),str(l.get("market") or ""),
-                          str(l.get("outcome") or ""),
-                          str(l.get("specifier") or ""),
-                          str(l.get("event_id") or ""))
-                         for l in entry[1] if isinstance(l,dict)))
+            and sorted(_leg_key(l) for l in slip.get("legs") or [] if isinstance(l,dict))
+                ==sorted(_leg_key(l) for l in entry[1] if isinstance(l,dict))
+            and len(slip.get("legs") or [])==len(entry[1]))
     for slip in (board or {}).get("slips") or []:
         if not isinstance(slip,dict): continue
         for index,sub in enumerate(slip.get("subentries") or []):
@@ -1035,15 +1046,17 @@ def apply_reload_proof(board,records):
             entry=proof.get("%s#%d"%(slip.get("row_id"),index))
             leg=(slip.get("legs") or [None]*99)[index] \
                 if index < len(slip.get("legs") or []) else None
+            def _tag(v):
+                return "" if v is None or v=="" else "str:"+v if isinstance(v,str) else type(v).__name__+":"+str(v)
+            def _leg_key(l):
+                return (_tag(l.get("fixture")),_tag(l.get("market")),
+                        _tag(l.get("outcome") if l.get("outcome") is not None else l.get("selection")),
+                        _tag(l.get("specifier")),_tag(l.get("event_id")))
             sub["booking_reload_exact"]=bool(entry and leg
                 and entry[0]==sub.get("code")
                 and isinstance(entry[1],list) and len(entry[1])==1
                 and isinstance(entry[1][0],dict)
-                and entry[1][0].get("fixture")==leg.get("fixture")
-                and entry[1][0].get("market")==leg.get("market")
-                and entry[1][0].get("outcome")==leg.get("outcome")
-                and str(entry[1][0].get("specifier") or "")==str(leg.get("specifier") or "")
-                and str(entry[1][0].get("event_id") or "")==str(leg.get("event_id") or ""))
+                and _leg_key(entry[1][0])==_leg_key(leg))
             sub["reload_code"]=sub.get("code") if sub["booking_reload_exact"] else None
     return board
 

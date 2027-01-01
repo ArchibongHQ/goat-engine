@@ -364,10 +364,19 @@ def book_featured12_board(board, live_lookup, mint_code, now=None):
         import featured12_builder
     except Exception:
         return _refuse("featured12_unavailable_zero_codes")
+    receipts = board.get("booking_receipts") or board.get("receipts")
+    if receipts:
+        featured = featured12_builder.attach_reload_records(
+            {**featured,
+             "generation_id": featured.get("generation_id")
+             or board.get("generation_id") or board.get("generationId")},
+            receipts)
     booked = featured12_builder.book_featured12(
         featured, live_lookup, mint_code, now=now,
         link_builder=booking_links.load_url,
-        reload_records=board.get("booking_reload_records")
+        reload_records=featured.get("booking_reload_records")
+            or featured.get("reload_records")
+            or board.get("booking_reload_records")
             or board.get("reload_records"))
     return {"status": "booked" if booked.get("booking_codes") else "empty",
             "codes": booked.get("booking_codes") or [],

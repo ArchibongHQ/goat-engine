@@ -1092,9 +1092,12 @@ export function cleanFeatured12(raw, reloadRecords) {
           .map((leg) => ({ fixture: boundFeaturedText(
               readField(leg, 'fixture')),
             market: boundFeaturedText(readField(leg, 'market')),
-            outcome: boundFeaturedText(readField(leg, 'outcome')),
+            outcome: boundFeaturedText(readField(leg, 'outcome')
+              ?? readField(leg, 'selection')),
             specifier: boundFeaturedText(
-              readField(leg, 'specifier') ?? '', 32),
+              typeof readField(leg, 'specifier') === 'number'
+                ? String(readField(leg, 'specifier'))
+                : readField(leg, 'specifier') ?? '', 32),
             event_id: boundFeaturedText(
               readField(leg, 'event_id'), 80) })),
       })).filter((record) => record.category && record.code),
