@@ -460,6 +460,17 @@ def main():
             if not os.path.exists(result_path):
                 print("ERROR: suite worker died without a result; see %s"
                       % log_path)
+                # Hosted runners discard worker logs, so the tail
+                # travels into the aggregate log or the death has
+                # no visible cause.
+                try:
+                    with open(log_path, encoding="utf-8",
+                              errors="replace") as f:
+                        tail = f.read().splitlines()[-40:]
+                except OSError:
+                    tail = []
+                for line in tail:
+                    print("detail: worker log: %s" % line)
                 totals["errors"].append("worker died: %s" % log_path)
                 continue
             with open(result_path, encoding="utf-8") as f:
