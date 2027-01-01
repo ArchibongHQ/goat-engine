@@ -1042,7 +1042,7 @@ export function cleanFeatured12(raw, reloadRecords) {
   if (overCap || forgedSlot12) {
     for (const [k] of FEATURED12_DEFS) {
       refused.set(k, overCap ? 'FEATURED_SLIP_CAP_REFUSED'
-        : 'SLOT12_CODE_LINK_REFUSED');
+        : 'SLOT_TWELVE_CODE_LINK_REFUSED');
     }
   }
   for (const rawSlip of snapshotRows(readField(doc, 'slips'), 32)) {

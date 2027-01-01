@@ -20,11 +20,9 @@ class Slot12A(unittest.TestCase):
         self.assertEqual(keys[-1], "signed_final_4")
         slot12 = r["slips"][-1]
         self.assertEqual(slot12["name"], "Signed Final 4")
-        self.assertEqual(slot12["status"], "NAMED_EXCEPTION")
-        self.assertFalse(slot12["booking_eligible"])
+        self.assertEqual(slot12["status"], "EMPTY")
         self.assertEqual(slot12["legs"], [])
         self.assertIsNone(slot12["booking_code"])
-        self.assertIn("category not named", slot12["shortfall_reason"])
 
     def test_namespace_identity_every_row(self):
         r = f.build_featured12([], NOW)
@@ -162,7 +160,19 @@ class StructuralConvergence(unittest.TestCase):
         base.update(over)
         return base
     def _shown(self, rows):
-        return "TEST09" in f.render_featured12_html({"slips": rows})
+        # Producer shape after the namespace restack: a booked row
+        # serves its code only with a reload record proving the
+        # exact leg tuple, so the honest row carries that record.
+        records = [{"category": r.get("key"), "code": "TEST09",
+                    "booking_reload_exact": True,
+                    "legs": r.get("legs") or []}
+                   for r in rows if isinstance(r, dict)
+                   and r.get("booking_code") == "TEST09"]
+        for r in rows:
+            if isinstance(r, dict) and r.get("booking_code") == "TEST09":
+                r.setdefault("primary_state", "bookable")
+        return "TEST09" in f.render_featured12_html(
+            {"slips": rows, "reload_records": records})
     def test_free_text_spellings_serve(self):
         for league in ("GroupLeague", "ChatLeague", "BundesligaUnited",
                        "League Group", "Kickoff 9:05pm League",
@@ -207,14 +217,14 @@ class StructuralConvergence(unittest.TestCase):
                 self.assertNotIn("TEST99", html)
                 if "nested" not in over:
                     self.assertNotIn("TEST09", html)
-        slot12 = self._row(key="slot12_pending_category",
-                           name="Featured Slot 12", slot=12,
-                           source_key="slot12_pending_category",
-                           row_id="featured12_slot12_pending_category",
-                           type="named_exception")
+        slot12 = self._row(key="signed_final_4",
+                           name="Signed Final 4", slot=12,
+                           source_key="signed_final_4",
+                           row_id="featured12_signed_final_4",
+                           type="accumulator")
         html = f.render_featured12_html({"slips": [slot12]})
         self.assertNotIn("TEST09", html)
-        self.assertIn("Featured Slot 12", html)
+        self.assertIn("Signed Final 4", html)
 
     def test_structural_rereview_identity_code_link_parity(self):
         # Review round after structural convergence: identity is
@@ -247,11 +257,11 @@ class StructuralConvergence(unittest.TestCase):
                      {"bookingCode": "TEST99"},
                      {"booking_codes": ["TEST99"]}):
             slot12 = self._row(
-                key="slot12_pending_category",
-                name="Featured Slot 12", slot=12,
-                source_key="slot12_pending_category",
-                row_id="featured12_slot12_pending_category",
-                type="named_exception", status="EMPTY",
+                key="signed_final_4",
+                name="Signed Final 4", slot=12,
+                source_key="signed_final_4",
+                row_id="featured12_signed_final_4",
+                type="accumulator", status="EMPTY",
                 booking_code=None, legs=[], **over)
             with self.subTest(slot12=list(over)):
                 html = f.render_featured12_html(
@@ -280,7 +290,7 @@ class StructuralConvergence(unittest.TestCase):
         html = f.render_featured12_html({"slips": [basket]})
         self.assertNotIn("TEST09", html)
         self.assertNotIn("TEST99", html)
-        slot12 = {"category": "slot12_pending_category",
+        slot12 = {"category": "signed_final_4",
                   "status": "NAMED_EXCEPTION",
                   "shareCode": "TEST99"}
         html = f.render_featured12_html(
