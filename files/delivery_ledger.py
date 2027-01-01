@@ -411,9 +411,15 @@ def _normalise_content(content, source_file=None):
     out["content_sha256"] = canonical
     if source_file is not None:
         file_hash = proof_for_file(source_file)["content_sha256"]
-        bound = _canonical_hash(out.get("source_sha256")) or (
-            None if out.get("disclosure") else canonical)
-        if bound is not None and bound != file_hash:
+        raw_source = out.get("source_sha256")
+        source_hash = _canonical_hash(raw_source)
+        if raw_source is not None and source_hash is None:
+            raise ValueError(
+                "malformed source_sha256 %r" % (raw_source,))
+        # Disclosure explains a sent hash that differs from the
+        # source only when the source hash itself binds the file.
+        bound = source_hash if out.get("disclosure") else canonical
+        if bound != file_hash and canonical is not None:
             raise ValueError(
                 "content proof hash does not match source file %s; "
                 "refusing a caller-invented payload identity"
@@ -427,13 +433,13 @@ def _canonical_artifact(artifact):
     """Artifact label with spelling variants collapsed, so a
     padded or re-separated board name keeps its family."""
     name = str(artifact or "").strip().lower()
-    name = re.sub(r"[\s_.-]+", "_", name)
+    name = re.sub(r"[^a-z0-9]+", "_", name).strip("_")
     return name
 
 
 def _is_withheld_artifact(artifact):
-    return _canonical_artifact(artifact) in (
-        "withheld_html", "withheld_htm", "withheld")
+    name = _canonical_artifact(artifact)
+    return name == "withheld" or name.startswith("withheld_")
 
 
 def _validate_key_fields(run_date, artifact, channel):
@@ -1949,8 +1955,8 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = str(channel or "").strip().lower()
     match = re.match(
-        r"^(dashboard|whats[\s_.-]*app|main|telegram)"
-        r"(?:[\s:/_.-]+.*)?$", name)
+        r"^(dashboard|whats[^a-z0-9]*app|main|telegram)(?:.*)?$",
+        name)
     if match:
         kind = match.group(1)
         return "whatsapp" if kind.startswith("whats") else kind
@@ -1968,16 +1974,15 @@ def artifact_family(artifact):
     joined = name.replace("_", "")
     if "feelinglucky" in joined:
         return "feeling_lucky"
-    if name.startswith("whatsapp_board") or name == "board" \
+    if "whatsappboard" in joined or name == "board" \
             or name.startswith("board_"):
         return "board"
-    if name.startswith("codes") or "codes_message" in name \
-            or (name.startswith("main_chat_")
-                and name.endswith("_delivery.txt")):
+    if "codes" in joined or (name.startswith("main_chat_")
+                              and name.endswith("_delivery_txt")):
         return "codes"
     if "allfixtures" in joined:
         return "all_fixtures"
-    if "punter_report" in name or name.startswith("report"):
+    if "punterreport" in joined or "report" in joined:
         return "report"
     return None
 

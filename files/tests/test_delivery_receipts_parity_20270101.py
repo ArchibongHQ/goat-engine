@@ -280,6 +280,19 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
             dl.record_intent(
                 self.path, "2027-01-01", "allfixtures.html", "123")
 
+    def test_concatenated_spelling_matrix(self):
+        self.assertEqual(dl.channel_kind("dashboardprimary"),
+                         "dashboard")
+        self.assertEqual(dl.channel_kind("whats+app:1"), "whatsapp")
+        self.assertEqual(dl.artifact_family("whatsappboard.html"),
+                         "board")
+        self.assertEqual(dl.artifact_family("all+fixtures.html"),
+                         "all_fixtures")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "withheld-2027-01-01.html",
+                "123")
+
 
 if __name__ == "__main__":
     unittest.main()
