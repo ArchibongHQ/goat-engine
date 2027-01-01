@@ -243,11 +243,13 @@ class ReviewRepairTwoTest(unittest.TestCase):
         entries = by_kind(build([no_book]))
         self.assertEqual(entries["STATS_BEST"]["state"],
                          "named_exception")
+        # Key is free text, not identity: it neither books
+        # nor refuses the lawful book_as identity.
         banned_key = leg("e1", "GOALS", 1.80)
         banned_key["key"] = "Under 2.5"
         entries = by_kind(build([banned_key]))
-        self.assertNotEqual(entries["STATS_BEST"]["state"],
-                            "bookable")
+        self.assertEqual(entries["STATS_BEST"]["state"],
+                         "bookable")
 
     def test_lean_or_gated_step_target_skipped(self):
         chosen = [leg("e1", "GOALS", 1.10)]
@@ -268,7 +270,17 @@ class ReviewRepairTwoTest(unittest.TestCase):
         self.assertIn("no analysed leg population", reason)
 
 
-class ReviewRepairThreeTest(unittest.TestCase):
+class ReviewRepairRetainedTest(unittest.TestCase):
+    """Genuine repairs retained under structural identity.
+
+    Rounds 3 to 22 selection free-text probe classes are
+    retired with the synonym fence they judged: free text
+    neither books nor refuses a lawful identity, and
+    StructuralIdentityTest below judges identity instead.
+    Census, band, alias, hostile shape, specifier type and
+    the Both Halves Under 1.5 No exception repairs remain.
+    """
+
     def test_census_counts_printed_steps_only(self):
         chosen = [leg("e%d" % i, "GOALS", 1.80,
                       chance=0.99 - i * 0.001)
@@ -316,34 +328,6 @@ class ReviewRepairThreeTest(unittest.TestCase):
         junk["story_strength"] = "junk"
         self.assertTrue(build([junk]))
 
-    def test_banned_btts_no_text_refused(self):
-        bad = leg("e1", "GOALS", 1.80)
-        bad["selection"] = "Both Teams To Score No"
-        entries = by_kind(build([bad]))
-        self.assertNotEqual(entries["STATS_BEST"]["state"],
-                            "bookable")
-
-
-class ReviewRepairFourTest(unittest.TestCase):
-    def test_bare_no_beside_btts_yes_refused(self):
-        for field in ("outcome", "key", "selection"):
-            bad = leg("e1", "BTTS", 1.80,
-                      market="Both Teams To Score",
-                      outcome="Yes", specifier="")
-            bad[field] = "No"
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", field)
-
-    def test_correct_score_zero_spellings_refused(self):
-        for text in ("Correct Score 0-0", "Correct Score nil-nil",
-                     "Correct Score 0 : 0"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
     def test_non_text_specifier_refused(self):
         bad = leg("e1", "GOALS", 1.80)
         bad["book_as"]["specifier"] = ["total=2.5"]
@@ -351,8 +335,6 @@ class ReviewRepairFourTest(unittest.TestCase):
         self.assertNotEqual(entries["STATS_BEST"]["state"],
                             "bookable")
 
-
-class ReviewRepairFiveTest(unittest.TestCase):
     def exception_leg(self):
         return leg("e1", "HALVES", 1.80,
                    market="Both Halves Under 1.5",
@@ -363,572 +345,123 @@ class ReviewRepairFiveTest(unittest.TestCase):
         self.assertEqual(entries["STATS_BEST"]["state"],
                          "bookable")
 
-    def test_banned_beside_exception_refused(self):
-        for field, text in (
-                ("selection",
-                 "Both Halves Under 1.5 Both Teams To Score No"),
-                ("outcome",
-                 "Both Halves Both Teams To Score No"),
-                ("key",
-                 "Both Halves Under 1.5|Both Teams To Score|No")):
-            bad = self.exception_leg()
-            bad[field] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", field)
 
-    def test_correct_score_spaced_spellings_refused(self):
-        for text in ("Correct Score 0 - 0",
-                     "Correct Score nil - nil",
-                     "Correct Score 0/0"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
+class StructuralIdentityTest(unittest.TestCase):
+    """Identity, not free text, judges a family leg.
 
+    Coordinator decision 1 Jan 2027, reversible by Peter in
+    exact words, never Peter approval: stop the scoreless
+    synonym chase. The SportyBet identity triple market name,
+    specifier, outcome, bound to the row story source, is the
+    only direction evidence. Free text in selection or key
+    neither books nor refuses a lawful identity, and a
+    synonym identity that is not a canonical SportyBet
+    market and outcome shape never books.
+    """
 
-class ReviewRepairSixTest(unittest.TestCase):
-    def test_banned_split_around_exception_refused(self):
-        base = leg("e1", "HALVES", 1.80,
-                   market="Both Halves Under 1.5",
-                   outcome="No", specifier="")
-        for field, text in (
-                ("selection",
-                 "Both Teams To Score Both Halves Under 1.5 No"),
-                ("outcome",
-                 "Both Teams To Score Both Halves Under 1.5 No"),
-                ("key",
-                 "Both Teams To Score|Both Halves Under 1.5|No")):
-            bad = dict(base)
-            bad[field] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", field)
-        entries = by_kind(build([base]))
-        self.assertEqual(entries["STATS_BEST"]["state"],
-                         "bookable")
+    def state(self, row):
+        return by_kind(build([row]))["STATS_BEST"]["state"]
 
-    def test_correct_score_tab_spelling_refused(self):
-        bad = leg("e1", "GOALS", 1.80)
-        bad["selection"] = "Correct Score 0\t-\t0"
-        entries = by_kind(build([bad]))
-        self.assertNotEqual(entries["STATS_BEST"]["state"],
-                            "bookable")
-
-
-class ReviewRepairSevenTest(unittest.TestCase):
-    def test_correct_score_name_spacing_refused(self):
-        for text in ("Correct  Score 0-0", "Correct\tScore 0-0",
-                     "Correct-Score 0-0"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-
-class ReviewRepairEightTest(unittest.TestCase):
-    def test_correct_score_punctuation_and_nil_refused(self):
-        for text in ("Correct.Score 0-0", "Correct_Score 0-0",
-                     "Correct/Score 0-0", "Correct:Score 0-0",
-                     "Correct Score 0.0", "Correct Score nil:nil",
-                     "Correct Score nil/nil", "Correct Score 0-nil",
-                     "Correct Score nil-0", "Win.Either.Half No"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_correct_score_ships(self):
-        for text in ("Correct Score 2:1", "Correct Score 10-0",
-                     "Correct Score 0-10", "Correct Score 1:0"):
+    def test_free_text_synonyms_neither_book_nor_refuse(self):
+        for text in ("LowTotalGoals", "NoNetting", "GG No",
+                     "Under 2.5", "Correct Score 0-0",
+                     "BothHalvesUnder15Yes", "Sunderland"):
             good = leg("e1", "GOALS", 1.80)
             good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
+            good["key"] = text
+            self.assertEqual(self.state(good), "bookable", text)
 
+    def test_banned_identity_refused(self):
+        cases = [
+            leg("e1", "GOALS", 1.80, market="Over/Under",
+                outcome="Under 2.5", specifier="total=2.5"),
+            leg("e1", "BTTS", 1.80, market="GG/NG",
+                outcome="NG", specifier=""),
+            leg("e1", "BTTS", 1.80,
+                market="Both Teams To Score", outcome="No",
+                specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Correct Score", outcome="0:0",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under X.5", outcome="Yes",
+                specifier="total=1.5"),
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under 1.5", outcome="Yes",
+                specifier=""),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
 
-class ReviewRepairNineTest(unittest.TestCase):
-    def test_joined_and_plain_banned_spellings_refused(self):
-        for text in ("GG No", "BTTSNo", "GGNG",
-                     "BothTeamsToScore No", "WinEitherHalf No",
-                     "EitherHalf No", "Correct Score 0 to 0",
-                     "Correct Score 000-000", "CorrectScore0-0",
-                     "Under25", "BothHalvesUnder15Yes"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
+    def test_lawful_identity_ships(self):
+        cases = [
+            leg("e1", "GOALS", 1.80, market="Over/Under",
+                outcome="Over 2.5", specifier="total=2.5"),
+            leg("e1", "BTTS", 1.80, market="GG/NG",
+                outcome="GG", specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Correct Score", outcome="2:1",
+                specifier=""),
+            leg("e1", "CORRECT_SCORE", 8.0, chance=0.2,
+                market="Correct Score", outcome="0:1",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under X.5", outcome="No",
+                specifier="total=1.5"),
+            leg("e1", "HALVES", 1.80,
+                market="Both Halves Under 1.5", outcome="No",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Double Chance",
+                outcome="Home or Draw", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Clean Sheet", outcome="Yes",
+                specifier=""),
+        ]
+        for row in cases:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
 
-    def test_lawful_joined_neighbours_ship(self):
-        for text in ("BTTS Yes", "GG Yes", "Correct Score 00-10",
-                     "Correct Score 10-00", "Sunderland",
-                     "BothHalvesUnder15No"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
+    def test_synonym_identity_never_books(self):
+        cases = [
+            leg("e1", "GOALS", 1.80, market="LowTotalGoals",
+                outcome="Yes", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Total Goals",
+                outcome="LowTotalGoals", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Quantum Market",
+                outcome="Yes", specifier=""),
+            leg("e1", "BTTS", 1.80, market="GG/NG",
+                outcome="BothScore", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Low Total Goals",
+                outcome="Yes", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Over/Under",
+                outcome="Over 3.5", specifier="total=2.5"),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
 
+    def test_duplicate_identity_conflict_refused(self):
+        row = leg("e1", "BTTS", 1.80,
+                  market="Both Teams To Score", outcome="Yes",
+                  specifier="")
+        row["outcome"] = "No"
+        self.assertNotEqual(self.state(row), "bookable")
+        row = leg("e1", "GOALS", 1.80)
+        row["market"] = "Over/Under"
+        row["outcome"] = "Over 2.5"
+        row["specifier"] = "total=2.5"
+        self.assertNotEqual(self.state(row), "bookable")
+        row = leg("e1", "GOALS", 1.80)
+        row["market"] = "Total Goals"
+        row["outcome"] = "Over 2.5"
+        row["specifier"] = "total=2.5"
+        self.assertEqual(self.state(row), "bookable")
 
-class ReviewRepairTenTest(unittest.TestCase):
-    def test_joined_under_variants_refused(self):
-        for text in ("Under25Yes", "Under25No", "TotalUnder25",
-                     "GoalsUnder3Yes", "UnderTwoFiveYes",
-                     "BothHalvesUnder15YesNo",
-                     "BothHalvesUnder15No Under25",
-                     "BothHalvesUnder15No GG No"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_under_neighbours_ship(self):
-        for text in ("Sunderland", "Sunderland No",
-                     "BothHalvesUnder15No",
-                     "BothHalvesUnder25No", "Over25"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairElevenTest(unittest.TestCase):
-    def test_joined_under_word_numbers_and_suffixes_refused(self):
-        for text in ("UnderSixYes", "UnderSeven", "UnderEightNo",
-                     "UnderNine", "UnderTenYes", "UnderEleven",
-                     "UnderTwelveYes", "UnderTwentyFive",
-                     "UnderPointFiveYes", "UnderHalfYes",
-                     "UnderGoalsYes", "UnderTotal", "UnderWin",
-                     "UnderYes", "UnderNo",
-                     "BothHalvesUnder15NoNo",
-                     "BothHalvesUnder15NoYes",
-                     "BothHalvesUnder15NoUnderSix",
-                     "SunderlandUnderSixYes", "OverUnder25Yes"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_complements_and_sunderland_ship(self):
-        for text in ("Sunderland", "SunderlandNo", "SunderlandYes",
-                     "SunderlandOver25", "BothHalvesUnder15No",
-                     "BothHalvesUnderOneFiveNo",
-                     "BothHalvesUnder1Point5No",
-                     "SunderlandBothHalvesUnder15No",
-                     "OverUnder25No", "Over25Yes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairTwelveTest(unittest.TestCase):
-    def test_lawful_word_number_complements_ship(self):
-        for text in ("BothHalvesUnderThirteenNo",
-                     "BothHalvesUnderFourteenNo",
-                     "BothHalvesUnderFifteenNo",
-                     "BothHalvesUnderSixteenNo",
-                     "BothHalvesUnderSeventeenNo",
-                     "BothHalvesUnderEighteenNo",
-                     "BothHalvesUnderNineteenNo",
-                     "OverUnderFifteenNo",
-                     "BothHalvesUnderOneAndHalfNo",
-                     "BothHalvesUnder15NoOver25",
-                     "SunderlandUnderdogYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-    def test_trailing_directions_after_complement_refused(self):
-        for text in ("BothHalvesUnderFifteenYes",
-                     "BothHalvesUnder15NoUnderFifteen",
-                     "BothHalvesUnder15NoYesGoals",
-                     "OverUnderFifteenNoUnder25Yes",
-                     "SunderlandUnderFifteenYes"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-
-class ReviewRepairThirteenTest(unittest.TestCase):
-    def test_removal_cannot_join_banned_spelling(self):
-        for text in ("GGSunderlandNo", "BTTSUnderdogNo",
-                     "EitherHalfSunderlandNo",
-                     "WinEitherHalfUnderdogNo",
-                     "BothTeamsToScoreSunderlandNo",
-                     "CorrectScoreUnderdog00",
-                     "CorrectScoreSunderland0Underdog0",
-                     "BothHalvesUnder15NoGGSunderlandNo"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_word_number_lines_ship(self):
-        for text in ("Sunderland", "Underdog",
-                     "SunderlandUnderdogYes",
-                     "BothHalvesUnderThousandNo",
-                     "BothHalvesUnderOneThousandNo",
-                     "OverUnderDozenNo",
-                     "BothHalvesUnderQuarterNo",
-                     "BothHalvesUnderThreeQuartersNo",
-                     "BothHalvesUnder15NoSunderland",
-                     "BothHalvesUnder15NoUnderdog"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairFourteenTest(unittest.TestCase):
-    def test_joined_ng_and_zero_spellings_refused(self):
-        for text in ("BTTSNG", "BothTeamsToScoreNG",
-                     "BTTSSunderlandNG",
-                     "BothTeamsToScoreUnderdogNG",
-                     "CorrectScore0to0", "CorrectScore0vs0",
-                     "CorrectScoreNilToNil",
-                     "CorrectScoreZeroToZero",
-                     "CorrectScoreSunderland0to0",
-                     "NoGoal", "NoGoals", "ZeroGoals",
-                     "NoSunderlandGoal"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_word_lines_with_a_ship(self):
-        for text in ("BothHalvesUnderOneAndAHalfNo",
-                     "OverUnderHalfADozenNo",
-                     "BothHalvesUnderAHalfNo",
-                     "SunderlandBothHalvesUnderOneAndAHalfNo",
-                     "UnderdogOverUnderTwoAndAQuarterNo",
-                     "CorrectScore10to0", "CorrectScore0to10",
-                     "BTTSYes", "GGYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairFifteenTest(unittest.TestCase):
-    def test_zero_synonyms_and_a_an_splits_refused(self):
-        for text in ("ZeroGoal", "NilGoal", "NilGoals",
-                     "Goalless", "NoScore", "ZeroScore",
-                     "ZeroSunderlandGoal", "NilUnderdogGoals",
-                     "BTTSANG", "BTTSANNG", "GGANG", "GGANNG",
-                     "BothTeamsToScoreANG",
-                     "BothTeamsToScoreANNG",
-                     "NoAGoal", "ZeroAGoals",
-                     "CorrectScore0A0", "CorrectScoreZeroANil",
-                     "CorrectScoreNilAnZero"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_a_an_neighbours_ship(self):
-        for text in ("BothHalvesUnderAQuarterNo",
-                     "OverUnderOneAndAQuarterNo",
-                     "SunderlandOverUnderAQuarterNo",
-                     "UnderdogBothHalvesUnderOneAndAHalfNo",
-                     "Sunderland", "Underdog",
-                     "CorrectScore1A0", "CorrectScore0A1",
-                     "BTTSYes", "GGYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairSixteenTest(unittest.TestCase):
-    def test_zero_synonym_neighbours_refused(self):
-        for text in ("Scoreless", "ScorelessDraw", "NilNil",
-                     "ZeroZero", "BlankScore", "NilAnGoal",
-                     "ZeroAnGoal", "NoAnGoal",
-                     "CorrectScoreBlank", "CorrectScoreScoreless",
-                     "WinEitherHalfANo", "EitherHalfANo",
-                     "ScorelessUnderdog", "NilSunderlandNil"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "CorrectScoreNilAOne", "CorrectScoreOneANil",
-                     "BothHalvesUnderAQuarterNo", "BTTSYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairSeventeenTest(unittest.TestCase):
-    def test_scoreless_synonym_neighbours_refused(self):
-        for text in ("NilAll", "ZeroAll", "BlankDraw",
-                     "NeitherTeamScores", "NeitherScores",
-                     "BothFailToScore", "NoOneScored",
-                     "NoneScored", "NoughtNought",
-                     "CorrectScoreNilAll",
-                     "CorrectScoreZeroAll",
-                     "NilSunderlandAll", "ZeroUnderdogAll"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "CorrectScoreNilAOne", "CorrectScoreOneANil",
-                     "BothHalvesUnderAQuarterNo", "BTTSYes",
-                     "BothScore", "EachTeamScores"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairEighteenTest(unittest.TestCase):
-    def test_scoreless_concept_neighbours_refused(self):
-        for text in ("NoTeamScores", "NeitherSideScores",
-                     "BothTeamsFailToScore", "NobodyScored",
-                     "EmptyScore", "VoidScore", "ScoreBlank",
-                     "DrawBlank", "NilDraw", "ZeroDraw",
-                     "NoughtAll", "AllNil", "AllZero",
-                     "CorrectScoreAllNil"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "BothScore", "EachTeamScores", "NoDraw",
-                     "DrawNoBet"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairNineteenTest(unittest.TestCase):
-    """Concept neighbours: inability, without, free, zero pairs."""
-
-    def test_scoreless_concept_neighbours_refused(self):
-        for text in ("FailingToScore", "UnableToScore",
-                     "CannotScore", "CantScore", "GoalsBlank",
-                     "ZeroNil", "NilZero", "NoughtNil",
-                     "ScoreNil", "GoalNil", "DrawNil",
-                     "DrawZero", "WithoutGoal", "WithoutGoals",
-                     "WithoutScore", "GoalFree", "ScoreFree",
-                     "BlankNil", "EmptyNil", "VoidNil",
-                     "BTTSBlank", "GGBlank", "BothTeamsBlank",
-                     "BothUnableToScore"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "BothScore", "EachTeamScores", "NoDraw",
-                     "DrawNoBet", "BlanketScore", "VoidBet",
-                     "EmptyNetGoal", "BTTSYes", "GGYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairTwentyTest(unittest.TestCase):
-    """Concept neighbours: negated scorer, absence, under words."""
-
-    def test_banned_concept_neighbours_refused(self):
-        for text in ("NotScoring", "WontScore", "WillNotScore",
-                     "DoesNotScore", "NeverScores", "NoScoring",
-                     "IncapableOfScoring", "PowerlessToScore",
-                     "UnableToFindGoal", "FailsToFindGoal",
-                     "WithoutAGoal", "WithoutAnyGoals",
-                     "WithoutAScore", "FreeOfGoals",
-                     "DevoidOfGoals", "GoalsAbsent",
-                     "AbsentGoals", "LackingGoals",
-                     "GoalDrought", "WithoutScoring",
-                     "BTTSZero", "GGZero", "BothTeamsZero",
-                     "BothTeamsNil", "BothTeamsNone",
-                     "BTTSNil", "GGNil", "BarrenGoals",
-                     "BarrenDraw", "ZilchGoals", "NadaGoals",
-                     "LoveAll", "LoveDraw",
-                     "CorrectScoreLoveLove",
-                     "CorrectScoreNothingNothing",
-                     "EmptyEmpty", "VoidVoid",
-                     "BelowTwoGoals", "FewerThanTwoGoals",
-                     "AtMostOneGoal", "MaxOneGoal",
-                     "OneGoalMaximum", "LowScoring",
-                     "FewGoals", "LessThanTwoGoals",
-                     "MaximumOneGoal", "OneOrFewerGoals",
-                     "0-0", "0:0", "00-00",
-                     "WithoutSunderlandAGoal",
-                     "NotUnderdogScoring",
-                     "BTTSSunderlandZero"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "ShutoutYes", "BothScore",
-                     "EachTeamScores", "NoDraw", "DrawNoBet",
-                     "Sunderland", "Underdog", "BTTSYes",
-                     "GGYes", "CorrectScoreNilAOne",
-                     "CorrectScoreOneANil",
-                     "CorrectScore10to0", "CorrectScore0to10",
-                     "BlanketScore", "VoidBet",
-                     "EmptyNetGoal", "FreeKickGoal",
-                     "AtLeastTwoGoals", "MinimumTwoGoals",
-                     "HighScoring", "ManyGoals",
-                     "MoreThanTwoGoals", "AboveTwoGoals",
-                     "CorrectScore1-0", "CorrectScore0-1",
-                     "HomeScores", "TeamToScoreYes"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairTwentyOneTest(unittest.TestCase):
-    """Concept neighbours: mutual blank, caps, negated netting."""
-
-    def test_banned_concept_neighbours_refused(self):
-        for text in ("BothSidesBlank", "EachSideBlank",
-                     "TeamsBlank", "MutualCleanSheet",
-                     "BothCleanSheets", "DoubleCleanSheet",
-                     "DoubleShutout", "ShutoutDraw",
-                     "GoalsNone", "ScoreNone", "DrawNone",
-                     "NilEach", "ZeroEach", "NothingEach",
-                     "BlankEach", "EachTeamNil",
-                     "HomeNilAwayNil", "NilApiece",
-                     "ZeroApiece", "BlankApiece",
-                     "TwoOrLessGoals", "OneOrLessGoal",
-                     "2OrLessGoals", "CappedAtOneGoal",
-                     "GoalCapOne", "GoalsCappedAtTwo",
-                     "UpToOneGoal", "UpToTwoGoals",
-                     "AintScoring", "IsntScoring",
-                     "ArentScoring", "UnableToNet",
-                     "FailToNet", "ScoresheetBlank",
-                     "StalemateNil", "DeadlockNil",
-                     "NilDeadlock"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
-                     "ShutoutYes", "HomeCleanSheet",
-                     "OneCleanSheet", "AtLeastOneGoal",
-                     "AtLeastTwoGoals", "TwoOrMoreGoals",
-                     "OverTwoGoals", "BothScore",
-                     "EachTeamScores", "NoDraw", "DrawNoBet",
-                     "Sunderland", "Underdog", "BTTSYes",
-                     "GGYes", "CorrectScoreNilAOne",
-                     "CorrectScore10to0", "BlanketScore",
-                     "VoidBet", "EmptyNetGoal", "HighScoring",
-                     "ManyGoals", "HomeScores",
-                     "TeamToScoreYes", "DoubleChance",
-                     "OneNilWin"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
-
-
-class ReviewRepairTwentyTwoTest(unittest.TestCase):
-    """Concept neighbours: low totals, twin sheets, negated net."""
-
-    def test_banned_concept_neighbours_refused(self):
-        for text in ("LowTotalGoals", "SmallTotalGoals",
-                     "TinyTotalGoals", "MinimalGoals",
-                     "ScarceGoals", "SparseGoals",
-                     "GoalScarce", "GoalShy", "NetShy",
-                     "BothKeepCleanSheet",
-                     "EachKeepsCleanSheet",
-                     "BothSidesKeepCleanSheets",
-                     "TwinCleanSheets", "TwinShutouts",
-                     "PairOfCleanSheets", "BlankStalemate",
-                     "EmptyStalemate", "VoidStalemate",
-                     "NoPlayerScores", "WontBeScoring",
-                     "NotGoingToScore", "NeverGoingToScore",
-                     "NoChanceOfScoring", "ZeroChanceScoring",
-                     "BTTSNegative", "GGNegative",
-                     "BothTeamsNegative", "BTTSFalse",
-                     "GGFalse", "HomeBlankAwayBlank",
-                     "BlankHomeBlankAway", "NoneNone",
-                     "NoneEach", "NoneApiece", "FewestGoals",
-                     "LeastGoals", "LowestScoring",
-                     "MaximumOfTwoGoals", "GoalLimitTwo",
-                     "LimitOfTwoGoals", "CeilingTwoGoals",
-                     "TwoGoalCeiling", "CappedGoalsTwo",
-                     "UnableToHitNet", "FailsToHitNet",
-                     "NeverNets", "WontNet", "NoNetting"):
-            bad = leg("e1", "GOALS", 1.80)
-            bad["selection"] = text
-            entries = by_kind(build([bad]))
-            self.assertNotEqual(entries["STATS_BEST"]["state"],
-                                "bookable", text)
-
-    def test_lawful_neighbours_ship(self):
-        for text in ("ScoreDraw", "CleanSheetYes",
-                     "HomeCleanSheet", "OneCleanSheet",
-                     "OneSideBlank", "OneTeamBlank",
-                     "SingleSideBlank", "SingleTeamBlank",
-                     "HomeSideBlank", "AwayTeamBlank",
-                     "BothScore", "Sunderland", "Underdog",
-                     "BTTSYes", "GGYes",
-                     "CorrectScoreNilAOne", "BlanketScore",
-                     "EmptyNetGoal", "HighScoring",
-                     "ManyGoals", "DoubleChance",
-                     "OneNilWin", "LowTotalFouls",
-                     "MinimalCards", "TwinWins",
-                     "PairOfWins", "NoPlayerBooked",
-                     "ShallScore", "WontConcede",
-                     "BTTSPositive", "GGTrue"):
-            good = leg("e1", "GOALS", 1.80)
-            good["selection"] = text
-            entries = by_kind(build([good]))
-            self.assertEqual(entries["STATS_BEST"]["state"],
-                             "bookable", text)
+    def test_unknown_story_source_refused(self):
+        row = leg("e1", "GOALS_LOW", 1.80)
+        self.assertNotEqual(self.state(row), "bookable")
 
 
 if __name__ == "__main__":

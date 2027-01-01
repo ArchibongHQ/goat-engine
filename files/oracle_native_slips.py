@@ -504,257 +504,122 @@ def _identity(legs):
     return frozenset(one(leg) for leg in legs)
 
 
-def _scoreless_concept(compact):
-    """Scoreless direction by concept, not spelling list.
+# Canonical SportyBet market classes. A family leg books on
+# its identity triple alone: market name, specifier, outcome,
+# bound to a known story source. Free text elsewhere on the
+# leg, selection or key, is not identity and neither books
+# nor refuses. A synonym identity outside these classes is
+# unproven and never books, whatever words it uses. This
+# replaces the scoreless synonym fence rounds 15 to 22:
+# coordinator decision 1 Jan 2027, reversible by Peter in
+# exact words, never Peter approval.
+_MARKET_KEYWORDS = {
+    "over", "under", "total", "goals", "goal", "score",
+    "chance", "handicap", "clean", "sheet", "corner",
+    "corners", "card", "cards", "shot", "shots", "foul",
+    "fouls", "offside", "offsides", "half", "halves",
+    "gg", "ng", "btts", "1x2", "draw", "bet", "win",
+    "either", "exact", "multigoals", "multiscores", "odd",
+    "even", "booking", "bookings", "team", "home", "away",
+    "scorer", "goalscorer", "bounds", "range", "first",
+    "last", "next", "highest", "scoring", "sending",
+    "substitutions", "throw", "ins", "saves", "posts",
+    "crossbars", "lead", "nil", "both", "teams", "to",
+    "in", "or", "and", "h", "1st", "2nd",
+}
 
-    A zero word joined to all, draw, score, goal or another
-    zero, an empty word joined to score or draw either way, a
-    negated or unable scorer, absence of a goal, a both-teams
-    zero, or an under direction spelled as a cap or a low
-    count all name the same banned direction whatever synonym
-    spells it. Lawful NoDraw, DrawNoBet, AtLeastTwoGoals and
-    HighScoring carry no banned concept and pass.
+
+def _identity_allowlisted(market, outcome, specifier, story):
+    """Canonical identity shape, or no booking eligibility.
+
+    Banned canonical directions refuse first: Under, GG/NG
+    No, Correct Score 0:0, Win Either Half No, and Both
+    Halves Under 1.5 Yes, with Both Halves Under 1.5 No the
+    one lawful exception. Every other identity must match a
+    canonical SportyBet market class with a canonical
+    outcome shape for that class. Exact reload at booking
+    remains the final proof the identity exists.
     """
-    zero_word = r"(?:nil|zero|nought|zilch|nada|love|nothing)"
-    zero = r"(?:" + zero_word + r"|0+)"
-    empty = r"(?:blank|empty|void|barren|vacant)"
-    number = (r"(?:one|two|three|four|five|six|seven|eight"
-              r"|nine|ten|[0-9]+)")
-    return bool(re.search(
-        zero + r"(?:all|draw|scores?|goals?)"
-        + r"|" + zero_word + zero_word
-        + r"|" + empty + empty
-        + r"|all" + zero
-        + r"|(?:goals?|draw)" + zero
-        + r"|scores?(?:" + zero_word + r"|0+(?![0-9]))"
-        + r"(?!(?:a|an|to|vs)(?:one|two|three|four|five|six|seven"
-        r"|eight|nine|ten|[1-9])|[1-9])"
-        + r"|" + empty + r"(?:scores?|draw|goals?|" + zero + r")"
-        + r"|(?:scores?|goals?|draw)" + empty
-        + r"|(?:btts|gg|bothteams)"
-        + r"(?:no|ng|none|" + empty + r"|" + zero_word + r")"
-        + r"|without(?:a|an|any|the)?(?:scores?|scoring|goals?)"
-        r"|(?:freeof|freefrom|devoidof|lacking|absent)"
-        r"(?:scores?|goals?)"
-        r"|(?:scores?|goals?)absent"
-        r"|(?:goals?|scoring)drought"
-        r"|(?:scores?|goals?)free"
-        r"|(?:no|none|neither|nobody|noone)"
-        r"(?:team|side|one)?(?:scores?|scored|scoring|goals?)"
-        r"|(?:not|never|wont|willnot|doesnot|donot|didnot"
-        r"|hasnot|havenot)(?:scores?|scored|scoring|goals?)"
-        r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless)"
-        r"(?:to|of)?(?:find|get)?(?:a|an|any)?"
-        r"(?:scores?|scoring|goals?)"
-        r"|(?:cannot|cant)(?:to)?(?:scores?|scoring|goals?)"
-        + r"|(?:below|lessthan|fewerthan|atmost|nomorethan"
-        r"|maximum|max)" + number + r"(?:goals?|scores?)"
-        + r"|" + number + r"(?:goals?|scores?)(?:maximum|max)"
-        + r"|" + number + r"orfewer(?:goals?|scores?)"
-        + r"|low(?:scoring|scores?|goals?)"
-        r"|few(?:goals?|scores?)"
-        # Mutual blank: both or each side empty, a mutual or
-        # double clean sheet or shutout, and a shutout draw
-        # all name 0-0. One side clean sheet stays lawful.
-        + r"|(?:both|each|mutual|double)(?:teams?|sides?)?"
-        r"(?:cleansheets?|shutouts?|" + empty + r"|none|"
-        + zero_word + r")"
-        + r"|(?<!one)(?<!single)(?<!home)(?<!away)"
-        r"(?:teams?|sides?)(?:" + empty + r"|none)"
-        r"|shutoutdraw"
-        + r"|(?:goals?|scores?|draw)none"
-        + r"|(?:" + zero + r"|" + empty + r")(?:each|apiece)"
-        + r"|" + zero_word + r"(?:home|away)" + zero_word
-        + r"|scoresheets?(?:" + empty + r"|" + zero + r")"
-        + r"|(?:stalemate|deadlock)" + zero
-        + r"|" + zero + r"(?:stalemate|deadlock)"
-        # Under direction spelled as a cap: or less, capped
-        # at, a goal cap, or up to a count of goals.
-        + r"|" + number + r"orless(?:goals?|scores?)"
-        + r"|(?:cappedat|upto)" + number + r"(?:goals?|scores?)"
-        + r"|(?:goals?|scores?)cappedat" + number
-        + r"|(?:goals?|scores?)cap" + number
-        # Negated or unable netting is a negated scorer.
-        + r"|(?:aint|isnt|arent|wasnt|werent)"
-        r"(?:scores?|scored|scoring|goals?)"
-        r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless"
-        r"|cannot|cant)(?:to|of)?(?:net|netting)"
-        # Low totals and scarce or shy goals name the same
-        # under direction; low fouls or minimal cards do not.
-        + r"|(?:low|small|tiny|minimal|scarce|sparse"
-        r"|fewest|least|lowest)(?:total)?"
-        r"(?:goals?|scores?|scoring)"
-        + r"|goals?(?:scarce|sparse|shy)|netshy"
-        # Twin or kept clean sheets on both sides name 0-0;
-        # one side blank is one clean sheet and stays lawful.
-        + r"|(?:both|each)(?:teams?|sides?)?keeps?"
-        r"(?:cleansheets?|shutouts?)"
-        + r"|(?:twin|pairof)(?:cleansheets?|shutouts?)"
-        + r"|" + empty + r"(?:stalemate|deadlock)"
-        + r"|" + empty + r"(?:home|away)" + empty
-        + r"|(?:home|away)" + empty + r"(?:home|away)"
-        + empty
-        + r"|none(?:none|each|apiece)"
-        # Negated future scoring and no chance of scoring.
-        + r"|noplayer(?:scores?|scored|scoring|goals?)"
-        r"|(?:wont|willnot|not|never)(?:be|goingto)"
-        r"(?:scores?|scored|scoring|goals?)"
-        + r"|(?:no|" + zero_word + r")chance(?:of)?"
-        r"(?:scores?|scoring|goals?)"
-        + r"|(?:btts|gg|bothteams)(?:negative|false)"
-        # Caps spelled as a limit or ceiling on goals.
-        + r"|maximumof" + number + r"(?:goals?|scores?)"
-        + r"|(?:goals?|scores?)(?:limit|ceiling)" + number
-        + r"|(?:limit|ceiling)(?:of)?" + number
-        + r"(?:goals?|scores?)"
-        + r"|" + number + r"(?:goals?|scores?)"
-        r"(?:limit|ceiling)"
-        + r"|capped(?:goals?|scores?)" + number
-        + r"|(?:goals?|scores?)capped" + number
-        # Negated or unable netting, hit the net included.
-        + r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless"
-        r"|cannot|cant)(?:to|of)?hit(?:the)?net"
-        r"|(?:never|wont|willnot|not|no)(?:nets?|netting)",
-        compact))
-
-
-def _banned_text(text):
-    """Banned direction named in one field on its own words."""
-    low = " " + str(text).lower().replace("|", " ") + " "
-    if banned_direction(text, text, ""):
-        return True
-    if ("both teams to score" in low or "btts" in low
-            or "gg/ng" in low or "gg / ng" in low) and (
-            " no " in low or " ng " in low):
-        return True
-    # Judge by alphanumeric tokens so spacing or punctuation
-    # inside a market name or around a score separator cannot
-    # change the verdict, and a lawful score such as 10-0 is
-    # never read as 0-0 by substring.
-    tokens = re.findall(r"[a-z0-9]+", low)
-    token_set = set(tokens)
-    # Joined spellings judge the same as spaced ones, so
-    # removing every separator cannot change the verdict.
-    compact = "".join(tokens)
-    if _scoreless_concept(compact):
-        return True
-    # An exact zero pair in digits, 0-0 or 00:00, is the same
-    # scoreless direction. A lawful 10-0 or 0-10 pair carries
-    # a non-zero token beside the zero and passes.
-    if any(a.isdigit() and int(a) == 0
-           and b.isdigit() and int(b) == 0
-           for a, b in zip(tokens, tokens[1:])):
-        return True
-    if any(name in compact for name in (
-            "bttsno", "bttsng", "bttsang", "bttsanng",
-            "ggno", "ggng", "ggang", "gganng",
-            "bothteamstoscoreno", "bothteamstoscoreng",
-            "bothteamstoscoreang", "bothteamstoscoreanng",
-            "wineitherhalfno", "eitherhalfno",
-            "wineitherhalfano", "eitherhalfano",
-            "wineitherhalfanno", "eitherhalfanno",
-            "nogoal", "noagoal", "noangoal", "zerogoal",
-            "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
-            "nilangoal", "goalless", "scoreless", "noscore",
-            "zeroscore", "nilscore", "blankscore", "nilnil",
-            "zerozero", "correctscoreblank", "nilall",
-            "zeroall", "blankdraw", "neitherteamscores",
-            "neitherscores", "bothfailtoscore",
-            "noonescored", "nonescored", "noughtnought")):
-        return True
-    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
-                 r"(?:0+|nil|zero)(?![0-9])", compact):
-        return True
-    # Joined Under spellings judge as spaced ones, with a
-    # prefix or a Yes or No suffix joined on. The lawful Both
-    # Halves Under No complement is removed before judging,
-    # never returned lawful early, so a banned direction
-    # beside it still refuses. A club name merely containing
-    # the letters, Sunderland, is not a market.
-    probe = compact.replace("sunderland", "")
-    probe = probe.replace("underdog", "")
-    # A lawful complement is the No side of a Both Halves Under
-    # or Over/Under line, digits or word numbers alike. It is
-    # removed only when nothing directional trails it, so a
-    # trailing Yes or No cannot hide behind the complement.
-    line = (r"(?:[0-9]+(?:point[0-9]+)?"
-            r"|(?:zero|one|two|three|four|five|six|seven|eight"
-            r"|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
-            r"|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
-            r"|forty|fifty|sixty|seventy|eighty|ninety|hundred"
-            r"|thousand|million|dozen|quarter|quarters"
-            r"|point|half|and|a|an|nil)+)")
-    probe = re.sub(
-        r"(?:bothhalvesunder|overunder)" + line
-        + r"no(?!(?:yes|no|under))", "", probe)
-    # Removing a club name, the word underdog or a lawful
-    # complement must not join the pieces left behind into a
-    # banned spelling that was never judged as a whole.
-    if _scoreless_concept(probe):
-        return True
-    if any(name in probe for name in (
-            "bttsno", "bttsng", "bttsang", "bttsanng",
-            "ggno", "ggng", "ggang", "gganng",
-            "bothteamstoscoreno", "bothteamstoscoreng",
-            "bothteamstoscoreang", "bothteamstoscoreanng",
-            "wineitherhalfno", "eitherhalfno",
-            "wineitherhalfano", "eitherhalfano",
-            "wineitherhalfanno", "eitherhalfanno",
-            "nogoal", "noagoal", "noangoal", "zerogoal",
-            "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
-            "nilangoal", "goalless", "scoreless", "noscore",
-            "zeroscore", "nilscore", "blankscore", "nilnil",
-            "zerozero", "correctscoreblank", "nilall",
-            "zeroall", "blankdraw", "neitherteamscores",
-            "neitherscores", "bothfailtoscore",
-            "noonescored", "nonescored", "noughtnought")):
-        return True
-    if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
-                 r"(?:0+|nil|zero)(?![0-9])", probe):
-        return True
-    # Any Under left is a banned direction, whatever number,
-    # word number or suffix is joined to it. The bare market
-    # name alone is not a direction; its outcome judges apart.
-    if "under" in probe and not re.fullmatch(
-            r"(?:bothhalvesunder|overunder)" + line, probe):
-        return True
-    if ({"both", "teams", "score"} <= token_set
-            or "btts" in token_set
-            or "gg" in token_set
-            or {"gg", "ng"} <= token_set) \
-            and token_set & {"no", "ng"}:
-        return True
-    pairs = list(zip(tokens, tokens[1:]))
-    if ("either", "half") in pairs and "no" in token_set:
-        return True
-    name_at = None
-    for index, pair in enumerate(pairs):
-        if pair == ("correct", "score"):
-            name_at = index + 2
-            break
-    if name_at is None and "correctscore" in token_set:
-        name_at = tokens.index("correctscore") + 1
-    if name_at is not None:
-        def is_zero(token):
-            return token in ("nil", "zero") or (
-                token.isdigit() and int(token) == 0)
-        rest = tokens[name_at:]
-        if any(is_zero(a) and is_zero(b)
-               for a, b in zip(rest, rest[1:])):
-            return True
-        if any(is_zero(a) and mid in ("to", "vs")
-               and is_zero(b)
-               for a, mid, b in zip(rest, rest[1:], rest[2:])):
-            return True
-    return False
+    if story not in STORIES:
+        return False
+    if banned_direction(market, outcome, specifier):
+        return False
+    m = _norm(market)
+    o = _norm(outcome)
+    mtokens = set(m.split())
+    if not mtokens & _MARKET_KEYWORDS:
+        return False
+    # Specifier line and outcome line must agree where both
+    # name one, so a stepped or relabelled line cannot ride.
+    spec_line = re.search(r"total=(\d+(?:\.\d+)?)",
+                          str(specifier or ""))
+    out_line = re.fullmatch(r"over (\d+(?:\.\d+)?)", o)
+    if spec_line and out_line \
+            and float(spec_line.group(1)) != float(
+                out_line.group(1)):
+        return False
+    over_line = bool(re.fullmatch(
+        r"over( \d+(?:\.\d+)?)?", o))
+    score = re.fullmatch(r"(\d+) (\d+)", o)
+    score_ok = bool(score) and not (
+        int(score.group(1)) == 0 and int(score.group(2)) == 0)
+    combo = bool(re.fullmatch(
+        r"(home|away|draw)( or (home|away|draw))+", o)) or o in (
+        "1x", "x2", "12", "1", "x", "2", "home", "away",
+        "draw")
+    if "both halves under" in m:
+        return o == "no"
+    if mtokens & {"btts"} or {"gg", "ng"} <= mtokens \
+            or {"both", "teams", "score"} <= mtokens:
+        return o in ("gg", "yes")
+    if {"correct", "score"} <= mtokens \
+            or "multiscores" in mtokens:
+        return score_ok or bool(re.fullmatch(
+            r"\d+ \d+ or \d+ \d+", o))
+    if {"double", "chance"} <= mtokens:
+        return combo
+    if "clean" in mtokens and "sheet" in mtokens:
+        return o in ("yes", "no")
+    if "either" in mtokens and "half" in mtokens:
+        return o == "yes"
+    if {"odd", "even"} <= mtokens:
+        return o in ("odd", "even")
+    if "handicap" in mtokens:
+        return bool(re.search(r"\d", o)) and "under" not in o
+    if "1x2" in mtokens or {"draw", "no", "bet"} <= mtokens \
+            or "no bet" in m:
+        # Outcome is a team name or Draw on SportyBet; a
+        # banned word outcome is not a team.
+        return o not in ("no", "ng", "under", "none", "")
+    if "which" in mtokens or {"team", "to", "score"} <= mtokens:
+        return o in ("home", "away", "both", "yes")
+    if "scorer" in mtokens or "goalscorer" in mtokens:
+        return o not in ("no", "ng", "none", "")
+    if mtokens & {"exact", "bounds", "multigoals", "range"}:
+        return bool(re.fullmatch(
+            r"\d+( \d+)?( or more| or \d+)?", o)) \
+            and o not in ("0", "0 0")
+    if mtokens & {"total", "goals", "goal", "corners",
+                  "cards", "shots", "fouls", "offsides",
+                  "bookings", "saves", "substitutions"}:
+        # A totals market books on its Over line only; a
+        # Yes beside a totals name is not an identity.
+        return over_line
+    # Every remaining canonical class books on an Over
+    # line, a Yes, a score pair or a result combo only.
+    return over_line or o in ("yes", "gg", "odd", "even") \
+        or score_ok or combo
 
 
 def _family_leg_lawful(leg):
     """Bookable recheck: stamps alone never grant eligibility.
 
-    One exact book_as identity must exist, and no identity
-    field present may name a banned direction beside a benign
-    one. The internal key may be a code and need not agree.
+    One exact book_as identity must exist, match the
+    canonical SportyBet identity allowlist for its story
+    source, and agree with any duplicate identity field
+    present. Free text in selection or key is not identity:
+    it neither books nor refuses a lawful identity, and it
+    cannot rescue a banned or synonym identity.
     """
     if not isinstance(leg, dict):
         return False
@@ -782,46 +647,22 @@ def _family_leg_lawful(leg):
     market = book["market_name"].strip()
     outcome = book["selection_desc"].strip()
     specifier = str(book.get("specifier") or "").strip()
-    key = str(leg.get("key") or "").strip()
     if not market or not outcome:
         return False
-    fields = [(market, outcome, specifier),
-              (str(leg.get("market") or ""),
-               str(leg.get("outcome") or ""),
-               str(leg.get("specifier") or "")),
-              (market, str(leg.get("selection") or ""), specifier),
-              (market, str(leg.get("outcome") or ""), specifier),
-              (market, key, specifier),
-              ("", key, "")]
-    lawful_exception = (
-        "both halves" in market.lower()
-        and "under 1.5" in market.lower()
-        and outcome.strip().lower() == "no")
-    def strip_exception(text):
-        low = str(text).lower()
-        for phrase in ("both halves under 1.5 no",
-                       "both halves under 1.5|no",
-                       "both halves under 1.5"):
-            low = low.replace(phrase, " ")
-        return low
-    if lawful_exception:
-        fields = [(m, strip_exception(o), sp)
-                  for m, o, sp in fields]
-        fields += [(m, o.lower().replace(
-            "both halves under 1.5", " "), sp)
-            for m, o, sp in fields]
-    if any(banned_direction(m, o, sp)
-           for m, o, sp in fields if m or o):
-        return False
-    texts = [market, outcome, key,
-             str(leg.get("market") or ""),
-             str(leg.get("outcome") or ""),
-             str(leg.get("selection") or "")]
-    if lawful_exception:
-        texts = [strip_exception(t) for t in texts] + [
-            t.lower().replace("both halves under 1.5", " ")
-            for t in texts]
-    return not any(_banned_text(t) for t in texts if t)
+    # Duplicate identity fields, where present, must agree
+    # with book_as. A disagreeing duplicate is a conflicting
+    # identity, refused whatever either side names.
+    for field, identity in (("market", market),
+                            ("outcome", outcome),
+                            ("specifier", specifier)):
+        duplicate = leg.get(field)
+        if duplicate is None or duplicate == "":
+            continue
+        if not isinstance(duplicate, str) \
+                or _norm(duplicate) != _norm(identity):
+            return False
+    return _identity_allowlisted(
+        market, outcome, specifier, leg.get("story"))
 
 
 def _line_record(leg):
@@ -880,19 +721,9 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
                     or not 0.0 < chance <= 1.0 \
                     or not 0.0 < win <= 1.0:
                 continue
-            book = leg.get("book_as")
-            if not isinstance(book, dict):
-                book = {}
-            if any(banned_direction(m, o, sp) for m, o, sp in (
-                    (book.get("market_name") or "",
-                     book.get("selection_desc") or "",
-                     book.get("specifier") or ""),
-                    (leg.get("market") or "",
-                     leg.get("outcome") or "",
-                     leg.get("specifier") or ""),
-                    ("", leg.get("selection") or "", ""),
-                    ("", leg.get("key") or "", "")) if m or o):
-                continue
+            # Identity allowlist and banned canonical
+            # direction judge inside the lawful recheck;
+            # free text selection or key judges nothing.
             if not _family_leg_lawful(leg):
                 continue
             if not _stats.ranked_ok(leg, cfg):
