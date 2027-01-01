@@ -37,9 +37,11 @@ def entry(kind, legs, reason=None):
 
 
 class VocabularyTests(unittest.TestCase):
-    def test_all_twenty_five_eligible_no_print_only(self):
+    def test_twenty_four_eligible_player_named_exception(self):
         self.assertEqual(len(native.DISPLAY), 25)
-        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 25)
+        self.assertEqual(len(native_booking.BOOKING_ELIGIBLE), 24)
+        self.assertNotIn("STATS_PLAYER_SHOTS",
+                         native_booking.BOOKING_ELIGIBLE)
         self.assertIn("NONSENIOR", native_booking.BOOKING_ELIGIBLE)
         self.assertIn("TOP39_PRICE_ONLY",
                       native_booking.BOOKING_ELIGIBLE)

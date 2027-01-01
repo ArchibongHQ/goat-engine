@@ -11,10 +11,12 @@ resolve_native_booking.
 
 Rules enforced here, in one place:
 
-- All twenty five native kinds are booking eligible in shape.
+- Twenty four native kinds are booking eligible in shape.
   Peter ruled 1 Jan 2027 that NONSENIOR and TOP39_PRICE_ONLY
   book with exact reload like every other row; no print-only
-  native row remains. A code and SportyBet link still require
+  native row remains. Player shots is the one named exception,
+  census-only until the player model is built after board
+  proof, and never books. A code and SportyBet link still require
   journal hash match and exact reload proof.
 - A journal code is claimed only when the journal leg set hash
   matches the current entry legs exactly and the booked count
@@ -82,8 +84,18 @@ from oracle_native_slips import DISPLAY, banned_direction
 # state the count honestly as zero instead of guessing.
 PRINT_ONLY = {}
 
+# Peter, 1 Jan 2027: player shots is census-only named
+# exception now, model after board proof. It emits printed in
+# the 63 with no code and no link and never books.
+NAMED_EXCEPTION = {
+    "STATS_PLAYER_SHOTS": (
+        "census-only named exception: no player model; model "
+        "built after board proof"),
+}
+
 BOOKING_ELIGIBLE = tuple(
-    kind for kind in DISPLAY if kind not in PRINT_ONLY)
+    kind for kind in DISPLAY
+    if kind not in PRINT_ONLY and kind not in NAMED_EXCEPTION)
 
 # Product bounds, lane 4903: no native slip lawfully carries
 # more than 50 legs, and the resolver contract is the 25 native
@@ -427,7 +439,18 @@ def _row(entry, state, reason, legs=None, code=None,
         else None
     return {
         "category": known,
-        "name": DISPLAY.get(known),
+        "name": (entry.get("name") if type(entry.get("name")) is str
+                 and 0 < len(entry.get("name")) <= 120
+                 and entry.get("name").isprintable()
+                 else DISPLAY.get(known)),
+        "primary_state": entry.get("primary_state"),
+        "target_odds": entry.get("target_odds"),
+        "achieved_odds": entry.get("achieved_odds"),
+        "combined_odds": entry.get("combined_odds"),
+        "joint_probability": entry.get("joint_probability"),
+        "one_in_n": entry.get("one_in_n"),
+        "implied_probability": entry.get("implied_probability"),
+        "expected_value": entry.get("expected_value"),
         "state": state,
         "reason": reason,
         "code": code,
