@@ -377,7 +377,7 @@ _LEAGUE_COMPETITIONS={"mls","nwsl","usl","uslc","epl","npfl","nwfl","spl","spfl"
 # ENG MLS, two codes that name no league together, refuse.
 _LEAGUE_COUNTRY_LEAGUES={
  "usa":{"mls","nwsl","usl","uslc"},"us":{"mls","nwsl","usl","uslc"},
- "zaf":{"psl","betway","mtn","mtn8","abc"},"tza":{"nbc"},"zwe":{"psl"},"ner":{"ligue"},"tgo":{"championnat"},"vnm":{"vleague"},"phl":{"pfl"},"brn":{"super"},"mmr":{"national"},"bgd":{"premier"},"lka":{"sri"},"btn":{"premier"},"bgr":{"bfu","first"},
+ "zaf":{"psl","betway","mtn","mtn8","abc"},"tza":{"nbc"},"zwe":{"psl"},"ner":{"ligue"},"tgo":{"championnat"},"vnm":{"vleague"},"phl":{"pfl"},"brn":{"super"},"mmr":{"national"},"bgd":{"premier"},"lka":{"sri"},"btn":{"premier"},"bgr":{"bfu","first"},"are":{"uae","uaefa"},"rom":{"frf","liga1","ii"},"zar":{"psl","betway","mtn","mtn8","abc"},"bul":{"bfu","first"},
  "can":{"cpl","league1"},"ca":{"cpl"},"mex":{"mx","ligamx"},"mx":{"mx","ligamx"},
  "nga":{"npfl","nwfl","nnl","nlo"},"ng":{"npfl","nwfl","nnl","nlo"},
  "gha":{"gpl","betpawa"},"gh":{"gpl","betpawa"},"rsa":{"psl","betway","mtn","mtn8","abc"},"za":{"psl","betway","mtn","mtn8","abc"},
@@ -601,7 +601,8 @@ def _honest_league(text):
                 or low in _LEAGUE_COUNTRY_CODES \
                 or low in _FRAGMENT_WORDS or low in _HONEST_LONG \
                 or low in _HONEST_SIX or low in _LEAGUE_DIGIT_TOKENS \
-                or low in _LEAGUE_PARTICLES or low in _LEAGUE_SPONSORS:
+                or low in _LEAGUE_PARTICLES or low in _LEAGUE_SPONSORS \
+                or low in _LEAGUE_GENERIC_WORDS:
             continue
         digit_suffix=re.fullmatch(r"([A-Za-z]{2,6})\d",tok)
         if digit_suffix and digit_suffix.group(1).lower() \
@@ -644,13 +645,14 @@ def _honest_league(text):
             if len(tok)<=4 and tok.startswith("0") \
                     and int(tok)<=99 and prev in (
                     "league","division","group","round","tier",
-                    "level","of","last","stage","phase","class"):
+                    "level","of","last","stage","phase","class","matchday",
+                    "match","day","week","leg"):
                 continue
             if len(tok)<=3 and prev in (
                     "under","league","division","group","round",
                     "tier","level","liga","ligue","serie","grupo",
                     "laliga","premier","of","last","stage","phase",
-                    "class"):
+                    "class","matchday","match","day","week","leg"):
                 continue
         return False
     # Single letters: one beside other tokens, Serie A and
@@ -2301,10 +2303,6 @@ def _forbidden_identity(slip,kind="feeling"):
     if slip.get("key")=="slot12_pending_category":
         return False
     fragments=[]; over_cap=[False]; words_seen=[0]
-    slot12_indexes={i for i,x in enumerate(slips or [])
-                    if isinstance(x,dict) and x.get("key")
-                    =="slot12_pending_category"}
-    slot12_whole=[False]
     unique_fragments=set()
     def collect(v,depth=0,parent=None):
         if depth>20 or over_cap[0]: return
@@ -3118,6 +3116,10 @@ def _cross_row_fragment_indexes(slips):
     their code. The lawful slot 12 named-exception row is exempt.
     """
     fragments=[]; over_cap=[False]; words_seen=[0]
+    slot12_indexes={i for i,x in enumerate(slips or [])
+                    if isinstance(x,dict) and x.get("key")
+                    =="slot12_pending_category"}
+    slot12_whole=[False]
     unique_fragments=set()
     for index,slip in enumerate(slips or []):
         if not isinstance(slip,dict): continue
@@ -3194,7 +3196,9 @@ def _cross_row_fragment_indexes(slips):
     marked.update(_fragment_sequence_rows(fragments))
     marked.update(_fragment_shuffled_rows(fragments))
     slot12_words={w for w,i in fragments if i in slot12_indexes}
-    if slot12_whole[0] or {"feeling","lucky"}<=slot12_words:
+    if slot12_whole[0] or any(pair<=slot12_words for pair in (
+            {"feeling","lucky"},{"share","code"},{"sporty","bet"},
+            {"whats","app"},{"external","dispatch"})):
         marked.update(i for i,x in enumerate(slips or [])
                       if isinstance(x,dict))
     return marked

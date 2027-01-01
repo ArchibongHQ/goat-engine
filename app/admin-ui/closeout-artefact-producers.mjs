@@ -446,7 +446,8 @@ const honestLeague = (text) => {
         || LEAGUE_COUNTRY_CODES.has(low)
         || FRAGMENT_WORDS.has(low) || HONEST_LONG.has(low)
         || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)
-        || LEAGUE_PARTICLES.has(low) || LEAGUE_SPONSORS.has(low)) return true;
+        || LEAGUE_PARTICLES.has(low) || LEAGUE_SPONSORS.has(low)
+        || LEAGUE_GENERIC_WORDS.has(low)) return true;
     const digitSuffix = /^([A-Za-z]{2,6})\d$/.exec(tok);
     if (digitSuffix
         && LEAGUE_ABBREV.has(digitSuffix[1].toLowerCase())) {
@@ -482,10 +483,10 @@ const honestLeague = (text) => {
       if (tok.length <= 4 && tok.startsWith('0')
           && Number(tok) <= 99 && ['league', 'division', 'group',
             'round', 'tier', 'level', 'of', 'last', 'stage', 'phase',
-            'class'].includes(prev)) return true;
+            'class', 'matchday', 'match', 'day', 'week', 'leg'].includes(prev)) return true;
       if (tok.length <= 3 && ['under', 'league', 'division',
           'group', 'round', 'tier', 'level', 'liga', 'ligue',
-          'serie', 'grupo', 'laliga', 'premier', 'of', 'last', 'stage', 'phase', 'class'].includes(prev)) {
+          'serie', 'grupo', 'laliga', 'premier', 'of', 'last', 'stage', 'phase', 'class', 'matchday', 'match', 'day', 'week', 'leg'].includes(prev)) {
         return true;
       }
     }
@@ -2058,7 +2059,11 @@ const crossRowIdentityKeys = (rows) => {
     .filter(([, , k]) => k === 'slot12_pending_category')
     .map(([w]) => w));
   if (slot12Whole
-      || (slot12Words.has('feeling') && slot12Words.has('lucky'))) {
+      || [['feeling', 'lucky'], ['share', 'code'],
+        ['sporty', 'bet'], ['whats', 'app'],
+        ['external', 'dispatch']]
+        .some(([a, b]) => slot12Words.has(a)
+          && slot12Words.has(b))) {
     for (const slip of rows || []) {
       if (slip && typeof slip === 'object') {
         const k = slip.key ?? slip.category;

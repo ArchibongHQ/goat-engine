@@ -3044,7 +3044,7 @@ class ReviewRound12(unittest.TestCase):
         prefix = ("Featured slot 12 category not named yet; "
                   "named exception row, never padded")
         for suffix in (" ing cky lu", " feeling lucky",
-                       " whatsapp", " forged1"):
+                       " whatsapp", " share code forged1"):
             with self.subTest(suffix=suffix):
                 html = f.render_featured12_html({"slips": [
                     row(narrative_summary="fe el"),
