@@ -15,6 +15,8 @@ import json
 import os
 import re
 import stat
+import unicodedata
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import frozen_booking_receipt
@@ -38,6 +40,8 @@ def _strict_object(pairs):
 
 def _load(run_dir, filename, label):
     """Load one run folder JSON object or refuse by name."""
+    if "\x00" in str(run_dir):
+        _refuse("run folder malformed; freeze refused")
     if os.path.islink(str(run_dir)):
         _refuse("run folder is a symlink; freeze refused")
     path = os.path.join(str(run_dir), filename)
@@ -91,7 +95,14 @@ def _rows(run_dir, generation_id):
         _refuse("codes emit is not exactly 63 rows; freeze refused")
     if not all(isinstance(row, dict) for row in rows):
         _refuse("codes emit row malformed; freeze refused")
-    folded = re.sub(r"[^a-z]", "", json.dumps(rows).lower())
+    keys = [row.get("source_key") for row in rows]
+    if len(set(keys)) != 63 or not all(
+            isinstance(k, str) for k in keys):
+        _refuse("codes emit row identity duplicated; "
+                "freeze refused")
+    folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
+        "NFKD", json.dumps(rows).lower()).encode(
+            "ascii", "ignore").decode())
     if "feelinglucky" in folded:
         _refuse("Feeling Lucky is never a board row; "
                 "freeze refused")
@@ -154,7 +165,20 @@ def _early_carried(run_dir, generation_id, rows):
     if not isinstance(slips, list) or not all(
             isinstance(s, dict) for s in slips):
         _refuse("early carried record malformed; freeze refused")
+    for slip in slips:
+        folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
+            "NFKD", json.dumps(slip).lower()).encode(
+                "ascii", "ignore").decode())
+        if "feelinglucky" in folded:
+            _refuse("Feeling Lucky is never carried; "
+                    "freeze refused")
     coded = [s for s in slips if s.get("code")]
+    if any(s.get("status") not in (
+            "booked", "skipped_journaled", "ambiguous",
+            "intent", "pending") for s in coded):
+        _refuse("early carried status unlawful; freeze refused")
+    if any(not isinstance(s.get("code"), str) for s in coded):
+        _refuse("early carried code malformed; freeze refused")
     if not coded:
         return []
     booking = _load(run_dir, "early_booking.json",
@@ -238,19 +262,25 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
         _refuse("board date malformed; freeze refused")
     rows = _rows(run_dir, generation_id)
     if booked_rows is not None:
-        emit = {(row.get("source_key"), row.get("state"),
-                 row.get("code"), len(row.get("legs") or []))
-                for row in rows
-                if row.get("state") in ("booked", "alias")}
-        booked = set()
+        if not isinstance(booked_rows, (list, tuple)):
+            _refuse("booked rows malformed; freeze refused")
+        emit = Counter(
+            (row.get("source_key"), row.get("state"),
+             row.get("code"), len(row.get("legs") or []))
+            for row in rows
+            if row.get("state") in ("booked", "alias"))
+        booked = Counter()
         for row in booked_rows:
             if not isinstance(row, dict):
                 _refuse("booked row malformed; freeze refused")
             if row.get("decision") in ("booked", "alias") \
                     and row.get("reload_verified") is True:
-                booked.add((row.get("category"),
-                            row.get("decision"),
-                            row.get("code"), row.get("legs")))
+                if not isinstance(row.get("legs"), int) \
+                        or isinstance(row.get("legs"), bool):
+                    _refuse("booked row malformed; freeze refused")
+                booked[(row.get("category"),
+                        row.get("decision"),
+                        row.get("code"), row.get("legs"))] += 1
         if emit != booked:
             _refuse("codes emit disagrees with booked rows; "
                     "freeze refused")
@@ -279,6 +309,8 @@ def freeze_from_run_folder(run_dir, *, board_date, generation_id,
     send. Returns the frozen receipt document. Refuses by name on
     any missing or mismatched input; delivery then refuses too.
     """
+    if booked_rows is None:
+        _refuse("booked rows absent; freeze refused")
     inputs = assemble_freeze_inputs(
         run_dir, board_date=board_date,
         generation_id=generation_id, owner_claim=owner_claim,

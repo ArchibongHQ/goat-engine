@@ -95,7 +95,14 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         doc = freeze_call.freeze_from_run_folder(
             self.dir, board_date=DATE, generation_id=GEN,
             owner_claim="board-owner-2027-01-01",
-            created_at="2027-01-01T12:30:00+01:00")
+            created_at="2027-01-01T12:30:00+01:00",
+            booked_rows=[
+                {"decision": "booked", "category": "adopted_1",
+                 "code": "ABC123", "legs": 2,
+                 "reload_verified": True},
+                {"decision": "alias", "category": "adopted_2",
+                 "code": "ABC123", "legs": 2,
+                 "reload_verified": True}])
         self.assertEqual(doc["generation_id"], GEN)
         self.assertEqual(receipt_mod.delivery_receipt_problems(
             self.dir, board_date=DATE, generation_id=GEN), [])
@@ -314,6 +321,51 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
             self.dir, board_date=DATE, generation_id=GEN,
             owner_claim="board-owner-2027-01-01")
         self.assertEqual(inputs["early_carried"], [])
+
+
+    def test_23_duplicate_alias_row_refuses(self):
+        rows = rows63()
+        rows[14] = dict(rows[13], slot=3)
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN, "rows": rows}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01",
+                booked_rows=[
+                    {"decision": "booked", "category": "adopted_1",
+                     "code": "ABC123", "legs": 2,
+                     "reload_verified": True},
+                    {"decision": "alias", "category": "adopted_2",
+                     "code": "ABC123", "legs": 2,
+                     "reload_verified": True}])
+
+    def test_24_feeling_lucky_early_refuses(self):
+        with open(os.path.join(self.dir, "early_codes.json"),
+                  "w") as fh:
+            json.dump({"generation_id": "early-gen-1", "slips": [
+                {"category": "feeling_lucky", "code": "XYZ789",
+                 "status": "booked",
+                 "generation_id": "early-gen-1"}]}, fh)
+        with open(os.path.join(self.dir, "early_booking.json"),
+                  "w") as fh:
+            json.dump({"slips": {"feeling_lucky": {
+                "code": "XYZ789", "verified": True}}}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_25_crash_shapes_refuse_by_name(self):
+        for booked in (123, [{"decision": "booked",
+                              "category": "adopted_1",
+                              "code": "ABC123", "legs": [1, 2],
+                              "reload_verified": True}]):
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                freeze_call.assemble_freeze_inputs(
+                    self.dir, board_date=DATE, generation_id=GEN,
+                    owner_claim="board-owner-2027-01-01",
+                    booked_rows=booked)
 
 
 if __name__ == "__main__":
