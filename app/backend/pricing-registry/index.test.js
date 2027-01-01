@@ -19,6 +19,8 @@ function liveSurfaces() {
       throw new Error(`unexpected keys on ${where}: ${found.join(',')}`);
     }
   };
+  expectKeys(CHAT_TIERS, ['free-trial', 'jjc', 'obong-owo', 'odogwu'], 'chat tiers container');
+  expectKeys(PAYMENT_PLANS, ['jjc_1d', 'obong_owo_7d', 'obong_owo_30d', 'odogwu_1d', 'odogwu_7d', 'odogwu_30d'], 'payments container');
   for (const [id, policy] of Object.entries(CHAT_TIERS)) {
     expectKeys(policy, ['id', 'displayName', 'chat', 'capabilities', 'support', 'quotas', 'benefits'], `chat policy ${id}`);
     expectKeys(policy.chat, ['enabled', 'delayMs'], `chat policy ${id}.chat`);
@@ -145,5 +147,20 @@ test('surface mutant killed: extra chat tier cell and symbol key', () => {
 test('surface mutant killed: auth tiers as plain object', () => {
   const surfaces = liveSurfaces();
   surfaces.authTiers = { 0: 'free_trial', 1: 'jjc', 2: 'obong_owo', 3: 'odogwu' };
+  assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length > 0);
+});
+
+test('surface mutant killed: Date payments row and inherited quota cell', () => {
+  const surfaces = liveSurfaces();
+  const row = new Date(0);
+  Object.assign(row, surfaces.payments.jjc_1d);
+  surfaces.payments.jjc_1d = row;
+  surfaces.chat.jjc.quotas = Object.assign(Object.create({ unlimited: true }), surfaces.chat.jjc.quotas);
+  assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length >= 2);
+});
+
+test('surface mutant killed: billing probe returning null', () => {
+  const surfaces = liveSurfaces();
+  surfaces.billingProbe = () => null;
   assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length > 0);
 });

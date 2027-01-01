@@ -123,6 +123,7 @@ function sameValue(a, b) {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
   const keysA = Reflect.ownKeys(a);
   const keysB = Reflect.ownKeys(b);
   return keysA.length === keysB.length
@@ -145,6 +146,8 @@ export function comparePricingSurfaces(registry, surfaces) {
   };
   const keySet = (cell, surface, expectedKeys, obj) => {
     check(cell, surface, [...expectedKeys].sort(), Reflect.ownKeys(obj ?? {}).map(String).sort());
+    const proto = obj ? Object.getPrototypeOf(obj) : null;
+    check(`${cell}.prototype`, surface, 'plain', proto === Object.prototype || proto === null ? 'plain' : 'inherited');
   };
 
   keySet('tierRows', 'chat-tiers', Object.keys(registry.tiers), surfaces.chat);
@@ -195,20 +198,20 @@ export function comparePricingSurfaces(registry, surfaces) {
         .flatMap((t) => t.plans.filter((pl) => pl.priceNgn > 0).map((pl) => pl.priceNgn));
       for (const plan of paidPlans) {
         check(`${tier.id}.billing.${plan.days}d.accept`, 'billing', true,
-          surfaces.billingProbe(paymentKey, plan.priceNgn).ok);
+          surfaces.billingProbe(paymentKey, plan.priceNgn)?.ok);
         check(`${tier.id}.billing.${plan.days}d.refuse.0`, 'billing', false,
-          surfaces.billingProbe(paymentKey, 0).ok);
+          surfaces.billingProbe(paymentKey, 0)?.ok);
         for (const wrong of new Set([plan.priceNgn + 1, plan.priceNgn - 1,
           ...allPrices.filter((price) => !paidPlans.some((pl) => pl.priceNgn === price))])) {
           const probe = surfaces.billingProbe(paymentKey, wrong);
           check(`${tier.id}.billing.${plan.days}d.refuse.${wrong}`, 'billing',
-            'plan_price_mismatch', probe.ok ? 'accepted' : probe.reason);
+            'plan_price_mismatch', probe?.ok ? 'accepted' : probe?.reason);
         }
       }
       if (paidPlans.length === 0) {
         for (const price of allPrices) {
           check(`${tier.id}.billing.paid.refuse.${price}`, 'billing', false,
-            surfaces.billingProbe(paymentKey, price).ok);
+            surfaces.billingProbe(paymentKey, price)?.ok);
         }
       }
     }
