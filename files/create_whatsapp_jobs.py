@@ -640,6 +640,50 @@ def revised_note(run_dir, date_str, old_code_specs):
             [code for _name, code in pairs])
 
 
+def strongest_lines(run_dir):
+    """Strongest pick lines with the canonical expected-goals label.
+
+    Purpose: WhatsApp prints the identical per-pick sentence the
+    shared builder produces, matching Telegram strongest lines and
+    the report. Inputs: run folder holding verdicts.json with a
+    strongest_5 event id list. Outputs: display lines, empty when
+    no strongest list was recorded, never an invented ranking.
+    Failures: unreadable verdicts return empty; the board payload
+    counts step already refuses a missing verdicts file by name.
+    A stamped label in the verdict is never trusted here; the
+    builder sentence governs, so a forged stamp cannot print.
+    """
+    try:
+        data = load_json(os.path.join(run_dir, "verdicts.json"))
+    except Exception:
+        return []
+    if not isinstance(data, dict):
+        return []
+    verdicts = data.get("verdicts")
+    strongest = data.get("strongest_5")
+    if not isinstance(verdicts, list) or not isinstance(strongest, list):
+        return []
+    by_id = {v.get("eventId"): v for v in verdicts
+             if isinstance(v, dict) and v.get("eventId")}
+    lines = []
+    for event_id in strongest[:5]:
+        verdict = by_id.get(event_id)
+        if not isinstance(verdict, dict) \
+                or verdict.get("verdict") != "SELECTION":
+            continue
+        import xg_label as _xl
+        pick = " ".join(str(x) for x in (
+            verdict.get("market"), verdict.get("outcome")) if x)
+        lines.append("%d. %s v %s - %s at %s odds" % (
+            len(lines) + 1, verdict.get("home", "?"),
+            verdict.get("away", "?"), pick,
+            fmt_odds(verdict.get("odds"))))
+        lines.append("   " + _xl.verdict_label(verdict))
+    if not lines:
+        return []
+    return ["Strongest picks:"] + lines
+
+
 def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
@@ -658,6 +702,9 @@ def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     if _decision and _decision["cosmetic"]:
         head += "\n" + _withheld_page.cosmetic_disclosure(
             _decision["cosmetic"])
+    strongest = strongest_lines(run_dir)
+    if strongest:
+        head += "\n\n" + "\n".join(strongest)
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
             + "\n".join(lines))
