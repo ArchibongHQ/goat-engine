@@ -160,21 +160,57 @@ def _is_feeling_lucky(value):
     compact=re.sub(r"[^a-z0-9]","",text.lower())
     return "feelinglucky" in compact
 
-# Claim fields only: identity, alias, type, status, code and link.
-# Descriptive text such as a leg fixture, market, league, venue or
-# generation label is never scanned here, so honest names serve
-# escaped and bound by the reload proof at render.
-_CLAIM_FIELDS=("row_id","source_key","key","name","category",
- "section","sourceKey","rowId","id","slug","alias_of","type",
- "status")+CODE_LINK_FIELDS
+# Feeling Lucky scan contract: claim fields (identity, alias, type,
+# status, code and link) refuse, and so does a Feeling Lucky string
+# smuggled in any unknown or nested field, key or value. The only
+# exempt paths are the allowlisted descriptive ones at the row root:
+# the legs subtree (honest fixture, market, league and venue text
+# serves escaped, bound by the reload proof at render, with no
+# spelling fence), generation_id and shortfall_reason. A nested
+# field reusing one of those names is not exempt.
+_DESCRIPTIVE_PATHS=frozenset({"legs","generation_id",
+ "shortfall_reason"})
+# Scan bounds: hostile nesting, cycles, shared subtrees or oversized
+# text fail closed as a claim instead of hanging the scan. The caps
+# sit far above any lawful row shape and above the 13-level nesting
+# the contract test exercises.
+_SCAN_MAX_DEPTH=32
+_SCAN_MAX_NODES=8192
+_SCAN_MAX_CHARS=262144
 
 def _feeling_lucky_claim(row):
-    """True for a Feeling Lucky claim in a claim field only."""
-    for field in _CLAIM_FIELDS:
-        value=row.get(field)
-        values=value if isinstance(value,(list,tuple)) else (value,)
-        if any(_is_feeling_lucky(v) for v in values):
+    """True for a Feeling Lucky claim anywhere in the row except
+    the allowlisted descriptive root paths. Iterative and bounded
+    in depth, node count and scanned characters; exceeding a bound
+    returns True so the row refuses by name."""
+    if not isinstance(row,dict): return False
+    if len(row)>_SCAN_MAX_NODES: return True
+    stack=[(key,1) for key in row if key not in _DESCRIPTIVE_PATHS]
+    stack+=[(value,1) for key,value in row.items()
+            if key not in _DESCRIPTIVE_PATHS]
+    nodes=0; chars=0
+    while stack:
+        value,depth=stack.pop()
+        nodes+=1
+        if nodes>_SCAN_MAX_NODES or depth>_SCAN_MAX_DEPTH:
             return True
+        if isinstance(value,(bytes,bytearray)):
+            chars+=len(value)
+            if chars>_SCAN_MAX_CHARS: return True
+            value=bytes(value).decode("utf-8","ignore")
+        if isinstance(value,str):
+            chars+=len(value)
+            if chars>_SCAN_MAX_CHARS: return True
+            if _is_feeling_lucky(value): return True
+        elif isinstance(value,dict):
+            # Keys and values both enter the stack, so charge both
+            # before expanding a container of hostile size.
+            if nodes+2*len(value)>_SCAN_MAX_NODES: return True
+            stack.extend((key,depth+1) for key in value)
+            stack.extend((item,depth+1) for item in value.values())
+        elif isinstance(value,(list,tuple,set,frozenset)):
+            if nodes+len(value)>_SCAN_MAX_NODES: return True
+            stack.extend((item,depth+1) for item in value)
     return False
 
 def resolve_identity(value,section=None):
@@ -697,8 +733,10 @@ def _slip_identity(slip):
     source_key, key, category and canonical name, plus the alias,
     type, status and actual code claims checked by _claim_refusal.
     A Feeling Lucky claim in an identity, type, status, code or
-    link field refuses by name. Descriptive leg and generation
-    text is not identity and is never scanned here.
+    link field, or smuggled in any unknown or nested field,
+    refuses by name. Only the allowlisted descriptive root paths
+    (legs, generation_id, shortfall_reason) are exempt, so honest
+    leg and generation text still serves.
     """
     if not isinstance(slip,dict):
         return None,"ROW_IDENTITY_MISMATCH_REFUSED"

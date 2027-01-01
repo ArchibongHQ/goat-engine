@@ -920,9 +920,16 @@ test('structural rereview identity code link parity', () => {
     type: 'individual_codes',
     booking_codes: ['TEST09', 'TEST99'],
     legs: [leg(), leg({ fixture: 'TEST99 v Chelsea' })] })])
-    .slips[1];
+    .slips.find((x) => x.key === 'singles_basket');
+  // A refused basket serves no bookingCodes field at all, so
+  // the invariant reads the actual served fields: TEST99 is
+  // absent, no code serves, and served basket codes (absent
+  // when refused) never exceed the cleaned legs served.
   assert.equal(JSON.stringify(basket).includes('TEST99'), false);
-  assert.ok(basket.bookingCodes.length <= basket.legsCount);
+  assert.equal(basket.code, null);
+  assert.ok((basket.bookingCodes ?? []).length
+    <= basket.legs.length);
+  assert.equal(basket.legsCount, basket.legs.length);
   // Forged placeholder claim, never a served identity: a code
   // or link under it refuses the whole board, because slot 12
   // serves only under Signed Final 4 identity.
@@ -1084,8 +1091,9 @@ test('signed final 4 actual code serves, feeling claim refused', () => {
     booking_code: 'TEST99', shareCode: 'TEST99',
     sportybet_link: 'https://www.sportybet.com/ng/?shareCode=TEST99',
     legs };
-  const featured = cleanFeatured12(
-    withReloadProof([signed, feeling]));
+  // Half one: Signed Final 4 alone, with its actual code and
+  // reload proof, serves that code and the rebuilt link.
+  const featured = cleanFeatured12(withReloadProof([signed]));
   const slot12 = featured.slips.at(-1);
   assert.equal(slot12.key, 'signed_final_4');
   assert.equal(slot12.name, 'Signed Final 4');
@@ -1095,7 +1103,23 @@ test('signed final 4 actual code serves, feeling claim refused', () => {
     false);
   assert.equal(JSON.stringify(featured.slips)
     .includes('feeling_lucky'), false);
-  const html = clientCards([signed, feeling]);
-  assert.match(html, /TEST12/);
-  assert.doesNotMatch(html, /TEST99/);
+  assert.match(clientCards([signed]), /TEST12/);
+  assert.doesNotMatch(clientCards([signed]), /TEST99/);
+  // Half two: a Feeling Lucky identity claim at slot 12 beside
+  // it refuses the whole board on the JS surfaces, the Signed
+  // Final 4 code included. This refusal is never weakened to
+  // let the lawful row serve beside a forged claim.
+  const refused = cleanFeatured12(
+    withReloadProof([signed, feeling]));
+  assert.equal(refused.slips.at(-1).key, 'signed_final_4');
+  assert.equal(refused.slips.at(-1).code, null);
+  assert.ok(refused.slips.every((x) => x.code === null));
+  assert.equal(JSON.stringify(refused.slips).includes('TEST12'),
+    false);
+  assert.equal(JSON.stringify(refused.slips).includes('TEST99'),
+    false);
+  assert.equal(JSON.stringify(refused.slips)
+    .includes('feeling_lucky'), false);
+  assert.doesNotMatch(clientCards([signed, feeling]),
+    /TEST12|TEST99/);
 });
