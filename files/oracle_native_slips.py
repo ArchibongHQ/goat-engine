@@ -536,10 +536,23 @@ def _banned_text(text):
     # beside it still refuses. A club name merely containing
     # the letters, Sunderland, is not a market.
     probe = compact.replace("sunderland", "")
-    probe = re.sub(r"bothhalvesunder[0-9]+no", "", probe)
-    if re.search(r"under(?:[0-9]|one|two|three|four|five"
-                 r"|zero|nil)", probe) and not re.fullmatch(
-            r"bothhalvesunder[0-9]+", probe):
+    probe = probe.replace("underdog", "")
+    # A lawful complement is the No side of a Both Halves Under
+    # or Over/Under line, digits or word numbers alike. It is
+    # removed only when nothing directional trails it, so a
+    # trailing Yes or No cannot hide behind the complement.
+    line = (r"(?:[0-9]+(?:point[0-9]+)?"
+            r"|(?:zero|one|two|three|four|five|six|seven|eight"
+            r"|nine|ten|eleven|twelve|twenty|thirty|point|half"
+            r"|nil)+)")
+    probe = re.sub(
+        r"(?:bothhalvesunder|overunder)" + line
+        + r"no(?!(?:yes|no|under))", "", probe)
+    # Any Under left is a banned direction, whatever number,
+    # word number or suffix is joined to it. The bare market
+    # name alone is not a direction; its outcome judges apart.
+    if "under" in probe and not re.fullmatch(
+            r"(?:bothhalvesunder|overunder)" + line, probe):
         return True
     if ({"both", "teams", "score"} <= token_set
             or "btts" in token_set

@@ -499,5 +499,37 @@ class ReviewRepairTenTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairElevenTest(unittest.TestCase):
+    def test_joined_under_word_numbers_and_suffixes_refused(self):
+        for text in ("UnderSixYes", "UnderSeven", "UnderEightNo",
+                     "UnderNine", "UnderTenYes", "UnderEleven",
+                     "UnderTwelveYes", "UnderTwentyFive",
+                     "UnderPointFiveYes", "UnderHalfYes",
+                     "UnderGoalsYes", "UnderTotal", "UnderWin",
+                     "UnderYes", "UnderNo",
+                     "BothHalvesUnder15NoNo",
+                     "BothHalvesUnder15NoYes",
+                     "BothHalvesUnder15NoUnderSix",
+                     "SunderlandUnderSixYes", "OverUnder25Yes"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_complements_and_sunderland_ship(self):
+        for text in ("Sunderland", "SunderlandNo", "SunderlandYes",
+                     "SunderlandOver25", "BothHalvesUnder15No",
+                     "BothHalvesUnderOneFiveNo",
+                     "BothHalvesUnder1Point5No",
+                     "SunderlandBothHalvesUnder15No",
+                     "OverUnder25No", "Over25Yes"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
