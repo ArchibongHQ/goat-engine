@@ -2077,8 +2077,8 @@ test('129 interior isolated varied Armenian Greek identity', () => {
     selections: [sel] });
   const arm = String.fromCodePoint(0x561, 0x62D, 0x64F) + '123';
   const clean = one({ home: arm, away: 'Arsenal',
-    rationale: 'Chelsea form' }, 'AST123');
-  assert.ok(!JSON.stringify(clean.selections).includes('AST123'));
+    rationale: 'Chelsea form' }, 'TEST07');
+  assert.ok(!JSON.stringify(clean.selections).includes('TEST07'));
   const greek = 'F' + String.fromCodePoint(0x395, 0x395)
     + 'L' + String.fromCodePoint(0x399, 0x39D)
     + 'GLUC' + String.fromCodePoint(0x39A) + 'Y';
