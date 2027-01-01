@@ -2251,3 +2251,36 @@ test('round34 compound list ordinal youth dates time', () => {
     assert.equal(client(patch), true, JSON.stringify(patch));
   }
 });
+
+test('round35 digit scripts boolean link clubs fair', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [
+      { legs: [leg({ market: 'Over \u0661\u0662+\u0663\u0664',
+        outcome: 'Over \u0661\u0662+\u0663\u0664' })] },
+      { legs: [leg({ market: 'Over \u0967\u0968+\u0969\u096a',
+        outcome: 'Over \u0967\u0968+\u0969\u096a' })] },
+      { family: true }, { family: false }, { home: true },
+      { channel: true }, { guidance: { x: true } },
+      { legs: [leg({ family: true })] },
+      { url: '12/34' }, { url: 'ab/12' }, { url: 'a/b' },
+      { href: '12/34' }, { link: '12/34' }, { url: 1234 }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const patch of [
+      { legs: [leg({ fixture: 'Sporting CP v SL Benfica' })] },
+      { legs: [leg({ fixture: 'FC Porto v SL Benfica' })] },
+      { legs: [leg({ narrative_summary: 'fair value today' })] },
+      { legs: [leg({ narrative_summary: 'odds 1.85 fair value' })] }]) {
+    assert.equal(served(row(patch)), 'TEST09', JSON.stringify(patch));
+    assert.equal(client(patch), true, JSON.stringify(patch));
+  }
+});

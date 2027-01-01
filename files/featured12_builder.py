@@ -171,7 +171,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -317,7 +317,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","hb","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
+ "ain","al","hb","cp","sl","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -815,7 +815,10 @@ def _classify_code_refuse(slip):
                         for tok in _code_tokens(x))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
-                _short_val=(isinstance(x,(list,tuple)) and any(
+                _short_val=isinstance(x,bool) and (
+                        k in _STRICT_FREE
+                        or _known0 is None or k not in _known0) or (
+                        isinstance(x,(list,tuple)) and any(
                         (isinstance(el,(int,float))
                          and not isinstance(el,bool))
                         or (isinstance(el,str)
@@ -850,8 +853,10 @@ def _classify_code_refuse(slip):
                             r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
                             r"|1[xX]2|1[xX]|[xX]2|alert1",
                             _code_tokens(x)[0],re.I))
-                if _short_val and (
-                        k in ("fixture","market","outcome",
+                if _short_val and not (
+                        k=="literal_tier" and x in ("A","B")) and (
+                        k in _STRICT_FREE
+                        or k in ("fixture","market","outcome",
                               "selection","target_outcome",
                               "home","away")
                         or (ctx not in ("structural","outcomes",
@@ -1282,7 +1287,15 @@ def _forbidden_identity(slip,kind="feeling"):
               "sportyBetLink","sportybetLink","booking_link",
               "share_url","booking_url"):
         v=slip.get(k)
+        if isinstance(v,(int,float)) and not isinstance(v,bool):
+            return True
+        if isinstance(v,bool):
+            return True
         if isinstance(v,str):
+            if "sportybet.com" not in v.lower() and re.search(
+                    r"(?<![A-Za-z0-9])[A-Za-z0-9]{1,5}/"
+                    r"[A-Za-z0-9]{1,5}(?![A-Za-z0-9])",v):
+                return True
             for tok in re.findall(r"[A-Za-z0-9]{6,}",_fold_confusables(v)):
                 if tok.upper()!=str(row_code or "").upper() \
                         and tok.lower() not in _HONEST_SIX \
@@ -1293,7 +1306,7 @@ def _forbidden_identity(slip,kind="feeling"):
                     and any(c.isdigit() for c in tok)
                     and tok.upper()!=str(row_code or "").upper()
                     for tok in _code_tokens(v)) \
-                    or _digit_sequence_code(v,""):
+                    or _digit_sequence_code(v,"market"):
                 return True
             if _split_code_in([t for t in _code_tokens(v)
                     if t.lower() not in ("https","www","com","ng",

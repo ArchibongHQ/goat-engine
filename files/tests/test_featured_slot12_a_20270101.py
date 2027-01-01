@@ -1639,3 +1639,42 @@ class ReviewRound12(unittest.TestCase):
                               outcome="Over 0.5")]}):
             with self.subTest(patch=patch):
                 self.assertIn("TEST09", render(row(**patch)))
+
+    def test_round35_digit_scripts_boolean_link_clubs_fair(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"legs": [leg(market="Over \u0661\u0662+\u0663\u0664",
+                              outcome="Over \u0661\u0662+\u0663\u0664")]},
+                {"family": True}, {"family": False}, {"home": True},
+                {"channel": True}, {"guidance": {"x": True}},
+                {"legs": [leg(family=True)]},
+                {"url": "12/34"}, {"url": "ab/12"}, {"url": "a/b"},
+                {"href": "12/34"}, {"link": "12/34"}, {"url": 1234}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for patch in (
+                {"legs": [leg(fixture="Sporting CP v SL Benfica")]},
+                {"legs": [leg(fixture="FC Porto v SL Benfica")]},
+                {"legs": [leg(narrative_summary="fair value today")]},
+                {"legs": [leg(narrative_summary="odds 1.85 fair value")]},
+                {"legs": [leg(is_senior=True, thin_data=False)]}):
+            with self.subTest(patch=patch):
+                self.assertIn("TEST09", render(row(**patch)))

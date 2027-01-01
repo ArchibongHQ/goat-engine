@@ -1564,3 +1564,25 @@ test('round34 compound list ordinal youth dates time receipts', () => {
   assert.equal(ok(row({ legs: [leg({
     fixture: 'Arsenal v Chelsea 20:45' })] })), true);
 });
+
+test('round35 digit scripts boolean link clubs fair receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  assert.equal(ok(row({ legs: [leg({
+    market: 'Over \u0661\u0662+\u0663\u0664',
+    outcome: 'Over \u0661\u0662+\u0663\u0664' })] })), false);
+  assert.equal(ok(row({ family: true })), false);
+  assert.equal(ok(row({ url: '12/34' })), false);
+  assert.equal(ok(row({ url: 1234 })), false);
+  assert.equal(ok(row({ legs: [leg({
+    fixture: 'Sporting CP v SL Benfica' })] })), true);
+  assert.equal(ok(row({ legs: [leg({
+    narrative_summary: 'fair value today' })] })), true);
+});
