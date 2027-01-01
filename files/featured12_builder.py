@@ -56,10 +56,12 @@ def _normalise_identity_text(value):
     if not isinstance(value,str): return ""
     text=re.sub(r"[^a-z0-9]+"," ",value.strip()[:4096].lower())
     text=re.sub(r"\s+"," ",text).strip()
-    return text if len(text)<=128 else ""
+    return text[:4096]
 
 def _is_feeling_lucky(value):
-    return _normalise_identity_text(value) in _FEELING_LUCKY_FORMS
+    text=_normalise_identity_text(value)
+    return any(text==form or text.startswith(form+" ")
+               for form in _FEELING_LUCKY_FORMS)
 
 def resolve_identity(value,section=None):
     """Resolve a Featured identity or refuse by name.
@@ -758,7 +760,8 @@ def render_featured12_html(board):
         raw_count=len(slip.get("legs")) if isinstance(
             slip.get("legs"),list) else 0
         alias_ok=True
-        owners=code_owners.get(code) or []
+        owners=sorted(code_owners.get(code) or [],
+          key=lambda x: (_slip_identity(x)[0] or {}).get("slot",99))
         if len(owners)>1 and slip.get("primary_state")=="bookable" \
                 and owners[0] is not slip:
             alias_ok=False
@@ -777,6 +780,10 @@ def render_featured12_html(board):
             and slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
             and slip.get("booking_reload_exact") is True \
             and len(set(_leg_set(slip)))==raw_count \
+            and all(isinstance(l,dict) and isinstance(l.get("fixture"),str)
+                    and isinstance(l.get("market"),str)
+                    and isinstance(l.get("outcome"),str)
+                    for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
             out.append('<p>Code %s</p>'%_esc(code))
@@ -787,9 +794,12 @@ def render_featured12_html(board):
                     slip.get("subentries"),list) else []
                 sub_codes=[sub.get("code") if isinstance(sub,dict) else None
                            for sub in subs]
+                other_codes={x.get("booking_code") for x in slips[:32]
+                             if isinstance(x,dict) and x is not slip}
                 if len(subs)!=raw_count or not sub_codes \
                         or sub_codes[0]!=code \
-                        or len(set(sub_codes))!=len(sub_codes):
+                        or len(set(sub_codes))!=len(sub_codes) \
+                        or any(c in other_codes for c in sub_codes[1:]):
                     subs=[]
                 for sub in subs[:8]:
                     sub_code=sub.get("code") if isinstance(sub,dict) else None
@@ -814,7 +824,7 @@ def render_featured12_html(board):
       len(rejected) if isinstance(rejected,list) else 0))
     return "".join(out)
 
-def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
+def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reload_records=None):
     """Book eligible featured slips via injected seams; alias identical sets.
 
     Rows process in slot order whatever order the caller passed, so
@@ -936,6 +946,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
         else:
             slip["sportybet_link"]=None
     result["booking_codes"]=codes
+    if reload_records:
+        apply_reload_proof(result,reload_records)
     result["presentation_html"]=render_featured12_html(result)
     return result
 
@@ -951,11 +963,18 @@ def apply_reload_proof(board,records):
                 and record.get("reload_exact") is not True:
             continue
         category=record.get("category"); code=record.get("code")
+        generation=record.get("generation_id") or record.get("generationId")
+        board_generation=(board or {}).get("generation_id") \
+            or (board or {}).get("generationId")
+        if board_generation and generation!=board_generation: continue
         if isinstance(category,str) and isinstance(code,str):
-            proof[category]=code
+            proof[category]=(code,record.get("legs_count"))
     for slip in (board or {}).get("slips") or []:
         if not isinstance(slip,dict): continue
+        entry=proof.get(slip.get("row_id"))
         slip["booking_reload_exact"]=bool(
-            slip.get("booking_code")
-            and proof.get(slip.get("row_id"))==slip.get("booking_code"))
+            slip.get("booking_code") and entry
+            and entry[0]==slip.get("booking_code")
+            and (entry[1] is None
+                 or len(slip.get("legs") or [])==entry[1]))
     return board

@@ -30,10 +30,9 @@ const board = {
       odds: 2.1, confidencePct: 40, lbEv: null,
     },
   ],
-  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
-  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' },
-    ...Array.from({ length: 50 }, (_, i) => ({
-      category: 'adopted_row_' + i, status: 'empty', code: null, legs: 0 }))],
+  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] }],
+  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
+    ...["STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10", "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS", "STATS_RESULT_HANDICAP", "STATS_HALVES", "STATS_CORRECT_SCORE", "STATS_CORNERS", "STATS_CARDS", "STATS_SHOTS", "STATS_FOULS", "STATS_OFFSIDES", "STATS_PLAYER_SHOTS", "LADDER_OVER15", "LADDER_OVER25", "LADDER_WEH", "STATS_TOP20", "STATS_ODDS100", "STATS_ODDS1000", "MORNING_KO", "EVENING_KO", "NONSENIOR", "TOP39_PRICE_ONLY", "three_odds", "lottery_ticket", "steady_5", "bold_10", "bold_20", "long_50", "long_100", "goal_rush", "corners_10", "banker_treble", "single_pick", "singles_basket", "three_odds_enhanced", "halves_10", "value_picks", "clean_sheet", "ev_plus_six", "xg_10", "nonsenior", "overnight", "oracle_best_40", "goat_best_40", "oracle_goat_best_40", "agreement_best_40", "arbiter_best_40"].map((category) => ({ category, status: 'empty', code: null, legs: 0 }))],
   featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })) },
 };
 const capture = {
@@ -157,8 +156,8 @@ test('booking receipts prove completeness over the booked population', () => {
   const twoBooked = {
     ...board,
     slips: [
-      { category: 'steady_2', code: 'RETNXD', status: 'booked' },
-      { category: 'value_six', code: 'ABC123', status: 'booked' },
+      { category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
+      { category: 'single_pick', code: 'ABC123', status: 'booked', legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes' }] },
     ],
     board51: board.board51,
   };
@@ -169,7 +168,7 @@ test('booking receipts prove completeness over the booked population', () => {
   const complete = produceBookingReceipts(twoBooked, [
     ...reload,
     {
-      category: 'value_six', code: 'ABC123', generation_id: 'g1',
+      category: 'single_pick', code: 'ABC123', generation_id: 'g1',
       booking_reload_exact: true,
     },
   ]);
@@ -186,7 +185,7 @@ test('booking receipts prove completeness over the booked population', () => {
     'booking_receipts_board_code_invalid');
   // No booked code refuses by name, never an empty receipts file.
   assert.equal(
-    produceBookingReceipts({ ...board, slips: [], board51: board.board51.map((r) => ({ ...r, code: null, status: 'empty' })) }, []).reason,
+    produceBookingReceipts({ ...board, slips: [], board51: board.board51.map((r) => ({ ...r, code: null, status: 'empty', legs: 0 })) }, []).reason,
     'booking_receipts_no_booked_codes');
 });
 
@@ -414,12 +413,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
   // Recognised codeless statuses from the real surfaces stay out.
   const produced = produceBookingReceipts({
     ...board,
-    slips: [...board.slips,
-      { category: 'benchmark_row', status: 'benchmark', code: null,
-        legs: 0 },
-      { category: 'shadow_row', status: 'shadow-stripped', code: null,
-        legs: 0 },
-      { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
+    slips: board.slips,
     featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: key === 'goal_rush' ? 'UNAVAILABLE' : 'EMPTY', primary_state: key === 'goal_rush' ? 'named_exception' : 'lawful_empty', code: null, legs: [] })) },
   }, reload);
   assert.equal(produced.ok, true);

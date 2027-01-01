@@ -747,13 +747,14 @@ const normaliseIdentityText = (value) => {
   if (typeof value !== 'string') return '';
   const text = value.trim().slice(0, 4096).toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
-  return text.length <= 128 ? text : '';
+  return text.length <= 4096 ? text : text.slice(0, 4096);
 };
 const isFeelingLuckyClaim = (value) => [
   'feeling lucky', 'feeling lucky whatsapp',
   'featured12 feeling lucky',
   'featured12 feeling lucky whatsapp',
-].includes(normaliseIdentityText(value));
+].some((form) => { const text = normaliseIdentityText(value);
+  return text === form || text.startsWith(form + ' '); });
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket']);
 const featuredIdentity = (key, slot) => ({
@@ -779,9 +780,17 @@ function cleanFeaturedLeg(leg) {
         : typeof specifier === 'number' ? String(specifier) : null, 32),
     odds };
 }
-export function cleanFeatured12(raw) {
-  const doc = raw && typeof raw === 'object' && !Array.isArray(raw)
+export function cleanFeatured12(raw, reloadRecords) {
+  const doc0 = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? raw : {};
+  const records = reloadRecords ?? readField(doc0, 'reload_records')
+    ?? readField(doc0, 'booking_reload_records');
+  const doc = Array.isArray(records)
+    ? { ...doc0, slips: applyFeaturedReloadProof(
+        snapshotRows(readField(doc0, 'slips'), 32), records,
+        readField(doc0, 'generation_id')
+          ?? readField(doc0, 'generationId')) }
+    : doc0;
   const byKey = new Map();
   const refused = new Map();
   let feelingClaimed = false;
@@ -1060,15 +1069,20 @@ export function cleanFeatured12(raw) {
 // reload record naming the row, the code and exact reload. A bare
 // boolean claim on the row is never proof by itself at emit time;
 // the board owner runs this over the booked rows before serving.
-export function applyFeaturedReloadProof(rows, records) {
+export function applyFeaturedReloadProof(rows, records, generationId) {
   const proof = new Map();
   for (const record of snapshotRows(records, 256)) {
     const category = readField(record, 'category');
     const code = validBookingCode(readField(record, 'code'));
+    const recordGeneration = readField(record, 'generation_id')
+      ?? readField(record, 'generationId');
     if (typeof category === 'string' && code
+        && (generationId == null || recordGeneration === generationId)
         && (readField(record, 'booking_reload_exact') === true
           || readField(record, 'reload_exact') === true)) {
-      proof.set(category, code);
+      proof.set(category, { code,
+        legsCount: readField(record, 'legs_count')
+          ?? readField(record, 'legsCount') });
     }
   }
   return snapshotRows(rows, 32).map((row) => {
@@ -1076,8 +1090,12 @@ export function applyFeaturedReloadProof(rows, records) {
     const rowId = readField(r, 'row_id');
     const code = validBookingCode(
       readField(r, 'booking_code') ?? readField(r, 'code'));
-    return { ...r, booking_reload_exact: Boolean(
-      code && proof.get(rowId) === code) };
+    const entry = proof.get(rowId);
+    const legs = readField(r, 'legs');
+    return { ...r, booking_reload_exact: Boolean(code && entry
+      && entry.code === code
+      && (entry.legsCount == null
+        || (Array.isArray(legs) && legs.length === entry.legsCount))) };
   });
 }
 // One canonical featured copy for every surface. Inputs may
