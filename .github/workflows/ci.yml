@@ -1,6 +1,7 @@
 # Canonical hosted CI: one exact suite per exact head.
 #
-# Cheap gates run separately in ci-gates.yml on every pull request.
+# Cheap gates run separately in ci-gates.yml on every pull request
+# and on every push to main.
 # This workflow adds the two expensive suites exactly once per head:
 # the Python regression suite in four shards (job "test") and the Node app suite
 # (job "app", same steps as manual app-ci.yml), then one aggregate
@@ -12,10 +13,14 @@
 # private, so this workflow was manual-only and the local gate in
 # docs/local-ci-gate.md was the merge road. During the temporary
 # public window (30 Dec 2026) hosted runners are available again,
-# so the suites run on pull requests. When the repository returns
-# to private without hosted minutes, remove the pull_request and
-# merge_group triggers again or every pull request will show an
-# instant-failed run with zero steps.
+# so the suites run on pull requests and on pushes to main, giving
+# every merged head its own hosted run at its exact sha (1 Jan
+# 2027; before that a merged head had zero hosted runs and empty
+# was not green). When the repository returns to private without
+# hosted minutes, remove the pull_request, push and merge_group
+# triggers again in the same privacy change or every pull request
+# and merge will show an instant-failed run with zero steps. That
+# private-return minutes decision is the owner's, made then.
 #
 # Exact head: a pull_request checkout normally lands on the merge
 # commit, not the head commit, so both suite jobs check out
@@ -23,7 +28,8 @@
 # GOAT_EXPECTED_HEAD, which run_tests.py refuses to run against
 # any other commit. Manual dispatch and merge_group fall back to
 # github.sha, which is the dispatched branch head or the queue
-# commit respectively.
+# commit respectively. A push to main checks out github.sha, the
+# merged head itself.
 #
 # Workers: the Python suite is sharded across four hosted runners
 # by GOAT_SUITE_SHARD, with two suite workers inside each shard.
@@ -53,26 +59,31 @@
 name: CI
 
 # The Python exact suite is sharded across four standard hosted
-# runners (30 Dec 2026). Every pull request to main, the merge
-# queue and a manual dispatch run all four shards plus the Node
-# suite once: no documentation path ignore and no draft skip, so
-# nothing is selected away. Standard hosted runners only.
+# runners (30 Dec 2026). Every pull request to main, every push to
+# main, the merge queue and a manual dispatch run all four shards
+# plus the Node suite once: no documentation path ignore and no
+# draft skip, so nothing is selected away. Standard hosted
+# runners only.
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
   merge_group:
   workflow_dispatch:
 
-# One run per ref: a newer push to the same pull request branch
-# cancels the older run instead of queueing a duplicate suite and
-# a second 176 MB LFS fetch. The repository name is in the group
-# so a fork branch with the same name cannot cancel a local run,
-# and a manual dispatch on the same branch shares the group with
-# its pull request run.
+# Pull request runs group per ref: a newer push to the same pull
+# request branch cancels the older run instead of queueing a
+# duplicate suite and a second 176 MB LFS fetch. The repository
+# name is in the group so a fork branch with the same name cannot
+# cancel a local run, and a manual dispatch on the same branch
+# shares the group with its pull request run. Push runs on main
+# group by exact sha and never cancel, so every merged head gets
+# its own completed hosted run as proof at that head.
 concurrency:
-  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'push' && format('ci-push-{0}', github.sha) || format('ci-{0}-{1}', github.event.pull_request.head.repo.full_name || github.repository, github.head_ref || github.ref_name) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
