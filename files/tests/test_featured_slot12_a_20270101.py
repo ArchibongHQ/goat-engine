@@ -426,6 +426,7 @@ class ReviewRound9(unittest.TestCase):
             self.assertNotIn("ABC123", html)
         basket = self._slip({"key": "singles_basket",
                              "name": "Singles Basket",
+                             "legs": [self.LEG, self.LEG, self.LEG],
                              "booking_codes": ["ABC123", "DEF456",
                                                "GHI789"]})
         html = f.render_featured12_html({"slips": [basket]})
@@ -486,3 +487,51 @@ class ReviewRound10(unittest.TestCase):
                 lambda chunk: calls.append(chunk) or "ABC123",
                 now=NOW, link_builder=lambda c: "https://x/" + c)
             self.assertEqual(calls, [], row)
+
+
+class ReviewRound11(unittest.TestCase):
+    def leg(self, **extra):
+        leg = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+               "outcome": "Over 1.5", "specifier": "1.5",
+               "bookie_odds": 1.8, "event_id": "sr:match:1234567"}
+        leg.update(extra)
+        return leg
+
+    def row(self, **extra):
+        row = {"key": "single_pick", "status": "BOOKED",
+               "booking_eligible": True,
+               "booking_code": "ABC123", "legs": [self.leg()]}
+        row.update(extra)
+        return row
+
+    def test_basket_bounds_and_camel_render(self):
+        basket = {"key": "singles_basket", "status": "BOOKED",
+                  "booking_code": "ABC123",
+                  "bookingCodes": ["ABC123", "TEST02", "TEST03"],
+                  "legs": [self.leg(), self.leg(), self.leg()]}
+        html = f.render_featured12_html({"slips": [basket]})
+        for code in ("ABC123", "TEST02", "TEST03"):
+            self.assertIn(code, html)
+        basket["legs"] = [self.leg()]
+        html = f.render_featured12_html({"slips": [basket]})
+        self.assertNotIn("TEST02", html)
+
+    def test_structural_unicode_cross_split_refuse(self):
+        for row in (
+                self.row(combined_odds="XYZ789"),
+                self.row(guidance="XYZ789"),
+                self.row(presentation_html="XYZ789"),
+                self.row(legs=[self.leg(event_id="sr:match:XYZ789")]),
+                self.row(legs=[self.leg(confidence="ABC123")]),
+                self.row(note="ＸＹＺ７８９"),
+                self.row(legs=[self.leg(fixture="AB v Chelsea",
+                                        market="CD", outcome="EF")]),
+                self.row(combined_odds=123456),
+                self.row(legs=[self.leg(
+                    fixture="VfL Wolfsburg v RB Leipzig")]),
+        ):
+            html = f.render_featured12_html({"slips": [row]})
+            if "Wolfsburg" in str(row):
+                self.assertIn("ABC123", html, row)
+            else:
+                self.assertNotIn("ABC123", html, row)

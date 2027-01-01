@@ -209,7 +209,7 @@ def _forbidden_text_inner(text):
         w="".join(leet.get(c,c) for c in w)
         w=re.sub(r"[^a-z]","",w)
         if w: words.append(w)
-    if len(words)>4000: return True
+    if len(words)>1200: return True
     slot_words=[w.replace("l","1").replace("z","2").replace("o","0")
                 .replace("s","5")
                 for w in re.split(r"[^a-z0-9]+",folded) if w]
@@ -268,6 +268,18 @@ def _forbidden_text_inner(text):
         for j in range(max(0,i-3),min(len(words),i+4)):
             if j!=i and _edit_within(words[j],"lucky",1):
                 return True
+    for i,word in enumerate(words):
+        for j in range(max(0,i-3),min(len(words),i+4)):
+            if j==i: continue
+            joined=word+words[j]
+            if any(joined==target or _edit_within(joined,target,1)
+                   for target in ("whatsapp","externaldispatch",
+                                  "namedexception","slottwelve",
+                                  "twelfthslot")):
+                return True
+            if i<len(slot_words) and j<len(slot_words) \
+                    and slot_words[i]+slot_words[j] in ("slot12","510t12"):
+                return True
     return False
 _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "celtic","wolves","forest","hearts","galaxy","munich","market",
@@ -281,47 +293,56 @@ _HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
  "demand","supply","rushes"}
 _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "cd","us","az","st","ain"})|{"no","bet","yes","btts","final",
- "signed","league","senior","other","active","weakly","result",
+ "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al"}
+ "ain","al","vfl","rb","tsg","vfb","sc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
 def _is_title_word(w):
     return bool(re.fullmatch(r"[A-Z][a-z]+",w))
 def _code_tokens(text):
-    return [w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
-def _split_code_in(toks,unknown,title_exempt,pair_only=False):
+    return [w for w in re.split(r"[^A-Za-z0-9]+",
+            _fold_confusables(str(text))) if w]
+def _split_code_in(raw_toks,unknown,title_exempt,pair_only=False):
     """Split alias code among fragments, filler word or not."""
+    toks=[t for t in raw_toks if len(t)<=5
+          and t.lower() not in ("v","vs")]
     for i in range(len(toks)):
-        stack=[(i,"",0,False)]
+        stack=[(i,"",0,False,0,0)]
         while stack:
-            j,joined,count,exempt=stack.pop()
+            j,joined,count,exempt,abbrev,letter_digit=stack.pop()
             if j>=len(toks) or j>i+7: continue
-            stack.append((j+1,joined,count,exempt))
+            stack.append((j+1,joined,count,exempt,abbrev,letter_digit))
             frag=toks[j]
             if len(frag)>5 or len(joined)+len(frag)>6: continue
             nxt=joined+frag
+            nxt_abbrev=abbrev+(1 if frag.lower() in _CLUB_ABBREV else 0)
+            nxt_letter_digit=letter_digit+(1 if re.fullmatch(r"[A-Za-z][0-9]|[0-9]{2}",frag) else 0)
             nxt_exempt=exempt or (not unknown and (
-                (title_exempt and ((len(frag)>=4
+                (title_exempt and len(frag)>=4
                     and _is_title_word(frag))
-                    or frag.lower() in _CLUB_ABBREV))
                 or frag.lower() in _FRAGMENT_WORDS))
             if len(nxt)==6 and count>=1 \
                     and (not pair_only or count==1) \
                     and nxt.lower() not in _HONEST_SIX \
                     and nxt.lower() not in _HONEST_JOINS \
-                    and not nxt_exempt:
+                    and not nxt_exempt and nxt_abbrev!=count+1 \
+                    and not (title_exempt and not unknown
+                             and nxt_letter_digit==count+1):
                 return True
             if len(nxt)<6:
-                stack.append((j+1,nxt,count+1,nxt_exempt))
+                stack.append((j+1,nxt,count+1,nxt_exempt,nxt_abbrev,nxt_letter_digit))
     return False
 def _whole_code_in(toks,unknown,title_exempt):
-    return any(len(tok)==6 and tok.lower() not in _HONEST_SIX
-               and (unknown or not title_exempt
-                    or any(c.isdigit() for c in tok)
-                    or not _is_title_word(tok)) for tok in toks)
+    return any(len(tok)==6 and (
+        (any(c.isdigit() for c in tok) or tok.isupper()
+         or tok.islower() or tok.lower() not in _HONEST_SIX)
+        if unknown else tok.lower() not in _HONEST_SIX
+        and (not title_exempt
+             or any(c.isdigit() for c in tok)
+             or not _is_title_word(tok))) for tok in toks)
 _TOP_KNOWN={"key","category","name","status","type","section",
  "slot","source_key","sourceKey","row_id","rowId","legs",
  "legs_count","legsCount","target_legs","targetLegs",
@@ -388,8 +409,7 @@ _STRICT_FREE={"family","source","audit_status","audit_verdict",
  "evidence_verdict","provider","bookmaker","xg_source",
  "sharp_source","level","arbiter_winner","arbiter_reason",
  "bonus_adjusted_ev","shortfall_reason","shortfallReason",
- "shortfall","devig_method","literal_tier","motivation_signal",
- "narrative_summary","probability_label","sharp_reason"}
+ "shortfall"}
 def _classify_code_refuse(slip):
     """Schema-aware alias scan: unknown and free text only."""
     unknown_toks=[]; free_texts=[]; nodes=[0]; ancestors=set()
@@ -462,10 +482,12 @@ def _classify_code_refuse(slip):
                 or _split_code_in(toks,False,is_leg):
             return True
         if is_leg: leg_toks.extend(toks)
-    return _split_code_in(leg_toks,False,True,pair_only=True)
+    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and text.startswith("Featured slot 12 category not named yet")) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
 def _booking_codes_refuse(slip,row_code):
-    codes=slip.get("booking_codes")
-    if codes is None: codes=slip.get("bookingCodes")
+    snake=slip.get("booking_codes"); camel=slip.get("bookingCodes")
+    if snake is not None and camel is not None and snake!=camel:
+        return True
+    codes=snake if snake is not None else camel
     if codes is None: return False
     if not isinstance(codes,(list,tuple)) or len(codes)>50:
         return True
@@ -473,11 +495,15 @@ def _booking_codes_refuse(slip,row_code):
            or not re.fullmatch(r"[A-Z0-9]{6}",c) for c in codes):
         return True
     if slip.get("key")=="singles_basket":
+        leg_count=len(slip["legs"]) if isinstance(
+            slip.get("legs"),list) else 0
+        if len(codes)>leg_count: return True
         return bool(row_code and codes and row_code not in codes)
     return any(c!=row_code for c in codes)
 def _structural_refuse(slip):
-    """Stake bounds, event identity shape, capture stamp shape and
-    Cherokee lookalike script refuse. Known fields hide no alias."""
+    """Stake bounds, container shape, numeric bounds, event and
+    stamp shapes, code-shaped strings and lookalike script refuse.
+    Known fields hide no alias code."""
     try:
         g=slip.get("guidance") if isinstance(slip,dict) else None
         if isinstance(g,dict):
@@ -489,31 +515,75 @@ def _structural_refuse(slip):
                         or not isinstance(x,(int,float))
                         or x<0 or x>100 for x in vals):
                     return True
+        containers={"guidance","sharp_record","oracle_pick",
+            "goat_pick","arbiter_scores","goal_verifier",
+            "engine_selfcheck","evidence_audit"}
+        code_keys={"booking_code","code","booking_codes",
+            "bookingCodes","key","category","name","status","type",
+            "section","source_key","sourceKey","row_id","rowId"}
+        honest_upper={"SUPPORTED","WEAKLY","STRONG","BOLTON",
+            "OXFORD","FULHAM","PALACE","UNITED","MADRID","CELTIC",
+            "WOLVES","FOREST","HEARTS","GALAXY","MUNICH"}
         seen=set()
-        def walk(v,depth):
+        def walk(v,depth,parent=None):
             if not isinstance(v,(dict,list,tuple)) or depth>20 \
                     or id(v) in seen:
                 return False
             seen.add(id(v))
             items=v.items() if isinstance(v,dict) else enumerate(v)
             for k,x in items:
-                if k in ("event_id","eventId") and isinstance(x,str) \
-                        and ((re.fullmatch(r"[A-Z0-9]{6}",x)
-                              and any(c.isdigit() for c in x)
-                              and any(c.isalpha() for c in x))
-                             or re.fullmatch(r"[A-Z]{3}",x)
-                             or re.fullmatch(r"\d{3}",x)):
+                if k in containers and x is not None \
+                        and not isinstance(x,dict):
                     return True
-                if k in ("sharp_captured_at","captured_at") \
-                        and isinstance(x,str) \
-                        and not re.match(r"\d{4}-\d{2}-\d{2}",x):
+                if isinstance(x,str) and k not in code_keys \
+                        and parent not in code_keys:
+                    folded=_fold_confusables(x)
+                    if re.fullmatch(r"[A-Z0-9]{6}",folded) and (
+                            any(c.isdigit() for c in folded)
+                            or folded not in honest_upper):
+                        return True
+                if k in ("event_id","eventId") and isinstance(x,str) \
+                        and x and not re.fullmatch(r"sr:match:\d+",x) \
+                        and not re.fullmatch(r"[a-z]{1,3}\d+",x):
+                    return True
+                if k in ("sharp_captured_at","captured_at",
+                         "kickoff_iso","kickoff_wat") \
+                        and isinstance(x,str) and x and not re.fullmatch(
+                            r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}"
+                            r"(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",x):
                     return True
                 if k in ("fixture","market","outcome","selection") \
-                        and isinstance(x,str) \
-                        and re.search(r"[\u13a0-\u13ff\uab70-\uabbf\u1400-\u167f]",x):
+                        and isinstance(x,str) and re.search(
+                            r"[\u0530-\u058f\u10a0-\u10ff\u13a0-\u13ff"
+                            r"\uab70-\uabbf\u1400-\u167f\u2fff-\uffff]",x):
                     return True
-                if walk(x,depth+1): return True
+                if isinstance(x,(int,float)) and not isinstance(x,bool):
+                    if k in ("combined_odds","combinedOdds") \
+                            and x>10000: return True
+                    if k in ("odds","bookie_odds") and x>1000:
+                        return True
+                    if k in ("legs_count","legsCount","target_legs",
+                             "targetLegs") and (
+                            int(x)!=x or x<0 or x>50): return True
+                    if k in ("slip_ev","slipEv") and abs(x)>10:
+                        return True
+                    if k in ("confidence","c_hat","oracle_prob",
+                             "goat_prob","model_prob","devig_prob",
+                             "prob","oracle","goat") \
+                            and (x<0 or x>100): return True
+                    if k in ("specifier","outcome") and x>1000:
+                        return True
+                if k in ("confidence","c_hat","oracle_prob",
+                         "combined_odds","legs_count","target_legs",
+                         "slip_ev") and x is not None \
+                        and not isinstance(x,(int,float)):
+                    return True
+                if walk(x,depth+1,k): return True
             return False
+        if isinstance(slip,dict) and slip.get("code") \
+                and slip.get("booking_code") \
+                and slip["code"]!=slip["booking_code"]:
+            return True
         return walk(slip,0)
     except Exception:
         return True
@@ -562,8 +632,10 @@ def _forbidden_identity(slip,kind="feeling"):
                 and _forbidden_text(reason_text))):
         return True
     row_code=slip.get("booking_code") or slip.get("code")
-    for k in ("link","href","url","loadUrl","load_url","shareCode",
-              "share_code","sportybet_link"):
+    for k in ("link","href","url","loadUrl","load_url","loadURL",
+              "shareCode","share_code","sportybet_link",
+              "sportyBetLink","sportybetLink","booking_link",
+              "share_url","booking_url"):
         v=slip.get(k)
         if isinstance(v,str):
             for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",v):
@@ -1126,7 +1198,7 @@ def _compile(spec,pool,usage,rejected):
           "target_legs":0,"combined_odds":0,"joint_hit_prob":0,
           "slip_ev":None,"booking_code":None,"booking_codes":[],
           "booking_eligible":False,
-          "shortfall_reason":"Featured slot 12 category not named yet; named exception row, never padded, Feeling Lucky stays WhatsApp only"})
+          "shortfall_reason":"Featured slot 12 category not named yet; named exception row, never padded"})
     cand=[]
     for leg in pool:
         r=_cat_reject(leg,spec,usage)
@@ -1323,7 +1395,8 @@ def render_featured12_html(board):
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
             if slip.get("key")=="singles_basket":
-                for extra in slip.get("booking_codes") or []:
+                for extra in (slip.get("booking_codes")
+                        or slip.get("bookingCodes") or []):
                     if isinstance(extra,str) and extra!=code \
                             and re.fullmatch(r"[A-Z0-9]{6}",extra):
                         out.append('<p>Code %s</p>'%_esc(extra))

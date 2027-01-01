@@ -999,7 +999,8 @@ test('filler split, alias shapes, reason and honest rows', () => {
   }
   const basket = cleanFeatured12({ slips: [
     { key: 'singles_basket', status: 'BOOKED', booking_code: 'ABC123',
-      booking_codes: ['ABC123', 'TEST02'], legs: [] }] });
+      booking_codes: ['ABC123', 'TEST02'],
+      legs: [honestLeg, honestLeg] }] });
   assert.equal(basket.slips.find((x) => x.key === 'singles_basket').code,
     'ABC123');
   for (const text of ['use XyzAbc today', 'use XYZabc today',
@@ -1094,16 +1095,16 @@ test('review round 9 alias shapes, honest builder, duplicates', () => {
   const basket = cleanFeatured12({ slips: [
     { key: 'singles_basket', status: 'BOOKED', booking_code: 'ABC123',
       booking_codes: ['ABC123', 'TEST02', 'TEST03'],
-      legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
-        bookie_odds: 1.9 }] }] });
+      legs: Array(3).fill({ fixture: 'Bolton v Oxford',
+        market: 'Over 1.5', bookie_odds: 1.9 }) }] });
   const basketRow = basket.slips.find((x) => x.key === 'singles_basket');
   assert.deepEqual(basketRow.bookingCodes,
     ['ABC123', 'TEST02', 'TEST03']);
   const basketHtml = clientCards([{
     key: 'singles_basket', name: 'Singles Basket', status: 'BOOKED',
     code: 'ABC123', booking_codes: ['ABC123', 'TEST02', 'TEST03'],
-    legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
-      odds: 1.9 }] }]);
+    legs: Array(3).fill({ fixture: 'Bolton v Oxford',
+      market: 'Over 1.5', odds: 1.9 }) }]);
   for (const code of ['ABC123', 'TEST02', 'TEST03']) {
     assert.ok(basketHtml.includes(code), code);
   }
@@ -1163,4 +1164,67 @@ test('review round 10 camel basket, nested honest, duplicate order', () => {
     assert.equal(cleanFeatured12({ slips: [bad] }).slips[0].code, null,
       JSON.stringify(bad));
   }
+});
+
+test('review round 11 basket bounds structural unicode cross split', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', specifier: '1.5', bookie_odds: 1.8 };
+  const row = (patch) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'ABC123', legs: [leg], ...patch });
+  const servedCode = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const fixture of ['VfL Wolfsburg v RB Leipzig',
+    'TSG Hoffenheim v VfB Stuttgart']) {
+    assert.equal(servedCode(row({ legs: [{ ...leg, fixture }] })),
+      'ABC123', fixture);
+  }
+  const basket = { key: 'singles_basket', status: 'BOOKED',
+    booking_code: 'ABC123',
+    booking_codes: ['ABC123', 'TEST02', 'TEST03'], legs: [leg] };
+  assert.equal(cleanFeatured12({ slips: [basket] }).slips[1].code, null);
+  assert.equal(servedCode(row({ booking_codes: ['ABC123'],
+    bookingCodes: ['ABC123', 'TEST02'] })), null);
+  for (const bad of [
+    row({ combined_odds: 'TEST09' }),
+    row({ guidance: 'TEST09' }),
+    row({ guidance: ['TEST09'] }),
+    row({ presentation_html: 'TEST09' }),
+    row({ legs: [{ ...leg, event_id: 'sr:match:TEST09' }] }),
+    row({ legs: [{ ...leg, confidence: 'ABC123' }] }),
+    row({ legs: [{ ...leg, sharp_record: 'TEST09' }] }),
+    row({ legs: [{ ...leg, oracle_pick: ['TEST09'] }] }),
+    row({ legs: [{ ...leg,
+      evidence_audit: { verdict: 'TEST09' } }] }),
+    row({ legs: [{ ...leg, arbiter_scores: { parts:
+      { oracle: 987, goat: 654 } } }] }),
+    row({ note: 'ＸＹＺ７８９' }),
+    row({ legs: [{ ...leg, fixture: 'AB v Chelsea',
+      market: 'CD', outcome: 'EF' }] }),
+    row({ note: 'XYZ wonderful beautiful fantastic incredible '
+      + 'unbelievable extraordinary magnificent 789' }),
+    row({ legs: [{ ...leg,
+      oracle_pick: { ...leg, fixture: 'Whats v Bolton' },
+      goat_pick: { ...leg, fixture: 'App Only v Oxford' } }] }),
+    row({ legs: [{ ...leg, fixture: 'ꀀꀁꀂ123 v Bolton' }] }),
+    row({ combined_odds: 123456 }),
+    row({ legs_count: 123456, target_legs: 654321 }),
+    row({ note: 'BOLTON' }),
+    row({ booking_link: 'https://x.example/XYZ789' }),
+    row({ loadURL: 'https://x.example/XYZ789' }),
+    row({ share_url: 'https://x.example/XYZ789' }),
+    row({ booking_url: 'https://x.example/XYZ789' }),
+    row({ sportyBetLink: 'https://x.example/XYZ789' }),
+  ]) {
+    assert.equal(servedCode(bad), null, JSON.stringify(bad));
+  }
+  const dup = [row(),
+    ...Array(40).fill({ key: 'steady_5', status: 'EMPTY', legs: [] }),
+    row({ booking_code: 'XYZ789' })];
+  assert.equal(cleanFeatured12({ slips: dup }).slips[0].code, null);
+  let calls = 0;
+  const hostile = row();
+  Object.defineProperty(hostile, 'legs', { enumerable: true,
+    get() { calls += 1; return calls < 3 ? [leg]
+      : [{ ...leg, fixture: 'XYZ789 v Bolton' }]; } });
+  assert.equal(servedCode(hostile), 'ABC123');
+  assert.equal(calls, 1);
 });

@@ -99,9 +99,118 @@ function featured12Cards(featured){
  // only on a booked or short-shipped canonical row; free text
  // that carries a code or link shape is dropped, never echoed.
  const defs=[['single_pick','Single Pick (Anchor)'],['singles_basket','Singles Basket'],['3_odds','3 Odds (Priority)'],['double_pick','Double Pick'],['steady_5','Steady 5'],['consensus_8','Consensus 8'],['value_six','Value Six (EV+)'],['goal_rush','Goal Rush'],['xg_edge_6','xG Edge 6'],['halves_tempo_6','Halves & Tempo 6'],['lottery_ticket','Lottery Ticket (Priority)'],['slot12_pending_category','Featured Slot 12']];
- const structuralRefuse=(slip)=>{try{const g=slip&&slip.guidance;if(g&&typeof g==='object')for(const k of['singles_stake_pct','accumulator_stake_pct']){const v=g[k];if(v!==undefined&&v!==null&&(Array.isArray(v)?v:[v]).some(x=>!Number.isFinite(x)||x<0||x>100))return true}const seen=new Set();const walk=(v,d)=>{if(!v||typeof v!=='object'||d>20||seen.has(v))return false;seen.add(v);for(const k in v){if(!Object.prototype.hasOwnProperty.call(v,k))continue;const x=v[k];if((k==='event_id'||k==='eventId')&&typeof x==='string'&&((/^[A-Z0-9]{6}$/.test(x)&&/\d/.test(x)&&/[A-Z]/.test(x))||/^[A-Z]{3}$/.test(x)||/^\d{3}$/.test(x)))return true;if((k==='sharp_captured_at'||k==='captured_at')&&typeof x==='string'&&!/^\d{4}-\d{2}-\d{2}/.test(x))return true;if(['fixture','market','outcome','selection'].includes(k)&&typeof x==='string'&&/[\u13A0-\u13FF\uAB70-\uABBF\u1400-\u167F]/.test(x))return true;if(walk(x,d+1))return true}return false};return walk(slip,0)}catch{return true}};
+ // Structural field validation: stake percentages are bounded,
+ // event identity and capture stamps carry their honest shapes,
+ // containers carry object shape, numeric fields carry numeric
+ // bounds, and a code-shaped string in any known field refuses.
+ // A known field is not a hiding place for an alias code.
+ const structuralRefuse = (slip) => {
+   try {
+     const g = slip && slip.guidance;
+     if (g && typeof g === 'object' && !Array.isArray(g)) {
+       for (const k of ['singles_stake_pct', 'accumulator_stake_pct']) {
+         const v = g[k];
+         const vals = Array.isArray(v) ? v : [v];
+         if (v !== undefined && v !== null
+           && vals.some((x) => !Number.isFinite(x) || x < 0 || x > 100)) {
+           return true;
+         }
+       }
+     }
+     const containers = new Set(['guidance', 'sharp_record',
+       'oracle_pick', 'goat_pick', 'arbiter_scores', 'goal_verifier',
+       'engine_selfcheck', 'evidence_audit']);
+     const codeKeys = new Set(['booking_code', 'code', 'booking_codes',
+       'bookingCodes', 'key', 'category', 'name', 'status', 'type',
+       'section', 'source_key', 'sourceKey', 'row_id', 'rowId']);
+     const honestUpper = new Set(['SUPPORTED', 'WEAKLY', 'STRONG',
+       'BOLTON', 'OXFORD', 'FULHAM', 'PALACE', 'UNITED', 'MADRID',
+       'CELTIC', 'WOLVES', 'FOREST', 'HEARTS', 'GALAXY', 'MUNICH']);
+     const seen = new Set();
+     const walk = (v, depth, parent) => {
+       if (!v || typeof v !== 'object' || depth > 20 || seen.has(v)) {
+         return false;
+       }
+       seen.add(v);
+       for (const k in v) {
+         if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+         const x = v[k];
+         if (containers.has(k) && x !== undefined && x !== null
+           && (typeof x !== 'object' || Array.isArray(x))) return true;
+         if (typeof x === 'string' && !codeKeys.has(k)
+          && !codeKeys.has(parent)) {
+           const folded = fold(x).toUpperCase();
+           if (/^[A-Z0-9]{6}$/.test(folded)
+             && (/\d/.test(folded) || !honestUpper.has(folded))) {
+             return true;
+           }
+         }
+         if ((k === 'event_id' || k === 'eventId')
+           && typeof x === 'string' && x
+           && !/^sr:match:\d+$/.test(x)
+           && !/^[a-z]{1,3}\d+$/.test(x)) return true;
+         if (['sharp_captured_at', 'captured_at', 'kickoff_iso',
+           'kickoff_wat'].includes(k) && typeof x === 'string' && x
+           && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(x)) {
+           return true;
+         }
+         if (['fixture', 'market', 'outcome', 'selection'].includes(k)
+           && typeof x === 'string'
+           && /[\u0530-\u058F\u10A0-\u10FF\u13A0-\u13FF\uAB70-\uABBF\u1400-\u167F\u2FFF-\uFFFF]/.test(x)) {
+           return true;
+         }
+         if (typeof x === 'number') {
+           if (['combined_odds', 'combinedOdds'].includes(k)
+             && x > 10000) return true;
+           if (['odds', 'bookie_odds'].includes(k) && x > 1000) {
+             return true;
+           }
+           if (['legs_count', 'legsCount', 'target_legs',
+             'targetLegs'].includes(k)
+             && (!Number.isInteger(x) || x < 0 || x > 50)) return true;
+           if (['slip_ev', 'slipEv'].includes(k) && Math.abs(x) > 10) {
+             return true;
+           }
+           if (['confidence', 'c_hat', 'oracle_prob', 'goat_prob',
+             'model_prob', 'devig_prob', 'prob', 'oracle', 'goat']
+             .includes(k) && (x < 0 || x > 100)) return true;
+           if (['specifier', 'outcome'].includes(k) && x > 1000) {
+             return true;
+           }
+         }
+         if (['confidence', 'c_hat', 'oracle_prob', 'combined_odds',
+           'legs_count', 'target_legs', 'slip_ev'].includes(k)
+           && x !== undefined && x !== null
+           && typeof x !== 'number') return true;
+         if (walk(x, depth + 1, k)) return true;
+       }
+       return false;
+     };
+     if (slip && slip.code && slip.booking_code
+       && slip.code !== slip.booking_code) return true;
+     return walk(slip, 0);
+   } catch { return true; }
+ };
  const fold=v=>String(v).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
- const foldConfusables=(v)=>fold(v);
+ const foldConfusables=(v)=>String(v).normalize('NFKC').normalize('NFD')
+  .replace(/[\u0300-\u036f]/g,'')
+  .replace(/[\u0430\u03b1]/g,'a').replace(/[\u0410\u0391]/g,'A')
+  .replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u0415\u0404\u0395]/g,'E')
+  .replace(/[\u043e\u03bf]/g,'o').replace(/[\u041e\u039f]/g,'O')
+  .replace(/[\u0440\u03c1]/g,'p').replace(/[\u0420\u03a1]/g,'P')
+  .replace(/[\u0441]/g,'c').replace(/[\u0421]/g,'C')
+  .replace(/[\u0445\u03c7]/g,'x').replace(/[\u0425\u03a7]/g,'X')
+  .replace(/[\u0443]/g,'y').replace(/[\u0423]/g,'Y')
+  .replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0406\u0407\u0399]/g,'I')
+  .replace(/[\u0458]/g,'j').replace(/[\u0408]/g,'J')
+  .replace(/[\u0455]/g,'s').replace(/[\u0405]/g,'S')
+  .replace(/[\u04bb]/g,'h').replace(/[\u04ba]/g,'H')
+  .replace(/[\u043a\u03ba]/g,'k').replace(/[\u041a\u039a]/g,'K')
+  .replace(/[\u043c]/g,'m').replace(/[\u041c]/g,'M')
+  .replace(/[\u043d]/g,'h').replace(/[\u041d]/g,'H')
+  .replace(/[\u0442\u03c4]/g,'t').replace(/[\u0422\u03a4]/g,'T')
+  .replace(/[\u0432]/g,'b').replace(/[\u0412]/g,'B')
+  .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g,'');
  const IDENTITY_TARGETS=[['feeling',1],['whatsapp',2],['slottwelve',2],['twelfthslot',2],['externaldispatch',2],['namedexception',2]];
  const editWithinRaw=(a,b,limit)=>{if(Math.abs(a.length-b.length)>limit)return false;let prev=Array.from({length:b.length+1},(_,i)=>i);let prev2=null;for(let i=1;i<=a.length;i++){const cur=[i];let rowMin=i;for(let j=1;j<=b.length;j++){let cost=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));if(prev2&&i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])cost=Math.min(cost,prev2[j-2]+1);cur.push(cost);rowMin=Math.min(rowMin,cost)}if(rowMin>limit)return false;prev2=prev;prev=cur}return prev[b.length]<=limit};
  const editWithinCache = new Map();
@@ -132,7 +241,7 @@ function featured12Cards(featured){
        .split('').map((c) => leet[c] || c).join('')
        .replace(/[^a-z]/g, ''))
      .filter(Boolean);
-   if (words.length > 4000) return true;
+   if (words.length > 1200) return true;
    const slotWords = folded.split(/[^a-z0-9]+/).filter(Boolean)
      .map((w) => w.replace(/l/g, '1').replace(/z/g, '2')
        .replace(/o/g, '0').replace(/s/g, '5'));
@@ -204,6 +313,21 @@ function featured12Cards(featured){
        }
      }
    }
+   for (let i = 0; i < words.length; i++) {
+     for (let j = Math.max(0, i - 3); j <= i + 3; j++) {
+       if (j === i || !words[j]) continue;
+       const joined = words[i] + words[j];
+       if (['whatsapp', 'externaldispatch', 'namedexception',
+         'slottwelve', 'twelfthslot'].some((target) =>
+         joined === target || editWithin(joined, target, 1))) {
+         return true;
+       }
+       const slotJoined = slotWords[i] + (slotWords[j] || '');
+       if (slotJoined === 'slot12' || slotJoined === '510t12') {
+         return true;
+       }
+     }
+   }
    return false;
  };
  // Alias code scan, schema aware. Known structural fields carry
@@ -226,41 +350,49 @@ function featured12Cards(featured){
  const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
    (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
      'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
-   'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other',
+   'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other', 'or',
    'active', 'weakly', 'result', 'second', 'alert']));
  const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al']);
+   'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'sv', 'fc']);
  const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
    'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
    'ognice', 'aldraw', 'ahlino', 'alert1']);
  const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
- const codeTokens = (text) => String(text).split(/[^A-Za-z0-9]+/)
+ const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/)
    .filter(Boolean);
- const splitCodeIn = (toks, rowCode, unknown, titleExempt,
+ const splitCodeIn = (rawToks, rowCode, unknown, titleExempt,
    pairOnly = false) => {
+   const toks = rawToks.filter((t) => t.length <= 5
+    && !/^(v|vs)$/i.test(t));
    const row = String(rowCode || '').toUpperCase();
    for (let i = 0; i < toks.length; i++) {
-     const stack = [[i, '', 0, false]];
+     const stack = [[i, '', 0, false, 0, 0]];
      while (stack.length) {
-       const [j, joined, count, exempt] = stack.pop();
+       const [j, joined, count, exempt, abbrev, letterDigit] = stack.pop();
        if (j >= toks.length || j > i + 7) continue;
-       stack.push([j + 1, joined, count, exempt]);
+       stack.push([j + 1, joined, count, exempt, abbrev, letterDigit]);
        const frag = toks[j];
        if (frag.length > 5 || joined.length + frag.length > 6) {
          continue;
        }
        const next = joined + frag;
+       const nextAbbrev = abbrev
+         + (CLUB_ABBREV.has(frag.toLowerCase()) ? 1 : 0);
+      const nextLetterDigit = letterDigit
+        + (/^([A-Za-z][0-9]|[0-9]{2})$/.test(frag) ? 1 : 0);
        const nextExempt = exempt || (!unknown
-         && ((titleExempt && ((frag.length >= 4 && isTitleWord(frag))
-             || CLUB_ABBREV.has(frag.toLowerCase())))
+         && ((titleExempt && frag.length >= 4 && isTitleWord(frag))
            || FRAGMENT_WORDS.has(frag.toLowerCase())));
        if (next.length === 6 && count >= 1
          && (!pairOnly || count === 1)
           && !HONEST_SIX.has(next.toLowerCase())
          && !HONEST_JOINS.has(next.toLowerCase())
-         && !nextExempt) return true;
+         && !nextExempt && nextAbbrev !== count + 1
+        && !(titleExempt && !unknown
+          && nextLetterDigit === count + 1)) return true;
        if (next.length < 6) {
-         stack.push([j + 1, next, count + 1, nextExempt]);
+         stack.push([j + 1, next, count + 1, nextExempt, nextAbbrev,
+          nextLetterDigit]);
        }
      }
    }
@@ -269,9 +401,13 @@ function featured12Cards(featured){
  const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
    const row = String(rowCode || '').toUpperCase();
    return toks.some((tok) => tok.length === 6
-      && !HONEST_SIX.has(tok.toLowerCase())
-     && (unknown || !titleExempt || /\d/.test(tok)
-       || !isTitleWord(tok)));
+     && (unknown
+       ? (/\d/.test(tok) || tok === tok.toUpperCase()
+         || tok === tok.toLowerCase()
+         || !HONEST_SIX.has(tok.toLowerCase()))
+       : !HONEST_SIX.has(tok.toLowerCase())
+         && (!titleExempt || /\d/.test(tok)
+           || !isTitleWord(tok))));
  };
  const TOP_KNOWN = new Set(['key', 'category', 'name', 'status',
    'type', 'section', 'slot', 'source_key', 'sourceKey', 'row_id',
@@ -418,15 +554,26 @@ function featured12Cards(featured){
        || splitCodeIn(toks, rowCode, false, entry.leg)) return true;
      if (entry.leg) legToks.push(...toks);
    }
-   return splitCodeIn(legToks, rowCode, false, true, true);
+   return splitCodeIn([...unknownToks, ...legToks,
+     ...freeTexts.filter((e) => !e.leg && !(e.reason && e.text.startsWith(
+         'Featured slot 12 category not named yet')))
+       .flatMap((e) => codeTokens(e.text))]
+    .filter((t) => !/^\d$/.test(t) && !/^(v|vs)$/i.test(t)), rowCode, false, true);
  };
  const bookingCodesRefuse = (slip, rowCode) => {
-   const codes = slip.booking_codes ?? slip.bookingCodes;
+   const snake = slip.booking_codes;
+   const camel = slip.bookingCodes;
+   if (snake !== undefined && snake !== null
+     && camel !== undefined && camel !== null
+     && JSON.stringify(snake) !== JSON.stringify(camel)) return true;
+   const codes = snake ?? camel;
    if (codes === undefined || codes === null) return false;
    if (!Array.isArray(codes) || codes.length > 50) return true;
    if (codes.some((c) => typeof c !== 'string'
      || !/^[A-Z0-9]{6}$/.test(c))) return true;
    if (slip.key === 'singles_basket') {
+     const legCount = Array.isArray(slip.legs) ? slip.legs.length : 0;
+     if (codes.length > legCount) return true;
      return Boolean(rowCode && codes.length
        && !codes.includes(rowCode));
    }
@@ -452,12 +599,12 @@ function featured12Cards(featured){
   if(wholeCodeIn(safeToks,null,false,!reason)||splitCodeIn(safeToks,null,false,!reason))return null;
   return v.trim()||null;
  };
- let slips=[];try{slips=(featured&&Array.isArray(featured.slips))?featured.slips:[]}catch{slips=[]}
+ let slips=[];try{const raw=(featured&&Array.isArray(featured.slips))?featured.slips:[];slips=raw.slice(0,128).map(x=>{try{return JSON.parse(JSON.stringify(x))}catch{let k=null;try{k=x&&x.key}catch{}return{key:k,note:'XYZ789'}}})}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];
  const dupKeys=new Set();const firstByKey={};
- for(let n=0;n<Math.min(slips.length,32);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
+ for(let n=0;n<Math.min(slips.length,128);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&x.key){if(firstByKey[x.key]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[x.key]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(x.key)}else firstByKey[x.key]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
@@ -496,7 +643,7 @@ function featured12Cards(featured){
    const reasonText=s.shortfall_reason??s.shortfallReason;
    if(typeof reasonText==='string'&&(reasonText.length>500||forbiddenText(reasonText)))return unavailable;
    const rowCode=s.booking_code??s.code;
-   for(const k of ['link','href','url','loadUrl','load_url','shareCode','share_code','sportybet_link']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&(/\d/.test(tok)||!isTitleWord(tok)))return unavailable}
+   for(const k of ['link','href','url','loadUrl','load_url','loadURL','shareCode','share_code','sportybet_link','sportyBetLink','sportybetLink','booking_link','share_url','booking_url']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&(/\d/.test(tok)||!isTitleWord(tok)))return unavailable}
    const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','row_id','rowId','section','slot','source_key','sourceKey']);
    const skipFree=new Set(['shortfallReason','shortfall_reason','fixture','market','outcome','selection','specifier']);
    const values=[];const keysOnly=[];const sequence=[];let budget=80000;

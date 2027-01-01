@@ -771,3 +771,38 @@ test('review round 10 camel basket and nested honest legs', () => {
       featuredRow(patch), reloadRow).ok, false, JSON.stringify(patch));
   }
 });
+
+test('review round 11 admin duplicate basket structural', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', specifier: '1.5', odds: 1.8,
+    evidence_audit: { verdict: 'SUPPORTED' } };
+  const row = { key: 'single_pick', status: 'BOOKED', code: 'ABC123',
+    legs: [leg] };
+  const reversed = { legs: [{ evidence_audit: { verdict: 'SUPPORTED' },
+    odds: 1.8, specifier: '1.5', outcome: 'Over 1.5',
+    market: 'Over 1.5', fixture: 'Arsenal v Chelsea' }],
+    code: 'ABC123', status: 'BOOKED', key: 'single_pick' };
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'ABC123', generation_id: 'g1', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(mk([row, reversed]),
+    reloadRow).ok, true);
+  const basket = { key: 'singles_basket', status: 'BOOKED',
+    code: 'ABC123', booking_codes: ['ABC123', 'TEST02', 'TEST03'],
+    legs: [leg] };
+  assert.equal(produceBookingReceipts(mk([basket]), reloadRow).ok,
+    false);
+  for (const patch of [
+    { booking_codes: ['ABC123'],
+      bookingCodes: ['ABC123', 'TEST02'], legs: [leg] },
+    { presentation_html: 'TEST09', legs: [leg] },
+    { note: 'BOLTON', legs: [leg] },
+    { booking_link: 'https://x.example/XYZ789', legs: [leg] },
+    { legs: [{ ...leg, confidence: 'ABC123' }] },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      mk([{ ...row, ...patch }]), reloadRow).ok, false,
+    JSON.stringify(patch));
+  }
+});
