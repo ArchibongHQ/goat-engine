@@ -1777,3 +1777,33 @@ test('120 feeling lucky exact identity in free text stays null', () => {
   assert.equal(clean.feelingLucky.code, null);
   assert.ok(!JSON.stringify(clean.categories).includes('ABC123'));
 });
+
+test('121 real code split across fields scrubs feed sanitize withheld', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, note: 'ABC', coverage: { note: '123 coverage' },
+    fixtures: [{ eventId: 'sr:match:1', home: 'ABC', away: '123',
+      league: 'Premier League' }],
+    slips: [{ category: 'steady_2', status: 'booked', code: 'ABC123',
+      legs: 3, label: 'ABC', shortfall: '123' },
+    { category: 'steady_5', status: 'empty', label: 'ABC',
+      shortfall: '123' }],
+    unknownRows: [{ category: 'abc', name: '123' }] }, 'free-trial');
+  assert.ok(!JSON.stringify(view).includes('"ABC"'));
+  assert.ok(!JSON.stringify(view.fixtures).includes('"123"'));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3, label: 'Feeling' }],
+    selections: [{ home: 'ABC', away: 'Chelsea',
+      rationale: '123 form' }, { home: 'Lucky' }],
+    unknownRows: [{ category: 'abc', name: '123' }] });
+  assert.equal(clean.selections[0].home, null);
+  assert.ok(!String(clean.selections[0].rationale).includes('123'));
+  assert.ok(!JSON.stringify(clean.unknownRows).includes('"abc"'));
+  assert.ok(!JSON.stringify(clean).includes('Feeling'));
+  const withheld = boardForTier({ status: 'withheld',
+    reason: 'abc123', slips: [{ category: 'steady_2',
+      status: 'booked', code: 'ABC123', legs: 3 }],
+    unknownRows: [{ category: 'abc', name: '123' }] }, 'jjc');
+  assert.ok(!/abc123/i.test(JSON.stringify(withheld)));
+  assert.ok(!JSON.stringify(withheld.unknownRows).includes('"abc"'));
+});

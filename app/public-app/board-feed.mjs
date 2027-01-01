@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, splitTargetContributors, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -1034,10 +1034,13 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     const status = ['withheld', 'empty', 'unknown']
       .includes(field(safe, 'status')) ? field(safe, 'status') : 'unknown';
     const counts = boundCounts(field(safe, 'counts'));
+    const withheldCodes = collectBoardCodes(safe);
     return { status,
       reason: (() => { const r = boundText(field(safe, 'reason'),
         'no_board_published');
-        return scrubFeedText(r) ?? 'no_board_published'; })(),
+        return carriesBoardCode(r, withheldCodes)
+          ? 'no_board_published'
+          : scrubFeedText(r) ?? 'no_board_published'; })(),
       date: boundDate(field(safe, 'date')), counts,
       coverage: boardCoverage([]),
       note: 'No board published yet. Empty is honest, never padded.',
@@ -1045,8 +1048,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       categories: [], slips: [], fixtures: [],
       freeTrialSlip: null, earlyOvernight: null,
       unknownRows: (() => { const rows = mergeUnknownRows([], field(safe, 'unknownRows'));
-        const text = rows.flatMap((r) => [r.category, r.name]).join(' ');
-        return codePhrasing(text) ? rows.map((r) => ({ ...r, category: 'unknown', name: 'Unnamed category' })) : rows; })(),
+        const texts = rows.flatMap((r) => [r.category, r.name]);
+        const split = splitTargetContributors(texts,
+          [...withheldCodes, 'FEELINGLUCKY']);
+        return rows.map((r, i) => (codePhrasing(texts.join(' '))
+          || carriesBoardCode(r.category, withheldCodes)
+          || carriesBoardCode(r.name, withheldCodes)
+          || split.has(i * 2) || split.has(i * 2 + 1)
+          ? { ...r, category: 'unknown', name: 'Unnamed category' }
+          : r)); })(),
       shadowStripped: [], retiredStripped: [],
       featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
@@ -1179,6 +1189,68 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
         ![leg.game, leg.fixture, leg.market, leg.selection,
           leg.outcome, leg.specifier].some(carries));
     }
+  }
+  // Split across fields: pieces of a real code or the exact
+  // Feeling Lucky identity in order across served fields scrub
+  // only the contributing fields, honest neighbours survive.
+  const refs = [];
+  const ref = (obj, key, fallback = null) => {
+    if (obj && typeof obj[key] === 'string') {
+      refs.push({ text: obj[key], scrub: () => { obj[key] = fallback; } });
+    }
+  };
+  ref(view, 'source'); ref(view, 'bundleKeyId');
+  ref(view, 'note', 'Clean slips ship short or empty, never padded.');
+  if (view.coverage) {
+    ref(view.coverage, 'note',
+      'Coverage is stated from the board audit, never estimated.');
+  }
+  for (const fixture of boardFixtures) {
+    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
+      'runnerUp', 'kickoffWat']) ref(fixture, f);
+    (fixture.labels ?? []).forEach((label, i) => {
+      refs.push({ text: label,
+        scrub: () => { fixture.labels[i] = null; } });
+    });
+    if (fixture.explanation) {
+      for (const f of ['story', 'alternative', 'note']) {
+        ref(fixture.explanation, f);
+      }
+    }
+  }
+  for (const slip of boardSlips) {
+    ref(slip, 'label', slip.code ? 'Booked.'
+      : 'Empty today: no clean legs qualified. Ships empty, never padded.');
+    ref(slip, 'shortfall'); ref(slip, 'name');
+    if (slip.trimmer) {
+      ref(slip.trimmer, 'note'); ref(slip.trimmer, 'warning');
+      for (const leg of slip.trimmer.weakestLegs ?? []) {
+        for (const f of ['game', 'market', 'selection']) ref(leg, f);
+      }
+    }
+  }
+  for (const key of ['unknownRows', 'shadowStripped', 'retiredStripped']) {
+    for (const row of view[key]) {
+      const rename = () => {
+        row.category = 'unknown'; row.name = 'Unnamed category';
+      };
+      refs.push({ text: row.category, scrub: rename });
+      refs.push({ text: row.name, scrub: rename });
+    }
+  }
+  for (const slip of view.featured12?.slips ?? []) {
+    ref(slip, 'shortfallReason'); ref(slip, 'label');
+    for (const leg of slip.legs ?? []) {
+      for (const f of ['game', 'fixture', 'market', 'selection',
+        'outcome', 'specifier']) ref(leg, f);
+    }
+  }
+  for (const i of splitTargetContributors(
+    refs.map((r) => r.text), [...boardCodes, 'FEELINGLUCKY'])) {
+    refs[i].scrub();
+  }
+  for (const fixture of boardFixtures) {
+    fixture.labels = (fixture.labels ?? []).filter(Boolean);
   }
   view.fixtures = boardFixtures;
   view.slips = boardSlips;

@@ -464,6 +464,63 @@ export const carriesBoardCode = (text, codes) => {
   const squashed = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return [...codes].some((code) => squashed.includes(code));
 };
+// Split carriage across fields: pieces of a real code or the
+// exact Feeling Lucky identity, in order, separated by honest
+// fields, still carry the target. A piece is an exact chunk,
+// a fused suffix chunk, or a fused prefix chunk. Returns the
+// indexes of contributing texts so only those fields scrub.
+export const splitTargetContributors = (texts, targets) => {
+  const squash = (v) => typeof v === 'string'
+    ? v.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const squashed = texts.map(squash);
+  const found = new Set();
+  for (const target of targets) {
+    for (let start = 0; start < squashed.length; start += 1) {
+      let pos = 0;
+      const contributors = [];
+      for (let i = start; i < squashed.length && pos < target.length; i += 1) {
+        const sq = squashed[i];
+        if (!sq) continue;
+        const remaining = target.slice(pos);
+        let advance = 0;
+        if (pos > 0 && sq.startsWith(remaining)) advance = remaining.length;
+        else if (sq.length < target.length
+          && remaining.startsWith(sq)) advance = sq.length;
+        else {
+          for (let k = Math.min(sq.length, remaining.length); k >= 2; k -= 1) {
+            if (sq.endsWith(remaining.slice(0, k))
+              || (pos > 0 && sq.startsWith(remaining.slice(0, k)))) {
+              advance = k; break;
+            }
+          }
+        }
+        if (advance) { pos += advance; contributors.push(i); }
+      }
+      if (pos === target.length && contributors.length > 1) {
+        contributors.forEach((i) => found.add(i));
+        break;
+      }
+    }
+    // Order independent exact chunks: Feeling beside Lucky in
+    // any traversal order still carries the identity.
+    const covered = new Array(target.length).fill(false);
+    const chunkOwners = [];
+    squashed.forEach((sq, i) => {
+      if (sq.length < 2 || sq.length >= target.length) return;
+      const at = target.indexOf(sq);
+      if (at < 0) return;
+      let fresh = false;
+      for (let n = at; n < at + sq.length; n += 1) {
+        if (!covered[n]) { covered[n] = true; fresh = true; }
+      }
+      if (fresh) chunkOwners.push(i);
+    });
+    if (covered.every(Boolean) && chunkOwners.length > 1) {
+      chunkOwners.forEach((i) => found.add(i));
+    }
+  }
+  return found;
+};
 export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
   if (!root || typeof root !== 'object' || depth > 12) return out;
   if (Array.isArray(root)) {
@@ -1586,7 +1643,10 @@ export function sanitizeBoardPayload(payload) {
   const entries = [];
   const collect = (value, key = '', path = []) => {
     if (typeof value === 'string') {
-      if (!protectedKeys.has(key) && !fixedText.has(value)
+      if ((!protectedKeys.has(key)
+          || (['unknownRows', 'shadowStripped', 'retiredStripped']
+            .includes(path[0]) && ['category', 'name'].includes(key)))
+        && !fixedText.has(value)
         && !(path[0] === 'codes' && path[1] === 'codes')) {
         entries.push({ path, value });
       }
@@ -1631,6 +1691,10 @@ export function sanitizeBoardPayload(payload) {
         at = joined.indexOf(code, at + 1);
       }
     }
+  }
+  for (const i of splitTargetContributors(
+    entries.map((e) => e.value), [...boardCodes, 'FEELINGLUCKY'])) {
+    scrubPaths.add(entries[i].path.join('.'));
   }
   if (scrubPaths.size) {
     const scrub = (value, key = '', path = []) => {
