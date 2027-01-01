@@ -200,15 +200,22 @@ function bookedPopulation(board) {
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
-      const key = r?.key ?? r?.category;
+      const key = r?.source_key ?? r?.key ?? r?.category;
+      // Row identity wins when present; the prefixed source key is
+      // the legacy form. Feeling Lucky is WhatsApp only, never a
+      // board row, so a claimed row refuses by name below.
+      const identity = nonEmpty(r?.row_id) ? r.row_id
+        : nonEmpty(key) ? `featured12:${key}` : key;
       return [
-        nonEmpty(key) ? `featured12:${key}` : key,
-        r?.code, r?.status, r !== null, r?.legs,
+        identity, r?.code, r?.status, r !== null, r?.legs,
+        key === 'feeling_lucky_whatsapp'
+          || r?.row_id === 'featured12_feeling_lucky_whatsapp',
       ];
     }),
   ];
   const byCategory = new Map();
-  for (const [category, code, status, isRecord, legs] of rows) {
+  for (const [category, code, status, isRecord, legs, feeling] of rows) {
+    if (feeling) return 'booking_receipts_feeling_lucky_board_refused';
     const codeless = code === null || code === undefined || code === '';
     if (!isRecord) return 'booking_receipts_board_row_malformed';
     // Legs ride as a list on the featured surface and as a

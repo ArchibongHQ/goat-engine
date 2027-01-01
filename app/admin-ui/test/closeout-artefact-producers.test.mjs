@@ -201,8 +201,9 @@ test('alias codes and featured rows join the booked population', () => {
         { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
         { key: 'goal_rush', status: 'EMPTY', code: null },
         {
-          key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
-          code: null,
+          key: 'signed_final_4', row_id: 'featured12_signed_final_4',
+          section: 'featured12', slot: 12,
+          source_key: 'signed_final_4', status: 'EMPTY', code: null,
         },
       ],
     },
@@ -424,11 +425,21 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
       { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
     featured12: { slips: [
       { key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
-      { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      { key: 'signed_final_4', row_id: 'featured12_signed_final_4',
+        section: 'featured12', slot: 12,
+        source_key: 'signed_final_4', status: 'EMPTY',
         code: null, legs: [] }] },
   }, reload);
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.receipts.length, 1);
+  // Feeling Lucky is WhatsApp only, never a board row: a claimed
+  // row refuses the receipts population by name, codeless or not.
+  assert.equal(produceBookingReceipts({
+    ...board,
+    featured12: { slips: [
+      { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+        code: null, legs: [] }] },
+  }, reload).reason, 'booking_receipts_feeling_lucky_board_refused');
 });
 
 test('a minted result under the wrong kind refuses and clears stale', () => {

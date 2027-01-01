@@ -707,8 +707,12 @@ const boundIds = (value) => Array.isArray(value)
 // carry the strict featured view beside adopted 51, rebuilt from
 // an allowlist so a hand-made board cannot smuggle codes, links,
 // audit logs or presentation HTML to subscribers or into a signed
-// payload. Feeling Lucky stays WhatsApp only: its row is named
-// with no code and no legs. Codes ride only when shape valid on
+// payload. Feeling Lucky is WhatsApp only and never a board row:
+// slot 12 is Signed Final 4, and a claimed Feeling Lucky slip is
+// refused, never served. Every served row carries row_id, section,
+// slot and source_key together; a bare colliding slug claim with
+// no section or row identity is refused, never guessed into the
+// Featured section. Codes ride only when shape valid on
 // a booked or short-shipped slip, legs and combined odds ride
 // only with that code, and the SportyBet link is rebuilt from
 // the code, never trusted from the row.
@@ -724,10 +728,15 @@ export const FEATURED12_DEFS = Object.freeze([
   ['xg_edge_6', 'xG Edge 6'],
   ['halves_tempo_6', 'Halves & Tempo 6'],
   ['lottery_ticket', 'Lottery Ticket (Priority)'],
-  ['feeling_lucky_whatsapp', 'Feeling Lucky (WhatsApp)'],
+  ['signed_final_4', 'Signed Final 4'],
 ].map((row) => Object.freeze(row)));
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
+const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
+  'steady_5', 'goal_rush', 'lottery_ticket']);
+const featuredIdentity = (key, slot) => ({
+  row_id: 'featured12_' + key, section: 'featured12', slot,
+  source_key: key });
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
@@ -752,16 +761,32 @@ export function cleanFeatured12(raw) {
     ? raw : {};
   const byKey = new Map();
   for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
-    const key = readField(slip, 'key') ?? readField(slip, 'category');
+    const rowId = readField(slip, 'row_id');
+    const sourceKey = readField(slip, 'source_key')
+      ?? readField(slip, 'key') ?? readField(slip, 'category');
+    const section = readField(slip, 'section');
+    let key = null;
+    if (typeof rowId === 'string'
+        && rowId.startsWith('featured12_')) {
+      const candidate = rowId.slice('featured12_'.length);
+      if (sourceKey == null || sourceKey === candidate) {
+        if (section == null || section === 'featured12') {
+          key = candidate;
+        }
+      }
+    } else if (typeof sourceKey === 'string') {
+      // Bare colliding slugs and bare double_pick refuse without
+      // their section; non-colliding source keys serve as before.
+      if (section === 'featured12'
+          || (!FEATURED_COLLIDING.has(sourceKey)
+            && sourceKey !== 'double_pick')) {
+        key = sourceKey;
+      }
+    }
     if (typeof key === 'string' && !byKey.has(key)) byKey.set(key, slip);
   }
-  const slips = FEATURED12_DEFS.map(([key, name]) => {
+  const slips = FEATURED12_DEFS.map(([key, name], index) => {
     const slip = byKey.get(key) || {};
-    if (key === 'feeling_lucky_whatsapp') {
-      return { key, name, status: 'whatsapp_only', code: null,
-        loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
-        shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
-    }
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
@@ -783,7 +808,8 @@ export function cleanFeatured12(raw) {
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
         ?? readField(slip, 'shortfallReason'), 240);
-    return { key, name, status, code,
+    return { key, ...featuredIdentity(key, index + 1),
+      name, status, code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
@@ -812,8 +838,7 @@ export const emptyFeatured12 = (reason) => ({
   slips: cleanFeatured12(null).slips.map((x) => ({
     ...x, code: null, loadUrl: null, legs: [], legsCount: 0,
     combinedOdds: null,
-    status: x.key === 'feeling_lucky_whatsapp'
-      ? 'whatsapp_only' : 'EMPTY' })),
+    status: 'EMPTY' })),
   note: 'Featured 12 is not served on this tier or board state. Nothing is padded.' });
 // Lane 4877: own keys read with an early stop, never a full
 // Object.keys enumeration sliced after the fact. Excess keys

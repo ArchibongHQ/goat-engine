@@ -90,17 +90,18 @@ return slips.map(s=>{const meta=(s.code&&s.codeExpired?'<small>This code has exp
 // the strict six-character grammar, and the SportyBet link is
 // rebuilt from the code, never trusted from the served row.
 // Empty featured slips stay empty and named, never padded.
-// Feeling Lucky is WhatsApp only and renders no code or legs.
+// Feeling Lucky is WhatsApp only, never a board row: a claimed
+// Feeling Lucky slip renders as a refused row, no name, code or legs.
 function featured12Cards(featured){
  const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  return head+slips.map(s=>{
-  if(s.key==='feeling_lucky_whatsapp')return '<div class="card featured-slip"><b>'+esc(s.name||'Feeling Lucky (WhatsApp)')+'</b> <small>WhatsApp only, sent once daily. Never served in the app.</small></div>';
+  if(s.key==='feeling_lucky_whatsapp'||s.source_key==='feeling_lucky_whatsapp'||s.row_id==='featured12_feeling_lucky_whatsapp')return '<div class="card featured-slip"><b>Refused board row</b> <small>FEELING_LUCKY_BOARD_REFUSED</small></div>';
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
   const legs=(validCode&&Array.isArray(s.legs)?s.legs:[]).map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
   const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
-  return '<div class="card featured-slip"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.status||'EMPTY'):'EMPTY')+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
+  return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.status||'EMPTY'):'EMPTY')+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';
  }).join('');
 }
 function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>'+sportyLink({code:b.dataset.lotteryAck});slot.hidden=false;b.remove();bindCopy(scope)})}

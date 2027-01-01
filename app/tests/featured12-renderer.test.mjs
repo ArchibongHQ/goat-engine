@@ -1,6 +1,7 @@
 // Featured 12 renderer tests. The served featured surface is
 // rebuilt from an allowlist: forged codes and links are stripped,
-// Feeling Lucky stays WhatsApp only with no code or legs, free
+// Feeling Lucky is WhatsApp only, never a board row, slot 12 is
+// Signed Final 4 with namespace identity on every row, free
 // trial gets no featured codes or legs, and the subscriber files
 // render featured before adopted 51. No merge, deploy or payment.
 import { test } from 'node:test';
@@ -17,12 +18,12 @@ import { parseFeaturedRenderer } from
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
   slips: [
-    { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
       sportybet_link: 'https://evil.example/ABC123',
       combined_odds: 1.9, presentation_html: '<script>x</script>',
       legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
         specifier: '1.5', bookie_odds: 1.9 }] },
-    { key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
+    { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
       legs: [{ fixture: 'C v D', market: 'BTTS', outcome: 'Yes',
         bookie_odds: 1.8 }] },
     { key: 'feeling_lucky_whatsapp', status: 'BOOKED',
@@ -51,10 +52,18 @@ test('featured surface is allowlisted and link rebuilt', () => {
   assert.equal(double.status, 'EMPTY');
   assert.deepEqual(double.legs, []);
   assert.match(double.shortfallReason, /code was invalid/);
-  const lucky = featured.slips.at(-1);
-  assert.equal(lucky.status, 'whatsapp_only');
-  assert.equal(lucky.code, null);
-  assert.deepEqual(lucky.legs, []);
+  const slot12 = featured.slips.at(-1);
+  assert.equal(slot12.key, 'signed_final_4');
+  assert.equal(slot12.row_id, 'featured12_signed_final_4');
+  assert.equal(slot12.section, 'featured12');
+  assert.equal(slot12.slot, 12);
+  assert.equal(slot12.source_key, 'signed_final_4');
+  assert.equal(slot12.status, 'EMPTY');
+  assert.equal(slot12.code, null);
+  assert.deepEqual(slot12.legs, []);
+  assert.equal(JSON.stringify(featured).includes('TEST01'), false);
+  assert.equal(JSON.stringify(featured).includes('feeling_lucky'),
+    false);
 });
 
 test('paid tier serves featured, free trial serves none', () => {
@@ -85,11 +94,11 @@ test('empty, unavailable and invalid-code rows serve no legs', () => {
   const leg = { fixture: 'A v B', market: 'Over', outcome: 'Yes',
     bookie_odds: 1.9 };
   const featured = cleanFeatured12({ slips: [
-    { key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
+    { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
       shortfall_reason: 'No strict value today', legs: [leg] },
-    { key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
+    { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
       combined_odds: 1.8, legs: [leg] },
-    { key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
+    { key: 'steady_5', row_id: 'featured12_steady_5', section: 'featured12', slot: 5, source_key: 'steady_5', status: 'UNAVAILABLE', combined_odds: 2.1,
       shortfall_reason: 'Not publicly available', legs: [leg] },
     { key: 'consensus_8', status: 'SHORT_SHIPPED',
       booking_code: 'ABC123', combined_odds: 2.4,
@@ -119,7 +128,7 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
     source: 'test', slips: [], fixtures: [],
     counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
     featured12: cleanFeatured12({ slips: [
-      { key: 'single_pick', status: 'EMPTY',
+      { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY',
         shortfall_reason: 'No strict value today', legs: [] },
       { key: 'consensus_8', status: 'SHORT_SHIPPED',
         booking_code: 'ABC123', combined_odds: 2.4,
