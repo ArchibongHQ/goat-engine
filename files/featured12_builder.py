@@ -747,7 +747,8 @@ def _leg_text_clean(leg):
             return False
         if any(c.isalpha() for c in token) \
                 and any(c.isdigit() for c in token):
-            return token.upper() not in {
+            return not re.fullmatch(r"MATCH[0-9]",token.upper()) \
+                and token.upper() not in {
                 "FINAL4","TEMPO6","BEST40","OVER15","UNDER15"}
         return token.isupper() and token.isalpha() and (
             not any(c in "AEIOU" for c in token)

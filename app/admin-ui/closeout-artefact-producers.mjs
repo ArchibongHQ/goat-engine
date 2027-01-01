@@ -291,8 +291,9 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         .map((match) => match[0]);
       const lawfulWindow = (slice, token) => {
         const upper = token.toUpperCase();
-        if (['FINAL'+'4', 'TEMPO'+'6', 'BEST4'+'0', 'OVER1'+'5', 'UNDER1'+'5',
-          'OVER2'+'5', 'UNDER2'+'5', 'OVER0'+'5', 'UNDER0'+'5'].includes(upper)) {
+        if (/^MATCH[0-9]$/.test(upper)) return true;
+        if (['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40', 'OVER'+'15', 'UNDER'+'15',
+          'OVER'+'25', 'UNDER'+'25', 'OVER'+'05', 'UNDER'+'05'].includes(upper)) {
           return true;
         }
         const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun',
