@@ -249,6 +249,29 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
                 dl.record_intent(
                     self.path, "2027-01-01", artifact, "123")
 
+    def test_canonical_identity_variants(self):
+        self.assertEqual(dl.channel_kind("dashboard.primary"),
+                         "dashboard")
+        self.assertEqual(dl.artifact_family("all.fixtures"),
+                         "all_fixtures")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-1-1", "codes_text", "123",
+                content=proof("codes_text"))
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "withheld.htm", "123")
+        first = dl.record_channel_delivery(
+            self.path, "2027-01-01", "dashboard:primary",
+            "report.html", "readback", content=proof("report.html"),
+            generation="gen-1")
+        second = dl.record_channel_delivery(
+            self.path, "2027-01-01", "Dashboard: primary",
+            "report.html", "readback again",
+            content=proof("report.html"), generation="gen-1")
+        self.assertTrue(second["deduplicated"])
+        self.assertEqual(second["key"], first["key"])
+
 
 if __name__ == "__main__":
     unittest.main()

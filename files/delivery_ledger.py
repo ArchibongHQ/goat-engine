@@ -427,24 +427,38 @@ def _canonical_artifact(artifact):
     """Artifact label with spelling variants collapsed, so a
     padded or re-separated board name keeps its family."""
     name = str(artifact or "").strip().lower()
-    name = re.sub(r"[\s_-]+", "_", name)
+    name = re.sub(r"[\s_.-]+", "_", name)
     return name
 
 
 def _is_withheld_artifact(artifact):
     return _canonical_artifact(artifact) in (
-        "withheld.html", "withheld_html", "withheld")
+        "withheld_html", "withheld_htm", "withheld")
 
 
 def _validate_key_fields(run_date, artifact, channel):
     """Pipe and control characters in key fields would let one
     label parse as another label plus an attempt suffix."""
+    import unicodedata
     for value in (run_date, artifact, channel):
         text = str(value or "")
-        if "|" in text or any(ord(c) < 32 for c in text):
+        if "|" in text or any(
+                ord(c) < 32 or ord(c) == 127
+                or unicodedata.category(c) == "Cf" for c in text):
             raise ValueError(
-                "delivery key field %r contains a pipe or control "
-                "character; refused" % (value,))
+                "delivery key field %r contains a pipe, control or "
+                "format character; refused" % (value,))
+    if run_date:
+        try:
+            parsed = datetime.strptime(str(run_date), "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(
+                "run date %r is not a strict ISO calendar date; "
+                "refused" % (run_date,))
+        if parsed.strftime("%Y-%m-%d") != str(run_date):
+            raise ValueError(
+                "run date %r is not a strict ISO calendar date; "
+                "refused" % (run_date,))
 
 
 def _require_bound_claim(artifact, content, channel=None):
@@ -461,6 +475,13 @@ def _require_bound_claim(artifact, content, channel=None):
                 "hash; hashless claim refused" % artifact)
 
 
+def _canonical_label(channel):
+    """Channel label identity: case and separator spelling do
+    not make a distinct surface."""
+    text = str(channel or "").strip().lower()
+    return re.sub(r"[\s:/_.-]+", ":", text).strip(":")
+
+
 def _validate_channel_label(channel):
     """Named label required for prefixed kinds. Bare numeric ids
     stay legacy Telegram; bare dashboard/whatsapp/main refuse."""
@@ -473,8 +494,8 @@ def _validate_channel_label(channel):
             raise ValueError("channel label is required")
         return text
     match = re.match(
-        r"(?i)^(dashboard|whats[\s_-]?app|main|telegram)"
-        r"[\s:/_-]+(.+)$", text)
+        r"(?i)^(dashboard|whats[\s_.-]?app|main|telegram)"
+        r"[\s:/_.-]+(.+)$", text)
     if not match or not match.group(2).strip():
         raise ValueError(
             "channel %r must name a label, for example "
@@ -712,8 +733,8 @@ def _payload_claim_entry(ledger, run_date, artifact, chat_id,
         entry_artifact = entry.get("artifact") or key_artifact
         if require_artifact and entry_artifact != artifact:
             continue
-        entry_channel = key_chat or entry.get("channel") \
-            or entry.get("chat_id")
+        entry_channel = entry.get("channel") \
+            or entry.get("chat_id") or key_chat
         if channel_kind(entry_channel) != kind:
             continue
         entry_generation = _canonical_generation(
@@ -1748,7 +1769,7 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     _validate_key_fields(run_date, artifact, channel)
     _validate_channel_label(channel)
     if channel_kind(channel) == "telegram" and not re.match(
-            r"(?i)^telegram[\s:/_-]", str(channel).strip()):
+            r"(?i)^telegram[\s:/_.-]", str(channel).strip()):
         raise ValueError(
             "channel must be prefixed whatsapp:/main:/telegram:/"
             "dashboard:")
@@ -1803,15 +1824,17 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     distinct_surface = False
     if page_entry is not None and page_entry.get("status") == SENT:
         kind = channel_kind(channel)
-        if kind == "dashboard" and page_key.split("|")[-1] \
-                != str(channel) and "|attempt-" not in page_key:
-            distinct_surface = True
-        elif kind == "dashboard":
-            try:
-                _d, _a, page_chat, _n = parse_key(page_key)
-            except (ValueError, TypeError):
-                page_chat = None
-            distinct_surface = page_chat != str(channel)
+        if kind == "dashboard":
+            page_label = page_entry.get("channel") \
+                or page_entry.get("chat_id")
+            if not page_label:
+                try:
+                    _d, _a, page_label, _n = parse_key(page_key)
+                except (ValueError, TypeError):
+                    page_label = None
+            distinct_surface = (
+                _canonical_label(page_label)
+                != _canonical_label(channel))
         elif kind == "main":
             new_pid0 = presentation_id_of(evidence)
             old_pid0 = presentation_id_of(page_entry.get("evidence"))
@@ -1919,8 +1942,8 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = str(channel or "").strip().lower()
     match = re.match(
-        r"^(dashboard|whats[\s_-]?app|main|telegram)"
-        r"(?:[\s:/_-]+.*)?$", name)
+        r"^(dashboard|whats[\s_.-]?app|main|telegram)"
+        r"(?:[\s:/_.-]+.*)?$", name)
     if match:
         kind = match.group(1)
         return "whatsapp" if kind.startswith("whats") else kind
