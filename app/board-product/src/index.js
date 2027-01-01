@@ -972,6 +972,7 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
     const sq = foldConfusables(text).toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
     if (sq.length === 6 && validBookingCode(sq)) out.add(sq);
+    if (sq.length > 12) return;
     for (let i = 0; i + 6 <= sq.length; i += 1) {
       const win = sq.slice(i, i + 6);
       if (/[0-9]/.test(win) && /[A-Z]/.test(win)
@@ -992,12 +993,14 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
       /(?:SHARECODE|CODE)[^A-Z0-9]*((?:[A-Z0-9][^A-Z0-9]*){6})/g)) {
       addSquashed(m[1]);
     }
-    for (const tok of folded.split(/[^A-Z0-9]+/)) {
-      if (tok.length === 6) addSquashed(tok);
+    for (const segment of folded.split(/[/#]/)) {
+      for (const tok of segment.split(/[^A-Z0-9]+/)) {
+        if (tok.length === 6 && segment !== folded) addSquashed(tok);
+      }
     }
   };
   const visited = new Map();
-  let budget = 10000;
+  let budget = 100000;
   const stack = [[root, Array.isArray(root) || typeof root === 'string'
     ? 'code' : null, depth, 2]];
   while (stack.length) {
@@ -1026,9 +1029,11 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
       }
       const names = Object.getOwnPropertyNames(value);
       const symbols = Object.getOwnPropertySymbols(value);
-      if (symbols.length) loss();
+      if (symbols.some((sym) => isCodeKey(normKey(sym.description))
+        || isLinkKey(normKey(sym.description)))) loss();
       const keys = Object.keys(value);
-      if (names.length !== keys.length) loss();
+      if (names.some((n) => !keys.includes(n)
+        && (isCodeKey(normKey(n)) || isLinkKey(normKey(n))))) loss();
       for (let i = keys.length - 1; i >= 0; i -= 1) {
         const k = keys[i];
         let v;
@@ -1038,11 +1043,19 @@ export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
         let childInherit = 2;
         if (isCodeKey(nk)) child = 'code';
         else if (isLinkKey(nk)) child = 'link';
-        else if (context && inherit > 0) {
+        else if (context && inherit > 0
+          && (keys.length === 1
+            || ['value', 'text', 'primary', 'href', 'target']
+              .includes(nk))) {
           child = context;
           childInherit = inherit - 1;
         }
-        if (context) stack.push([k, context, d + 1, 0]);
+        if (context === 'code'
+          && /^[A-Za-z0-9]{6}$/.test(foldConfusables(k))) {
+          addSquashed(k);
+        } else if (context === 'link' && k.includes('/')) {
+          stack.push([k, context, d + 1, 0]);
+        }
         stack.push([v, child, d + 1, childInherit]);
       }
     } catch { loss(); }
