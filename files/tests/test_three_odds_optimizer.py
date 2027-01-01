@@ -113,7 +113,7 @@ class OptimizerTests(unittest.TestCase):
         # Test-change-reason: booked minimum 3, Option A.
         pool = [leg("low%d" % i, 1.45, 62.0) for i in range(3)]
         pool += [leg("rich%d" % i, 1.45, 62.0) for i in range(3)]
-                leg("thinrich", 1.74, 99.0, thin_data=True)]
+        pool += [leg("thinrich", 1.74, 99.0, thin_data=True)]
         priority = lambda row: (0, "tier_a", "") if row[
             "eventId"].startswith("rich") else (4, "low", "")
         result = opt.optimize(pool, BUILD, priority_fn=priority)
