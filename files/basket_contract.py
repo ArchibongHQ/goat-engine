@@ -18,9 +18,10 @@ ROW_DENOMINATOR = 63
 
 def leg_identity(leg):
     """Booking identity tuple for one leg, never id alone."""
-    leg = leg or {}
-    return (leg.get("event_id") or leg.get("eventId"),
-            leg.get("market"),
+    leg = leg if isinstance(leg, dict) else {}
+    return (str(leg.get("event_id") or leg.get("eventId") or ""),
+            str(leg.get("market") or leg.get("market_name")
+                or leg.get("marketName") or ""),
             str(leg.get("specifier") or ""),
             str(leg.get("outcome") or ""))
 

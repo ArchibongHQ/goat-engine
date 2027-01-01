@@ -401,7 +401,7 @@ def slip_lines(run_dir, date_str):
             for e in nested:
                 if e.get("status") in ("EMPTY", "UNAVAILABLE", "empty", "named_exception", "lawful_empty"):
                     leg_invalid = True
-                if e.get("leg_count") not in (None, 1) or e.get("booked_legs") not in (None, 1):
+                if e.get("leg_count") not in (None, 1) or isinstance(e.get("leg_count"), bool) or e.get("booked_legs") not in (None, 1) or isinstance(e.get("booked_legs"), bool):
                     leg_invalid = True
                 if isinstance(e.get("legs"), list) and not e.get("legs") and e.get("code"):
                     leg_invalid = True
