@@ -401,7 +401,7 @@ class Lane4861FixThreeTests(unittest.TestCase):
 
     def test_ready_twin_held_beside_hash_matched_mismatch(self):
         shots = entry("STATS_SHOTS", [leg()])
-        fouls = entry("STATS_FOULS", [leg()])
+        fouls = entry("STATS_CORNERS", [leg()])
         record = native_booking.journal_record_for(shots, "ABC123")
         for bad in (dict(record, booked=7),
                     dict(record, category="STATS_CARDS"),
@@ -415,7 +415,7 @@ class Lane4861FixThreeTests(unittest.TestCase):
 
     def test_hash_mismatch_different_set_twin_stays_ready(self):
         shots = entry("STATS_SHOTS", [leg()])
-        fouls = entry("STATS_FOULS", [leg()])
+        fouls = entry("STATS_CORNERS", [leg()])
         other = native_booking.journal_record_for(
             entry("STATS_SHOTS", [leg("E9")]), "ABC123")
         rows = native_booking.resolve_native_booking(

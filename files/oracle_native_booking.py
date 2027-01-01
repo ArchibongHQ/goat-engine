@@ -77,7 +77,7 @@ import unicodedata
 import booking_journal
 import booking_links
 from market_register import is_simulated_fixture
-from oracle_native_slips import DISPLAY, banned_direction
+from oracle_native_slips import DISPLAY, _basis_ok, banned_direction
 
 # Peter, 1 Jan 2027: no print-only native rows. The table stays
 # as an empty named contract so importers and census readers
@@ -356,6 +356,21 @@ def _checked_legs(entry):
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
         leg = journal_leg(raw)
+        if "player" in leg["market"].lower():
+            raise ValueError(
+                "player shots census-only named exception; "
+                "never booked under any category")
+        story = raw.get("story") if type(raw) is dict else None
+        kind_story = {"STATS_CARDS": "CARDS",
+                      "STATS_FOULS": "FOULS",
+                      "STATS_OFFSIDES": "OFFSIDES"}.get(
+                          entry.get("category"))
+        basis_story = story if story in (
+            "CARDS", "FOULS", "OFFSIDES") else kind_story
+        if basis_story and not _basis_ok(raw, basis_story):
+            raise ValueError(
+                "pricing basis not proven first for %s; held, "
+                "never booked" % basis_story.lower())
         if banned_direction(leg["market"], leg["outcome"],
                             leg["specifier"]):
             raise ValueError(
@@ -430,6 +445,55 @@ def journal_record_for(entry, code, reload_verified=False):
     }
 
 
+def _bounded_num(value, low, high):
+    if isinstance(value, bool) or not isinstance(
+            value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and low <= number <= high \
+        else None
+
+
+def _bounded_int(value, low, high):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if low <= value <= high else None
+
+
+def _safe_census(value):
+    if type(value) is not dict:
+        return None
+    return {
+        "selected": _bounded_int(value.get("selected"), 0, 100000),
+        "bookable": _bounded_int(value.get("bookable"), 0, 100000),
+    }
+
+
+def _derived_name(entry, known):
+    """Row name derived in the resolver. Only the exact
+    generated shortfall shape for the two target rows is
+    accepted from the entry; every other name is canonical."""
+    name = entry.get("name")
+    if known in ("STATS_ODDS100", "STATS_ODDS1000") \
+            and type(name) is str and re.fullmatch(
+                r"\d+\.\d{2} odds achieved \(target "
+                r"(100|1000), shortfall \d+\.\d{2}\)", name):
+        return name
+    return DISPLAY.get(known)
+
+
+def _derived_primary(entry, known, state):
+    if known in NAMED_EXCEPTION:
+        return "named_exception"
+    return {"booked_verified": "bookable",
+            "booked_unverified": "bookable",
+            "ready_to_book": "bookable",
+            "alias": "alias",
+            "empty": "lawful_empty"}.get(state, "lawful_empty"
+                                         if state == "empty"
+                                         else state)
+
+
 def _row(entry, state, reason, legs=None, code=None,
          reload_verified=False, reload_drift=None, alias_of=None):
     if type(entry) is not dict:
@@ -439,18 +503,25 @@ def _row(entry, state, reason, legs=None, code=None,
         else None
     return {
         "category": known,
-        "name": (entry.get("name") if type(entry.get("name")) is str
-                 and 0 < len(entry.get("name")) <= 120
-                 and entry.get("name").isprintable()
-                 else DISPLAY.get(known)),
-        "primary_state": entry.get("primary_state"),
-        "target_odds": entry.get("target_odds"),
-        "achieved_odds": entry.get("achieved_odds"),
-        "combined_odds": entry.get("combined_odds"),
-        "joint_probability": entry.get("joint_probability"),
-        "one_in_n": entry.get("one_in_n"),
-        "implied_probability": entry.get("implied_probability"),
-        "expected_value": entry.get("expected_value"),
+        "name": _derived_name(entry, known),
+        "primary_state": _derived_primary(entry, known, state),
+        "native_row": _bounded_int(entry.get("native_row"), 1, 25),
+        "board_position": _bounded_int(
+            entry.get("board_position"), 1, 63),
+        "census": _safe_census(entry.get("census")),
+        "target_odds": _bounded_num(
+            entry.get("target_odds"), 1.0, 100000.0),
+        "achieved_odds": _bounded_num(
+            entry.get("achieved_odds"), 0.0, 100000000.0),
+        "combined_odds": _bounded_num(
+            entry.get("combined_odds"), 0.0, 100000000.0),
+        "joint_probability": _bounded_num(
+            entry.get("joint_probability"), 0.0, 1.0),
+        "one_in_n": _bounded_num(entry.get("one_in_n"), 0.0, 1e12),
+        "implied_probability": _bounded_num(
+            entry.get("implied_probability"), 0.0, 1.0),
+        "expected_value": _bounded_num(
+            entry.get("expected_value"), -1.0, 1000000.0),
         "state": state,
         "reason": reason,
         "code": code,
@@ -565,6 +636,11 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         if kind in PRINT_ONLY:
             rows.append(_row(entry, "print_only", PRINT_ONLY[kind]))
+            identity_sets.append(None)
+            continue
+        if kind in NAMED_EXCEPTION:
+            rows.append(_row(
+                entry, "named_exception", NAMED_EXCEPTION[kind]))
             identity_sets.append(None)
             continue
         if kind not in BOOKING_ELIGIBLE:
@@ -697,11 +773,31 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             continue
         verified, reason, drift = _reload_check(
             kind, legs, code, reload_legs)
-        rows.append(_row(
+        row = _row(
             entry,
             "booked_verified" if verified else "booked_unverified",
             reason, legs=legs, code=code,
-            reload_verified=verified, reload_drift=drift))
+            reload_verified=verified, reload_drift=drift)
+        if drift and kind in ("STATS_ODDS100", "STATS_ODDS1000"):
+            # Name and achieved odds regenerate from bound
+            # reload prices, never the analysed figure.
+            bound = {leg["eventId"]: leg["odds"] for leg in legs}
+            for item in drift:
+                bound[item["eventId"]] = item["reload_odds"]
+            combined = 1.0
+            for odds in bound.values():
+                combined *= odds
+            target = 100 if kind == "STATS_ODDS100" else 1000
+            row["combined_odds"] = round(combined, 2)
+            row["achieved_odds"] = round(combined, 2)
+            row["target_odds"] = target
+            if combined < target:
+                row["name"] = (
+                    "%.2f odds achieved (target %d, shortfall %.2f)"
+                    % (combined, target, target - combined))
+            else:
+                row["name"] = DISPLAY.get(kind)
+        rows.append(row)
     if excess > 0:
         rows.append(_row(
             {}, "held",

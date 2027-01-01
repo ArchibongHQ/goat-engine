@@ -109,7 +109,7 @@ class PrintPopulationTest(unittest.TestCase):
         # none, with the imported reason printed.
         self.assertEqual(len(by["STATS_ODDS100"]["legs"]), 8)
         self.assertEqual(by["STATS_ODDS100"]["alias_of"],
-                         "STATS_TOP20")
+                         "STATS_BEST")
         self.assertEqual(by["STATS_ODDS100"]["target_odds"], 100)
         self.assertIsNotNone(by["STATS_ODDS100"]["achieved_odds"])
         self.assertFalse(any(e["booked_surface"]

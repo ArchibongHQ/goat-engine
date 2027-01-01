@@ -30,6 +30,7 @@ def leg(event, story="GOALS", ko="2027-01-01T16:00:00", odds=1.8,
         "book_as": {"market_name": market, "specifier": specifier,
                     "selection_desc": outcome},
         "chance_provenance": native.NATIVE_CHANCE_PROVENANCE,
+        "lower_bound_ev": 0.0,
     }
     row.update(extra)
     return row
@@ -129,7 +130,8 @@ class LaddersAndTargets(unittest.TestCase):
         self.assertIn("qualified_pool", row)
 
     def test_below_floor_leg_never_enters_clean_target(self):
-        bad = leg("bad", odds=3.0, p_stats=0.1, p_stats_win=0.1)
+        bad = leg("bad", odds=3.0, p_stats=0.1, p_stats_win=0.1,
+                  lower_bound_ev=-0.7)
         rows = entries([leg("a", odds=2.0), bad])
         ids = [x["eventId"] for x in rows["STATS_ODDS100"]["legs"]]
         self.assertNotIn("bad", ids)
@@ -155,10 +157,12 @@ class Specials(unittest.TestCase):
             "c2", story="CARDS", market="Cards", outcome="Over 3.5",
             specifier="total=3.5",
             pricing_basis={"proven": True, "sample_home": 12,
-                           "sample_away": 11,
+                           "sample_away": 11, "rate_home": 2.1,
+                           "rate_away": 1.9,
                            "opponent_adjusted": True,
                            "referee_basis": "referee sample 20",
-                           "provenance": "per-side counts"})
+                           "provenance_home": "home counts source",
+                           "provenance_away": "away counts source"})
         rows = entries([proven])
         self.assertEqual(
             [x["eventId"] for x in rows["STATS_CARDS"]["legs"]],
@@ -196,3 +200,66 @@ class Specials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewBlockers(unittest.TestCase):
+    def test_player_leg_never_leaks_into_bookable_rows(self):
+        player = leg("p1", story="PLAYER_SHOTS",
+                     market="Player Shots", outcome="Over 0.5")
+        entries = native.build_native_categories(
+            [player, leg("e1")], legs_all=[player, leg("e1")])
+        for entry in entries:
+            ids = [l["eventId"] for l in entry["legs"]]
+            self.assertNotIn("p1", ids, entry["category"])
+        row = booking.resolve_native_booking(
+            [{e["category"]: e for e in entries}["STATS_PLAYER_SHOTS"]],
+            {"slips": {}})[0]
+        self.assertEqual(row["state"], "named_exception")
+        self.assertEqual(row["primary_state"], "named_exception")
+        self.assertIn("census-only", row["reason"])
+        self.assertIsNone(row["code"])
+
+    def test_unproven_basis_leg_never_leaks_or_books(self):
+        cards = leg("c1", story="CARDS", market="Cards",
+                    outcome="Over 3.5")
+        entries = native.build_native_categories(
+            [cards, leg("e1")], legs_all=[cards, leg("e1")])
+        for entry in entries:
+            ids = [l["eventId"] for l in entry["legs"]]
+            self.assertNotIn("c1", ids, entry["category"])
+        row = booking.resolve_native_booking(
+            [{"category": "STATS_CARDS", "legs": [cards]}],
+            {"slips": {}})[0]
+        self.assertEqual(row["state"], "held")
+
+    def test_lower_bound_canonical_field_and_missing_fail_closed(self):
+        bad = leg("bad", odds=2.0, p_stats=0.7, p_stats_win=0.7,
+                  lower_bound_ev=-0.50)
+        missing = leg("missing", odds=2.0, p_stats_win=None)
+        del missing["lower_bound_ev"]
+        entries = native.build_native_categories(
+            [leg("a", odds=2.0)], legs_all=[bad, missing])
+        ids = [l["eventId"] for l in
+               {e["category"]: e for e in entries}["STATS_ODDS100"]["legs"]]
+        self.assertNotIn("bad", ids)
+        self.assertNotIn("missing", ids)
+
+    def test_cfg_caps_validated_and_hostile_shapes_hold(self):
+        legs = [leg(str(i)) for i in range(60)]
+        entries = native.build_native_categories(
+            legs, cfg={"max_legs": -1, "ladder_max": {},
+                       "nonsenior_max": 999,
+                       "standing": {"top_max": 999,
+                                    "odds_max_legs": "x"}},
+            legs_all=legs)
+        for entry in entries:
+            self.assertLessEqual(len(entry["legs"]), 50,
+                                 entry["category"])
+
+    def test_alias_points_at_earliest_row(self):
+        entries = native.build_native_categories([leg("a")])
+        by = {e["category"]: e for e in entries}
+        self.assertEqual(by["STATS_ODDS100"]["alias_of"],
+                         "STATS_BEST")
+        self.assertEqual(by["STATS_ODDS1000"]["alias_of"],
+                         "STATS_BEST")

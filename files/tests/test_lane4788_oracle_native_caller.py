@@ -187,7 +187,7 @@ class ClassificationTest(TempJournal):
 class BookingTest(TempJournal):
     def test_specials_exact_book_once_alias_and_reload_proof(self):
         specials = [
-            leg(10, "Player Shots On Target", "player=42", "Over 0.5", 2.00),
+            leg(10, "Shots On Target", "total=0.5", "Over 0.5", 2.00),
             leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
         entries = [
@@ -208,8 +208,8 @@ class BookingTest(TempJournal):
         self.assertEqual([c for c, _ in minted], ["STATS_SHOTS"])
         handed = minted[0][1]
         self.assertEqual(handed[0]["market"],
-                         "Player Shots On Target")
-        self.assertEqual(handed[0]["specifier"], "player=42")
+                         "Shots On Target")
+        self.assertEqual(handed[0]["specifier"], "total=0.5")
         self.assertEqual(handed[0]["outcome"], "Over 0.5")
         self.assertEqual(handed[0]["odds"], 2.0)
         self.assertNotIn("chance_provenance", handed[0])
@@ -294,14 +294,14 @@ class BookingTest(TempJournal):
             "slips"]["STATS_GOALS"]["verified"])
 
     def test_special_specifier_mismatch_is_named_exception(self):
-        item = leg(1, "Player Shots On Target", "player=42",
+        item = leg(1, "Shots On Target", "total=0.5",
                    "Over 0.5", 2.00)
         path = self.journal()
         result = caller.book_native_entries(
             [entry("STATS_SHOTS", [item])], path,
             mint=lambda legs, cat: {"code": "SPEC12", "loadUrl": None},
             reload=lambda code: {"legs": [reload_leg(
-                item, specifier="player=99")]})
+                item, specifier="total=1.5")]})
         row = result["rows"][0]
         self.assertEqual(row["decision"], "reload_failed")
         self.assertIsNone(row["code"])

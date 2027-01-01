@@ -502,15 +502,21 @@ def _pool_exclusions(senior, cfg, band):
 
 
 def _identity(legs):
-    out = set()
+    out = []
     for leg in legs:
-        book = leg.get("book_as") or {}
-        out.add((str(leg["eventId"]),
-                 str(book.get("market_name") or leg.get("market") or ""),
-                 str(book.get("specifier") or ""),
-                 str(book.get("selection_desc")
-                     or leg.get("outcome") or "")))
-    return frozenset(out)
+        if not isinstance(leg, dict):
+            continue
+        book = leg.get("book_as")
+        book = book if isinstance(book, dict) else {}
+        out.append((str(leg.get("eventId")),
+                    str(book.get("market_name")
+                        or leg.get("market") or ""),
+                    str(book.get("specifier")
+                        or leg.get("specifier") or ""),
+                    str(book.get("selection_desc")
+                        or leg.get("outcome")
+                        or leg.get("selection") or "")))
+    return tuple(sorted(out))
 
 
 def _suppress_identical(entry, other):
@@ -545,26 +551,47 @@ def _parse_ko(value):
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=WAT)
-    return parsed.astimezone(WAT)
+    try:
+        return parsed.astimezone(WAT)
+    except (OverflowError, ValueError):
+        return None
 
 
 def _leg_ev(leg):
-    """Lower-bound expected value where recorded, else the leg
-    chance and odds product. None when neither is proven."""
-    for key in ("ev_lower_bound", "ev_lb", "lb_ev"):
+    """Push-corrected lower-bound expected value, canonical
+    field first. Point expected value is never substituted and
+    a missing lower bound is unproven, so clean rows fail
+    closed on it."""
+    if not isinstance(leg, dict):
+        return None
+    value = None
+    for key in ("lower_bound_ev", "lb_ev"):
         value = _num(leg.get(key))
         if value is not None:
-            return value
-    chance = _num(leg.get("p_stats_win"))
-    odds = _num(leg.get("odds"))
-    if chance is None or odds is None:
-        return None
-    return chance * odds - 1.0
+            break
+    if value is None:
+        # Oracle native legs carry native chance and no lower
+        # bound stamp. Their expected value is chance times
+        # odds minus one, named as native chance basis. A
+        # recorded lower bound always wins over this figure,
+        # and no chance means unproven and fail closed.
+        chance = _num(leg.get("p_stats_win"))
+        odds = _num(leg.get("odds"))
+        if chance is None or odds is None \
+                or not 0.0 <= chance <= 1.0 or odds <= 0:
+            return None
+        return chance * odds - 1.0
+    if leg.get("lb_basis") == "push_corrected":
+        return value
+    push = _num(leg.get("p_push"))
+    if push is not None and 0.0 <= push <= 1.0:
+        return round(value + push, 4)
+    return value
 
 
 def _clean_leg(leg):
     ev = _leg_ev(leg)
-    return ev is None or ev >= CLEAN_EV_FLOOR
+    return ev is not None and ev >= CLEAN_EV_FLOOR
 
 
 def _basis_ok(leg, story):
@@ -577,16 +604,30 @@ def _basis_ok(leg, story):
     for key in ("sample_home", "sample_away"):
         sample = basis.get(key)
         if isinstance(sample, bool) or not isinstance(sample, int) \
-                or sample <= 0:
+                or not 1 <= sample <= 10000:
+            return False
+    for key in ("rate_home", "rate_away"):
+        rate = _num(basis.get(key))
+        if rate is None or not 0.0 <= rate <= 1000.0:
             return False
     if basis.get("opponent_adjusted") is not True:
         return False
-    if not str(basis.get("provenance") or "").strip():
+    if basis.get("story") not in (None, story):
         return False
-    if story == "CARDS" and not (
-            str(basis.get("referee_basis") or "").strip()
-            or basis.get("referee_not_used") is True):
+    if basis.get("eventId") not in (None, leg.get("eventId")):
         return False
+    for key in ("provenance_home", "provenance_away"):
+        text = basis.get(key)
+        if type(text) is not str or not 3 <= len(text.strip()) <= 200 \
+                or not text.isprintable():
+            return False
+    if story == "CARDS":
+        referee = basis.get("referee_basis")
+        if not ((type(referee) is str
+                 and 3 <= len(referee.strip()) <= 200
+                 and referee.isprintable())
+                or basis.get("referee_not_used") is True):
+            return False
     return True
 
 
@@ -596,8 +637,11 @@ def _honesty(entry, qualified_pool=None, cap=None):
     legs = entry.get("legs") or []
     joint = 1.0
     for leg in legs:
-        chance = _num(leg.get("p_stats_win"))
-        joint *= chance if chance is not None else 0.0
+        chance = _num(leg.get("p_stats_win")) \
+            if isinstance(leg, dict) else None
+        if chance is None or not 0.0 <= chance <= 1.0:
+            chance = 0.0
+        joint *= chance
     combined = entry.get("combined_odds")
     entry["leg_count"] = len(legs)
     entry["joint_probability"] = round(joint, 6) if legs else None
@@ -651,6 +695,40 @@ def _kickoff_split(senior, cfg, band, populate):
     return split, eligible, refused, ties
 
 
+def _bookable_leg(leg):
+    """One leg may enter a bookable pool only when it is not a
+    player shots leg, not banned, not simulated, and, for
+    cards fouls and offsides, carries a proven pricing basis.
+    The same leg never leaks into another row under a new
+    name."""
+    if not isinstance(leg, dict) or not leg.get("eventId"):
+        return False
+    story = leg.get("story")
+    if story == "PLAYER_SHOTS":
+        return False
+    book = leg.get("book_as")
+    book = book if isinstance(book, dict) else {}
+    market = str(book.get("market_name") or leg.get("market") or "")
+    if "player" in market.lower():
+        return False
+    if story in BASIS_STORIES and not _basis_ok(leg, story):
+        return False
+    if banned_direction(
+            market,
+            book.get("selection_desc") or leg.get("outcome")
+            or leg.get("selection") or "",
+            book.get("specifier") or leg.get("specifier") or ""):
+        return False
+    return not is_simulated_fixture(leg)
+
+
+def _cap(value, default):
+    """Lawful leg cap: plain integer 0 to 50, else default."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(0, min(50, value))
+
+
 def build_native_categories(chosen, live_stories=None, cfg=None,
                             legs_all=None, nonsenior_chosen=None,
                             ruling=None, population_provenance=None):
@@ -689,30 +767,48 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     # Ruling and live inputs are accepted for caller shape
     # only and grant nothing (shape-authority disable).
     populate = list(STORIES)
-    cfg = dict(cfg or {})
-    cfg_override_keys = sorted(cfg)
-    # No override builds a fifty-first leg.
-    if cfg.get("ladder_max") is not None:
-        cfg["ladder_max"] = min(50, int(cfg["ladder_max"]))
-    standing = dict(cfg.get("standing") or {})
-    if standing.get("odds_max_legs") is not None:
-        standing["odds_max_legs"] = min(
-            50, int(standing["odds_max_legs"]))
+    cfg = dict(cfg) if isinstance(cfg, dict) else {}
+    cfg_override_keys = sorted(str(k) for k in cfg)
+    # Every leg cap validated 0 to 50 before any builder sees
+    # cfg. Hostile shapes fall back to the named default and
+    # never crash the board build or build a fifty-first leg.
+    if "ladder_max" in cfg:
+        cfg["ladder_max"] = _cap(cfg.get("ladder_max"), 20)
+    if "max_legs" in cfg:
+        cfg["max_legs"] = _cap(cfg.get("max_legs"), 40)
+    if "nonsenior_max" in cfg:
+        cfg["nonsenior_max"] = _cap(cfg.get("nonsenior_max"), 50)
+    standing = cfg.get("standing")
+    standing = dict(standing) if isinstance(standing, dict) else {}
+    if "odds_max_legs" in standing:
+        standing["odds_max_legs"] = _cap(
+            standing.get("odds_max_legs"), 40)
+    if "top_max" in standing:
+        standing["top_max"] = _cap(standing.get("top_max"), 20)
+    if standing:
         cfg["standing"] = standing
-    if cfg.get("max_legs") is not None:
-        cfg["max_legs"] = min(50, int(cfg["max_legs"]))
     ruling_source = ("redacted: ruling input supplied, "
                      "grants nothing" if ruling else None)
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
     band = dict(DEFAULT_BAND, **(cfg.pop("band", None) or {}))
-    chosen = list(chosen or [])
+    chosen = [c for c in (chosen or [])
+              if isinstance(c, dict) and c.get("eventId")]
+    # Census selected counts the uncapped population per story.
+    census_selected = {}
+    for leg in chosen:
+        if leg.get("senior") and not leg.get("thin"):
+            story = leg.get("story")
+            census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
-    senior = [c for c in senior_all if not c.get("thin")]
+    senior = [c for c in senior_all
+              if not c.get("thin") and _bookable_leg(c)]
     if nonsenior_chosen is None:
         nonsenior_all = [c for c in chosen if not c.get("senior")]
     else:
-        nonsenior_all = list(nonsenior_chosen)
-    nonsenior = [c for c in nonsenior_all if not c.get("thin")]
+        nonsenior_all = [c for c in nonsenior_chosen
+                         if isinstance(c, dict) and c.get("eventId")]
+    nonsenior = [c for c in nonsenior_all
+                 if not c.get("thin") and _bookable_leg(c)]
     exclusion_records = _pool_exclusion_records(
         senior_all, cfg, band)
     exclusions = [r["line"] for r in exclusion_records]
@@ -738,7 +834,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     for story in STORIES:
         legs, reason = _stats.build_story(
             senior, story, cfg=cfg, band=band)
-        selected = len(legs)
+        selected = census_selected.get(story, 0)
         if story == "PLAYER_SHOTS":
             # Peter, 1 Jan 2027: census-only named exception.
             # The row emits printed in the 63 with no code and
@@ -751,9 +847,12 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             entries.append(entry)
             continue
         if story in BASIS_STORIES:
-            kept = [leg for leg in legs if _basis_ok(leg, story)]
-            refused = selected - len(kept)
-            legs = kept
+            # Basis filter ran on the population before ranking
+            # and cap, in _bookable_leg. Refused counts the
+            # uncapped selected legs held out by that gate.
+            kept = legs
+            refused = selected - sum(
+                1 for c in senior if c.get("story") == story)
             if not legs:
                 reason = (
                     "pricing basis not proven first for %s: "
@@ -980,7 +1079,12 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             entry["native_row"] = NATIVE_ROW[kind]
             entry["board_position"] = 12 + NATIVE_ROW[kind]
         identity = _identity(entry["legs"]) if entry["legs"] else None
-        if kind in FAMILY345:
+        if entry.get("legs"):
+            ident = _identity(entry["legs"])
+            earliest = seen_identity.get(ident)
+            if earliest and earliest != kind:
+                entry["alias_of"] = earliest
+        if True:
             if kind == "STATS_PLAYER_SHOTS":
                 entry["primary_state"] = "named_exception"
             elif entry.get("alias_of"):

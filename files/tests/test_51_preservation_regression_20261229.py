@@ -275,7 +275,7 @@ class Adopted51Preserved(unittest.TestCase):
 
     def test_identical_leg_sets_alias_one_code(self):
         specials = [
-            oracle_leg(10, "Player Shots On Target", "player=42",
+            oracle_leg(10, "Shots On Target", "total=0.5",
                        "Over 0.5", 2.00),
             oracle_leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
@@ -441,7 +441,7 @@ class OverlapReportOnly(unittest.TestCase):
 
 class EveryMarketConsidered(unittest.TestCase):
     def test_shots_on_target_books_and_reloads_exact(self):
-        item = oracle_leg(10, "Player Shots On Target", "player=42",
+        item = oracle_leg(10, "Shots On Target", "total=0.5",
                           "Over 0.5", 2.00)
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "journal.json")
