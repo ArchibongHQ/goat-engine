@@ -363,3 +363,14 @@ test('empty and placeholder plain codes never serve', () => {
       { category: 'steady_5', code: 'TEST01', legs }).code, null);
   }
 });
+
+test('client slipCards placeholder and 51 array legs refuse', () => {
+  const { slipCards } = clientRender();
+  const real = { fixture: 'A v B', market: 'Total', outcome: 'Over' };
+  for (const legs of [[{}], [null], Array(51).fill(real)]) {
+    const html = slipCards([{ name: 'Steady', category: 'steady_5',
+      status: 'booked', code: 'ABC123', legs }]);
+    assert.equal(html.includes('data-copy'), false);
+    assert.equal(html.includes('shareCode=ABC123'), false);
+  }
+});

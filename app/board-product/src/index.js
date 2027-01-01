@@ -1141,7 +1141,9 @@ function cleanCodesDoc(doc) {
   }
   for (const key of Object.keys(codes)) {
     const match = slips.find((s) => s.category === key && s.code === codes[key]);
-    if (!match || actualLegCount(match) < 1) delete codes[key];
+    // The matching slip already passed the actual leg gate in
+    // cleanServedRow; its legs may now be identity tuples.
+    if (!match) delete codes[key];
   }
   const out = { date: boundDate(readField(doc, 'date')), codes, slips };
   for (const f of ['generation_id', 'generationId', 'board_generation']) {
