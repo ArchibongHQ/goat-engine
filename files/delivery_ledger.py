@@ -418,7 +418,16 @@ def _normalise_content(content, source_file=None):
                 "malformed source_sha256 %r" % (raw_source,))
         # Disclosure explains a sent hash that differs from the
         # source only when the source hash itself binds the file.
-        bound = source_hash if out.get("disclosure") else canonical
+        if source_hash is not None:
+            out["source_sha256"] = source_hash
+            if source_hash != file_hash:
+                raise ValueError(
+                    "source_sha256 does not match source file %s; "
+                    "refusing a caller-invented payload identity"
+                    % os.path.basename(str(source_file)))
+        disclosure = out.get("disclosure")
+        written = isinstance(disclosure, str) and disclosure.strip()
+        bound = source_hash if written else canonical
         if bound != file_hash and canonical is not None:
             raise ValueError(
                 "content proof hash does not match source file %s; "
@@ -438,8 +447,8 @@ def _canonical_artifact(artifact):
 
 
 def _is_withheld_artifact(artifact):
-    name = _canonical_artifact(artifact)
-    return name == "withheld" or name.startswith("withheld_")
+    name = _canonical_artifact(artifact).replace("_", "")
+    return name.startswith("withheld")
 
 
 def _validate_key_fields(run_date, artifact, channel):
@@ -485,7 +494,7 @@ def _canonical_label(channel):
     """Channel label identity: case and separator spelling do
     not make a distinct surface."""
     text = str(channel or "").strip().lower()
-    return re.sub(r"[\s:/_.-]+", ":", text).strip(":")
+    return re.sub(r"[^a-z0-9]+", ":", text).strip(":")
 
 
 def _validate_channel_label(channel):
@@ -1955,11 +1964,12 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = str(channel or "").strip().lower()
     match = re.match(
-        r"^(dashboard|whats[^a-z0-9]*app|main|telegram)(?:.*)?$",
-        name)
+        r"^(dash[^a-z0-9]*board|what[^a-z0-9]*s[^a-z0-9]*app|main|"
+        r"tele[^a-z0-9]*gram)(?:.*)?$", name)
     if match:
-        kind = match.group(1)
-        return "whatsapp" if kind.startswith("whats") else kind
+        kind = re.sub(r"[^a-z]", "", match.group(1))
+        return {"dashboard": "dashboard", "whatsapp": "whatsapp",
+                "main": "main", "telegram": "telegram"}[kind]
     return "telegram"
 
 def expected_families(channel):
@@ -1974,8 +1984,7 @@ def artifact_family(artifact):
     joined = name.replace("_", "")
     if "feelinglucky" in joined:
         return "feeling_lucky"
-    if "whatsappboard" in joined or name == "board" \
-            or name.startswith("board_"):
+    if "whatsappboard" in joined or joined.startswith("board"):
         return "board"
     if "codes" in joined or (name.startswith("main_chat_")
                               and name.endswith("_delivery_txt")):

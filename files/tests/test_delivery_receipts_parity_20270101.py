@@ -293,6 +293,16 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
                 self.path, "2027-01-01", "withheld-2027-01-01.html",
                 "123")
 
+    def test_joined_withheld_board_and_kind_spellings(self):
+        self.assertEqual(dl.channel_kind("dash board:primary"),
+                         "dashboard")
+        self.assertEqual(dl.artifact_family("board20270101.html"),
+                         "board")
+        with self.assertRaises(ValueError):
+            dl.record_intent(
+                self.path, "2027-01-01", "withheld20270101.html",
+                "123")
+
 
 if __name__ == "__main__":
     unittest.main()
