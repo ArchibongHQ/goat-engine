@@ -569,13 +569,18 @@ def _identity_allowlisted(market, outcome, specifier, story):
             and float(spec_line.group(1)) != float(
                 out_line.group(1)):
         return False
+    # A bare Over is an identity only when the specifier
+    # binds its line; with no line anywhere it is unproven.
     over_line = bool(re.fullmatch(
-        r"over( \d+(?:\.\d+)?)?", o))
+        r"over( \d+(?:\.\d+)?)?", o)) \
+        and bool(out_line or spec_line)
     score = re.fullmatch(r"(\d+) (\d+)", o)
     score_ok = bool(score) and not (
         int(score.group(1)) == 0 and int(score.group(2)) == 0)
+    combo_parts = o.split(" or ")
     combo = bool(re.fullmatch(
-        r"(home|away|draw)( or (home|away|draw))+", o)) or o in (
+        r"(home|away|draw)( or (home|away|draw))+", o)) \
+        and len(set(combo_parts)) == len(combo_parts) or o in (
         "1x", "x2", "12", "1", "x", "2", "home", "away",
         "draw")
     if "both halves under" in m:
@@ -604,7 +609,8 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "clean" in mtokens and mtokens & {"sheet", "sheets"}:
         # Both clean sheets name 0-0. One side clean sheet
         # Yes, and its No complement, stay lawful.
-        if mtokens & {"both", "each", "double", "twin"} \
+        if (mtokens & {"both", "each", "double", "twin"}
+                or {"home", "away"} <= mtokens) \
                 and o == "yes":
             return False
         return o in ("yes", "no")
@@ -617,9 +623,15 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "1x2" in mtokens or {"draw", "no", "bet"} <= mtokens \
             or "no bet" in m:
         # Outcome is a team name or Draw on SportyBet; a
-        # banned word outcome is not a team.
-        return o not in ("no", "ng", "under", "none",
-                         "neither", "")
+        # banned direction outcome is not a team, and Draw
+        # No Bet carries no Draw selection.
+        if set(o.split()) & {"no", "ng", "under", "none",
+                              "neither"} \
+                or re.fullmatch(r"\d+ \d+", o):
+            return False
+        if "no bet" in m and o == "draw":
+            return False
+        return bool(o)
     if "which" in mtokens or {"team", "to", "score"} <= mtokens:
         return o in ("home", "away", "both", "yes")
     if "scorer" in mtokens or "goalscorer" in mtokens:
@@ -641,7 +653,7 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "excluded" in mtokens:
         # Excluding one exact count, zero included, is
         # lawful. Excluding an open tail settles below it.
-        return bool(re.fullmatch(r"\d+", o)) \
+        return bool(re.fullmatch(r"\d+( \d+)?", o)) \
             and "+" not in str(outcome or "")
     if mtokens & {"total", "goals", "goal", "corners",
                   "cards", "shots", "fouls", "offsides",
