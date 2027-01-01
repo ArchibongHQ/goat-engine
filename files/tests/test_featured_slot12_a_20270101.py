@@ -2013,3 +2013,67 @@ class ReviewRound12(unittest.TestCase):
              "type": "named_exception",
              "status": "NAMED_EXCEPTION", "legs": []}]})
         self.assertIn("TEST09", html)
+
+    def test_round42_honest_builder_and_fragment_gaps(self):
+        import os, sys
+        sys.path.insert(0, os.path.dirname(__file__))
+        import test_featured12_prd_20261229 as prd
+        board = f.build_featured12(
+            [prd.leg3(i, league="L%d" % (10 + i)) for i in range(20)],
+            prd.NOW)
+        codes = iter(["TEST%02d" % i for i in range(20)])
+        calls = []
+        booked = f.book_featured12(
+            board, lambda leg: {"odds": leg["bookie_odds"]},
+            lambda chunk: calls.append(len(chunk)) or next(codes),
+            now=prd.NOW)
+        by_key = {s["key"]: s for s in booked["slips"]}
+        self.assertIn(5, calls)
+        self.assertIn(8, calls)
+        for key in ("steady_5", "consensus_8"):
+            self.assertTrue(by_key[key]["booking_code"], key)
+            self.assertIn(by_key[key]["booking_code"],
+                          booked["presentation_html"])
+
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"legs": [leg(fixture="Whats v Chelsea"),
+                          leg(fixture="Named v Chelsea"),
+                          leg(fixture="App v Chelsea")]},
+                {"legs": [leg(fixture="Whats v Chelsea"),
+                          leg(league="Slot"),
+                          leg(fixture="App v Chelsea")]},
+                {"legs": [leg(fixture="Feel v Chelsea"),
+                          leg(fixture="Lucky v Chelsea")]},
+                {"legs": [leg(fixture="Whats v Chelsea"),
+                          leg(fixture="Ap v Chelsea")]},
+                {"legs": [leg(league="External"),
+                          leg(league="Dispatc")]},
+                {"legs": [leg(league="League 1000")]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for league in ("Tier 10", "Level 10", "League-10",
+                       "League 100"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))

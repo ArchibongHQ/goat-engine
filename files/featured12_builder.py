@@ -271,7 +271,8 @@ def _forbidden_text_inner(text):
             nxt=joined+slot_words[j]
             if len(nxt)>8: continue
             if "slot12" in nxt or "510t12" in nxt or (
-                    abs(len(nxt)-6)<=2 and (
+                    any(c.isalpha() for c in nxt)
+                    and abs(len(nxt)-6)<=2 and (
                     _edit_within(nxt,"slot12",1)
                     or _edit_within(nxt,"510t12",1))):
                 return True
@@ -614,7 +615,7 @@ def _scrub_digit_sequences(text,field):
                       " odds ",folded,flags=re.I)
         folded=re.sub(r"\bin\s+last\s+\d+\b"," odds ",folded,flags=re.I)
     if field=="league":
-        folded=re.sub(r"^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round)\s+\d{1,3})$",
+        folded=re.sub(r"^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$",
                       "odds",folded.strip(),flags=re.I)
     if field=="specifier":
         folded=re.sub(
@@ -986,6 +987,10 @@ def _classify_code_refuse(slip):
                     return True
                 if _long_suffix_code(k, _known0 is None
                         or k not in _known0) or (isinstance(x,str)
+                        and not (k=="league" and re.fullmatch(
+                            r"(?:[A-Za-z]\d{1,3}|(?:League|Division|"
+                            r"Group|Round|Tier|Level)[\s-]+\d{1,3})",
+                            x.strip(),re.I))
                         and _long_suffix_code(x,True)
                         and (ctx=="unknown" or _known0 is None
                              or k not in _known0 or k in _LEG_FREE
@@ -1101,8 +1106,10 @@ def _classify_code_refuse(slip):
             if tok.isdigit() and field=="league" \
                     and len(tok)>=2 \
                     and not re.fullmatch(r"(18|19|20)\d{2}",tok) \
-                    and not (_i>0 and toks[_i-1].lower() in (
-                        "under","league","division","group","round")):
+                    and not (_i>0 and len(tok)<=3
+                        and toks[_i-1].lower() in (
+                        "under","league","division","group","round",
+                        "tier","level")):
                 return True
         if len(toks)==1 and not (
                 field=="specifier" and (toks[0].isdigit()
@@ -1344,6 +1351,29 @@ def _structural_refuse(slip):
     except Exception:
         return True
 
+_IDENTITY_FRAGMENT_PAIRS=(("whats","app"),("what","sapp"),
+    ("slot","twelve"),("named","exception"),
+    ("external","dispatch"),("feeling","lucky"))
+def _fragment_matches(word,part):
+    """Fragment word claiming one half of a forbidden identity.
+
+    Exact half, a shortened prefix of at least three letters, or
+    the two-letter shortening of app. A fragment between the pair
+    does not break the claim, so pairs are matched anywhere in
+    the fragment sequence, not only adjacently.
+    """
+    return word==part or (len(word)>=3 and part.startswith(word)) \
+        or (part=="app" and word=="ap")
+def _is_identity_fragment(word):
+    return word=="ing" or any(
+        _fragment_matches(word,part)
+        for pair in _IDENTITY_FRAGMENT_PAIRS for part in pair)
+def _fragment_pair_claim(a,b):
+    return any(
+        (_fragment_matches(a,p1) and _fragment_matches(b,p2))
+        or (_fragment_matches(a,p2) and _fragment_matches(b,p1))
+        for p1,p2 in _IDENTITY_FRAGMENT_PAIRS)
+
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
 
@@ -1457,21 +1487,16 @@ def _forbidden_identity(slip,kind="feeling"):
         if depth>20 or len(fragments)>200: return
         if isinstance(v,str):
             for w in re.findall(r"[A-Za-z]+",_fold_confusables(v)):
-                if w.lower() in ("whats","app","what","sapp","slot",
-                        "twelve","named","exception","external",
-                        "dispatch","feeling","lucky","feel","ing"):
+                if _is_identity_fragment(w.lower()):
                     fragments.append(w.lower())
         elif isinstance(v,dict):
             for x in v.values(): collect(x,depth+1)
         elif isinstance(v,(list,tuple)):
             for x in v: collect(x,depth+1)
     collect(slip)
-    pairs={("whats","app"),("app","whats"),("what","sapp"),
-           ("sapp","what"),("slot","twelve"),("twelve","slot"),
-           ("named","exception"),("exception","named"),
-           ("external","dispatch"),("dispatch","external"),
-           ("feeling","lucky"),("lucky","feeling")}
-    if any((a,b) in pairs for a,b in zip(fragments,fragments[1:])):
+    if any(_fragment_pair_claim(fragments[i],fragments[j])
+           for i in range(len(fragments))
+           for j in range(i+1,len(fragments))):
         return True
     if any(fragments[i:i+3]==["feel","ing","lucky"]
            for i in range(len(fragments)-2)):
@@ -2206,25 +2231,19 @@ def _cross_row_fragment_indexes(slips):
             if isinstance(v,str):
                 for w in re.findall(r"[A-Za-z]+",
                                     _fold_confusables(v)):
-                    if w.lower() in ("whats","app","what","sapp",
-                            "slot","twelve","named","exception",
-                            "external","dispatch","feeling","lucky",
-                            "feel","ing"):
+                    if _is_identity_fragment(w.lower()):
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):
                 for x in v.values(): collect(x,depth+1)
             elif isinstance(v,(list,tuple)):
                 for x in v: collect(x,depth+1)
         collect(slip)
-    pairs={("whats","app"),("app","whats"),("what","sapp"),
-           ("sapp","what"),("slot","twelve"),("twelve","slot"),
-           ("named","exception"),("exception","named"),
-           ("external","dispatch"),("dispatch","external"),
-           ("feeling","lucky"),("lucky","feeling")}
     marked=set()
-    for (a,i),(b,j) in zip(fragments,fragments[1:]):
-        if i!=j and (a,b) in pairs:
-            marked.add(i); marked.add(j)
+    for n in range(len(fragments)):
+        for m in range(n+1,len(fragments)):
+            (a,i),(b,j)=fragments[n],fragments[m]
+            if i!=j and _fragment_pair_claim(a,b):
+                marked.add(i); marked.add(j)
     for n in range(len(fragments)-2):
         words=[fragments[n+k][0] for k in range(3)]
         indexes={fragments[n+k][1] for k in range(3)}

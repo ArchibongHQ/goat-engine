@@ -2539,3 +2539,45 @@ test('round41 cross row identity fragments', () => {
     assert.equal(html.includes('TEST66'), false, first + '|' + second);
   }
 });
+
+test('round42 honest numeric leg and fragment gaps', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  const honestLeg = leg({ fixture: 'A12 v B12', league: 'L22',
+    market: 'Over/Under', outcome: 'Over 1.5', bookie_odds: 1.5,
+    model_prob: 0.72,
+    sharp_record: { event_id: 'sr:match:12', provider: 'oddspapi',
+      bookmaker: 'pinnacle', market: 'Over/Under', specifier: '',
+      outcomes: { 'Over 1.5': 1.45, Other: 2.8 } } });
+  assert.equal(served(row({ legs: [honestLeg] })), 'TEST09');
+  assert.equal(client({ legs: [honestLeg] }), true);
+  for (const patch of [
+      { legs: [leg({ fixture: 'Whats v Chelsea' }),
+        leg({ fixture: 'Named v Chelsea' }),
+        leg({ fixture: 'App v Chelsea' })] },
+      { legs: [leg({ fixture: 'Feel v Chelsea' }),
+        leg({ fixture: 'Lucky v Chelsea' })] },
+      { legs: [leg({ fixture: 'Whats v Chelsea' }),
+        leg({ fixture: 'Ap v Chelsea' })] },
+      { legs: [leg({ fixture: 'Wh\u0430ts v Chelsea' }),
+        leg({ fixture: 'App v Chelsea' })] },
+      { legs: [leg({ league: 'External' }),
+        leg({ league: 'Dispatc' })] },
+      { legs: [leg({ league: 'League 1000' })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const league of ['Tier 10', 'Level 10', 'League-10',
+      'League 100']) {
+    assert.equal(served(row({ legs: [leg({ league })] })), 'TEST09',
+      league);
+    assert.equal(client({ legs: [leg({ league })] }), true, league);
+  }
+});

@@ -906,7 +906,8 @@ const forbiddenText = (text) => {
       const next = joined + slotWords[j];
       if (next.length > 8) continue;
       if (next.includes('slot12') || next.includes('510t12')
-        || (Math.abs(next.length - 6) <= 2
+        || (/[A-Za-z]/.test(next)
+          && Math.abs(next.length - 6) <= 2
           && (editWithin(next, 'slot12', 1)
             || editWithin(next, '510t12', 1)))) return true;
       slotStack.push([j + 1, joined]);
@@ -1212,7 +1213,7 @@ const scrubDigitSequences = (text, field) => {
   }
   if (field === 'league') {
     folded = folded.trim().replace(
-      /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round)\s+\d{1,3})$/i,
+      /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$/i,
       'odds');
   }
   if (field === 'specifier') {
@@ -1557,6 +1558,8 @@ const classifyCodeRefuse = (slip, rowCode) => {
                   && !HONEST_SIX.has(tok.toLowerCase())
                   && !CLUB_ABBREV.has(tok.toLowerCase()))))))) return true;
         if (longSuffixCode(k, !known0 || !known0.has(k)) || (typeof x === 'string'
+            && !(k === 'league'
+              && /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$/i.test(x.trim()))
             && longSuffixCode(x, true)
             && (ctx === 'unknown' || !known0 || !known0.has(k)
               || LEG_FREE.has(k) || STRICT_FREE.has(k)
@@ -1653,8 +1656,10 @@ const classifyCodeRefuse = (slip, rowCode) => {
       if (/^\d+$/.test(tok) && entry.field === 'league'
           && tok.length >= 2
           && !/^(18|19|20)\d{2}$/.test(tok)
-          && !(ti > 0 && ['under', 'league', 'division', 'group',
-            'round'].includes(toks[ti - 1].toLowerCase()))) return true;
+          && !(ti > 0 && tok.length <= 3
+            && ['under', 'league', 'division', 'group', 'round',
+              'tier', 'level'].includes(
+              toks[ti - 1].toLowerCase()))) return true;
     }
     if (toks.length === 1 && !(entry.field === 'specifier'
         && (/^\d+$/.test(toks[0]) || toks[0] === 'odds'))
@@ -1874,6 +1879,18 @@ const structuralRefuse = (slip) => {
     return walk(slip, 0);
   } catch { return true; }
 };
+const IDENTITY_FRAGMENT_PAIRS = [['whats', 'app'], ['what', 'sapp'],
+  ['slot', 'twelve'], ['named', 'exception'],
+  ['external', 'dispatch'], ['feeling', 'lucky']];
+const fragmentMatches = (word, part) => word === part
+  || (word.length >= 3 && part.startsWith(word))
+  || (part === 'app' && word === 'ap');
+const isIdentityFragment = (word) => word === 'ing'
+  || IDENTITY_FRAGMENT_PAIRS.some(([a, b]) => fragmentMatches(word, a)
+    || fragmentMatches(word, b));
+const fragmentPairClaim = (a, b) => IDENTITY_FRAGMENT_PAIRS.some(
+  ([p1, p2]) => (fragmentMatches(a, p1) && fragmentMatches(b, p2))
+    || (fragmentMatches(a, p2) && fragmentMatches(b, p1)));
 const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
@@ -1881,9 +1898,7 @@ const crossSegmentIdentity = (slip) => {
     if (depth > 20 || fragments.length > 200) return;
     if (typeof v === 'string') {
       for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
-        if (['whats', 'app', 'what', 'sapp', 'slot', 'twelve',
-            'named', 'exception', 'external', 'dispatch', 'feeling',
-            'lucky', 'feel', 'ing'].includes(w.toLowerCase())) {
+        if (isIdentityFragment(w.toLowerCase())) {
           fragments.push(w.toLowerCase());
         }
       }
@@ -1894,12 +1909,8 @@ const crossSegmentIdentity = (slip) => {
     }
   };
   collect(slip);
-  const pairs = new Set(['whats|app', 'app|whats', 'what|sapp',
-    'sapp|what', 'slot|twelve', 'twelve|slot', 'named|exception',
-    'exception|named', 'external|dispatch', 'dispatch|external',
-    'feeling|lucky', 'lucky|feeling']);
-  return fragments.some((a, i) => i + 1 < fragments.length
-      && pairs.has(`${a}|${fragments[i + 1]}`))
+  return fragments.some((a, i) => fragments.slice(i + 1)
+      .some((b) => fragmentPairClaim(a, b)))
     || fragments.some((a, i) => fragments.slice(i, i + 3).join('|')
       === 'feel|ing|lucky');
 };
@@ -1916,9 +1927,7 @@ const crossRowIdentityKeys = (rows) => {
       if (depth > 20 || fragments.length > 2000) return;
       if (typeof v === 'string') {
         for (const w of foldConfusables(v).match(/[A-Za-z]+/g) || []) {
-          if (['whats', 'app', 'what', 'sapp', 'slot', 'twelve',
-              'named', 'exception', 'external', 'dispatch', 'feeling',
-              'lucky', 'feel', 'ing'].includes(w.toLowerCase())) {
+          if (isIdentityFragment(w.toLowerCase())) {
             fragments.push([w.toLowerCase(), index,
               typeof key === 'string'
                 ? key.toLowerCase().replace(/^featured12[:_]/, '')
@@ -1933,16 +1942,13 @@ const crossRowIdentityKeys = (rows) => {
     };
     collect(slip);
   });
-  const pairs = new Set(['whats|app', 'app|whats', 'what|sapp',
-    'sapp|what', 'slot|twelve', 'twelve|slot', 'named|exception',
-    'exception|named', 'external|dispatch', 'dispatch|external',
-    'feeling|lucky', 'lucky|feeling']);
   const marked = new Set();
   fragments.forEach(([a, i, ka], n) => {
-    const next = fragments[n + 1];
-    if (next && next[1] !== i && pairs.has(`${a}|${next[0]}`)) {
-      marked.add(ka); marked.add(next[2]);
-    }
+    fragments.slice(n + 1).forEach(([b, j, kb]) => {
+      if (j !== i && fragmentPairClaim(a, b)) {
+        marked.add(ka); marked.add(kb);
+      }
+    });
     const triple = fragments.slice(n, n + 3);
     if (triple.length === 3
       && triple.map((f) => f[0]).join('|') === 'feel|ing|lucky'
