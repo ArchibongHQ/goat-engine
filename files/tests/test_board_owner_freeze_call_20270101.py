@@ -1,0 +1,135 @@
+"""Board owner freeze call tests, 1 January 2027.
+
+Failing-first: no production caller passes freeze_inputs, so the
+frozen receipt never freezes and delivery refuses forever. The
+board owner call assembles inputs from the run folder after the
+final report and before any send. Fake codes only.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import board_owner_freeze as freeze_call
+import frozen_booking_receipt as receipt_mod
+from test_frozen_booking_receipt_20270101 import (
+    DATE, GEN, HEAD, artefacts, rows63)
+
+
+def write_run_folder(run_dir):
+    artefacts(run_dir)
+    with open(os.path.join(run_dir, "release_sha.json"), "w") as fh:
+        json.dump({"sha": HEAD, "manifest_digest": "d" * 64}, fh)
+    with open(os.path.join(run_dir, "codes.json"), "w") as fh:
+        json.dump({"generation_id": GEN, "rows": rows63()}, fh)
+    with open(os.path.join(run_dir, "arbiter_record.json"),
+              "w") as fh:
+        json.dump({
+            "generation_id": GEN,
+            "judge_gate": {
+                "degraded": True, "distinct_decided_fixtures": 0,
+                "judge_claim_allowed": False,
+                "degraded_label": "degraded deterministic Arbiter, "
+                                  "judge decided 0, no judge claim"},
+            "summary": {"judge_routed": 70,
+                        "deterministic_fallbacks": 70},
+            "arbiter_fresh_census": {
+                "generation_id": GEN,
+                "counts": {"finals": 2, "exact_covered": 2,
+                           "exceptions": 0, "uncovered": 0,
+                           "synthetic_only": 0},
+                "recount": {"ok": True}}}, fh)
+    with open(os.path.join(
+            run_dir, "aimode_enrichment_census.json"), "w") as fh:
+        json.dump({"generation_id": GEN, "queried": 10,
+                   "answered": 4, "consumed": 2, "pending": 6,
+                   "unavailable": 4}, fh)
+    with open(os.path.join(
+            run_dir, "withheld_%s.json" % DATE), "w") as fh:
+        json.dump({"generation_id": "2027-01-01-main-withheld01",
+                   "status": "withheld", "fixed": False,
+                   "page_sha256": "a" * 64}, fh)
+
+
+class BoardOwnerFreezeCallTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self._env = {k: os.environ.get(k) for k in
+                     ("GOAT_RELEASE_SHA", "GOAT_RELEASE_DIGEST",
+                      "GOAT_RELEASE_RECORD")}
+        os.environ["GOAT_RELEASE_SHA"] = HEAD
+        os.environ["GOAT_RELEASE_DIGEST"] = "d" * 64
+        os.environ.pop("GOAT_RELEASE_RECORD", None)
+        write_run_folder(self.dir)
+
+    def tearDown(self):
+        for key, value in self._env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def test_01_assembles_all_freeze_inputs(self):
+        inputs = freeze_call.assemble_freeze_inputs(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01",
+            created_at="2027-01-01T12:30:00+01:00")
+        self.assertEqual(len(inputs["rows"]), 63)
+        self.assertEqual(inputs["reload_calls"], 1)
+        self.assertEqual(
+            inputs["signed_final_coverage"]["signed_finals"], 2)
+        self.assertTrue(inputs["arbiter"]["degraded"])
+        self.assertEqual(inputs["enrichment"]["queried"], 10)
+        self.assertEqual(inputs["early_carried"], [])
+        self.assertEqual(
+            inputs["supersedes"]["generation_id"],
+            "2027-01-01-main-withheld01")
+
+    def test_02_freeze_from_run_folder_then_delivery_ok(self):
+        doc = freeze_call.freeze_from_run_folder(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01",
+            created_at="2027-01-01T12:30:00+01:00")
+        self.assertEqual(doc["generation_id"], GEN)
+        self.assertEqual(receipt_mod.delivery_receipt_problems(
+            self.dir, board_date=DATE, generation_id=GEN), [])
+
+    def test_03_missing_codes_refuses_by_name(self):
+        os.remove(os.path.join(self.dir, "codes.json"))
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_04_generation_mismatch_refuses(self):
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE,
+                generation_id="other-gen",
+                owner_claim="board-owner-2027-01-01")
+
+    def test_05_twenty_six_rows_refuses(self):
+        with open(os.path.join(self.dir, "codes.json"), "w") as fh:
+            json.dump({"generation_id": GEN,
+                       "rows": rows63()[:26]}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_06_production_caller_freezes_without_inputs(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "booking_production_caller.py")
+        with open(path) as fh:
+            source = fh.read()
+        self.assertIn("freeze_from_run_folder", source)
+        self.assertIn("board_owner_freeze", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -421,8 +421,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
         frozen_notes = [note for note in manifest["notes"]
                         if note.startswith("Frozen booking receipt")]
         self.assertTrue(frozen_notes)
-        self.assertIn("853 import closure", frozen_notes[-1])
-        self.assertIn("917 unique names", frozen_notes[-1])
+        self.assertIn("854 import closure", frozen_notes[-1])
+        self.assertIn("918 unique names", frozen_notes[-1])
         self.assertEqual(manifest["notes"][-1], frozen_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
@@ -432,8 +432,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
                       manifest["import_closure"])
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
-        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 917 unique.
-        self.assertEqual(len(manifest["import_closure"]), 853)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
+        # Test-change-reason: frozen_booking_receipt joined closure 1 Jan 2027 PR 1309, recount 64 core, 853 closure, 918 unique.
+        self.assertEqual(len(manifest["import_closure"]), 854)  # dns_bootstrap shim and diagnostic joined closure 31 Dec 2026; arbiter census and ledger closure joined 31 Dec 2026
 
 
 if __name__ == "__main__":

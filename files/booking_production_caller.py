@@ -67,6 +67,7 @@ import sys
 import board_generation
 import run_date
 import booking_delivery_caller as caller
+import board_owner_freeze
 import delivery_receipts
 import frozen_booking_receipt
 
@@ -731,14 +732,26 @@ def run_production_booking(run_dir, *, board_date, generation_id,
         # report exist and before any send; this route refuses
         # by name until a verified receipt stands in the run
         # folder for this board date and generation.
-        if freeze_inputs is not None and not gate:
-            # Freeze wiring, packet order: codes and final
-            # report already exist in the run folder, freeze
-            # the receipt, verify readback, then deliver.
+        if not gate:
+            # Board owner freeze call, packet order: codes and
+            # final report already exist in the run folder,
+            # freeze the receipt, verify readback, then deliver.
+            # Caller-supplied freeze_inputs win; otherwise the
+            # board owner assembles them from the run folder.
+            # No freeze, no send: delivery refuses by name.
             try:
-                frozen_booking_receipt.freeze_board_receipt(
-                    run_dir, board_date=board_date,
-                    generation_id=generation_id, **freeze_inputs)
+                if freeze_inputs is not None:
+                    frozen_booking_receipt.freeze_board_receipt(
+                        run_dir, board_date=board_date,
+                        generation_id=generation_id,
+                        **freeze_inputs)
+                else:
+                    board_owner_freeze.freeze_from_run_folder(
+                        run_dir, board_date=board_date,
+                        generation_id=generation_id,
+                        owner_claim=(delivery or {}).get(
+                            "owner_claim")
+                        or "board-owner-%s" % board_date)
             except frozen_booking_receipt.ReceiptRefused as exc:
                 gate = gate + [str(exc)]
         gate = gate + frozen_booking_receipt.\

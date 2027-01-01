@@ -1,0 +1,174 @@
+"""Board owner freeze call: assemble and freeze the receipt.
+
+Purpose: the frozen receipt seam in frozen_booking_receipt.py needs
+owner claim, created time, 63 emit rows, reload calls, signed final
+coverage, Arbiter record, enrichment census, early carried codes and
+the superseded withheld generation. No production caller supplied
+them, so delivery refused an absent receipt forever. This module is
+the board owner call: after codes and the final report exist in the
+run folder and before any send, it reads those artefacts from the
+run folder text path, refuses by name on any absence or generation
+mismatch, and calls freeze_board_receipt exactly once. It never
+mints, reloads, sends or invents a row, code or count.
+"""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+import frozen_booking_receipt
+
+LAGOS = timezone(timedelta(hours=1))
+MAX_ARTEFACT_BYTES = 64 * 1024 * 1024
+
+
+def _refuse(message):
+    raise frozen_booking_receipt.ReceiptRefused(message)
+
+
+def _load(run_dir, filename, label):
+    """Load one run folder JSON object or refuse by name."""
+    path = os.path.join(str(run_dir), filename)
+    if os.path.islink(path) or not os.path.isfile(path):
+        _refuse("%s artefact absent in run folder; freeze refused"
+                % label)
+    if os.path.getsize(path) > MAX_ARTEFACT_BYTES:
+        _refuse("%s artefact oversized; freeze refused" % label)
+    try:
+        with open(path, "rb") as handle:
+            doc = json.loads(handle.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        _refuse("%s artefact unreadable; freeze refused" % label)
+    if not isinstance(doc, dict):
+        _refuse("%s artefact malformed; freeze refused" % label)
+    return doc
+
+
+def _generation(doc, generation_id, label):
+    if doc.get("generation_id") != generation_id:
+        _refuse("%s generation mismatch; freeze refused" % label)
+
+
+def _rows(run_dir, generation_id):
+    doc = _load(run_dir, "codes.json", "codes")
+    _generation(doc, generation_id, "codes")
+    rows = doc.get("rows")
+    if not isinstance(rows, list) or len(rows) != 63:
+        _refuse("codes emit is not exactly 63 rows; freeze refused")
+    if not all(isinstance(row, dict) for row in rows):
+        _refuse("codes emit row malformed; freeze refused")
+    return [dict(row) for row in rows]
+
+
+def _arbiter_and_coverage(run_dir, generation_id):
+    doc = _load(run_dir, "arbiter_record.json", "Arbiter record")
+    _generation(doc, generation_id, "Arbiter record")
+    gate = doc.get("judge_gate") or {}
+    summary = doc.get("summary") or {}
+    arbiter = {
+        "degraded": gate.get("degraded"),
+        "decided": gate.get("distinct_decided_fixtures"),
+        "routed": summary.get("judge_routed"),
+        "degraded_count": summary.get("deterministic_fallbacks"),
+        "judge_claim_allowed": gate.get("judge_claim_allowed"),
+        "label": gate.get("degraded_label") or gate.get("label"),
+    }
+    census = doc.get("arbiter_fresh_census") or {}
+    if census.get("generation_id") not in (None, generation_id):
+        _refuse("signed final census generation mismatch; "
+                "freeze refused")
+    counts = census.get("counts") or {}
+    if counts.get("synthetic_only") not in (0, None):
+        _refuse("signed final census synthetic_only above zero; "
+                "freeze refused")
+    coverage = {
+        "signed_finals": counts.get("finals"),
+        "exact_covered": counts.get("exact_covered"),
+        "exact_exceptions": counts.get("exceptions"),
+        "uncovered": counts.get("uncovered"),
+        "recount_ok": (census.get("recount") or {}).get("ok"),
+    }
+    return arbiter, coverage
+
+
+def _enrichment(run_dir, generation_id):
+    doc = _load(run_dir, "aimode_enrichment_census.json",
+                "enrichment census")
+    _generation(doc, generation_id, "enrichment census")
+    return {field: doc.get(field) for field in (
+        "generation_id", "queried", "answered", "consumed",
+        "pending", "unavailable")}
+
+
+def _early_carried(run_dir):
+    path = os.path.join(str(run_dir), "early_codes.json")
+    if not os.path.lexists(path):
+        return []
+    doc = _load(run_dir, "early_codes.json", "early carried")
+    entries = doc.get("early_carried")
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        _refuse("early carried record malformed; freeze refused")
+    return entries
+
+
+def _supersedes(run_dir, board_date, generation_id):
+    filename = "withheld_%s.json" % board_date
+    if not os.path.lexists(os.path.join(str(run_dir), filename)):
+        return None
+    doc = _load(run_dir, filename, "withheld notice")
+    withheld_gen = doc.get("generation_id")
+    if not isinstance(withheld_gen, str) \
+            or withheld_gen == generation_id:
+        return None
+    supersedes = {"generation_id": withheld_gen}
+    page_hash = doc.get("page_sha256")
+    if isinstance(page_hash, str) and len(page_hash) == 64:
+        supersedes["content_hash"] = page_hash
+    return supersedes
+
+
+def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
+                           owner_claim, created_at=None):
+    """Assemble freeze_board_receipt inputs from the run folder.
+
+    Inputs are the real run folder text path, board date, governing
+    generation and board owner claim identity. Output is the exact
+    keyword set freeze_board_receipt takes. Any absent artefact,
+    generation mismatch or non-63 emit refuses by name.
+    """
+    if not isinstance(owner_claim, str) or not owner_claim.strip():
+        _refuse("board owner claim identity is absent")
+    rows = _rows(run_dir, generation_id)
+    arbiter, coverage = _arbiter_and_coverage(
+        run_dir, generation_id)
+    return {
+        "owner_claim": owner_claim,
+        "created_at": created_at or datetime.now(LAGOS).isoformat(),
+        "rows": rows,
+        "reload_calls": sum(
+            1 for row in rows if row.get("state") == "booked"),
+        "signed_final_coverage": coverage,
+        "arbiter": arbiter,
+        "enrichment": _enrichment(run_dir, generation_id),
+        "early_carried": _early_carried(run_dir),
+        "supersedes": _supersedes(
+            run_dir, board_date, generation_id),
+    }
+
+
+def freeze_from_run_folder(run_dir, *, board_date, generation_id,
+                           owner_claim, created_at=None):
+    """Freeze the board receipt from run folder artefacts.
+
+    Called by the board owner after the final report and before any
+    send. Returns the frozen receipt document. Refuses by name on
+    any missing or mismatched input; delivery then refuses too.
+    """
+    inputs = assemble_freeze_inputs(
+        run_dir, board_date=board_date,
+        generation_id=generation_id, owner_claim=owner_claim,
+        created_at=created_at)
+    return frozen_booking_receipt.freeze_board_receipt(
+        str(run_dir), board_date=board_date,
+        generation_id=generation_id, **inputs)
