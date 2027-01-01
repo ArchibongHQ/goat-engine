@@ -82,31 +82,49 @@ _FREE_TEXT_KEYS={"shortfall_reason","shortfallReason","fixture","market",
 _TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
  "booking_code","shortfall_reason","shortfallReason","row_id","rowId",
  "section","slot","source_key","sourceKey"}
-def _identity_region_strings(v,depth=0,top=True,in_leg=False):
-    """Keys and values in the identity region, leg free text out."""
+def _identity_region_strings(v,depth=0,top=True,in_leg=False,
+                             budget=None,keys=None,at_leg=False):
+    """Values in the identity region; keys collected apart.
+
+    A shared budget caps entries and characters during the
+    walk, so breadth is refused before it is scanned.
+    """
+    if budget is None: budget=[20000]
+    if keys is None: keys=[]
+    if budget[0]<0: return ["feeling"]
     if depth>20: return ["feeling"]
-    if isinstance(v,str): return [v]
+    if isinstance(v,str):
+        budget[0]-=len(v)+1
+        return [v] if budget[0]>=0 else ["feeling"]
     if isinstance(v,(int,float)) and not isinstance(v,bool):
         return [str(v)]
     if isinstance(v,dict):
         out=[]
         for k,x in v.items():
+            if budget[0]<0: return ["feeling"]
             if top and k in _TOP_IDENTITY_KEYS: continue
-            if in_leg and k in _FREE_TEXT_KEYS: continue
-            out.append(str(k))
+            if at_leg and k in _FREE_TEXT_KEYS: continue
+            budget[0]-=len(str(k))+1
+            if budget[0]<0: return ["feeling"]
+            keys.append(str(k))
             out+=_identity_region_strings(x,depth+1,False,
-                                          in_leg or k=="legs")
+                                          in_leg or k=="legs",
+                                          budget,keys,False)
         return out
     if isinstance(v,(list,tuple)):
-        return [s for x in v
-                for s in _identity_region_strings(x,depth+1,False,in_leg)]
+        out=[]
+        for x in v:
+            if budget[0]<0: return ["feeling"]
+            out+=_identity_region_strings(x,depth+1,False,in_leg,
+                                          budget,keys,in_leg)
+        return out
     return []
 _FORBIDDEN_PATTERNS=[re.compile(p) for p in (
- r"(?:f|ph)[3e]+[1li]+[1li!]+n+[9g6]+",
- r"(?:w|vv)h+[4a@]+[7t+]+[5s$z]+[4a@]+p+",
- r"[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelve|xii)",
- r"[3e]+x+[7t+]+[3e]+r+n+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]+c+h+",
- r"n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]+[0o]+n+")]
+ r"(?:f|ph)[3ea]+[1li]+[1li!]+n+[9g6]*",
+ r"(?:w|vv)h*[4a@]+[7t+]+[5s$z]*[4a@]+p+",
+ r"[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelv[e]?|xii)",
+ r"[3e]+x+[7t+]+[3e]+(?:rn|m)+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]*c+h+",
+ r"n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]*[0o]+n+")]
 def _forbidden_text(text):
     if not isinstance(text,str): return False
     compact=re.sub(r"\b(fans|market|and|the|legs|leg|slip|slips)\b",
@@ -123,14 +141,19 @@ _FRAGMENT_HONEST={"pool","at","live","left","legs","only","three",
  "clean","sheet","goals","score","match","winner","totals","halves",
  "result","cards","corners","handicap","versus","with","from","into",
  "this","that","will","been","have","more","than","then","when",
- "what","your"}
+ "what","your","as","roma","rc","lens","og","nice","ain","fc","ac",
+ "sv","cd","us","az","real","west","ham","vale","york","city","town",
+ "bury","elche","eibar","inter","milan","aston","villa","leeds",
+ "barca","betis","porto","lecce","genoa","parma","como","pisa","bari",
+ "lazio","monza","hull","luton","stoke","derby","ross","dundee","st",
+ "mirren","county","albion"}
 def _fragment_pair(text):
     toks=[w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
     frags=[w for w in toks if 2<=len(w)<=5
            and any(c.isalpha() for c in w)
-           and (w==w.lower() or w==w.upper()
-                or any(c.isdigit() for c in w))
+
            and w.lower() not in _FRAGMENT_HONEST]
+    if len(frags)>80: return True
     for i in range(len(frags)):
         for j in range(i+1,len(frags)):
             joined=(frags[i]+frags[j]).lower()
@@ -164,13 +187,26 @@ def _forbidden_identity(slip,kind="feeling"):
         leg_text=" ".join(str(leg.get(f) or "") for leg in legs
                           if isinstance(leg,dict)
                           for f in ("fixture","market","outcome",
-                                    "specifier"))
+                                    "specifier","selection"))
         if _forbidden_text(leg_text) or _fragment_pair(leg_text):
             return True
-    joined=" ".join(_identity_region_strings(slip))
-    if len(joined)>20000: return True
-    if any(ord(c)>127 for c in _fold_confusables(joined)): return True
-    return _forbidden_text(joined)
+    row_code=slip.get("booking_code") or slip.get("code")
+    for k in ("link","href","url","loadUrl","load_url","shareCode",
+              "share_code","sportybet_link"):
+        v=slip.get(k)
+        if isinstance(v,str):
+            for tok in re.findall(r"\b[A-Z0-9]{6}\b",v):
+                if tok!=row_code: return True
+    keys=[]; budget=[20000]
+    joined=" ".join(_identity_region_strings(slip,budget=budget,
+                                              keys=keys))
+    joined_keys=" ".join(keys)
+    if budget[0]<0: return True
+    if re.search(r"%[0-9a-f]{2}",joined+joined_keys,re.I): return True
+    if any(ord(c)>127 for c in _fold_confusables(joined+joined_keys)):
+        return True
+    return (_forbidden_text(joined) or _forbidden_text(joined_keys)
+            or _forbidden_text(joined+" "+joined_keys))
 
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
@@ -279,6 +315,15 @@ def _code_shaped_text(v):
         return True
     if _fragment_pair(v):
         return True
+    for tok in re.findall(r"\b[A-Z][a-z]{5}\b",v):
+        if tok not in ("Bolton","Oxford","Fulham","Palace","United",
+                       "Madrid","Celtic","Wolves","Forest","Hearts",
+                       "Galaxy","Munich","Market","Closed","Before",
+                       "Single","Double","Chance","Steady","Basket",
+                       "Lawful","Strict","Filled","Target","Source",
+                       "Within","Padded","Rebind","County","Albion",
+                       "Dundee","Mirren"):
+            return True
     ftoks=[w for w in re.split(r"[^a-z0-9]+",t.lower()) if w and w not in
            ("fans","market","and","the","legs","leg","slip","slips")]
     for i in range(len(ftoks)):

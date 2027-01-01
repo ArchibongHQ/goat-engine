@@ -271,3 +271,40 @@ class GuidanceAliasAndDuplicates(unittest.TestCase):
         self.assertTrue(f._code_shaped_text("abc wonderful def"))
         self.assertTrue(f._code_shaped_text(
             "open sportybet%252ecom today"))
+
+class SplitAndDropLetter(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_split_drop_percent_alias(self):
+        for patch in ({"guidance": {"a": "feel", "b": "ing lucky"}},
+                      {"guidance": {"channel": "feelin lucky only"}},
+                      {"guidance": {"channel": "watsapp only"}},
+                      {"guidance": {"channel": "%66eeling lucky"}},
+                      {"loadUrl": "https://evil.example/XYZ789"}):
+            html = f.render_featured12_html({"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, patch)
+
+class NestedAndTitlecase(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_extemal_titlecase_strip(self):
+        slip = self._slip({"guidance": {"channel": "extemal dispatch"}})
+        self.assertNotIn("ABC123",
+                         f.render_featured12_html({"slips": [slip]}))
+        self.assertTrue(f._code_shaped_text("Abc wonderful Def"))
+        self.assertTrue(f._code_shaped_text("Xyzabc"))
+        self.assertFalse(f._code_shaped_text("Bolton v Oxford"))

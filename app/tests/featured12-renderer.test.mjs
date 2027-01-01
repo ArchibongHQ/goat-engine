@@ -575,7 +575,7 @@ test('client refuses confusable identity, codeless code, smuggle, nulls',
     const mention = clientCards([bookedRow({ status: 'EMPTY',
       code: null, legs: [],
       shortfallReason: 'Feeling Lucky stays WhatsApp only' })]);
-    assert.ok(mention.includes('Feeling Lucky stays WhatsApp only'));
+    assert.equal(mention.includes('Feeling Lucky'), false);
   });
 
 test('server bound refuses Cyrillic lookalike code text', () => {
@@ -823,4 +823,91 @@ test('guidance, key name, alias and fixture identity refuse', () => {
     assert.equal(clientCards([bookedRow({ status: 'EMPTY', code: null,
       legs: [], shortfallReason: text })]).includes(text), false, text);
   }
+});
+
+test('split, drop-letter, selection and percent identity refuse', () => {
+  for (const patch of [
+    { guidance: { a: 'feel', b: 'ing lucky' } },
+    { guidance: { channel: 'feel', note: 'ing lucky' } },
+    { guidance: { a: 'whats', b: 'app only' } },
+    { guidance: { channel: 'feelin lucky only' } },
+    { guidance: { channel: 'watsapp only' } },
+    { guidance: { channel: 'whatapp only' } },
+    { guidance: { channel: 'external dispach' } },
+    { guidance: { channel: 'named excepton' } },
+    { guidance: { channel: 'slot twelv pending' } },
+    { guidance: { channel: 'fealing lucky' } },
+    { guidance: { channel: '%66eeling lucky' } },
+    { guidance: { channel: '%2566eeling lucky' } },
+    { loadUrl: 'https://evil.example/XYZ789' },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+    assert.equal(clientCards([bookedRow(patch)]).includes('ABC123'),
+      false, JSON.stringify(patch));
+  }
+  const leg = { fixture: 'Arsenal v Chelsea',
+    selection: 'Feeling Lucky WhatsApp', odds: 1.9 };
+  const featured = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+  assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+    null);
+  assert.equal(clientCards([bookedRow({ legs: [leg] })])
+    .includes('ABC123'), false);
+  const big = {}; for (let i = 0; i < 30000; i++) big['k' + i] = 'x';
+  const wide = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      guidance: big, legs: [] }] });
+  assert.equal(wide.slips.find((x) => x.key === 'steady_5').code, null);
+});
+
+test('nested leg container, extemal and titlecase fragments refuse', () => {
+  for (const container of ['sharp_record', 'oracle_pick', 'goat_pick',
+    'arbiter_scores', 'goal_verifier', 'sharp_market_odds']) {
+    const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+      odds: 1.9, [container]: { fixture: 'feeling lucky whatsapp only' } };
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, container);
+    assert.equal(clientCards([bookedRow({ legs: [leg] })])
+      .includes('ABC123'), false, container);
+  }
+  for (const patch of [
+    { guidance: { channel: 'extemal dispatch' } },
+    { guidance: { channel: 'fee%6cing lucky' } },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+  }
+  for (const text of ['Abc wonderful Def', 'aBc wonderful dEf']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY', shortfall_reason: text,
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, null, text);
+  }
+  const leg = { fixture: 'Abc v Def', market: 'Over 1.5', odds: 1.9 };
+  const featured = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+  assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+    null);
+  assert.equal(clientCards([bookedRow({ status: 'EMPTY', code: null,
+    legs: [], shortfallReason: 'Feeling Lucky WhatsApp only' })])
+    .includes('Feeling Lucky'), false);
+  const many = { fixture: Array(4000).fill('ab').join(' '),
+    market: 'Over 1.5', odds: 1.9 };
+  const wide = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [{ ...many, bookie_odds: 1.9 }] }] });
+  assert.equal(wide.slips.find((x) => x.key === 'steady_5').code, null);
 });

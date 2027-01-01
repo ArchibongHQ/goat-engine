@@ -577,3 +577,44 @@ test('guidance, alias, generation and category identity refuse', () => {
   assert.equal(produced.ok, false);
   assert.notEqual(produced.reason, 'booking_receipts_incomplete');
 });
+
+test('split and drop-letter identity, date and selection refuse', () => {
+  const featuredRow = (patch) => ({
+    ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'single_pick', status: 'BOOKED', code: 'ABC123', ...patch },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] },
+  });
+  const reloadRow = [{
+    category: 'featured12:single_pick', code: 'ABC123',
+    generation_id: 'g1', booking_reload_exact: true,
+  }];
+  for (const patch of [
+    { guidance: { a: 'feel', b: 'ing lucky' } },
+    { guidance: { channel: 'feelin lucky' } },
+    { guidance: { channel: '%66eeling lucky' } },
+    { legs: [{ fixture: 'Arsenal v Chelsea',
+      selection: 'Feeling Lucky WhatsApp' }] },
+  ]) {
+    assert.equal(produceBookingReceipts(featuredRow(patch), reloadRow).ok,
+      false, JSON.stringify(patch));
+  }
+  for (const patch of [
+    { generationId: 'feelin-lucky-2027' },
+    { date: 'Feeling Lucky WhatsApp' },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      { ...featuredRow({}), ...patch }, reloadRow).ok, false,
+    JSON.stringify(patch));
+  }
+  for (const category of ['feelin_lucky', 'watsapp']) {
+    const adopted = { ...board,
+      slips: [{ category, code: 'DEF456' }],
+      board51: [], featured12: { slips: [] } };
+    assert.equal(produceBookingReceipts(adopted, [{
+      category, code: 'DEF456', generation_id: 'g1',
+      booking_reload_exact: true }]).ok, false, category);
+  }
+});

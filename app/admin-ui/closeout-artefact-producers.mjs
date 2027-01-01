@@ -45,11 +45,11 @@ const foldConfusables = (v) => typeof v === 'string'
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
 const FORBIDDEN_PATTERNS = [
-  /(?:f|ph)[3e]+[1li]+[1li!]+n+[9g6]+/,
-  /(?:w|vv)h+[4a@]+[7t+]+[5s$z]+[4a@]+p+/,
-  /[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelve|xii)/,
-  /[3e]+x+[7t+]+[3e]+r+n+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]+c+h+/,
-  /n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]+[0o]+n+/,
+  /(?:f|ph)[3ea]+[1li]+[1li!]+n+[9g6]*/,
+  /(?:w|vv)h*[4a@]+[7t+]+[5s$z]*[4a@]+p+/,
+  /[5s$]+[1l]+[0o]+[7t+]+(?:12|[1li][2z]|twelv[e]?|xii)/,
+  /[3e]+x+[7t+]+[3e]+(?:rn|m)+[4a@]+[1l]+(?:d|cl)+[1li!]+[5s$z]+p+[4a@]+[7t+]*c+h+/,
+  /n+[4a@]+(?:m|rn)+[3e]+d+[3e]+x+c+[3e]+p+[7t+]+[1li!]*[0o]+n+/,
 ];
 const forbiddenText = (text) => {
   if (typeof text !== 'string') return false;
@@ -68,14 +68,15 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
   'handicap', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'albion',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your']);
 const fragmentPair = (text) => {
   const toks = String(text).split(/[^A-Za-z0-9]+/).filter(Boolean);
   const frags = toks.filter((w) => w.length >= 2 && w.length <= 5
     && /[A-Za-z]/.test(w)
-    && (w === w.toLowerCase() || w === w.toUpperCase()
-      || /\d/.test(w))
+
     && !FRAGMENT_HONEST.has(w.toLowerCase()));
+  if (frags.length > 80) return true;
   for (let i = 0; i < frags.length; i++) {
     for (let j = i + 1; j < frags.length; j++) {
       const joined = (frags[i] + frags[j]).toLowerCase();
@@ -89,6 +90,7 @@ const fragmentPair = (text) => {
 const forbiddenIdentity = (row) => {
   try {
     if (!row || typeof row !== 'object') return true;
+    if (Array.isArray(row.legs) && row.legs.length > 50) return true;
     for (const [k, v] of Object.entries(row)) {
       if (k !== 'legs' && k !== 'booking_codes' && k !== 'guidance'
         && v && typeof v === 'object') return true;
@@ -109,11 +111,21 @@ const forbiddenIdentity = (row) => {
     if (Array.isArray(row.legs) && row.legs.length > 50) return true;
     const legText = Array.isArray(row.legs)
       ? row.legs.map((l) => l && typeof l === 'object'
-        ? [l.fixture, l.market, l.outcome, l.specifier]
+        ? [l.fixture, l.market, l.outcome, l.specifier, l.selection]
           .filter((x) => typeof x === 'string').join(' ')
         : '').join(' ')
       : '';
     if (forbiddenText(legText) || fragmentPair(legText)) return true;
+    const rowCode = row.booking_code ?? row.code;
+    for (const k of ['link', 'href', 'url', 'loadUrl', 'load_url',
+      'shareCode', 'share_code', 'sportybet_link']) {
+      const v = row[k];
+      if (typeof v === 'string') {
+        for (const tok of v.match(/\b[A-Z0-9]{6}\b/g) || []) {
+          if (tok !== rowCode) return true;
+        }
+      }
+    }
     const skipTop = new Set(['key', 'category', 'name', 'status',
       'type', 'shortfall_reason', 'shortfallReason', 'code',
       'booking_code', 'row_id', 'rowId', 'section', 'slot',
@@ -121,28 +133,44 @@ const forbiddenIdentity = (row) => {
     const skipFree = new Set(['shortfall_reason', 'shortfallReason',
       'fixture', 'market', 'outcome', 'selection', 'specifier']);
     const values = [];
-    const walk = (v, depth, top, inLeg) => {
+    const keysOnly = [];
+    let budget = 20000;
+    const push = (list, text) => {
+      budget -= text.length + 1;
+      if (budget < 0) { values.push('feeling'); return false; }
+      list.push(text); return true;
+    };
+    const walk = (v, depth, top, inLeg, atLeg) => {
+      if (budget < 0) return;
       if (depth > 20) { values.push('feeling'); return; }
       if (typeof v === 'string' || typeof v === 'number') {
-        values.push(String(v)); return;
+        push(values, String(v)); return;
       }
       if (Array.isArray(v)) {
-        v.forEach((x) => walk(x, depth + 1, false, inLeg)); return;
+        for (const x of v) walk(x, depth + 1, false, inLeg, inLeg);
+        return;
       }
       if (v && typeof v === 'object') {
         for (const [k, x] of Object.entries(v)) {
+          if (budget < 0) return;
           if (top && skipTop.has(k)) continue;
-          if (inLeg && skipFree.has(k)) continue;
-          values.push(k);
-          walk(x, depth + 1, false, k === 'legs' ? true : inLeg);
+          if (atLeg && skipFree.has(k)) continue;
+          if (!push(keysOnly, k)) return;
+          walk(x, depth + 1, false, k === 'legs' ? true : inLeg,
+            false);
         }
       }
     };
-    walk(row, 0, true, false);
+    walk(row, 0, true, false, false);
     const joined = values.join(' ');
-    if (joined.length > 20000) return true;
-    if (/[^\x00-\x7f]/.test(foldConfusables(joined))) return true;
-    return forbiddenText(joined);
+    const joinedKeys = keysOnly.join(' ');
+    if (budget < 0) return true;
+    if (/%[0-9a-f]{2}/i.test(joined + joinedKeys)) return true;
+    if (/[^\x00-\x7f]/.test(foldConfusables(joined + joinedKeys))) {
+      return true;
+    }
+    return forbiddenText(joined) || forbiddenText(joinedKeys)
+      || forbiddenText(joined + ' ' + joinedKeys);
   } catch { return true; }
 };
 
@@ -183,7 +211,8 @@ function accept(kind, artefact) {
 function boardIdentity(board) {
   const b = obj(board);
   if (!b || b.status !== 'published') return null;
-  const date = nonEmpty(b.date) ? b.date : null;
+  const date = nonEmpty(b.date)
+    && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : null;
   const generation = b.generation_id ?? b.generationId;
   if (!date || !nonEmpty(generation)) return null;
   if (forbiddenText(generation)) return null;
