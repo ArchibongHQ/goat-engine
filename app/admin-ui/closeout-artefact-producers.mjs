@@ -291,8 +291,10 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         if (!/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return true;
         continue;
       }
-      if (key === 'event_id'
-          && !/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) return true;
+      if (key === 'event_id') {
+        if (!/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) return true;
+        continue;
+      }
       let decoded = value;
       for (let i = 0; i < 3; i += 1) {
         try { decoded = decodeURIComponent(decoded); } catch { break; }
