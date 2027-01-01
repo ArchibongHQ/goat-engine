@@ -145,32 +145,39 @@ def _enrichment(run_dir, generation_id):
         "pending", "unavailable")}
 
 
-def _early_carried(run_dir, generation_id):
+def _early_carried(run_dir, generation_id, rows):
     path = os.path.join(str(run_dir), "early_codes.json")
     if not os.path.lexists(path):
         return []
     doc = _load(run_dir, "early_codes.json", "early carried")
     slips = doc.get("slips")
-    if not isinstance(slips, list):
+    if not isinstance(slips, list) or not all(
+            isinstance(s, dict) for s in slips):
         _refuse("early carried record malformed; freeze refused")
-    booked = [s for s in slips if isinstance(s, dict)
-              and s.get("code") and s.get("status") == "booked"]
-    if not booked:
+    coded = [s for s in slips if s.get("code")]
+    if not coded:
         return []
     booking = _load(run_dir, "early_booking.json",
                     "early booking record")
     entries = booking.get("slips")
     if not isinstance(entries, dict):
         _refuse("early booking record malformed; freeze refused")
+    reloaded = {row.get("code") for row in rows
+                if row.get("state") in ("booked", "alias")
+                and row.get("reload_verified") is True}
     carried = []
-    for slip in booked:
+    for slip in coded:
+        category = slip.get("category")
         source_gen = slip.get("generation_id") \
             or doc.get("generation_id")
-        proof = entries.get(slip.get("category")) or {}
-        if not isinstance(source_gen, str) \
+        proof = entries.get(category) \
+            if isinstance(category, str) else None
+        if not isinstance(category, str) \
+                or not isinstance(source_gen, str) \
                 or source_gen == generation_id \
+                or not isinstance(proof, dict) \
                 or proof.get("code") != slip.get("code") \
-                or proof.get("verified") is not True:
+                or slip.get("code") not in reloaded:
             _refuse("early carried provenance broken; "
                     "freeze refused")
         carried.append({
@@ -199,7 +206,11 @@ def _supersedes(run_dir, board_date, generation_id):
                 "freeze refused")
     supersedes = {"generation_id": withheld_gen}
     page_hash = doc.get("page_sha256")
-    if isinstance(page_hash, str) and len(page_hash) == 64:
+    if page_hash is not None:
+        if not isinstance(page_hash, str) \
+                or not re.fullmatch(r"[0-9a-f]{64}", page_hash):
+            _refuse("withheld notice hash malformed; "
+                    "freeze refused")
         supersedes["content_hash"] = page_hash
     return supersedes
 
@@ -243,7 +254,7 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
         "signed_final_coverage": coverage,
         "arbiter": arbiter,
         "enrichment": _enrichment(run_dir, generation_id),
-        "early_carried": _early_carried(run_dir, generation_id),
+        "early_carried": _early_carried(run_dir, generation_id, rows),
         "supersedes": _supersedes(
             run_dir, board_date, generation_id),
     }

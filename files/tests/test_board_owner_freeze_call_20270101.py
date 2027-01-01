@@ -136,13 +136,13 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         with open(os.path.join(self.dir, "early_codes.json"),
                   "w") as fh:
             json.dump({"generation_id": "early-gen-1", "slips": [
-                {"category": "overnight", "code": "XYZ789",
+                {"category": "overnight", "code": "ABC123",
                  "status": "booked",
                  "generation_id": "early-gen-1"}]}, fh)
         with open(os.path.join(self.dir, "early_booking.json"),
                   "w") as fh:
             json.dump({"slips": {"overnight": {
-                "code": "XYZ789", "verified": True}}}, fh)
+                "code": "ABC123", "verified": False}}}, fh)
         inputs = freeze_call.assemble_freeze_inputs(
             self.dir, board_date=DATE, generation_id=GEN,
             owner_claim="board-owner-2027-01-01")
@@ -242,6 +242,50 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
                             "booking_production_caller.py")
         with open(path) as fh:
             self.assertIn('delivery.pop("owner_claim"', fh.read())
+
+
+    def test_18_early_skipped_journaled_code_carried(self):
+        with open(os.path.join(self.dir, "early_codes.json"),
+                  "w") as fh:
+            json.dump({"generation_id": "early-gen-1", "slips": [
+                {"category": "overnight", "code": "ABC123",
+                 "status": "skipped_journaled",
+                 "generation_id": "early-gen-1"}]}, fh)
+        with open(os.path.join(self.dir, "early_booking.json"),
+                  "w") as fh:
+            json.dump({"slips": {"overnight": {
+                "code": "ABC123", "verified": False}}}, fh)
+        inputs = freeze_call.assemble_freeze_inputs(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01")
+        self.assertEqual(len(inputs["early_carried"]), 1)
+
+    def test_19_early_crash_shapes_refuse_by_name(self):
+        with open(os.path.join(self.dir, "early_codes.json"),
+                  "w") as fh:
+            json.dump({"generation_id": "early-gen-1", "slips": [
+                "forged",
+                {"category": ["x"], "code": "ABC123",
+                 "status": "booked",
+                 "generation_id": "early-gen-1"}]}, fh)
+        with open(os.path.join(self.dir, "early_booking.json"),
+                  "w") as fh:
+            json.dump({"slips": {"overnight": "forged"}}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_20_supersedes_bad_hash_refuses(self):
+        with open(os.path.join(
+                self.dir, "withheld_%s.json" % DATE), "w") as fh:
+            json.dump({"generation_id": "old-gen",
+                       "status": "withheld", "fixed": False,
+                       "run_date": DATE, "page_sha256": "zz"}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
 
 
 if __name__ == "__main__":
