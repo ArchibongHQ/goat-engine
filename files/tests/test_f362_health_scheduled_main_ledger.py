@@ -61,6 +61,14 @@ class Fixture(unittest.TestCase):
             delivery_ledger.record_channel_delivery(
                 self.ledger, DATE, "telegram:111", artifact, "msg",
                 source_file=os.path.join(self.run, src))
+        for artifact, src in (
+                ("codes_text", "codes.json"),
+                ("report", "report.html"),
+                ("all_fixtures", f"all_fixtures_{DATE}.html")):
+            delivery_ledger.record_channel_delivery(
+                self.ledger, DATE, "dashboard:primary", artifact,
+                "dashboard readback", source_file=os.path.join(
+                    self.run, src), generation="test-gen")
         self.crons = os.path.join(root, "runonce")
         os.makedirs(self.crons)
         for name, hhmm in (("goat-board-whatsapp", "06:10:00"),

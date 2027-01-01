@@ -117,7 +117,9 @@ class TestHealthScheduledWhatsapp(unittest.TestCase):
         _write(ledger, {"version": 1, "entries": {}, "notices": []})
         for artifact in ("codes_text", "report", "all_fixtures"):
             delivery_ledger.record_channel_delivery(
-                ledger, DATE, "telegram:111", artifact, "msg id")
+                ledger, DATE, "telegram:111", artifact, "msg id",
+                content=delivery_ledger.proof_for_text(
+                    "telegram " + artifact))
         crons = os.path.join(root, "runonce")
         os.makedirs(crons)
         for name, hhmm in (("goat-board-whatsapp", "06:10:00"),
