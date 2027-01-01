@@ -29,6 +29,7 @@ counts or faults instead of silent passes.
 """
 import hashlib
 import json
+import math
 
 SCHEMA = "all-issues-arbiter-fresh-census-v2"
 CLOSED_EXCEPTIONS = ("signed_final_lottery_fence_exception",)
@@ -513,7 +514,9 @@ def _row_identity_mismatches(row):
     claim_count = claim_count if isinstance(claim_count, int) \
         and not isinstance(claim_count, bool) else -1
     variants = row.get("variant_identities")
-    variants = variants if isinstance(variants, list) else []
+    if not isinstance(variants, list):
+        out.append("variant_identities:%s" % event_id)
+        variants = []
     if row.get("exact_covered"):
         if not claiming or claim_count < 1 \
                 or not str(row.get("market") or "").strip() \
@@ -607,7 +610,10 @@ def recount_census(document, signed_finals=None, slips=None):
         mismatches.append("counts")
     else:
         for key, value in counts.items():
-            if stated.get(key) != value:
+            stated_value = stated.get(key)
+            if not isinstance(stated_value, int) \
+                    or isinstance(stated_value, bool) \
+                    or stated_value != value:
                 mismatches.append(key)
     for row in rows:
         if isinstance(row, dict) and row.get("exception") \
@@ -625,7 +631,7 @@ def recount_census(document, signed_finals=None, slips=None):
                 continue
             for field in ("event_id", "identity_hash",
                           "claiming_categories", "exact_claim_count",
-                          "exact_covered"):
+                          "covered", "exact_covered"):
                 if recorded.get(field) != expected.get(field):
                     mismatches.append("%s:%s" % (
                         field, expected.get("event_id") or ""))
@@ -757,8 +763,14 @@ def _d37_recomputes(row, final):
             or not isinstance(probability, (int, float)) \
             or isinstance(probability, bool) \
             or not isinstance(lb_ev, (int, float)) \
-            or isinstance(lb_ev, bool):
+            or isinstance(lb_ev, bool) \
+            or not all(math.isfinite(float(v))
+                       for v in (odds, probability, lb_ev)) \
+            or odds <= 1.0 or not 0.0 <= probability <= 1.0:
         return False
+    fence_inputs = {key: final[key] for key in (
+        "lb_basis", "p_push", "p_push_pct", "thin_data",
+        "lb_chance", "lb_sd") if key in final}
     verdict = {
         "eventId": row.get("event_id"),
         "market": final.get("market") or row.get("market"),
@@ -770,6 +782,7 @@ def _d37_recomputes(row, final):
         "confidence": probability * 100.0,
         "lb_ev": lb_ev,
         "lower_bound_ev": lb_ev,
+        **fence_inputs,
         "arbiter_final": True,
         "arbiter": {"final_pick": {
             "event_id": row.get("event_id"),
@@ -781,6 +794,7 @@ def _d37_recomputes(row, final):
             "probability": probability,
             "odds": odds,
             "lower_bound_ev": lb_ev,
+            **fence_inputs,
         }},
     }
     try:
@@ -843,10 +857,14 @@ def fresh_census_result_reasons(result,
                 disagreement = alias_disagreement(source)
                 if disagreement:
                     add(disagreement)
-            event_id = str(fixture.get("event_id")
-                           or fixture.get("eventId")
-                           or final.get("event_id")
+            fixture_id = str(fixture.get("event_id")
+                             or fixture.get("eventId") or "").strip()
+            final_id = str(final.get("event_id")
                            or final.get("eventId") or "").strip()
+            if fixture_id and final_id and fixture_id != final_id:
+                add("event_identity_disagreement:%s,%s"
+                    % (fixture_id, final_id))
+            event_id = fixture_id or final_id
             if event_id:
                 all_finals.append(dict(final, event_id=event_id))
                 finals_by_id.setdefault(event_id, final)
@@ -883,32 +901,56 @@ def fresh_census_result_reasons(result,
         for event_id in skipped_buffer:
             if event_id not in buffer_proof:
                 add("skipped_exclusion_unproven:%s" % event_id)
-        # No bet skips prove against applied verdicts when the
-        # record carries them, else against the producer proof
-        # stamped in the census and bound by its hash.
-        applied = result.get("applied") or result.get("verdicts")
-        if isinstance(applied, list) and applied:
-            verdicts = {}
+        # No bet skips prove against a source outside the
+        # census: the applied verdicts travelling in the
+        # record, hash bound below, or the reconciliation
+        # choice to selection exclusions beside the signed
+        # selection list. The census self proof never stands
+        # alone, and removing the verdicts source fails
+        # closed instead of selecting a weaker proof.
+        applied = None
+        for key in ("applied", "verdicts", "applied_verdicts"):
+            if isinstance(result.get(key), list):
+                applied = result[key]
+                break
+        if rows and applied is None:
+            add("census_source_missing")
+        verdicts = {}
+        if applied is not None:
+            seen_applied = set()
             for row in applied:
-                if isinstance(row, dict):
-                    verdicts[_event_id(row)] = row.get("verdict")
-            for event_id in skipped_no_bet:
-                if verdicts.get(event_id) in (None, "SELECTION"):
-                    add("skipped_exclusion_unproven:%s" % event_id)
+                if not isinstance(row, dict):
+                    continue
+                disagreement = alias_disagreement(row)
+                if disagreement:
+                    add(disagreement)
+                applied_id = _event_id(row)
+                if applied_id in seen_applied:
+                    add("duplicate_applied_row:%s" % applied_id)
+                seen_applied.add(applied_id)
+                verdicts.setdefault(applied_id, row)
             hashes = census.get("artefact_hashes") or {}
             if hashes.get("verdicts") != artefact_hash(applied):
                 add("census_recount_mismatch:artefact_hashes:verdicts")
-        else:
-            proof = census.get("skipped_no_bet_proof")
-            proven = {}
-            if isinstance(proof, list):
-                for entry in proof:
-                    if isinstance(entry, dict):
-                        proven[str(entry.get("event_id") or "")] = \
-                            entry.get("verdict")
-            for event_id in skipped_no_bet:
-                if proven.get(event_id) in (None, "SELECTION"):
+        reconciliation = result.get("reconciliation")
+        reconciliation = reconciliation \
+            if isinstance(reconciliation, dict) else {}
+        exclusions = {}
+        for entry in reconciliation.get(
+                "choice_to_selection_exclusions") or []:
+            if isinstance(entry, dict) and entry.get("event_id"):
+                exclusions[str(entry["event_id"])] = str(
+                    entry.get("reason") or "")
+        signed_ids = {str(x) for x in reconciliation.get(
+            "signed_selection_event_ids") or []}
+        for event_id in skipped_no_bet:
+            applied_row = verdicts.get(event_id)
+            if applied_row is not None:
+                if applied_row.get("verdict") in (None, "SELECTION"):
                     add("skipped_exclusion_unproven:%s" % event_id)
+            elif event_id in signed_ids \
+                    or "No bet" not in exclusions.get(event_id, ""):
+                add("skipped_exclusion_unproven:%s" % event_id)
         skipped = set(skipped_no_bet) | set(skipped_buffer)
         finals = [f for f in all_finals
                   if f["event_id"] not in skipped]
@@ -917,10 +959,66 @@ def fresh_census_result_reasons(result,
                 or not isinstance(slips.get("categories"), dict):
             add("census_source_missing")
         else:
+            for _claim, leg in _slip_legs(slips):
+                disagreement = alias_disagreement(leg)
+                if disagreement:
+                    add(disagreement)
             check = recount_census(census, signed_finals=finals,
                                    slips=slips)
             for mismatch in check["mismatches"]:
                 add("census_recount_mismatch:%s" % mismatch)
+            # Producer judgement flags rederive from the record
+            # sources, never stand self attested at the gate.
+            population = reconciliation.get("category_population")
+            population = population \
+                if isinstance(population, dict) else {}
+            synthetic_ids = {str(x) for x in population.get(
+                "synthetic_only_event_ids") or []}
+            derived = derive_rows(finals, slips)
+            for row, expected, final in zip(rows, derived, finals):
+                if not isinstance(row, dict):
+                    continue
+                event_id = row.get("event_id")
+                signed_fields = (
+                    isinstance(final.get("chosen_engine"), str)
+                    and bool(final["chosen_engine"].strip())
+                    and isinstance(final.get("market"), str)
+                    and bool(final["market"].strip())
+                    and isinstance(final.get("outcome"), str)
+                    and bool(final["outcome"].strip())
+                    and isinstance(final.get("odds"), (int, float))
+                    and not isinstance(final.get("odds"), bool))
+                valid_exception = row.get("exception") \
+                    in CLOSED_EXCEPTIONS
+                synthetic = bool(
+                    event_id in synthetic_ids
+                    or (expected["covered"]
+                        and not expected["exact_covered"]
+                        and not valid_exception))
+                if valid_exception:
+                    synthetic = False
+                exclusion = str((verdicts.get(event_id) or {}).get(
+                    "exclusion_reason") or "").lower()
+                expected_flags = {
+                    "unstamped": not signed_fields,
+                    "mismatched": bool(
+                        finals_by_id.get(event_id) is not None
+                        and str(finals_by_id[event_id].get(
+                            "event_id")
+                            or finals_by_id[event_id].get(
+                                "eventId") or "").strip()
+                        not in ("", event_id)),
+                    "synthetic_only": synthetic,
+                    "no_lawful_home": bool(
+                        not expected["covered"] and any(
+                            marker in exclusion for marker in (
+                                "market gone", "kickoff", "buffer",
+                                "no lawful home", "kicked off"))),
+                }
+                for flag, expected_value in expected_flags.items():
+                    if row.get(flag) is not expected_value:
+                        add("census_recount_mismatch:%s:%s"
+                            % (flag, event_id))
         # D37 exception rows recompute from the final itself.
         for row in rows:
             if not isinstance(row, dict) \

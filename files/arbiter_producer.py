@@ -4587,8 +4587,13 @@ def fresh_census_from_result(result, applied=None, now=None,
     import arbiter_census_recount as acr
     result = result if isinstance(result, dict) else {}
     if applied is None:
-        applied = result.get("applied") or result.get("verdicts") or []
+        applied = (result.get("applied") or result.get("verdicts")
+                   or result.get("applied_verdicts") or [])
     applied = applied if isinstance(applied, (list, tuple)) else []
+    # The applied verdicts travel in the persisted record so
+    # the gate can hash bind the verdicts artefact and prove
+    # No bet skips from a source outside the census itself.
+    result["applied_verdicts"] = list(applied)
     identity_reasons = []
     applied_counts = {}
     applied_by_id = {}

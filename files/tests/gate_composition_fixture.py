@@ -259,6 +259,7 @@ def _finish_gate_composition(run_dir, verdicts_doc, slips_doc):
         },
         "fixtures": passing_fixtures(),
         "repository_slips": census_slips(),
+        "applied_verdicts": [],
         "arbiter_fresh_census": fresh_census_doc(),
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,

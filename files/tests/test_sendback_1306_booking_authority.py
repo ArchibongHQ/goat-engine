@@ -79,6 +79,7 @@ def result_for(census, fixtures="valid"):
         "generation_id": "fixture-board-gen-20261225-1",
         "arbiter_fresh_census": fresh_census_doc(),
         "repository_slips": census_slips(),
+        "applied_verdicts": [],
         "final_picks": [{"event_id": "sr:match:1"}],
     }
     if fixtures is not None:

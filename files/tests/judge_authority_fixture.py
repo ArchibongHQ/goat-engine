@@ -81,6 +81,7 @@ def passing_authority_fields(generation_id="fixture-board-gen-20261225-1"):
         "judge_contract": {"judge_present_class_census": census},
         "fixtures": passing_fixtures(),
         "repository_slips": census_slips(),
+        "applied_verdicts": [],
         "arbiter_fresh_census": fresh_census_doc(generation_id=generation_id),
     }
 

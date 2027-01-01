@@ -385,6 +385,66 @@ class ReviewBlockTests(unittest.TestCase):
         self.assertTrue(any(r.startswith("exception_unproven")
                             for r in reasons), reasons)
 
+    def test_gate_no_bet_self_proof_forgery_refuses(self):
+        result = producer_result()
+        census = producer.fresh_census_from_result(
+            result, applied=copy.deepcopy(APPLIED))
+        forged = copy.deepcopy(census)
+        forged["rows"] = []
+        forged["counts"] = {key: 0 for key in forged["counts"]}
+        forged["skipped_no_bet_event_ids"] = [EVENT]
+        forged["skipped_no_bet_finals"] = 1
+        forged["skipped_no_bet_proof"] = [
+            {"event_id": EVENT, "verdict": "NO_BET"}]
+        forged["artefact_hashes"]["verdicts"] = \
+            "sha256:" + "0" * 64
+        forged["artefact_hashes"]["signed_finals"] = \
+            acr.artefact_hash([])
+        forged["census_hash"] = acr.census_hash(forged)
+        result["arbiter_fresh_census"] = forged
+        result["generation_id"] = "2027-01-01-main-test"
+        reasons = acr.fresh_census_result_reasons(result)
+        self.assertTrue(reasons)
+        self.assertTrue(any(
+            "skipped_exclusion_unproven" in r
+            or "artefact_hashes:verdicts" in r for r in reasons),
+            reasons)
+
+    def test_gate_push_market_lawful_d37_exception_passes(self):
+        final = {"event_id": EVENT, "market": "Draw No Bet",
+                 "specifier": "", "outcome": "Home",
+                 "odds": 3.0, "probability": 0.60,
+                 "lower_bound_ev": -0.40, "lb_basis": "legacy",
+                 "p_push": 0.10, "chosen_engine": "goat"}
+        row = census_row(
+            market="Draw No Bet", specifier="", outcome="Home",
+            covered=False, exact_covered=False,
+            claiming_categories=[], exact_claim_count=0,
+            exception={
+                "exception_code":
+                    "signed_final_lottery_fence_exception",
+                "event_id": EVENT,
+                "exact_identity": {
+                    "event_id": EVENT, "market": "Draw No Bet",
+                    "specifier": "", "outcome": "Home"},
+                "reasons": ["lottery_odds_out_of_band"]})
+        slips = {"categories": {}}
+        hashes = {
+            "verdicts": acr.artefact_hash([]),
+            "slips": acr.slips_artefact_hash(slips),
+            "signed_finals": acr.artefact_hash([final])}
+        census = acr.fresh_census(
+            [row], "2027-01-01-main-test", hashes, True, True)
+        result = {
+            "generation_id": "2027-01-01-main-test",
+            "fixtures": [{"event_id": EVENT,
+                          "final_pick": final}],
+            "repository_slips": slips,
+            "applied_verdicts": [],
+            "arbiter_fresh_census": census}
+        self.assertEqual(
+            acr.fresh_census_result_reasons(result), [])
+
 
 if __name__ == "__main__":
     unittest.main()
