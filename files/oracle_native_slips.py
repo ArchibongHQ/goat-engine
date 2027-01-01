@@ -504,6 +504,26 @@ def _identity(legs):
     return frozenset(one(leg) for leg in legs)
 
 
+def _scoreless_concept(compact):
+    """Scoreless direction by concept, not spelling list.
+
+    A zero word joined to all, draw, score or goal, an empty
+    word joined to score or draw either way, a negated scorer,
+    or failing to score all name the same banned direction
+    whatever synonym spells it. Lawful NoDraw and DrawNoBet
+    carry no zero, empty or scorer concept and pass.
+    """
+    zero = r"(?:nil|zero|nought|0+)"
+    return bool(re.search(
+        zero + r"(?:all|draw|scores?|goals?)"
+        r"|all" + zero
+        + r"|(?:blank|empty|void)(?:scores?|draw|goals?)"
+        r"|(?:scores?|draw)(?:blank|empty|void)"
+        r"|(?:no|none|neither|nobody|noone)"
+        r"(?:team|side|one)?(?:scores?|scored|goals?)"
+        r"|fails?(?:ed)?toscore", compact))
+
+
 def _banned_text(text):
     """Banned direction named in one field on its own words."""
     low = " " + str(text).lower().replace("|", " ") + " "
@@ -522,6 +542,8 @@ def _banned_text(text):
     # Joined spellings judge the same as spaced ones, so
     # removing every separator cannot change the verdict.
     compact = "".join(tokens)
+    if _scoreless_concept(compact):
+        return True
     if any(name in compact for name in (
             "bttsno", "bttsng", "bttsang", "bttsanng",
             "ggno", "ggng", "ggang", "gganng",
@@ -567,6 +589,8 @@ def _banned_text(text):
     # Removing a club name, the word underdog or a lawful
     # complement must not join the pieces left behind into a
     # banned spelling that was never judged as a whole.
+    if _scoreless_concept(probe):
+        return True
     if any(name in probe for name in (
             "bttsno", "bttsng", "bttsang", "bttsanng",
             "ggno", "ggng", "ggang", "gganng",
