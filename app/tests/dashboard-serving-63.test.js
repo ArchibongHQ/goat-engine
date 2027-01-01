@@ -802,3 +802,48 @@ test('51 featured contradictory state strips code', () => {
       state: 'LOCKED', code: 'TESTON', legs: 3 }] } });
   assert.ok(!JSON.stringify(clean.featured12).includes('TESTON'));
 });
+
+test('52 mixed case and source scrubbed feed', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    source: 'codes teston', slips: [],
+    fixtures: [{ eventId: 'sr:1', home: 'note TeStOn here', away: 'B',
+      rationale: 'note TeStOn here', labels: ['note TeStOn here'] }],
+    counts: {} }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('53 punctuation and reverse phrasing scrubbed', () => {
+  for (const text of ['code - teston', 'code, teston', 'code (teston)',
+    'code/teston', 'teston as the code']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+  }
+});
+
+test('54 featured alias marker and state variants fence', () => {
+  for (const extra of [{ aliasTarget: 'single_pick' },
+    { state: 'ALIAS', aliasOf: 'single_pick' },
+    { state: 'lawful-empty' }, { state: 'named-exception' }]) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      featured12: { slips: [
+        { key: 'single_pick', status: 'BOOKED', code: 'ABC123', legs: 3 },
+        { key: 'singles_basket', status: 'BOOKED', code: 'TESTON',
+          legs: 3, ...extra }] } });
+    assert.ok(!JSON.stringify(clean.featured12).includes('TESTON'),
+      JSON.stringify(extra));
+  }
+});
+
+test('55 codes list alias marker retained fenced leg tuples scrubbed', () => {
+  const doc = codes63();
+  doc.codes[13] = { ...doc.codes[13], status: 'booked',
+    aliasTarget: doc.codes[12].category, code: 'TESTON' };
+  doc.slips[1] = { ...doc.slips[1],
+    legs: [{ market: 'codes teston', specifier: 'note TeStOn',
+      outcome: 'code - teston' }] };
+  const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
+  assert.ok(!JSON.stringify(clean.codes.codes[13]).includes('TESTON'));
+  assert.ok(!/teston/i.test(JSON.stringify(clean.codes.slips)));
+});

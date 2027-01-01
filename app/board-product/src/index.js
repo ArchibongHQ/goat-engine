@@ -441,8 +441,8 @@ export const snapshotRows = (value, max = 2000) => {
   } catch { return out; }
   return out;
 };
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|\s*[:="']\s*|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}\s+(?:is|was)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}\s+(?:is|was|as)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
 const mixedCodeToken = (t) => typeof t === 'string'
   && t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
     /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
@@ -848,10 +848,14 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
     }
     const statusRaw = readField(slip, 'status');
-    const stateRaw = typeof readField(slip, 'state') === 'string'
-      ? readField(slip, 'state').trim().toUpperCase() : null;
-    const claimed = ['LOCKED', 'EMPTY', 'UNAVAILABLE'].includes(stateRaw)
-      ? stateRaw
+    const stateNorm = normaliseRowState(readField(slip, 'state'));
+    const featuredAlias = readField(slip, 'aliasOf')
+      ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget')
+      ?? readField(slip, 'alias_target');
+    const claimed = featuredAlias || stateNorm === 'alias' ? 'ALIAS'
+      : stateNorm === 'locked' ? 'LOCKED'
+      : stateNorm === 'named-exception' ? 'UNAVAILABLE'
+      : ['lawful-empty', 'empty'].includes(stateNorm) ? 'EMPTY'
       : FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
@@ -988,11 +992,11 @@ function cleanLegTuples(legs) {
     return {
       eventId: boundId(readField(leg, 'eventId')
         ?? readField(leg, 'event_id') ?? readField(leg, 'fixtureId')),
-      market: boundText(readField(leg, 'market')
+      market: scrubbedText(readField(leg, 'market')
         ?? readField(leg, 'market_name'), 120),
       specifier: Number.isFinite(specifier) ? specifier
-        : boundText(specifier, 60),
-      outcome: boundText(readField(leg, 'outcome')
+        : scrubbedText(specifier, 60),
+      outcome: scrubbedText(readField(leg, 'outcome')
         ?? readField(leg, 'selection'), 120),
       confidencePct: (() => {
         const value = readField(leg, 'confidencePct');
@@ -1063,8 +1067,12 @@ function cleanCodesDoc(doc) {
     codes = snapshotRows(rawCodes, 63).map((entry, i) => {
       const def = i < 12 && rawCodes.length === 63
         ? null : resolve51(entry);
-      const state = normaliseRowState(readField(entry, 'status')
-        ?? readField(entry, 'state'));
+      const entryAlias = readField(entry, 'aliasOf')
+        ?? readField(entry, 'alias_of') ?? readField(entry, 'aliasTarget')
+        ?? readField(entry, 'alias_target');
+      const state = entryAlias ? 'alias'
+        : normaliseRowState(readField(entry, 'status')
+          ?? readField(entry, 'state'));
       const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
         .includes(state) || readField(entry, 'category') === 'feeling_lucky_whatsapp'
         || (rawCodes.length === 63 && i === 11);
@@ -1083,10 +1091,7 @@ function cleanCodesDoc(doc) {
         legs: codeless || downgraded ? 0
           : boundLegs(readField(entry, 'legs')),
         ...(state === 'alias' && !codeless && validCode
-          ? { aliasOf: safeCategory(readField(entry, 'aliasOf')
-              ?? readField(entry, 'alias_of'))
-              ?? boundId(readField(entry, 'aliasOf')
-              ?? readField(entry, 'alias_of')) } : {}),
+          ? { aliasOf: safeCategory(entryAlias) ?? boundId(entryAlias) } : {}),
       };
     });
     codes = fenceAliases(codes.map((c) => ({ ...c,

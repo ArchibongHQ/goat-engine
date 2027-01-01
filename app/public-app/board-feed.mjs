@@ -502,7 +502,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
         ?? field(entryById.get(category), 'status')
         ?? (code ? 'booked' : 'empty'),
       aliasOf: field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target')
-        ?? field(entryById.get(category), 'aliasOf'),
+        ?? field(entryById.get(category), 'aliasOf') ?? field(entryById.get(category), 'alias_of') ?? field(entryById.get(category), 'aliasTarget') ?? field(entryById.get(category), 'alias_target'),
       shortfall: code ? clean(field(slip, 'shortfall') || null)
         : ((field(slip, 'code') || codeById.get(category))
           ? INVALID_CODE_LABEL
@@ -818,7 +818,11 @@ const codeShapedText = (value) =>
     && (/[0-9]/.test(t) || t === t.toUpperCase()));
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
-  && !scriptScheme(value) && !codeShapedText(value) && !codePhrasing(value) ? value : null;
+  && !scriptScheme(value) && !codeShapedText(value) && !codePhrasing(value)
+  && !value.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase())
+  ? value : null;
 // Exact shape researchCoverage generates: three named fields, each
 // present or not publicly available, fixed closing sentence.
 const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
@@ -921,8 +925,8 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|\s*[:="']\s*|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}\s+(?:is|was)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}\s+(?:is|was|as)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)
   && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
@@ -1014,7 +1018,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // Lane 4922: same shared timestamp bound as every other
     // served path, so bidi or newline text reads null here.
     generatedAt: boundTimestamp(field(safe, 'generatedAt')),
-    source: boundText(field(safe, 'source'), null),
+    source: scrubFeedText(boundText(field(safe, 'source'), null)),
     slips: boardSlips, fixtures: boardFixtures, counts,
     coverage: cleanCoverage(field(safe, 'coverage'), boardFixtures),
     synthetic: field(safe, 'synthetic') === true,
@@ -1033,7 +1037,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     freeTrialClaim: cleanFreeTrialClaim(field(safe, 'freeTrialClaim')),
     bundleSequence: Number.isInteger(field(safe, 'bundleSequence'))
       ? field(safe, 'bundleSequence') : null,
-    bundleKeyId: boundText(field(safe, 'bundleKeyId'), null),
+    bundleKeyId: scrubFeedText(boundText(field(safe, 'bundleKeyId'), null)),
     featured12: cleanFeatured12(field(safe, 'featured12')),
   };
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
