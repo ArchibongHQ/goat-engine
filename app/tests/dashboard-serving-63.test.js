@@ -1997,3 +1997,24 @@ test('127 six filler masked alone lookalike', () => {
       market: 'xxxxxxLUC', rationale: 'xxxxxxKY' }] });
   assert.ok(!JSON.stringify(identity.selections).includes('xxxxxxFEEL'));
 });
+
+test('128 suffix varied five filler lookalikes', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'Axxxxxx', away: 'BCxxxxxx',
+      market: '12xxxxxx', rationale: '3xxxxxx' },
+    { home: 'abcdefA', away: 'ghijklBC', market: 'mnopqr12',
+      rationale: 'stuvwx3' },
+    { home: 'xxxxxA', away: 'xxxxxBC', market: 'xxxxx12',
+      rationale: 'xxxxx3' },
+    { home: '\u0391\u0392C123', away: '\u0391BC\uFF11\uFF12\uFF13',
+      market: '\uFF21\uFF22\uFF23\uFF11\uFF12\uFF13',
+      rationale: 'Chelsea form' }] });
+  const text = JSON.stringify(clean.selections);
+  assert.ok(!text.includes('BCxxxxxx'));
+  assert.ok(!text.includes('ghijklBC'));
+  assert.ok(!text.includes('xxxxxBC'));
+  assert.ok(!text.includes('\u0391\u0392C123'));
+  assert.ok(!text.includes('\uFF21\uFF22\uFF23'));
+});

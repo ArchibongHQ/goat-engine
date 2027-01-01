@@ -453,9 +453,16 @@ export const snapshotRows = (value, max = 2000) => {
 const CONFUSABLE = { '\u0410': 'A', '\u0412': 'B',
   '\u0421': 'C', '\u0415': 'E', '\u041d': 'H', '\u041a': 'K',
   '\u041c': 'M', '\u041e': 'O', '\u0420': 'P', '\u0422': 'T',
-  '\u0425': 'X' };
+  '\u0425': 'X', '\u0391': 'A', '\u0392': 'B',
+  '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H',
+  '\u0399': 'I', '\u039a': 'K', '\u039c': 'M',
+  '\u039d': 'N', '\u039f': 'O', '\u03a1': 'P',
+  '\u03a4': 'T', '\u03a7': 'X', '\u0555': 'O',
+  '\u0585': 'O', '\u0561': 'A', '\u0578': 'N',
+  '\u057d': 'S', '\u057f': 'T', '\u0581': 'C' };
 export const squashConfusable = (v) => typeof v === 'string'
-  ? [...v.toUpperCase()].map((c) => CONFUSABLE[c] ?? c)
+  ? [...v.normalize('NFKD').toUpperCase()]
+    .map((c) => CONFUSABLE[c] ?? c)
     .join('').replace(/[^A-Z0-9]/g, '') : '';
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
@@ -516,7 +523,8 @@ export const splitTargetContributors = (texts, targets) => {
           if ((chunk.length > 1 || sq.length <= 4
             || from >= 6 || sq.length - (from + chunk.length) >= 6)
             && !(chunk.length === 1 && from < 2
-              && sq.length > 4)
+              && sq.length > 4
+              && !(from === 0 && sq.length - 1 >= 6))
             || (sq.length >= 10 && from > 2
               && from + chunk.length < sq.length - 2)) {
             occ.push({ at, len: chunk.length, owner: i,
@@ -590,7 +598,15 @@ export const splitTargetContributors = (texts, targets) => {
         : sq.slice(o.to);
       const repeatedFiller = filler.length >= 4
         && [...filler].every((c) => c === filler[0]);
-      return repeatedFiller
+      const edgePadded = filler.length >= 4
+        && used.filter((u) => {
+          const usq = squashed[u.owner];
+          const uf = u.from > 0 ? usq.slice(0, u.from)
+            : usq.slice(u.to);
+          return uf.length >= 4
+            && (u.from === 0 || u.to === usq.length);
+        }).length >= 3;
+      return repeatedFiller || edgePadded
       || sq.length <= o.len + 4
       || (o.len === 1 && o.from >= 2 && squashed[o.owner].length >= 7
         && used.every((u) => u === o
