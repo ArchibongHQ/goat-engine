@@ -7325,6 +7325,23 @@ def main(argv=None):
                    for s in (story_data.get("verdicts") or [])
                    if isinstance(s, dict) and s.get("eventId")}
     events = load("events.json")
+    # DF-1 (19 Dec 2026): price the 12 score-matrix market names from
+    # the stored lambdas and append them record-only to the batch
+    # candidate files, so the census and candidate log below count
+    # markets the engine genuinely priced. Verdicts already exist at
+    # this point and every added row is in_set/eligible False, so
+    # selection, slips and booking cannot change. Fail-open: a pricing
+    # failure leaves the census honestly lower, never blocks the board.
+    try:
+        import score_matrix_pricing
+        _df1 = score_matrix_pricing.enrich_candidate_files(BASE, events)
+        print("[build_report] DF-1 score-matrix record-only rows "
+              "added: %d (fixtures without lambdas: %d)"
+              % (_df1["added"], _df1["fixtures_without_lambdas"]))
+    except Exception as exc:  # noqa: BLE001 -- board must still build
+        print("[build_report] DF-1 score-matrix pricing unavailable "
+              "(%s: %s) -- census will read lower"
+              % (type(exc).__name__, exc), file=sys.stderr)
     msport = load("msport_comparison.json", {}) or {}
     coverage = load("coverage.json", {}) or {}
     # FIX3 Fix 5 (5 Dec 2026): the raw dropdown's new rows read ONE

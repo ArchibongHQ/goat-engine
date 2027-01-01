@@ -103,6 +103,7 @@ _R_AND_TOTALS_AND = re.compile(
 _EXACT_NAME_FAMILY = {
     "1X2": "1x2", "Draw No Bet": "draw_no_bet",
     "Double Chance": "double_chance", "GG/NG": "btts",
+    "GG/NG 2+": "gg_ng_2plus",
     "Home O/U": "team_totals", "Away O/U": "team_totals",
     "Handicap": "handicap_3way", "Goal Bounds": "goal_bounds",
     "Home Team Total Corners": "corners",
@@ -300,6 +301,8 @@ def market_grade_key(pick):
                                    or "2nd Half" in market):
         return "handicap_3way:fh" if "1st Half" in market \
             else "handicap_3way:sh"
+    if fam == "gg_ng_2plus":
+        return "btts:variant"
     if fam == "btts" and market in (
             "1st Half - GG/NG", "2nd Half - GG/NG",
             "1st/2nd Half GG/NG", "GG/NG 2+",
@@ -1198,7 +1201,10 @@ def grade_goat_pick(pick, result_row):
                     "profit_fraction": frac,
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
-        if fam == "btts":
+        if fam in ("btts", "gg_ng_2plus"):
+            if fam == "gg_ng_2plus" and market != "GG/NG 2+":
+                return _not_gradeable(
+                    "gg_ng_2plus stamp on non GG/NG 2+ market %r" % market)
             if "&" in market or "&" in outcome:
                 # A combination market stamped as plain both teams
                 # to score is mapped and evaluated, never priced as
