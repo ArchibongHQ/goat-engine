@@ -738,3 +738,67 @@ test('47 text scrub phrasing variants every surface', () => {
     assert.ok(!/teston/i.test(JSON.stringify(withheld.reason)), text);
   }
 });
+
+test('48 alias target spellings fence every surface', () => {
+  for (const field of ['aliasTarget', 'alias_target']) {
+    const slip = { category: 'three_odds', status: 'booked',
+      [field]: 'overnight', code: 'TESTON', legs: 3 };
+    assert.ok(!JSON.stringify(tierReadModel(
+      { date: '2027-01-01', status: 'published', categories: [] },
+      'free-trial', { freeTrialSlip: slip })).includes('TESTON'), field);
+    assert.ok(!JSON.stringify(boardForTier(
+      { status: 'published', date: '2027-01-01', slips: [],
+        fixtures: [], counts: {} }, 'free-trial',
+      { freeTrialSlip: slip })).includes('TESTON'), field);
+    const rows = [
+      { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 },
+      { category: 'oracle_best_40', status: 'booked', [field]: 'overnight',
+        code: 'TESTON', legs: 3 }];
+    assert.ok(!JSON.stringify(dashboard51Surface(
+      { status: 'published', categories: rows }, { tier: 'jjc' }))
+      .includes('TESTON'), field);
+    assert.ok(!JSON.stringify(tierReadModel(
+      { date: '2027-01-01', status: 'published', categories: rows }, 'jjc'))
+      .includes('TESTON'), field);
+  }
+});
+
+test('49 code phrasing scrubbed labels fixtures featured trimmer', () => {
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: [{ category: 'oracle_best_40', status: 'empty', code: null,
+      legs: 0, label: 'codes teston' },
+    { category: 'oracle_best_40', status: 'booked', code: 'ABC123',
+      legs: 3, trimmer: { suggested: true, note: 'codes teston' } }] }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(rm)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'sr:1', home: 'A', away: 'B',
+      rationale: 'codes teston' }], counts: {} }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(view.fixtures)));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+      market: 'Over 1.5', pick: 'Over', labels: ['codes teston'] }],
+    featured12: { slips: [{ key: 'single_pick', status: 'EMPTY',
+      code: null, shortfallReason: 'codes teston' }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('50 code phrasing variants scrubbed rationale note reason', () => {
+  for (const text of ['code is: teston', 'codes are teston',
+    'code is "teston"', 'teston is the code',
+    'the booking code for today is teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      note: text, slips: [], fixtures: [], counts: {} }, 'jjc');
+    assert.ok(!/teston/i.test(JSON.stringify(view.note)), text);
+  }
+});
+
+test('51 featured contradictory state strips code', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    featured12: { slips: [{ key: 'single_pick', status: 'BOOKED',
+      state: 'LOCKED', code: 'TESTON', legs: 3 }] } });
+  assert.ok(!JSON.stringify(clean.featured12).includes('TESTON'));
+});

@@ -402,8 +402,8 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
           || normaliseRowState(field(slip, 'status'))
             !== normaliseRowState(field(first, 'status'))
           || boundLegs(field(slip, 'legs')) !== boundLegs(field(first, 'legs'))
-          || (field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? null)
-            !== (field(first, 'aliasOf') ?? field(first, 'alias_of') ?? null)) {
+          || (field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target') ?? null)
+            !== (field(first, 'aliasOf') ?? field(first, 'alias_of') ?? field(first, 'aliasTarget') ?? field(first, 'alias_target') ?? null)) {
         throw new Error(`duplicate slip disagree for ${def[0]}`);
       }
     } else slipById.set(def[0], slip);
@@ -424,7 +424,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
         code: i === 11 ? null : field(entry, 'code'),
         legs: field(entry, 'legs'),
         legsCount: boundLegs(field(entry, 'legs')),
-        aliasOf: field(entry, 'aliasOf') ?? field(entry, 'alias_of'),
+        aliasOf: field(entry, 'aliasOf') ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget') ?? field(entry, 'alias_target'),
         combinedOdds: field(entry, 'combinedOdds'),
         reason: field(entry, 'reason') ?? field(entry, 'label'),
       })) };
@@ -442,8 +442,8 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
           ?? field(slip, 'state'));
         const listCode = validBookingCode(field(entry, 'code'));
         const slipCode = validBookingCode(field(slip, 'code'));
-        const listAlias = field(entry, 'aliasOf') ?? field(entry, 'alias_of');
-        const slipAlias = field(slip, 'aliasOf') ?? field(slip, 'alias_of');
+        const listAlias = field(entry, 'aliasOf') ?? field(entry, 'alias_of') ?? field(entry, 'aliasTarget') ?? field(entry, 'alias_target');
+        const slipAlias = field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target');
         const listLegs = boundLegs(field(entry, 'legs'));
         const slipLegs = boundLegs(field(slip, 'legs'));
         if ((slipState && listState && slipState !== listState)
@@ -501,7 +501,7 @@ function buildBoard(codes, verdictsDoc, dir, source, featuredRaw = null) {
       status: field(slip, 'status') ?? field(slip, 'state')
         ?? field(entryById.get(category), 'status')
         ?? (code ? 'booked' : 'empty'),
-      aliasOf: field(slip, 'aliasOf') ?? field(slip, 'alias_of')
+      aliasOf: field(slip, 'aliasOf') ?? field(slip, 'alias_of') ?? field(slip, 'aliasTarget') ?? field(slip, 'alias_target')
         ?? field(entryById.get(category), 'aliasOf'),
       shortfall: code ? clean(field(slip, 'shortfall') || null)
         : ((field(slip, 'code') || codeById.get(category))
@@ -790,7 +790,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null, board51 = []) {
               : (['empty', 'lawful-empty', 'named-exception', 'locked']
                 .includes(x.status) ? x.status : 'empty'),
             ...(x.status === 'alias' && validBookingCode(x.code)
-              ? { aliasOf: field(x, 'aliasOf') ?? field(x, 'alias_of') } : {}),
+              ? { aliasOf: field(x, 'aliasOf') ?? field(x, 'alias_of') ?? field(x, 'aliasTarget') ?? field(x, 'alias_target') } : {}),
             codeIssuedAt: field(x, 'codeIssuedAt') ?? null,
             codeExpired: field(x, 'codeExpired') === true,
             locked: false, trimmer: x.trimmer ?? null })),
@@ -818,7 +818,7 @@ const codeShapedText = (value) =>
     && (/[0-9]/.test(t) || t === t.toUpperCase()));
 const boundFeedText = (value, max = 240) => typeof value === 'string'
   && value.length <= max && !/[<>]/.test(value)
-  && !scriptScheme(value) && !codeShapedText(value) ? value : null;
+  && !scriptScheme(value) && !codeShapedText(value) && !codePhrasing(value) ? value : null;
 // Exact shape researchCoverage generates: three named fields, each
 // present or not publicly available, fixed closing sentence.
 const COVERAGE_LABEL_SHAPE = /^Research coverage: form (?:present|not publicly available), head-to-head (?:present|not publicly available), injuries (?:present|not publicly available)\. Gaps are stated, never filled in\.$/;
@@ -921,8 +921,10 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|\s*[:="']\s*|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}\s+(?:is|was)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
-  && !/\b(codes?|booking)\b[^A-Za-z0-9]{0,12}(is\s+)?[A-Za-z0-9]{6}\b/i.test(t)
+  && !codePhrasing(t)
   && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
     /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
     && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase())
@@ -1071,8 +1073,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       label: field(freeTrialSlip, 'label'),
       status: field(freeTrialSlip, 'status'),
       state: field(freeTrialSlip, 'state'),
-      aliasOf: field(freeTrialSlip, 'aliasOf')
-        ?? field(freeTrialSlip, 'alias_of'),
+      aliasOf: field(freeTrialSlip, 'aliasOf') ?? field(freeTrialSlip, 'alias_of')
+        ?? field(freeTrialSlip, 'aliasTarget') ?? field(freeTrialSlip, 'alias_target'),
       trimmer: field(freeTrialSlip, 'trimmer') } : null;
   const revealed = revealedSnap?.category === 'three_odds'
     && ![revealedSnap.status, revealedSnap.state].map(normaliseRowState)

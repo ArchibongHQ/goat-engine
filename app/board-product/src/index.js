@@ -441,10 +441,16 @@ export const snapshotRows = (value, max = 2000) => {
   } catch { return out; }
   return out;
 };
+const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using)\b|\s*[:="']\s*|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
+    || /\b[A-Za-z0-9]{6}\s+(?:is|was)\s+(?:the\s+)?(?:booking\s+)?codes?\b/i.test(t));
+const mixedCodeToken = (t) => typeof t === 'string'
+  && t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase());
 function boundLabel(value, fallback) {
   if (typeof value !== 'string') return fallback;
   const t = value.trim();
-  if (!t || t.length > 240 || codeShaped(t) || scriptScheme(t)) return fallback;
+  if (!t || t.length > 240 || codeShaped(t) || codePhrasing(t) || mixedCodeToken(t) || scriptScheme(t)) return fallback;
   return /^[\x20-\x7E]+$/.test(t) && !/[<>]/.test(t) ? t : fallback;
 }
 const readField = (row, field) => {
@@ -525,8 +531,8 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
   const stateFields = [readField(row, 'status'), readField(row, 'state')]
     .map(normaliseRowState);
-  const aliasMarker = readField(row, 'aliasOf') ?? readField(row, 'alias_of')
-    ?? readField(row, 'aliasTarget');
+  const aliasMarker = readField(row, 'aliasOf') ?? readField(row, 'alias_of') ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target')
+    ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target');
   const claimed = stateFields.includes('alias') || aliasMarker
     ? 'alias' : stateFields.find(Boolean) ?? null;
   const codeless = stateFields.some((x) =>
@@ -550,8 +556,8 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     ? (['alias', 'short'].includes(claimed) ? claimed : 'booked')
     : (['lawful-empty', 'named-exception', 'locked'].includes(claimed)
       ? claimed : 'empty');
-  const aliasRaw = readField(row, 'aliasOf') ?? readField(row, 'alias_of')
-    ?? readField(row, 'aliasTarget');
+  const aliasRaw = readField(row, 'aliasOf') ?? readField(row, 'alias_of') ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target')
+    ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_target');
   return {
     category: cat, name: boundedName, display_name: boundedName,
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
@@ -731,11 +737,8 @@ const codeToken = (value) => typeof value === 'string'
 const scrubbedText = (value, max = 1000) => {
   const t = boundText(value, max);
   if (!t || codeToken(t)) return null;
-  if (/\b(codes?|booking)\b[^A-Za-z0-9]{0,12}(is\s+)?[A-Za-z0-9]{6}\b/i.test(t)) return null;
-  const mixed = t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
-    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
-    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase());
-  return mixed ? null : t;
+  if (codePhrasing(t) || mixedCodeToken(t)) return null;
+  return t;
 };
 const boundDate = (value) => typeof value === 'string'
   && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -810,7 +813,7 @@ export const FEATURED12_DEFS = Object.freeze([
 const FEATURED_STATUSES = new Set(['ALIAS', 'LOCKED',
   'BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE']);
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
-  if (codeToken(value)) return null;
+  if (codeToken(value) || codePhrasing(value) || mixedCodeToken(value)) return null;
   const t = typeof value === 'string'
     ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
   return t ? boundText(t, max) : null;
@@ -845,7 +848,11 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
     }
     const statusRaw = readField(slip, 'status');
-    const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
+    const stateRaw = typeof readField(slip, 'state') === 'string'
+      ? readField(slip, 'state').trim().toUpperCase() : null;
+    const claimed = ['LOCKED', 'EMPTY', 'UNAVAILABLE'].includes(stateRaw)
+      ? stateRaw
+      : FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
     const rawCode = readField(slip, 'booking_code')
       ?? readField(slip, 'code');
     const code = ['BOOKED', 'SHORT_SHIPPED', 'ALIAS'].includes(claimed)
@@ -868,7 +875,7 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'shortfall')
         ?? readField(slip, 'shortfallReason')
         ?? readField(slip, 'reason') ?? readField(slip, 'label'), 240);
-    const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of');
+    const aliasRaw = readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target');
     return { key, name, status, code,
       ...(status === 'ALIAS'
         ? { aliasOf: safeCategory(aliasRaw) ?? boundId(aliasRaw) } : {}),
@@ -965,7 +972,7 @@ export function cleanSelection(selection) {
     ?? (typeof readField(selection, 'rationale') === 'string'
       && readField(selection, 'rationale').trim()
       ? 'Rationale withheld: code shaped text refused.' : ''));
-  put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l)));
+  put('labels', (boundStrings(readField(selection, 'labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)));
   return out;
 }
 export function cleanEarlyReport(report) {
@@ -1148,7 +1155,7 @@ function cleanVerdictsDoc(doc) {
       readField(v, 'confidence_market_shrunk_pct')),
     lb_ev: boundNum(readField(v, 'lb_ev')),
     thin_data: readField(v, 'thin_data') === true,
-    gate_labels: (boundStrings(readField(v, 'gate_labels')) ?? []).filter((l) => !codeToken(l)),
+    gate_labels: (boundStrings(readField(v, 'gate_labels')) ?? []).filter((l) => !codeToken(l) && !codePhrasing(l) && !mixedCodeToken(l)),
     rationale: scrubbedText(readField(v, 'rationale')),
     no_bet_reason: scrubbedText(readField(v, 'no_bet_reason')),
     story_runner_up: scrubbedText(readField(v, 'story_runner_up')),
@@ -1356,7 +1363,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
         code: i === 11 ? null : readField(entry, 'code'),
         legs: readField(entry, 'legs'),
         legsCount: boundLegs(readField(entry, 'legs')),
-        aliasOf: readField(entry, 'aliasOf') ?? readField(entry, 'alias_of'),
+        aliasOf: readField(entry, 'aliasOf') ?? readField(entry, 'alias_of') ?? readField(entry, 'aliasTarget') ?? readField(entry, 'alias_target'),
         combinedOdds: readField(entry, 'combinedOdds')
           ?? readField(entry, 'combined_odds'),
         reason: readField(entry, 'reason') ?? readField(entry, 'label'),
@@ -1425,8 +1432,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       status: readField(slip, 'status') ?? readField(slip, 'state')
         ?? readField(entry, 'status') ?? readField(entry, 'state')
         ?? (rawCode ? 'booked' : 'empty'),
-      aliasOf: readField(slip, 'aliasOf') ?? readField(slip, 'alias_of')
-        ?? readField(entry, 'aliasOf') ?? readField(entry, 'alias_of'),
+      aliasOf: readField(slip, 'aliasOf') ?? readField(slip, 'alias_of') ?? readField(slip, 'aliasTarget') ?? readField(slip, 'alias_target')
+        ?? readField(entry, 'aliasOf') ?? readField(entry, 'alias_of') ?? readField(entry, 'aliasTarget') ?? readField(entry, 'alias_target'),
       loadUrl: readField(slip, 'loadUrl'),
       load_url: readField(slip, 'load_url'),
       recordedLinks: [...recordedLinks(slip),
@@ -1550,15 +1557,15 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
-        const claimed = (readField(source, 'aliasOf')
-          ?? readField(source, 'alias_of')) ? 'alias' : claimedState;
+        const claimed = (readField(source, 'aliasOf') ?? readField(source, 'alias_of')
+          ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target')) ? 'alias' : claimedState;
         return { ...base,
           status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
           ...(claimed === 'alias'
-            ? { aliasOf: safeCategory(readField(source, 'aliasOf')
-                ?? readField(source, 'alias_of'))
-                ?? boundId(readField(source, 'aliasOf')
-                ?? readField(source, 'alias_of')) } : {}),
+            ? { aliasOf: safeCategory(readField(source, 'aliasOf') ?? readField(source, 'alias_of')
+                ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target'))
+                ?? boundId(readField(source, 'aliasOf') ?? readField(source, 'alias_of')
+                ?? readField(source, 'aliasTarget') ?? readField(source, 'alias_target')) } : {}),
           code,
           bookmaker: loadUrl ? 'SportyBet' : null, loadUrl,
           linkStatus: linkStatusFor(code, recordedLinks(source),
@@ -1810,8 +1817,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         label: readField(freeTrialSlip, 'label'),
         trimmer: readField(freeTrialSlip, 'trimmer'),
         state: readField(freeTrialSlip, 'state'),
-        aliasOf: readField(freeTrialSlip, 'aliasOf')
-          ?? readField(freeTrialSlip, 'alias_of'),
+        aliasOf: readField(freeTrialSlip, 'aliasOf') ?? readField(freeTrialSlip, 'alias_of')
+          ?? readField(freeTrialSlip, 'aliasTarget') ?? readField(freeTrialSlip, 'alias_target'),
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
     const revealed = String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld'
