@@ -892,9 +892,11 @@ def expand_singles_basket(slips):
     seen_indexes = set()
     seen_legs = set()
     for slip in slips or []:
-        if not isinstance(slip, dict) or not (
-                str(slip.get("category") or "").startswith("singles_basket")
-                or "singles basket" in str(slip.get("name") or "").lower()):
+        label = "".join(ch for ch in " ".join(
+            str(slip.get(f) or "") for f in
+            ("category", "key", "name", "display_name")).lower()
+            if ch.isalnum()) if isinstance(slip, dict) else ""
+        if not isinstance(slip, dict) or "singlesbasket" not in label:
             out.append(slip)
             continue
         inherited = [field for field in
@@ -907,7 +909,9 @@ def expand_singles_basket(slips):
         singles = slip.get("singles") or []
         legs = slip.get("legs") or [
             {**s["legs"][0],
-             "subentry_index": s.get("subentry_index") or s["legs"][0].get("subentry_index")}
+             "subentry_index": s.get("subentry_index")
+             if s.get("subentry_index") is not None
+             else s["legs"][0].get("subentry_index")}
             for s in singles if s.get("legs")]
         aggregate += len(legs)
         if aggregate > 10:
@@ -936,9 +940,10 @@ def expand_singles_basket(slips):
             if i in seen_indexes:
                 raise ValueError("adopted basket duplicate subentry index: %d" % i)
             seen_indexes.add(i)
-            leg_key = (leg.get("event_id") or leg.get("eventId"),
-                       leg.get("market"), str(leg.get("specifier") or ""),
-                       str(leg.get("outcome") or ""))
+            leg_key = (str(leg.get("event_id") or leg.get("eventId") or ""),
+                       leg.get("market") or leg.get("market_name"),
+                       str(leg.get("specifier") or ""),
+                       str(leg.get("outcome") or leg.get("selection") or ""))
             if leg_key in seen_legs:
                 raise ValueError("adopted basket duplicate leg identity")
             seen_legs.add(leg_key)

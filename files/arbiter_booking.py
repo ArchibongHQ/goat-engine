@@ -450,9 +450,11 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                               if r.get("state") == "bookable" and r.get("code")),
             verified_aliases=sum(1 for r in adopted + featured
                                  if r.get("state") == "alias" and r.get("code")),
-            featured_aliases=sum(1 for r in featured if r.get("state") == "alias"),
+            featured_aliases=sum(1 for r in featured
+                                 if r.get("state") == "alias" and r.get("code")),
             featured_exceptions=sum(1 for r in featured if r.get("state") == "named_exception"),
-            adopted_aliases=sum(1 for r in adopted if r.get("state") == "alias"),
+            adopted_aliases=sum(1 for r in adopted
+                                if r.get("state") == "alias" and r.get("code")),
             adopted_exceptions=sum(1 for r in adopted
                                    if r.get("state") == "named_exception"))
     except Exception as exc:

@@ -66,6 +66,7 @@ the corrected board — check it did not fire before forcing).
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import stat
@@ -295,15 +296,27 @@ def slip_lines(run_dir, date_str):
     lines = []
     seen_basket = False
     for raw_name in board_order(config, slips, codes):
-        name = "singles_basket" if str(raw_name).startswith("singles_basket") else raw_name
+        norm_name = re.sub(r"[^a-z0-9]", "", str(raw_name).lower())
+        name = "singles_basket" if norm_name.startswith("singlesbasket") else raw_name
         if name == "singles_basket":
             if seen_basket:
                 continue
             seen_basket = True
             entries = [e for cat, rows in by_category.items()
-                       if str(cat).startswith("singles_basket")
+                       if re.sub(r"[^a-z0-9]", "", str(cat).lower()).startswith("singlesbasket")
                        for e in rows]
-            flat = [e for e in entries if not e.get("subentries")]
+            for e in entries:
+                m = re.search(r"(\d+)$", str(e.get("category") or ""))
+                if m and e.get("subentry_index") is None:
+                    e = {**e, "subentry_index": int(m.group(1))}
+            flat = []
+            for e in entries:
+                if e.get("subentries"):
+                    continue
+                m = re.search(r"(\d+)$", str(e.get("category") or ""))
+                flat.append({**e, "subentry_index": e.get("subentry_index")
+                             or e.get("subentryIndex")
+                             or (int(m.group(1)) if m else None)})
             if flat and not any(e.get("subentries") for e in entries):
                 entries = [{"category": name, "status": "BOOKED",
                             "subentries": flat}]
@@ -331,8 +344,9 @@ def slip_lines(run_dir, date_str):
         if name == "singles_basket":
             ids = [e.get("subentry_id") for e in nested]
             codes_seen = [e.get("code") for e in nested if e.get("code")]
-            indexes = [e.get("subentry_index") for e in nested
-                       if e.get("subentry_index") is not None]
+            indexes = [e.get("subentry_index") or e.get("subentryIndex")
+                       for e in nested
+                       if (e.get("subentry_index") or e.get("subentryIndex")) is not None]
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
                     or len(indexes) != len(set(indexes)):
