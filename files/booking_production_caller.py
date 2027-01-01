@@ -67,7 +67,9 @@ import sys
 import board_generation
 import run_date
 import booking_delivery_caller as caller
+import board_emit_delivery
 import delivery_receipts
+import frozen_booking_receipt
 
 SLIPS_NAME = "slips.json"
 NATIVE_NAME = "oracle_native_categories.json"
@@ -646,7 +648,8 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                            goat_entries=None, native_entries=None,
                            journal_path=None,
                            journal_lock_held=False,
-                           signed_final_exceptions=None):
+                           signed_final_exceptions=None,
+                           freeze_inputs=None):
     """One caller replacing the --book loop and native daily.
 
     GOAT and Oracle native entries book through book_board with
@@ -724,20 +727,65 @@ def run_production_booking(run_dir, *, board_date, generation_id,
            "delivery": None, "receipt_problems": []}
     if delivery is not None and not out["refused"]:
         gate = delivery_gate(out["rows"])
+        sent = None
+        if not gate:
+            # Board owner sequence, packet order: produce the
+            # 63-row codes emit from the slips emit and booked
+            # rows, prove codes plus final report plus checklist,
+            # freeze the receipt once with the payload owner
+            # claim, then send once. Caller-supplied receipts and
+            # ledger entries are claims, never proof, and drop.
+            # No sequence proof, no freeze, no send.
+            payload = dict(delivery)
+            payload.pop("receipts", None)
+            payload.pop("ledger_entries", None)
+            try:
+                slips_doc = _load_json(run_dir, SLIPS_NAME)
+                emit_doc = slips_doc.get("emit63") \
+                    if isinstance(slips_doc, dict) else None
+                if not isinstance(emit_doc, dict):
+                    raise board_emit_delivery.EmitRefused(
+                        "slips emit63 absent; delivery refused")
+                # Adopted and native row identity equals the
+                # source key. Featured entries must carry an
+                # explicit featured12 row_id when that booking
+                # route lands; a bare shared key never guesses.
+                entry_row_id = {}
+                for entry in list(goat_entries or []) + \
+                        list(native_entries or []):
+                    if isinstance(entry, dict) \
+                            and entry.get("category"):
+                        entry_row_id.setdefault(
+                            entry["category"],
+                            entry.get("row_id")
+                            or entry["category"])
+                booked_rows = []
+                for row in out["rows"]:
+                    booked = dict(row)
+                    if not booked.get("row_id") and \
+                            booked.get("category") in entry_row_id:
+                        booked["row_id"] = entry_row_id[
+                            booked["category"]]
+                    booked_rows.append(booked)
+                board_emit_delivery.sequence_proof(
+                    run_dir, board_date=board_date,
+                    generation_id=generation_id,
+                    require_codes=False)
+                board_emit_delivery.produce_codes(
+                    run_dir, board_date=board_date,
+                    generation_id=generation_id,
+                    emit_doc=emit_doc, booked_rows=booked_rows)
+                sent = board_emit_delivery.deliver_board(
+                    run_dir, board_date=board_date,
+                    generation_id=generation_id, payload=payload,
+                    booked_rows=booked_rows)
+            except (board_emit_delivery.EmitRefused,
+                    ArtefactRefused) as exc:
+                gate = gate + [str(exc)]
         if gate:
             out["reasons"].extend(gate)
             out["delivery"] = {"refused": True, "reasons": gate}
             return out
-        delivery = dict(delivery)
-        # Caller-supplied receipts are claims, not proof; drop
-        # them. Only the actual receipt send_board_once returns
-        # is reconciled against the ledger.
-        delivery.pop("receipts", None)
-        # Caller-supplied ledger entries are claims too; drop
-        # them. The ledger is loaded from the run folder after
-        # the send, where send_board_once recorded it.
-        delivery.pop("ledger_entries", None)
-        sent = caller.send_board_once(run_dir, **delivery)
         out["delivery"] = sent
         actual = sent.get("receipt") if type(sent) is dict \
             else None

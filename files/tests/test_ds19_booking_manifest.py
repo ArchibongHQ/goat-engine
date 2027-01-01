@@ -42,7 +42,9 @@ class TestBookingManifest(unittest.TestCase):
     def test_singles_basket_expands_to_separate_codes(self):
         slip = {"name": "Singles Basket (separate codes)",
                 "category": "singles_basket",
-                "legs": [{"eventId": str(i)} for i in range(10)]}
+                "legs": [{"eventId": str(i), "market": "Over/Under",
+                          "specifier": "total=2.5", "outcome": "Over"}
+                         for i in range(10)]}
         out = BSA.expand_singles_basket([slip])
         self.assertEqual(len(out), 10)
         self.assertTrue(all(len(s["legs"]) == 1 for s in out))

@@ -17,7 +17,8 @@ test('boardFromCodes proxy slips and selections fail closed', () => {
     { date: '2026-12-28', codes: {},
       slips: hostile([{ category: 'steady_5', code: 'TEST14' }], Symbol.iterator) },
     { selections: hostile([{ fixtureId: 'ev1', pick: 'Over' }], 'slice') });
-  assert.equal(out.categories.length, 13);
+  assert.equal(out.categories.length, 51);
+  assert.equal(out.slips.length, 51);
   assert.equal(out.selections.length, 1);
 });
 

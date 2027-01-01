@@ -21,6 +21,12 @@ import arbiter_census_recount as acr
 def row(event, **over):
     base = {
         "event_id": event,
+        "market": "Over/Under",
+        "specifier": "total=1.5",
+        "outcome": "Over 1.5",
+        "claiming_categories": ["steady_5"],
+        "exact_claim_count": 1,
+        "variant_identities": [],
         "covered": True,
         "exact_covered": True,
         "unstamped": False,
@@ -32,9 +38,9 @@ def row(event, **over):
     return base
 
 
-HASHES = {"verdicts_arbiter.json": "sha256:aaa",
-          "slips_arbiter.json": "sha256:bbb",
-          "arbiter_record.json": "sha256:ccc"}
+HASHES = {"verdicts": "sha256:" + "a" * 64,
+          "slips": "sha256:" + "b" * 64,
+          "signed_finals": "sha256:" + "c" * 64}
 
 
 class LawfulCensusTests(unittest.TestCase):
@@ -58,10 +64,12 @@ class LawfulCensusTests(unittest.TestCase):
 
     def test_each_class_counted_separately(self):
         doc = acr.fresh_census(
-            [row("sr:1", covered=False, exact_covered=False),
+            [row("sr:1", covered=False, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0),
              row("sr:2", unstamped=True),
              row("sr:3", mismatched=True),
-             row("sr:4", synthetic_only=True),
+             row("sr:4", synthetic_only=True, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0),
              row("sr:5", no_lawful_home=True)],
             "gen-1", HASHES, booking_allowed=True,
             canonical_promoted=True)
@@ -106,9 +114,16 @@ class WithholdingTests(unittest.TestCase):
 class ExceptionAndRowTests(unittest.TestCase):
     def test_closed_list_exception_is_lawful(self):
         doc = acr.fresh_census(
-            [row("sr:1", exception={
+            [row("sr:1", covered=False, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0,
+                 exception={
                 "exception_code": "signed_final_lottery_fence_exception",
-                "event_id": "sr:1"})],
+                "event_id": "sr:1",
+                "exact_identity": {"event_id": "sr:1",
+                                   "market": "Over/Under",
+                                   "specifier": "total=1.5",
+                                   "outcome": "Over 1.5"},
+                "reasons": ["lottery_odds_out_of_band"]})],
             "g", HASHES, True, True)
         self.assertEqual(doc["counts"]["exceptions"], 1)
         self.assertEqual(doc["exceptions"],
@@ -133,11 +148,16 @@ class ExceptionAndRowTests(unittest.TestCase):
             "g", HASHES, True, True)
         self.assertEqual(doc["counts"]["mismatched"], 1)
 
-    def test_duplicate_and_missing_event_ids_skipped(self):
+    def test_duplicate_and_missing_event_ids_fault_named(self):
+        # Exact identity, 1 Jan 2027: duplicates stay in the
+        # denominator and fault by name, never silently skipped.
         doc = acr.fresh_census(
-            [row("sr:1"), row("sr:1"), row(""), row(None), "bad"],
-            "g", HASHES, True, True)
-        self.assertEqual(doc["counts"]["finals"], 1)
+            [row("sr:1"), row("sr:1")], "g", HASHES, True, True)
+        self.assertEqual(doc["counts"]["finals"], 2)
+        self.assertEqual(doc["counts"]["duplicate_finals"], 1)
+        self.assertTrue(doc["withheld"])
+        self.assertIn("duplicate_signed_final:sr:1x2",
+                      acr.withholding_reasons(doc))
 
 
 class RecountTests(unittest.TestCase):
@@ -269,7 +289,8 @@ class ProducerWiringTests(unittest.TestCase):
         result, _rows, _selected = self._run_build([
             ("sr:sel1", "SELECTION")])
         bad = acr.fresh_census(
-            [row("sr:sel1", covered=False, exact_covered=False)],
+            [row("sr:sel1", covered=False, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0)],
             "gen-1", HASHES, True, True)
         result["arbiter_fresh_census"] = bad
         result["booking_allowed"] = True
@@ -430,6 +451,7 @@ class D37SyntheticOnlyTests(unittest.TestCase):
     def test_recount_rejects_made_up_exception_and_tamper(self):
         doc = acr.fresh_census(
             [row("sr:1", covered=False, exact_covered=False,
+                 claiming_categories=[], exact_claim_count=0,
                  exception={"exception_code": "made_up",
                             "event_id": "sr:1"})],
             "g", HASHES, True, True)

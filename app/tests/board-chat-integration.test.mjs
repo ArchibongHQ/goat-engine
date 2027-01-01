@@ -50,8 +50,10 @@ test('verified bundle feeds chat: template answer carries picks and tier slips, 
   assert.equal(r.route, 'template');
   assert.match(r.reply, /Arsenal vs Chelsea/);
   assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
-  assert.ok(!r.reply.includes('NONSENIOR') && !r.reply.includes('TEST01'), 'shadow slip must not reach chat');
-  assert.match(r.reply, /TEST99/);
+  assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.match(r.reply, /synthetic/i);
+  assert.match(r.reply, /not bookable/i);
+  assert.ok(!r.reply.includes('TEST99'), 'Feeling Lucky code must never reach chat');
   assert.equal(calls.gemini.length, 0);
 });
 
@@ -113,24 +115,41 @@ test('tier fencing: Free Trial and unpaid and queued replies carry no codes', as
   for (const code of CODES) assert.ok(!JSON.stringify(r).includes(code));
 });
 
-test('jjc sees slips but not Feeling Lucky; obong-owo and odogwu see it', async () => {
+test('jjc and obong-owo see slips including NONSENIOR; neither sees a Feeling Lucky code', async () => {
   const { bc } = setup();
   assert.equal((await bc.handle(msg('show me today code', { tier: 'jjc' }))).route, 'queued');
   advance(61_000);
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
   assert.match(jjc.reply, /TEST40/);
-  assert.ok(!jjc.reply.includes('TEST99'));
+  assert.match(jjc.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.match(jjc.reply, /synthetic/i);
+  assert.ok(!jjc.reply.includes('TEST99'), 'Feeling Lucky code must never reach chat');
   assert.equal((await bc.handle(msg('show me today code', { tier: 'obong-owo', userId: 'u2' }))).route, 'queued');
   advance(11_000);
   const obong = await bc.handle(msg('show me today code', { tier: 'obong-owo', userId: 'u2' }));
-  assert.match(obong.reply, /TEST99/);
+  assert.match(obong.reply, /TEST40/);
+  assert.match(obong.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.match(obong.reply, /synthetic/i);
+  assert.ok(!obong.reply.includes('TEST99'), 'Feeling Lucky code must never reach chat');
 });
 
 test('model prompt carries no slip codes, and disallowed codes are scrubbed from model text', async () => {
   const prompts = [];
+  // Overnight is Odogwu only, so its code is genuinely disallowed
+  // for jjc and must be scrubbed from model text.
+  const overnightBoard = boardFromCodes({
+    ...fixture,
+    codes: { ...fixture.codes, Overnight: 'TESTON' },
+    slips: [...fixture.slips,
+      { category: 'overnight', display_name: 'Overnight', code: 'TESTON', status: 'booked', legs: 3, combined_odds: 3.1 }],
+  }, {
+    selections: board.selections,
+    feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
+  });
   const { bc } = setup({
+    envelope: envelope({ payload: overnightBoard }),
     providers: {
-      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try TEST99 today at 1.85.' }; },
+      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try TESTON today at 1.85.' }; },
       deepseek: async () => ({ ok: true, text: 'Fallback.' }),
     },
   });
@@ -138,8 +157,8 @@ test('model prompt carries no slip codes, and disallowed codes are scrubbed from
   advance(61_000);
   const r = await bc.handle(msg('Arsenal football story market leg thoughts 99 please', { tier: 'jjc' }));
   assert.equal(r.route, 'model');
-  for (const code of CODES) assert.ok(!prompts[0].includes(code), `prompt leaked ${code}`);
-  assert.ok(!r.reply.includes('TEST99'));
+  for (const code of [...CODES, 'TESTON']) assert.ok(!prompts[0].includes(code), `prompt leaked ${code}`);
+  assert.ok(!r.reply.includes('TESTON'), 'Overnight code leaked to jjc through model text');
 });
 
 test('telegram parity: same read model, same slips per tier, secret and dedupe held', async () => {

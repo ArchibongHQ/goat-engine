@@ -146,16 +146,13 @@ class OracleNativeSlipsTest(unittest.TestCase):
                            market="Team Shots on Target",
                            outcome="Over 4.5")
         verdict["bookAs"]["specifier"] = "total=4.5"
+        # Family 5, 1 Jan 2027: shots on target must not file
+        # as Stats Shots by substring accident. It is excluded
+        # by name, never silently renamed into a near market.
         chosen, excluded = native.chosen_from_arbiter_finals([verdict])
-        self.assertEqual(excluded, [])
-        self.assertEqual(chosen[0]["story"], "SHOTS")
-        self.assertEqual(chosen[0]["booking_identity"], {
-            "market_name": "Team Shots on Target",
-            "specifier": "total=4.5",
-            "selection_desc": "Over 4.5"})
-        self.assertEqual(
-            chosen[0]["key"],
-            "Team Shots on Target|total=4.5|Over 4.5")
+        self.assertEqual(chosen, [])
+        self.assertEqual(len(excluded), 1)
+        self.assertIn("shots_on_target", excluded[0]["reason"])
 
     def test_missing_booking_identity_excluded_by_name(self):
         verdict = _verdict(1, market="", outcome="")
