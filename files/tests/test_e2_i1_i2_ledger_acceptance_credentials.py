@@ -53,8 +53,10 @@ class TestNoticeDedup(unittest.TestCase):
                                  dedupe_content={"failing": ["a"]})
             self.assertEqual(n["artifact"], "withheld.html")
             parts = n["business_id"].split("|")
+            # Business identity uses the canonical withheld class,
+            # so spelling variants deduplicate to one notice.
             self.assertEqual(parts[:3], ["2026-12-11", "chat",
-                                         "withheld.html"])
+                                         "withheld"])
             self.assertEqual(len(parts[3]), 64)
             # Same stable content, new timestamp in file: still dedupes.
             with open(page, "w") as f:
