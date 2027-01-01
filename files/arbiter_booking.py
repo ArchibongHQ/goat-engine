@@ -99,7 +99,11 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 if idx is None:
                     idx = leg.get("subentryIndex")
                 if idx is None:
-                    idx = slip.get("subentry_index") or pos
+                    idx = slip.get("subentry_index")
+                    if idx is None:
+                        idx = slip.get("subentryIndex")
+                    if idx is None:
+                        idx = pos
                 if isinstance(idx, bool) or not isinstance(idx, int) \
                         or idx < 1 or idx > 10:
                     return _refuse("adopted_basket_index_invalid_zero_codes")
@@ -155,7 +159,8 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             bound_leg = dict(leg)
             bound_leg["_subentry_index"] = leg.get("subentry_index") \
                 or leg.get("subentryIndex") \
-                or slip.get("subentry_index") or leg_index
+                or slip.get("subentry_index") or slip.get("subentryIndex") \
+                or leg_index
             bound_leg["odds"] = bound_odds
             bound_leg["analysed_odds"] = analysed
             bound_leg["drift_fraction"] = drift

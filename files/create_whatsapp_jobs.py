@@ -318,7 +318,9 @@ def slip_lines(run_dir, date_str):
                                     "subentryId") if e.get(f)}
         order = ["singles_basket"] + [n for n in order
                                       if n not in basket_cats
-                                      and n not in basket_aliases
+                                      and re.sub(r"[^a-z0-9]", "", str(n).lower())
+                                      not in {re.sub(r"[^a-z0-9]", "", a.lower())
+                                              for a in basket_aliases}
                                       and "singlesbasket" not in re.sub(
                                           r"[^a-z0-9]", "", str(n).lower())]
     for raw_name in order:

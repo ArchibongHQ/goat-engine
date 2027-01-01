@@ -37,6 +37,8 @@ def subentries(row_id, legs, cap, state="bookable"):
             "%s basket cap %d exceeded: %d subentries for %s"
             % (_cap_name(row_id), cap, len(legs), row_id))
     out = []
+    seen_indexes = set()
+    seen_legs = set()
     for pos, leg in enumerate(legs, 1):
         index = leg.get("subentry_index")
         if index is None:
@@ -46,6 +48,13 @@ def subentries(row_id, legs, cap, state="bookable"):
         if isinstance(index, bool) or not isinstance(index, int) \
                 or index < 1 or index > cap:
             raise ValueError("basket subentry index invalid: %r" % (index,))
+        if index in seen_indexes:
+            raise ValueError("basket duplicate subentry index: %d" % index)
+        seen_indexes.add(index)
+        identity = leg_identity(leg)
+        if identity in seen_legs:
+            raise ValueError("basket duplicate leg identity")
+        seen_legs.add(identity)
         out.append({
             "row_id": row_id,
             "subentry_id": "%s:%02d" % (row_id, index),
