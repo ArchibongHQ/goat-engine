@@ -1494,3 +1494,42 @@ test('round17 exempt fields scanned padded lowercase honest substring', () => {
     }
   }
 });
+
+test('round18 mixed title padded strict and link refused', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const field of ['family', 'channel', 'source', 'narrative_summary',
+      'probability_label', 'motivation_signal', 'devig_method',
+      'literal_tier', 'sharp_reason']) {
+    for (const value of ['aBcDeFg', 'AbCdEfG', 'abcDEFg', 'ABCdefg',
+        'xAbcdef', 'Abcdefx', 'Abcdefg']) {
+      assert.equal(cleanFeatured12({ slips: [row({
+        legs: [leg({ [field]: value })] })] }).slips[0].code, null,
+        field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  for (const field of ['shareCode', 'share_code', 'loadUrl', 'load_url',
+      'loadURL', 'url', 'link', 'href', 'sportybet_link', 'sportyBetLink',
+      'sportybetLink', 'booking_link', 'share_url', 'booking_url']) {
+    for (const value of ['Abcdefg', 'https://x.example/Abcdefg']) {
+      assert.equal(cleanFeatured12({ slips: [row({ [field]: value })] })
+        .slips[0].code, null, field + ' ' + value);
+      assert.equal(client({ [field]: value }).includes('TEST09'), false,
+        field + ' ' + value);
+    }
+  }
+  for (const field of ['channel', 'source']) {
+    for (const value of ['Abcdefg', 'aBcDeFg']) {
+      assert.equal(client({ [field]: value }).includes('TEST09'), false,
+        field + ' ' + value);
+    }
+  }
+});

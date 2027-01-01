@@ -803,3 +803,39 @@ class ReviewRound12(unittest.TestCase):
                     row(legs=[leg(family=value)])))
                 for field in ("channel", "source"):
                     self.assertNotIn("TEST09", render(row(**{field: value})))
+
+    def test_round18_mixed_title_padded_strict_and_link(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("family", "channel", "source", "narrative_summary",
+                      "probability_label", "motivation_signal",
+                      "devig_method", "literal_tier", "sharp_reason"):
+            for value in ("aBcDeFg", "AbCdEfG", "abcDEFg", "ABCdefg",
+                          "xAbcdef", "Abcdefx", "Abcdefg"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for field in ("shareCode", "share_code", "loadUrl", "load_url",
+                      "loadURL", "url", "link", "href", "sportybet_link",
+                      "sportyBetLink", "sportybetLink", "booking_link",
+                      "share_url", "booking_url"):
+            for value in ("Abcdefg", "https://x.example/Abcdefg"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(row(**{field: value})))

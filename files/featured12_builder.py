@@ -355,7 +355,7 @@ def _whole_code_in(toks,unknown,title_exempt):
     return any((len(tok)==6 or (len(tok)>6 and (
             any(c.isdigit() for c in tok)
             or re.search(r"[A-Z0-9]{6}",tok)
-            or (not title_exempt and tok.islower()
+            or (not title_exempt
                 and tok.lower() not in _HONEST_LONG
                 and tok.lower() not in _HONEST_SIX)))) and (
         (any(c.isdigit() for c in tok) or tok.isupper()
@@ -755,6 +755,7 @@ def _forbidden_identity(slip,kind="feeling"):
                         and tok.lower() not in ("sportybet","sharecode") \
                         and tok.lower() not in _HONEST_LONG \
                         and (any(c.isdigit() for c in tok)
+                             or len(tok)>6
                              or not _is_title_word(tok)):
                     return True
     keys=[]; budget=[80000,0]; sequence=[]

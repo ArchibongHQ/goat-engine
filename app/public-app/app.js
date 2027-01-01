@@ -477,7 +477,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
    return toks.some((tok) => (tok.length === 6
        || (tok.length > 6 && (/\d/.test(tok)
          || /[A-Z0-9]{6}/.test(tok)
-         || (!titleExempt && tok === tok.toLowerCase()
+         || (!titleExempt
            && !HONEST_LONG.has(tok.toLowerCase())
            && !HONEST_SIX.has(tok.toLowerCase())))))
      && (unknown
@@ -735,7 +735,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
    const reasonText=s.shortfall_reason??s.shortfallReason;
    if(typeof reasonText==='string'&&(reasonText.length>500||forbiddenText(reasonText)))return unavailable;
    const rowCode=s.booking_code??s.code;
-   for(const k of ['link','href','url','loadUrl','load_url','loadURL','shareCode','share_code','sportybet_link','sportyBetLink','sportybetLink','booking_link','share_url','booking_url']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6,}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&!['sportybet','sharecode'].includes(tok.toLowerCase())&&!HONEST_LONG.has(tok.toLowerCase())&&(/\d/.test(tok)||!isTitleWord(tok)))return unavailable}
+   for(const k of ['link','href','url','loadUrl','load_url','loadURL','shareCode','share_code','sportybet_link','sportyBetLink','sportybetLink','booking_link','share_url','booking_url']){const v=s[k];if(typeof v==='string')for(const tok of v.match(/\b[A-Za-z0-9]{6,}\b/g)||[])if(tok.toUpperCase()!==String(rowCode||'').toUpperCase()&&!HONEST_SIX.has(tok.toLowerCase())&&!['sportybet','sharecode'].includes(tok.toLowerCase())&&!HONEST_LONG.has(tok.toLowerCase())&&(/\d/.test(tok)||tok.length>6||!isTitleWord(tok)))return unavailable}
    const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','row_id','rowId','section','slot','source_key','sourceKey']);
    const skipFree=new Set(['shortfallReason','shortfall_reason','fixture','market','outcome','selection','specifier']);
    const values=[];const keysOnly=[];const sequence=[];let budget=80000;

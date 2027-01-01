@@ -303,7 +303,7 @@ const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
   return toks.some((tok) => (tok.length === 6
       || (tok.length > 6 && (/\d/.test(tok)
         || /[A-Z0-9]{6}/.test(tok)
-        || (!titleExempt && tok === tok.toLowerCase()
+        || (!titleExempt
           && !HONEST_LONG.has(tok.toLowerCase())
           && !HONEST_SIX.has(tok.toLowerCase())))))
     && (unknown
@@ -693,7 +693,7 @@ const forbiddenIdentity = (row) => {
             && !HONEST_SIX.has(tok.toLowerCase())
             && !['sportybet', 'sharecode'].includes(tok.toLowerCase())
             && !HONEST_LONG.has(tok.toLowerCase())
-            && (/\d/.test(tok) || !isTitleWord(tok))) return true;
+            && (/\d/.test(tok) || tok.length > 6 || !isTitleWord(tok))) return true;
         }
       }
     }
