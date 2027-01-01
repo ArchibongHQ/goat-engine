@@ -256,3 +256,93 @@ class BoardGatesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VariantSnapshotSurfacesTest(unittest.TestCase):
+    """Five variant spellings join collection, stamp and clearing.
+
+    Each variant key must behave exactly like its canonical
+    sibling: a lone forged label is discarded and rewritten to
+    the derived identity, a mixed or malformed label refuses
+    and clears, a refusal clears it, and an absent variant is
+    never created on an honest row.
+    """
+
+    SURFACES = (
+        ("event odds check",
+         lambda r: r["event"]["odds_check"], "snapshot_id"),
+        ("double chance cover",
+         lambda r: r["double_chance_cover"], "odds_snapshot_id"),
+        ("arbiter", lambda r: r["arbiter"], "snapshot_id"),
+        ("arbiter final pick",
+         lambda r: r["arbiter"]["final_pick"], "snapshot_id"),
+        ("odds binding",
+         lambda r: r["odds_binding"], "snapshot_id"),
+    )
+
+    def _row(self, retrieved="2026-12-31T21:17:45Z"):
+        return {"eventId": "sr:match:1", "verdict": "SELECTION",
+                "market": "Handicap", "outcome": "Home",
+                "odds": 1.14, "odds_retrieved_at": retrieved,
+                "event": {"eventId": "sr:match:1",
+                          "odds_check": {}},
+                "double_chance_cover": {},
+                "arbiter": {"final_pick": {}},
+                "odds_binding": {}}
+
+    def _now(self):
+        from datetime import datetime, timezone
+        return datetime(2026, 12, 31, 21, 45,
+                        tzinfo=timezone.utc)
+
+    def test_forged_variant_rewritten_to_derived(self):
+        import arbiter_producer as ap
+        for name, holder, key in self.SURFACES:
+            with self.subTest(surface=name):
+                row = self._row()
+                holder(row)[key] = "FORGED-VARIANT"
+                ap.stamp_board_provenance([row], now=self._now())
+                self.assertEqual(holder(row)[key],
+                                 row["odds_snapshot_id"])
+                self.assertTrue(
+                    holder(row)[key].startswith("acquisition:"))
+
+    def test_mixed_variant_refuses_and_clears(self):
+        import arbiter_producer as ap
+        for name, holder, key in self.SURFACES:
+            with self.subTest(surface=name):
+                row = self._row()
+                row["odds_snapshot_id"] = "snap-A"
+                holder(row)[key] = "snap-B"
+                ap.stamp_board_provenance([row], now=self._now())
+                self.assertNotIn("odds_snapshot_id", row)
+                self.assertNotIn(key, holder(row))
+
+    def test_refusal_clears_variant(self):
+        import arbiter_producer as ap
+        for name, holder, key in self.SURFACES:
+            with self.subTest(surface=name):
+                # Retrieval far outside the four hour window.
+                row = self._row("2026-12-30T21:17:45Z")
+                holder(row)[key] = "snap-A"
+                ap.stamp_board_provenance([row], now=self._now())
+                self.assertNotIn(key, holder(row))
+
+    def test_absent_variant_stays_absent(self):
+        import arbiter_producer as ap
+        for name, holder, key in self.SURFACES:
+            with self.subTest(surface=name):
+                row = self._row()
+                ap.stamp_board_provenance([row], now=self._now())
+                self.assertIn("odds_snapshot_id", row)
+                self.assertNotIn(key, holder(row))
+
+    def test_malformed_variant_refuses_and_clears(self):
+        import arbiter_producer as ap
+        for name, holder, key in self.SURFACES:
+            with self.subTest(surface=name):
+                row = self._row()
+                holder(row)[key] = ["forged"]
+                ap.stamp_board_provenance([row], now=self._now())
+                self.assertNotIn("odds_snapshot_id", row)
+                self.assertNotIn(key, holder(row))

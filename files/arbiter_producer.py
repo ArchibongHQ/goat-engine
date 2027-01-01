@@ -4197,7 +4197,9 @@ def stamp_board_provenance(rows, now=None, early=False):
         but not cleared on refusal. The third element says
         whether an absent key is created on stamp; nested
         acquisition records are only rewritten when they
-        already carry an identity.
+        already carry an identity. Variant spellings are
+        listed too, so a forged label cannot survive beside
+        the derived identity.
         """
         def _h(v):
             return v if isinstance(v, dict) else None
@@ -4210,13 +4212,17 @@ def stamp_board_provenance(rows, now=None, early=False):
             (r, "odds_snapshot_id", True),
             (r, "snapshot_id", False),
             (_arb, "odds_snapshot_id", True),
+            (_arb, "snapshot_id", False),
             (_fin, "odds_snapshot_id", True),
+            (_fin, "snapshot_id", False),
             (_rfin, "odds_snapshot_id", False),
             (_rafin, "odds_snapshot_id", False),
             (_event, "odds_snapshot_id", False),
             (_event, "snapshot_id", False),
             (_h(r.get("double_chance_cover")), "snapshot_id",
              True),
+            (_h(r.get("double_chance_cover")),
+             "odds_snapshot_id", False),
             (_h(r.get("dc_cover_stamp")), "snapshot_id", False),
             (_h(r.get("odds_check")), "snapshot_id", False),
             (_h((_arb or {}).get("odds_check")), "snapshot_id",
@@ -4227,12 +4233,15 @@ def stamp_board_provenance(rows, now=None, early=False):
              False),
             (_h((_rafin or {}).get("odds_check")), "snapshot_id",
              False),
+            (_h((_event or {}).get("odds_check")),
+             "snapshot_id", False),
             (_h(r.get("arbiter_odds_refresh")), "snapshot_id",
              False),
             (_h((_arb or {}).get("arbiter_odds_refresh")),
              "snapshot_id", True),
             (_h(r.get("odds_binding")), "odds_snapshot_id",
              False),
+            (_h(r.get("odds_binding")), "snapshot_id", False),
         ]
         for _holder in (r, _arb, _fin, _rfin, _rafin):
             _out.append((_h((_holder or {}).get(
