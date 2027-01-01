@@ -417,16 +417,32 @@ def slip_lines(run_dir, date_str):
                         leg_invalid = True
                     for leg in legs:
                         if isinstance(leg, dict):
-                            leg_keys.append((str(leg.get("event_id") or leg.get("eventId") or ""),
-                                             str(leg.get("market") or leg.get("market_name") or leg.get("marketName") or ""),
-                                             str(leg.get("specifier") or ""),
-                                             str(leg.get("outcome") or leg.get("selection") or "")))
+                            def _part(*fields):
+                                values = []
+                                for field in fields:
+                                    if field not in leg or leg.get(field) in (None, ""):
+                                        continue
+                                    value = leg.get(field)
+                                    if not isinstance(value, (str, int)) or isinstance(value, bool):
+                                        return None
+                                    text = str(value).strip().lower()
+                                    if text:
+                                        values.append(text)
+                                if not values:
+                                    return ""
+                                return values[0] if all(x == values[0] for x in values) else None
+                            event = _part("event_id", "eventId") if ("event_id" in leg or "eventId" in leg) else _part("fixture", "game")
+                            key = (event, _part("market", "market_name", "marketName"),
+                                   _part("specifier"), _part("outcome", "selection"))
+                            if any(x is None for x in key):
+                                leg_invalid = True
+                            leg_keys.append(tuple(x or "" for x in key))
                         elif isinstance(leg, (list, tuple)):
-                            leg_keys.append(tuple(str(x or "") for x in leg))
+                            leg_keys.append(tuple(str(x or "").strip().lower() for x in leg))
                         else:
                             leg_invalid = True
                 elif isinstance(e.get("leg_identity"), (list, tuple)):
-                    leg_keys.append(tuple(str(x or "") for x in e["leg_identity"]))
+                    leg_keys.append(tuple(str(x or "").strip().lower() for x in e["leg_identity"]))
                 elif e.get("leg_identity") is not None:
                     leg_invalid = True
                 elif e.get("code"):

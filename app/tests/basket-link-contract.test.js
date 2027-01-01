@@ -54,3 +54,14 @@ test('served basket short status and blank or swapped ids fail closed', () => {
     assert.deepEqual(got.subentries.map((x) => x.code), [null, null]);
   }
 });
+
+test('served basket alias coherence fails closed', () => {
+  for (const subs of [
+    [{ ...sub(1, 'TEST01'), state: 'alias' }, sub(2, 'TEST02')],
+    [{ ...sub(1, 'TEST01'), aliasTarget: 'singles_basket:02' }, sub(2, 'TEST02')],
+  ]) {
+    const got = row(subs);
+    assert.equal(got.status, 'empty');
+    assert.deepEqual(got.subentries.map((x) => x.code), [null, null]);
+  }
+});

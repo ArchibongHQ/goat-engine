@@ -58,6 +58,7 @@ import hmac
 import importlib.util
 import json
 import math
+import re
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -981,7 +982,16 @@ def expand_singles_basket(slips):
             if sorted(map(_ident, slip.get("legs"))) != sorted(map(_ident, single_legs)):
                 raise ValueError("adopted basket mixed legs and subentries refused")
             slip = {**slip, "legs": []}
-        if slip.get("status") in ("EMPTY", "UNAVAILABLE", "empty") and (singles or slip.get("legs")):
+        parent_status = slip.get("status")
+        parent_state = slip.get("state")
+        def _excepted(value):
+            return value is not None and (
+                not isinstance(value, str)
+                or value.strip().lower() in
+                ("empty", "unavailable", "named_exception", "lawful_empty",
+                 "reload_failed", "alias"))
+        if (_excepted(parent_status) or _excepted(parent_state)) \
+                and (singles or slip.get("legs")):
             raise ValueError("adopted basket empty status with legs refused")
         for single in singles:
             if not isinstance(single, dict) \
@@ -1011,9 +1021,12 @@ def expand_singles_basket(slips):
             raise ValueError("adopted basket leg must be an object")
         def _nested_code(value):
             if isinstance(value, dict):
-                return any(str(k).lower().replace("_", "") in
-                           ("code", "bookingcode", "sharecode", "loadurl",
-                            "sportybetlink", "aliasof", "aliastarget")
+                return any(re.sub(r"[^a-z0-9]", "", str(k).lower()) in
+                           ("code", "codes", "bookingcode", "bookingcodes",
+                            "sharecode", "loadurl", "loadlink",
+                            "sportybetlink", "sportybeturl", "bookinglink",
+                            "aliasof", "aliastarget", "link", "links",
+                            "url", "href", "status")
                            or _nested_code(v) for k, v in value.items())
             if isinstance(value, list):
                 return any(_nested_code(v) for v in value)
@@ -1025,8 +1038,7 @@ def expand_singles_basket(slips):
                 "bookingLink", "sportybet_url", "load_link", "url",
                 "link", "href", "booked_code", "codes", "links", "status",
                 "alias_target", "alias_of", "aliasTarget", "aliasOf")) \
-                or any(_nested_code(v) for leg in legs
-                       for v in leg.values()):
+                or any(_nested_code(leg) for leg in legs):
             raise ValueError("adopted basket leg inherited code refused")
         aggregate += len(legs)
         if aggregate > 10:

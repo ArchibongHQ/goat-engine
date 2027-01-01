@@ -135,6 +135,19 @@ class BasketContractTest(unittest.TestCase):
         self.assertEqual(out[0]["label_class"], "clean")
         self.assertFalse(out[0]["step_up_only"])
 
+    def test_excepted_parent_and_nested_code_refused(self):
+        for slip in (
+                {"category": "singles_basket", "status": "unavailable",
+                 "legs": [leg(1)]},
+                {"category": "singles_basket", "state": "named_exception",
+                 "legs": [leg(1)]},
+                {"category": "singles_basket",
+                 "legs": [{**leg(1), "Code": "TEST01"}]},
+                {"category": "singles_basket",
+                 "legs": [{**leg(1), "meta": {"codes": ["TEST01"]}}]}):
+            with self.assertRaises(ValueError):
+                expand_singles_basket([slip])
+
     def test_featured_below_minimum_discarded_named(self):
         spec = fb.SPEC["singles_basket"]
         out = fb._compile(spec, [], {}, [])

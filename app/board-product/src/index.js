@@ -583,13 +583,15 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
       const rawId = boundText(readField(sub, 'subentry_id')
         ?? readField(sub, 'subentryId'), 80);
       const legIdentity = servedLegIdentity(sub);
+      const aliasTarget = boundText(readField(sub, 'alias_target')
+        ?? readField(sub, 'aliasTarget') ?? readField(sub, 'alias_of')
+        ?? readField(sub, 'aliasOf'), 120);
       return { subentryId: rawId
           || `singles_basket:${String(idx).padStart(2, '0')}`,
         subentryIndex: idx, state: served ? state : 'named_exception',
         code: served, loadUrl: sportyBetLoadUrl(served), legIdentity,
-        invalidIdentity: Boolean(served && (rawId !== `singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity)),
-        aliasTarget: served ? boundText(readField(sub, 'alias_target')
-          ?? readField(sub, 'aliasTarget'), 120) : null,
+        invalidIdentity: Boolean(served && (rawId !== `singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || (state === 'alias') !== Boolean(aliasTarget))),
+        aliasTarget: served ? aliasTarget : null,
         reason: served ? null : boundLabel(readField(sub, 'reason'),
           'No code. Empty today, never padded.') };
     });
@@ -862,7 +864,7 @@ export function cleanFeatured12(raw) {
         const subState = readField(sub, 'state');
         const subCode = ['bookable', 'alias'].includes(subState)
           ? validBookingCode(rawSubCode) : null;
-        const aliasTarget = boundText(readField(sub, 'alias_target'), 120);
+        const aliasTarget = boundText(readField(sub, 'alias_target') ?? readField(sub, 'aliasTarget') ?? readField(sub, 'alias_of') ?? readField(sub, 'aliasOf'), 120);
         const state = subCode
           ? (aliasTarget ? 'alias' : 'bookable')
           : 'named_exception';
@@ -874,7 +876,7 @@ export function cleanFeatured12(raw) {
         return { subentryId: rawId
             || `featured12_singles_basket:${String(idx).padStart(2, '0')}`,
           subentryIndex: idx, state, code: subCode, legIdentity,
-          invalidIdentity: Boolean(subCode && (rawId !== `featured12_singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity)),
+          invalidIdentity: Boolean(subCode && (rawId !== `featured12_singles_basket:${String(idx).padStart(2, '0')}` || !legIdentity || (subState === 'alias') !== Boolean(aliasTarget))),
           loadUrl: sportyBetLoadUrl(subCode),
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
@@ -1386,7 +1388,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const code = ['bookable', 'alias'].includes(state)
           ? validBookingCode(rawCode) : null;
         const aliasTarget = boundText(readField(row, 'alias_target')
-          ?? readField(row, 'aliasTarget'), 120);
+          ?? readField(row, 'aliasTarget') ?? readField(row, 'alias_of')
+          ?? readField(row, 'aliasOf'), 120);
         const rawIdx = readField(row, 'subentry_index') ?? readField(row, 'subentryIndex')
           ?? Number(String(readField(row, 'category') || '').split('_').pop());
         const idx = Number.isInteger(rawIdx) ? rawIdx : 0;
@@ -1400,7 +1403,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
           subentryIndex: idx, legIdentity,
           invalidIdentity: Boolean(code
             && ((rawId !== `singles_basket:${String(idx).padStart(2, '0')}`
-              && !(numberedId && !rawId)) || !legIdentity)),
+              && !(numberedId && !rawId)) || !legIdentity
+              || (state === 'alias') !== Boolean(aliasTarget))),
           state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
           code, loadUrl: sportyBetLoadUrl(code),
           linkStatus: linkStatusFor(rawCode, recordedLinks(row)),
