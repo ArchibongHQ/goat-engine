@@ -450,10 +450,17 @@ export const snapshotRows = (value, max = 2000) => {
 // Lucky identity refuses here; real board codes carried in
 // free text are scrubbed by sanitizeBoardPayload against the
 // codes that board actually carries, split or fused.
+const CONFUSABLE = { '\u0410': 'A', '\u0412': 'B',
+  '\u0421': 'C', '\u0415': 'E', '\u041d': 'H', '\u041a': 'K',
+  '\u041c': 'M', '\u041e': 'O', '\u0420': 'P', '\u0422': 'T',
+  '\u0425': 'X' };
+export const squashConfusable = (v) => typeof v === 'string'
+  ? [...v.toUpperCase()].map((c) => CONFUSABLE[c] ?? c)
+    .join('').replace(/[^A-Z0-9]/g, '') : '';
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
   if (/sharecode\s*=|sportybet\.com/i.test(t)) return true;
-  const squashed = t.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const squashed = squashConfusable(t);
   if (squashed.includes('FEELINGLUCKY')
     && !t.includes('Feeling Lucky is sent on WhatsApp')) return true;
   return t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
@@ -461,7 +468,7 @@ const codePhrasing = (t) => {
 };
 export const carriesBoardCode = (text, codes) => {
   if (typeof text !== 'string' || !codes?.size) return false;
-  const squashed = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const squashed = squashConfusable(text);
   return [...codes].some((code) => squashed.includes(code));
 };
 // Split carriage: pieces of a real code or the exact Feeling
@@ -473,8 +480,7 @@ export const carriesBoardCode = (text, codes) => {
 // text is scanned once per chunk. Returns contributing indexes
 // so only those fields scrub.
 export const splitTargetContributors = (texts, targets) => {
-  const squash = (v) => typeof v === 'string'
-    ? v.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const squash = squashConfusable;
   const squashed = texts.map(squash);
   const found = new Set();
   const orderedTargets = [...new Set(['FEELINGLUCKY', ...targets])];
@@ -507,7 +513,10 @@ export const splitTargetContributors = (texts, targets) => {
           && sq.length > 12) continue;
         let from = sq.indexOf(chunk);
         while (from >= 0) {
-          if (chunk.length > 1 || sq.length <= 4
+          if ((chunk.length > 1 || sq.length <= 4
+            || from >= 6 || sq.length - (from + chunk.length) >= 6)
+            && !(chunk.length === 1 && from < 2
+              && sq.length > 4)
             || (sq.length >= 10 && from > 2
               && from + chunk.length < sq.length - 2)) {
             occ.push({ at, len: chunk.length, owner: i,
@@ -557,6 +566,17 @@ export const splitTargetContributors = (texts, targets) => {
       if (covered.every(Boolean)) break;
     }
     if (!covered.every(Boolean)) break;
+    for (let i = used.length - 1; i >= 0; i -= 1) {
+      const o = used[i];
+      const others = used.filter((u) => u !== o);
+      let redundant = true;
+      for (let n = o.at; n < o.at + o.len; n += 1) {
+        if (!others.some((u) => n >= u.at && n < u.at + u.len)) {
+          redundant = false;
+        }
+      }
+      if (redundant) used.splice(i, 1);
+    }
     const owners = new Set(used.map((o) => o.owner));
     // Honest large payloads can cover a code with many small
     // chunks by accident. Carriage is a compact cover: at most
@@ -564,11 +584,18 @@ export const splitTargetContributors = (texts, targets) => {
     // needs a long complement or an exact whole field.
     const exactUsed = used.every((o) =>
       squashed[o.owner].length === o.len);
-    const shortFused = used.every((o) =>
-      squashed[o.owner].length <= o.len + (target.length > 6 ? 5 : 4)
-      || (o.len === 1 && squashed[o.owner].length >= 10
+    const shortFused = used.every((o) => {
+      const sq = squashed[o.owner];
+      const filler = o.from > 0 ? sq.slice(0, o.from)
+        : sq.slice(o.to);
+      const repeatedFiller = filler.length >= 4
+        && [...filler].every((c) => c === filler[0]);
+      return repeatedFiller
+      || sq.length <= o.len + 4
+      || (o.len === 1 && o.from >= 2 && squashed[o.owner].length >= 7
         && used.every((u) => u === o
-          || squashed[u.owner].length === u.len)));
+          || squashed[u.owner].length === u.len));
+    });
     const dropWeakest = () => {
       const weakest = [...used].sort((a, b) =>
         a.len - b.len || b.owner - a.owner)[0];
@@ -585,10 +612,23 @@ export const splitTargetContributors = (texts, targets) => {
       > target.length + 2) {
       dropWeakest(); continue;
     }
-    if (!shortFused && used.some((o) =>
+    const maskedExact = used.some((o) => o.len === 1
+      && o.from >= 2 && squashed[o.owner].length >= 7
+      && used.every((u) => u === o
+        || squashed[u.owner].length === u.len));
+    if (!shortFused && !maskedExact && used.some((o) =>
       o.len < (target.length > 6 ? 4 : 3)
       && squashed[o.owner].length !== o.len
-      && !used.some((u) => u.len >= (target.length > 6 ? 8 : 3)))) {
+      && !(used.some((u) => u.len >= (target.length > 6 ? 8 : 3))
+        && used.some((u) => u.len >= 3
+          && (squashed[u.owner].length === u.len
+            || (u.len >= 5 && used.some((o) => o.len <= 2
+              && squashed[o.owner].length >= 12))))
+        && used.filter((o) => o.len < 3
+          && squashed[o.owner].length !== o.len)
+          .every((o) => squashed[o.owner].length <= o.len + 4
+            || (o.len <= 2 && o.from >= 2
+              && squashed[o.owner].length >= 7))))) {
       dropWeakest(); continue;
     }
     const singleDisjoint = owners.size === 1 && used.length > 1
@@ -611,7 +651,14 @@ export const splitTargetContributors = (texts, targets) => {
     if (multiOwner) {
       occ.forEach((o) => {
         const chunk = target.slice(o.at, o.at + o.len);
-        if (usedChunks.has(chunk)
+        const sq = squashed[o.owner];
+        const filler = o.from > 0 ? sq.slice(0, o.from)
+          : sq.slice(o.to);
+        const repeatedFiller = filler.length >= 4
+          && [...filler].every((c) => c === filler[0]);
+        if ((usedChunks.has(chunk)
+          && (o.len > 1 || sq.length <= o.len + 4
+            || repeatedFiller))
           || (o.len >= 3 && used.some((u) => o.at < u.at + u.len
             && u.at < o.at + o.len))) {
           found.add(o.owner);
@@ -619,6 +666,9 @@ export const splitTargetContributors = (texts, targets) => {
       });
     }
     owners.forEach((i) => active.delete(i));
+    squashed.forEach((sq, i) => {
+      if (sq.length >= 3 && usedChunks.has(sq)) active.delete(i);
+    });
     }
   }
   return found;
@@ -721,6 +771,11 @@ export const scrubServedPayload = (root, codes) => {
         || (key === 'layer' && ['goat-core', 'goat-optional',
           'best-40', 'oracle-native', 'featured12'].includes(value));
       if (contractKeyLayer) return;
+      if (codes?.has(value)
+        && !['home', 'away', 'market', 'rationale', 'label',
+          'note', 'explanation', 'pick', 'league'].includes(key)) {
+        return;
+      }
       const contractCategory = key === 'category'
         && (BOARD_51_DEFS.some((d) => d.category === value)
           || FEATURED12_DEFS.some(([k]) => k === value)
@@ -747,7 +802,12 @@ export const scrubServedPayload = (root, codes) => {
   };
   walk(root, '', null, 0);
   const scrubbed = splitTargetContributors(
-    entries.map((e) => e.text), targets);
+    entries.map((e) => codes?.has(e.text)
+      || ['code', 'loadUrl', 'link', 'shareCode', 'layer', 'key',
+        'status', 'tier', 'access', 'section'].includes(e.key)
+      || (['name', 'display_name', 'category'].includes(e.key)
+      && squashConfusable(e.text).length > 6) ? '' : e.text),
+    targets);
   entries.forEach((e, i) => {
     const whole = carriesBoardCode(e.text, codes)
       || (e.text.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -1937,6 +1997,10 @@ export function sanitizeBoardPayload(payload) {
     let joined = '';
     const owner = [];
     entries.forEach((e, i) => {
+      const key = e.path[e.path.length - 1];
+      if (boardCodes.has(e.value)
+        || (['name', 'display_name', 'category'].includes(key)
+          && squashConfusable(e.value).length > 6)) return;
       const sq = squash(e.value);
       joined += sq;
       for (let n = 0; n < sq.length; n += 1) owner.push(i);
@@ -1952,7 +2016,14 @@ export function sanitizeBoardPayload(payload) {
     }
   }
   for (const i of splitTargetContributors(
-    entries.map((e) => e.value), [...boardCodes, 'FEELINGLUCKY'])) {
+    entries.map((e) => boardCodes.has(e.value)
+      || ['code', 'loadUrl', 'link', 'shareCode', 'layer', 'key',
+        'status', 'tier', 'access', 'section']
+        .includes(e.path[e.path.length - 1])
+      || (['name', 'display_name', 'category']
+      .includes(e.path[e.path.length - 1])
+      && squashConfusable(e.value).length > 6) ? '' : e.value),
+    [...boardCodes, 'FEELINGLUCKY'])) {
     scrubPaths.add(entries[i].path.join('.'));
   }
   if (scrubPaths.size) {

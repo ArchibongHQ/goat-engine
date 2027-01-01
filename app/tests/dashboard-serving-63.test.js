@@ -1974,3 +1974,26 @@ test('126 padded four piece masked remainder direct surfaces cap', () => {
   assert.ok(!JSON.stringify(surface).includes('"ABC"'));
   assert.ok(!JSON.stringify(surface).includes('"123"'));
 });
+
+test('127 six filler masked alone lookalike', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'xxxxxxA', away: 'xxxxxxBC',
+      market: 'xxxxxx12', rationale: 'xxxxxx3' },
+    { home: 'manifestAwaybill', away: 'BC', market: '12',
+      rationale: '3' },
+    { home: 'Chelsea', away: 'B', market: '12', rationale: '3' },
+    { home: '\u0410BC123', away: 'Arsenal', market: 'Over 2.5',
+      rationale: 'Chelsea form' }] });
+  const text = JSON.stringify(clean.selections);
+  assert.ok(!text.includes('xxxxxxBC'));
+  assert.ok(!text.includes('manifestAwaybill'));
+  assert.ok(!text.includes('\u0410BC123'));
+  const identity = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'TEST06', legs: 3 }],
+    selections: [{ home: 'xxxxxxFEEL', away: 'xxxxxxING',
+      market: 'xxxxxxLUC', rationale: 'xxxxxxKY' }] });
+  assert.ok(!JSON.stringify(identity.selections).includes('xxxxxxFEEL'));
+});
