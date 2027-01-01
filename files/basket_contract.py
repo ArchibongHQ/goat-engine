@@ -122,5 +122,5 @@ def scoring_denominator(entries):
             continue
         code = entry.get("code") or entry.get("booking_code")
         if code:
-            seen.add(code)
+            seen.add(str(code))
     return len(seen)
