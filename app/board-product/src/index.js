@@ -3172,7 +3172,7 @@ export function cleanFeatured12(raw) {
       if (!identical) duplicateKeys.add(key);
     } else if (typeof key === 'string') byKey.set(key, slip);
   }
-  for (const k of crossRowIdentityKeys(rawList)) {
+  for (const k of crossRowIdentityKeys([...byKey.values()])) {
     duplicateKeys.add(k);
   }
   const slot12Raw = byKey.get('slot12_pending_category');
