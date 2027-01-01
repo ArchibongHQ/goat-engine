@@ -283,6 +283,11 @@ def fresh_census_result_reasons(result):
                    for r in reasons):
             reasons.append("generation_missing")
     result_generation = result.get("generation_id")
+    if not isinstance(result_generation, str) \
+            or not result_generation.strip():
+        if not any(str(r).startswith("generation_missing")
+                   for r in reasons):
+            reasons.append("generation_missing")
     if isinstance(result_generation, str) \
             and result_generation.strip() \
             and census_generation != result_generation.strip():

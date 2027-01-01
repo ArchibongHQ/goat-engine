@@ -235,49 +235,76 @@ def _valid_named_exception_row(row):
 def _d37_exception_valid(row, *probe_sources):
     """True only for a D37 exception recomputed from the signed final.
 
-    Inputs: builder exception row and signed-final source rows.
+    Inputs: builder exception row and signed-final source rows
+    (applied verdict first, final record second when present).
     Output: bool. Failure: any missing, forged, mismatched or
     unknown exception, or reasons that do not recompute exactly
-    from the signed final, returns False and the fault stands.
+    from the canonical builder leg, returns False.
     """
     if not _valid_named_exception_row(row):
         return False
-    probe = {}
-    for source in probe_sources:
-        if isinstance(source, dict):
-            probe.update(source)
+    sources = [src for src in probe_sources if isinstance(src, dict)]
+    verdict = dict(sources[0]) if sources else {}
+    final = {}
+    for src in sources[1:]:
+        final.update(src)
     event_id = str(row["event_id"])
-    # A missing or blank signed identity proves nothing: the
-    # exception must bind to a real signed market and outcome
-    # on this fixture, never to missing-data fence reasons.
-    probe_event = str(probe.get("eventId")
-                      or probe.get("event_id") or "").strip()
+    probe_event = str(verdict.get("eventId")
+                      or verdict.get("event_id") or "").strip()
     if probe_event and probe_event != event_id:
         return False
-    if not str(probe.get("market") or "").strip() \
-            or not str(probe.get("outcome") or "").strip():
+    market = verdict.get("market") or final.get("market")
+    outcome = verdict.get("outcome") or final.get("outcome")
+    # A missing or blank signed identity proves nothing.
+    if not str(market or "").strip() \
+            or not str(outcome or "").strip():
         return False
     signed = {
         "eventId": event_id,
-        "market": probe.get("market"),
-        "specifier": probe.get("specifier") or "",
-        "outcome": probe.get("outcome"),
+        "market": market,
+        "specifier": verdict.get("specifier")
+        or final.get("specifier") or "",
+        "outcome": outcome,
     }
     if _census_leg_identity(row.get("exact_identity") or {}) \
             != _census_leg_identity(signed):
         return False
-    probe.update(signed)
-    probe["arbiter_final"] = True
+    verdict.update(signed)
+    arbiter = verdict.get("arbiter") \
+        if isinstance(verdict.get("arbiter"), dict) else {}
+    stamp = arbiter.get("final_pick") \
+        if isinstance(arbiter.get("final_pick"), dict) else {}
+    if final.get("probability") is not None:
+        stamp = dict(final)
+    if not stamp:
+        confidence = verdict.get("confidence")
+        stamp = {
+            "event_id": event_id, "market": market,
+            "specifier": signed["specifier"], "outcome": outcome,
+            "probability": (confidence / 100.0
+                            if isinstance(confidence, (int, float))
+                            and not isinstance(confidence, bool)
+                            else None),
+            "odds": verdict.get("odds"),
+            "lower_bound_ev": verdict.get("lower_bound_ev")
+            if verdict.get("lower_bound_ev") is not None
+            else verdict.get("lb_ev"),
+        }
+    verdict["arbiter"] = dict(arbiter, final_pick=stamp)
+    verdict["arbiter_final"] = True
     try:
         import leg_parity
+        # One canonical probe: the builder leg itself, so stale
+        # confidence or lower bound on a hybrid row restamps
+        # identically on every surface.
+        leg = leg_parity.exact_final_leg(verdict)
         # rule-map: D37 effect=exclusion
         recomputed = leg_parity.signed_final_lottery_fence_exception(
-            probe)
+            leg, verdict)
     except Exception:  # noqa: BLE001 - fail closed
         return False
     return bool(recomputed and set(recomputed.get("reasons") or [])
                 == set(row.get("reasons") or []))
-
 
 def category_population_census(categories, final_event_ids,
                                uncovered_reasons=None,
@@ -4418,6 +4445,7 @@ def fresh_census_from_result(result, applied=None, now=None,
     # artefact that carries one. Disagreement refuses by name;
     # a generation is never invented or backfilled.
     generation_sources = []
+    generation_reasons = []
     for source in (result, result.get("_canonical_slips_document"),
                    result.get("repository_slips")):
         if isinstance(source, dict):
@@ -4437,10 +4465,10 @@ def fresh_census_from_result(result, applied=None, now=None,
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
             else:
-                generation_sources.append(
-                    "missing_generation_manifest")
+                generation_reasons.append(
+                    "generation_manifest_missing")
         except Exception:  # noqa: BLE001 - named below
-            generation_sources.append("unreadable_generation_manifest")
+            generation_reasons.append("generation_manifest_unreadable")
     generation_values = sorted(set(generation_sources))
     generation_id = generation_values[0] \
         if len(generation_values) == 1 else None
@@ -4466,6 +4494,7 @@ def fresh_census_from_result(result, applied=None, now=None,
             "generation_mismatch:%s" % ",".join(generation_values)]
     if not generation_values:
         reasons = list(reasons) + ["generation_missing"]
+    reasons = list(reasons) + generation_reasons
     census["withholding_reasons"] = reasons
     census["census_hash"] = acr.census_hash(census)
     if reasons:
@@ -4761,6 +4790,13 @@ def main(argv=None):
         result["booking_allowed"] = False
         result["withheld"] = True
     result.pop("_canonical_slips_document", None)
+    if result.get("arbiter_fresh_census_blocked") \
+            or result.get("booking_allowed") is not True \
+            or result.get("withheld"):
+        # A rebuild fault stops canonical promotion too, not
+        # only booking: canonical files never write beside a
+        # withheld census.
+        will_promote = False
     _promotion = promotion_contract(
         result, slips_built,
         generation_conflict if not will_promote or generation_conflict

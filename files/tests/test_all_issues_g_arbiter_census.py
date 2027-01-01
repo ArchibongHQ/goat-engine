@@ -482,5 +482,48 @@ class D37SyntheticOnlyTests(unittest.TestCase):
                   "confidence": 16.631, "lb_ev": -0.6166}))
 
 
+    def test_hybrid_stale_confidence_exception_all_surfaces(self):
+        import arbiter_producer as producer
+        import leg_parity
+        verdict = {
+            "eventId": self.EVENT, "market": "Multiscores",
+            "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+            "confidence": 64.2, "odds": 4.57, "lb_ev": -0.6166,
+            "lower_bound_ev": -0.6166, "arbiter_final": True,
+            "arbiter": {"final_pick": {
+                "event_id": self.EVENT, "market": "Multiscores",
+                "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                "probability": 0.174, "odds": 4.57,
+                "lower_bound_ev": -0.6166}}}
+        leg = leg_parity.exact_final_leg(verdict)
+        exc = leg_parity.signed_final_lottery_fence_exception(
+            leg, verdict)
+        self.assertIsNotNone(exc)
+        self.assertTrue(producer._d37_exception_valid(exc, verdict))
+        population = producer.category_population_census(
+            {"clean_sheet": {"legs": [{
+                "eventId": self.EVENT, "market": "Clean Sheet",
+                "specifier": "", "outcome": "Yes"}]}},
+            [self.EVENT], signed_final_identities=[verdict],
+            exact_coverage={"exact_uncovered": [],
+                            "exact_named_exceptions": [exc]})
+        self.assertEqual(population["synthetic_only_finals"], 0)
+
+    def test_missing_manifest_is_not_a_generation(self):
+        import tempfile
+        import arbiter_producer as producer
+        population = self._population(copy.deepcopy(self.EXCEPTION))
+        result = self._result(population)
+        result["_canonical_slips_document"] = {}
+        with tempfile.TemporaryDirectory() as run_dir:
+            result["run_dir"] = run_dir
+            census = producer.fresh_census_from_result(
+                result, applied=[{"eventId": self.EVENT,
+                                  "verdict": "SELECTION"}])
+        self.assertIsNone(census["generation_id"])
+        self.assertTrue(census["withheld"])
+        self.assertFalse(census["booking_allowed"])
+
+
 if __name__ == "__main__":
     unittest.main()

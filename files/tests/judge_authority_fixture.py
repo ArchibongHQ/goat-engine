@@ -56,6 +56,7 @@ def passing_authority_fields(generation_id="fixture-board-gen-20261225-1"):
     """Census, contract, exact fixture records and fresh census fields."""
     census = passing_judge_census()
     return {
+        "generation_id": generation_id,
         "summary": {"judge_present_class_census": census},
         "judge_contract": {"judge_present_class_census": census},
         "fixtures": passing_fixtures(),
