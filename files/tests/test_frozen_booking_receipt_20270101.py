@@ -751,6 +751,24 @@ class FrozenReceiptTest(unittest.TestCase):
             supersedes={"generation_id": " " + GEN + " "}))
         self.assertTrue(padded, padded)
 
+    def test_41_surrogate_run_folder_refuses_by_name(self):
+        doc = build(self.dir)
+        for bad in ("\ud800", self.dir + "\ud800"):
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                receipt_mod.freeze_receipt(bad, doc)
+            problems = receipt_mod.delivery_receipt_problems(
+                bad, board_date=DATE, generation_id=GEN)
+            self.assertTrue(problems, bad)
+            state = receipt_mod.resume_state(
+                bad, board_date=DATE, journal_exists=True,
+                codes_exists=True, report_exists=True,
+                sent_unrecorded_channels=())
+            self.assertEqual(state["action"], "unknown_folder_stop")
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                receipt_mod.receipt_path(bad, DATE)
+            self.assertEqual(
+                receipt_mod.expected_release(bad), (None, None))
+
 
 if __name__ == "__main__":
     unittest.main()

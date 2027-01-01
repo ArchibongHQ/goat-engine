@@ -149,6 +149,8 @@ class ReceiptRefused(ValueError):
 
 def receipt_path(run_dir, board_date):
     """Run-folder receipt path for one board date."""
+    if not _run_folder_text_ok(run_dir):
+        raise ReceiptRefused("run folder is not named")
     if not isinstance(board_date, str) \
             or not _DATE_RE.fullmatch(board_date):
         raise ReceiptRefused("board date is not a dated name")
@@ -326,9 +328,21 @@ def _artefact_hashes(artefact_paths, board_date, run_dir=None):
 
 
 def _run_folder_text_ok(run_dir):
-    """Run folder must be non-empty text, never a made up name."""
-    return (isinstance(run_dir, str)
-            and bool(run_dir.strip()) and "\x00" not in run_dir)
+    """Run folder must be non-empty text, never a made up name.
+
+    NUL bytes and lone surrogates can never name a real folder
+    in text form, so they refuse here instead of crashing raw
+    in a path call. Byte named folders in the filesystem escape
+    range still encode and pass.
+    """
+    if not isinstance(run_dir, str) or not run_dir.strip() \
+            or "\x00" in run_dir:
+        return False
+    try:
+        os.fsencode(run_dir)
+    except (UnicodeEncodeError, ValueError):
+        return False
+    return True
 
 
 def build_receipt(*, board_date, generation_id, settled_head,
@@ -384,7 +398,10 @@ def build_receipt(*, board_date, generation_id, settled_head,
     for entry in early_carried or ():
         if not isinstance(entry, dict):
             _refuse("early carried provenance broken")
-        if entry.get("source_generation") in (None, "", generation_id):
+        source_gen = entry.get("source_generation")
+        if not isinstance(source_gen, str) \
+                or not source_gen.strip() \
+                or source_gen.strip() == str(generation_id).strip():
             _refuse("early carried code restamped as main "
                     "generation")
         if entry.get("reload_verified") is not True:
@@ -636,7 +653,10 @@ def resume_state(run_dir, *, board_date, journal_exists,
                  sent_unrecorded_channels, withheld=False):
     """Crash recovery decision; never remint, never blind resend."""
     if not _run_folder_text_ok(run_dir) \
-            or _run_folder_unsafe(run_dir):
+            or _run_folder_unsafe(run_dir) \
+            or os.path.islink(run_dir) or len(run_dir) > 1024 \
+            or (os.path.exists(run_dir)
+                and not os.path.isdir(run_dir)):
         return {"action": "unknown_folder_stop", "remint": False,
                 "resend": False}
     if withheld:
@@ -647,7 +667,10 @@ def resume_state(run_dir, *, board_date, journal_exists,
                 "resend": False,
                 "channels": list(sent_unrecorded_channels)}
     path = receipt_path(run_dir, board_date)
-    if os.path.exists(path) and not os.path.islink(path):
+    if os.path.islink(path):
+        return {"action": "unknown_folder_stop", "remint": False,
+                "resend": False}
+    if os.path.exists(path):
         return {"action": "verify_and_deliver_once",
                 "remint": False, "resend": False}
     if codes_exists and report_exists:
@@ -976,8 +999,8 @@ def validate_receipt_doc(doc):
                     or not entry["source_generation"].strip() \
                     or len(entry["source_generation"]) > 200 \
                     or _feeling_lucky(entry["source_generation"]) \
-                    or entry["source_generation"] == \
-                    doc.get("generation_id") \
+                    or entry["source_generation"].strip() == \
+                    str(doc.get("generation_id") or "").strip() \
                     or not isinstance(entry.get("reason"), str) \
                     or not entry["reason"].strip() \
                     or len(entry["reason"]) > 500 \
@@ -1027,6 +1050,8 @@ def expected_release(run_dir):
     record beside it, so that record alone proves nothing.
     Absent or malformed values refuse at delivery.
     """
+    if not _run_folder_text_ok(run_dir):
+        return None, None
     head = os.environ.get("GOAT_RELEASE_SHA")
     digest = os.environ.get("GOAT_RELEASE_DIGEST")
     if head or digest:
