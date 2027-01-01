@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import aimode_consumption_census as acc  # noqa: E402
 from test_lane1130_xg_breach_evaluator_20261226 import (  # noqa: E402
-    breach, breach_summary, lawful)
+    breach, breach_summary, census_with_proof, lawful)
 
 BREACH_ID = "expected_goals:sr:breach:breach_fc"
 
@@ -30,7 +30,7 @@ class MalformedBreachEvidenceTest(unittest.TestCase):
                        "breach", "entry_breach"):
             row = lawful("Breach FC", "sr:breach", 1.40)
             row["entry_breach"] = marker
-            census = acc.build_aimode_consumption_census(records=[
+            census = census_with_proof(records=[
                 lawful("Home FC", "sr:1", 1.62), row])
             self.assertEqual(census["fields"][0]["consumed"], 1, marker)
             self.assertFalse(census["passed"], marker)
@@ -47,7 +47,7 @@ class MalformedBreachEvidenceTest(unittest.TestCase):
         for marker in (True, "true", "yes", "1"):
             row = lawful("Breach FC", "sr:breach", 1.40)
             row["entry_breach"] = marker
-            census = acc.build_aimode_consumption_census(records=[
+            census = census_with_proof(records=[
                 lawful("Home FC", "sr:1", 1.62), row])
             self.assertEqual(census["fields"][0]["consumed"], 1, marker)
             self.assertFalse(census["passed"], marker)
@@ -56,7 +56,7 @@ class MalformedBreachEvidenceTest(unittest.TestCase):
 
     def test_malformed_summary_markers_refuse_by_name(self):
         for marker in (1, True, BREACH_ID, [BREACH_ID], [123, None]):
-            census = acc.build_aimode_consumption_census(
+            census = census_with_proof(
                 records=[lawful("Home FC", "sr:1", 1.62),
                          lawful("Breach FC", "sr:breach", 1.40)],
                 summary={"entry_breach": marker})
@@ -73,7 +73,7 @@ class MalformedBreachEvidenceTest(unittest.TestCase):
                     marker)
 
     def test_malformed_nested_summary_marker_refuses(self):
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62)],
             summary={"xg": {"entry_breach": [BREACH_ID]}})
         self.assertFalse(census["passed"])
@@ -120,7 +120,7 @@ class IdentityVariantDuplicateTest(unittest.TestCase):
                     lawful("Breach FC", "breach", 1.40),
                     lawful("Breach", "breach", 1.40)]
         for duplicate in variants:
-            census = acc.build_aimode_consumption_census(
+            census = census_with_proof(
                 records=[lawful("Home FC", "sr:1", 1.62), breach(),
                          duplicate],
                 summary=breach_summary(["expected_goals:sr:1:home_fc"]))
@@ -138,7 +138,7 @@ class IdentityVariantDuplicateTest(unittest.TestCase):
             "teams": 2, "gap": 2, "queried": 2, "answered": 2,
             "parsed": 2, "accepted": 2, "joined": 2, "consumed": 2,
         }
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62), breach(),
                      lawful("Breach", "sr:breach", 1.40)],
             summary=summary)
@@ -147,7 +147,7 @@ class IdentityVariantDuplicateTest(unittest.TestCase):
         self.assertIn("BE7_aggregate_claim_unbound", codes(census))
 
     def test_distinct_team_same_event_tail_still_lawful(self):
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62), breach(),
                      lawful("Other FC", "sr:breach", 1.40)],
             summary=breach_summary(["expected_goals:sr:1:home_fc",
@@ -160,7 +160,7 @@ class EqualTimestampTest(unittest.TestCase):
         summary = breach_summary(["expected_goals:sr:1:home_fc"])
         summary["entry_breach"]["started_at"] = \
             summary["entry_breach"]["seal_at"]
-        census = acc.build_aimode_consumption_census(
+        census = census_with_proof(
             records=[lawful("Home FC", "sr:1", 1.62),
                      breach(started_at="2026-12-26T00:20:00+01:00")],
             summary=summary)

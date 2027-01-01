@@ -172,42 +172,21 @@ def _plain_pool_reason(reason):
 def _census_leg_identity(row):
     """Event, market, specifier, outcome normalised for census.
 
-    Mirrors the slip builder identity reader: specifier keeps the
-    value after the equals sign, market and outcome collapse
-    whitespace and case. A synthetic same-fixture leg therefore
-    never matches the exact signed identity.
+    One identity discipline: leg_parity.signed_leg_identity,
+    the signed final proof reader. Canonical market, specifier
+    value with decimal spelling normalised, outcome collapsed
+    and lowered. A synthetic same-fixture leg therefore never
+    matches the exact signed identity, and an alias spelling
+    of the signed market still does. Odds never identity.
     """
-    row = row if isinstance(row, dict) else {}
-    book = row.get("bookAs") if isinstance(
-        row.get("bookAs"), dict) else {}
-    specifier = row.get("specifier")
-    if specifier is None:
-        specifier = book.get("specifier")
-    specifier = str(specifier or "").strip().lower()
-    if "=" in specifier:
-        specifier = specifier.rsplit("=", 1)[1].strip()
-    return (
-        str(row.get("eventId") or row.get("event_id")
-            or "").strip(),
-        " ".join(str(row.get("market") or book.get("market")
-                     or book.get("market_name")
-                     or "").split()).lower(),
-        specifier,
-        " ".join(str(row.get("outcome") or book.get("outcome")
-                     or book.get("selection_desc")
-                     or "").split()).lower(),
-    )
+    import arbiter_census_recount as acr
+    return acr.identity_tuple(row)
 
 
 def _census_identity_record(row):
-    row = row if isinstance(row, dict) else {}
-    return {
-        "event_id": str(row.get("eventId")
-                        or row.get("event_id") or ""),
-        "market": row.get("market"),
-        "specifier": row.get("specifier") or "",
-        "outcome": row.get("outcome"),
-    }
+    """Signed identity as recorded, with its identity hash."""
+    import arbiter_census_recount as acr
+    return acr.identity_record(row)
 
 
 # rule-map: D37 effect=exclusion lines=3
@@ -4427,6 +4406,9 @@ def repository_slips(result, applied, now, run_dir=None,
             finals, cfg=cfg, regen_time=now, events=events,
             enrichment=enrichment, run_dir=run_dir,
             board_type=declared_board_type)
+        emit63_doc = slip_builder.emit63_board(
+            slip_builder._featured12_safe(finals, now), built,
+            board_date=str(now)[:10])
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -4435,6 +4417,11 @@ def repository_slips(result, applied, now, run_dir=None,
             doc = slip_builder.slips_document(
                 built, slip_builder.display_map(cfg))
             tomorrow_close.stamp_slips(doc["slips"])
+            # Exactly 63 ordered rows ride the canonical slips
+            # document, so the board that goes out carries every
+            # slip as built, with lawful empty and named
+            # exception rows printed, never missing.
+            doc["emit63"] = emit63_doc
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",
@@ -4486,7 +4473,10 @@ def repository_slips(result, applied, now, run_dir=None,
                     "pool": "arbiter_final_picks_only",
                     "status": "built",
                     "final_picks_in_pool": len(finals),
-                    "categories": categories}
+                    "categories": categories,
+                    # Same 63 rows as the canonical document, so
+                    # slips_arbiter.json never shows 26 alone.
+                    "emit63": copy.deepcopy(emit63_doc)}
     if held:
         # Builder entry needs no held flag: build_slips
         # writes nothing and mints nothing, so held stamps
@@ -4598,36 +4588,78 @@ def _judge_environ_from_args(args, environ=None):
     return judge_environ
 
 
+def _alias_disagreement(row):
+    """Named fault when eventId and event_id both present and differ."""
+    if not isinstance(row, dict):
+        return None
+    first = row.get("eventId")
+    second = row.get("event_id")
+    if isinstance(first, str) and first.strip() \
+            and isinstance(second, str) and second.strip() \
+            and first.strip() != second.strip():
+        return "event_identity_disagreement:%s,%s" % (
+            first.strip(), second.strip())
+    return None
+
+
+def _artefact_hash(value):
+    """sha256 of canonical JSON for one named artefact."""
+    encoded = json.dumps(value, sort_keys=True,
+                         separators=(",", ":"),
+                         default=str).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
 def fresh_census_from_result(result, applied=None, now=None,
                              artefact_hashes=None, early=False):
     """Build the fresh Arbiter coverage census from production rows.
 
     Inputs: producer result dict, applied verdict rows (read from
     result when omitted), optional epoch, optional artefact hash map.
-    Outputs: arbiter_census_recount census document with per-final rows,
-    five zero-count classes, hashes, booleans and second-reader recount.
-    Kicked-off buffer exclusions and No bet decisions are named and
-    skipped rather than counted as uncovered faults. Failures: never
-    raises; malformed inputs become named withholding reasons.
+    Outputs: arbiter_census_recount census document with per-final
+    exact identity rows derived from the signed finals and the
+    slips artefact, five zero-count classes, separate named
+    artefact hashes, booleans and second-reader recount.
+    Kicked-off buffer exclusions and No bet decisions are named
+    with their event identities and skipped rather than counted
+    as uncovered faults. Duplicate applied rows, duplicate
+    finals and eventId/event_id disagreement fault by name.
+    Failures: never raises; malformed inputs become named
+    withholding reasons.
     """
-    import hashlib
     import arbiter_census_recount as acr
     result = result if isinstance(result, dict) else {}
     if applied is None:
-        applied = result.get("applied") or result.get("verdicts") or []
+        applied = (result.get("applied") or result.get("verdicts")
+                   or result.get("applied_verdicts") or [])
+    applied = applied if isinstance(applied, (list, tuple)) else []
+    # The applied verdicts travel in the persisted record so
+    # the gate can hash bind the verdicts artefact and prove
+    # No bet skips from a source outside the census itself.
+    result["applied_verdicts"] = list(applied)
+    identity_reasons = []
+    applied_counts = {}
     applied_by_id = {}
-    for row in applied if isinstance(applied, (list, tuple)) else []:
-        if isinstance(row, dict):
-            applied_by_id[str(row.get("eventId")
-                              or row.get("event_id"))] = row
+    for row in applied:
+        if not isinstance(row, dict):
+            continue
+        disagreement = _alias_disagreement(row)
+        if disagreement and disagreement not in identity_reasons:
+            identity_reasons.append(disagreement)
+        event_id = str(row.get("eventId")
+                       or row.get("event_id") or "").strip()
+        if not event_id:
+            continue
+        applied_counts[event_id] = applied_counts.get(event_id, 0) + 1
+        # First row stands for reading; the duplicate itself
+        # faults by name below, never last-row-wins silently.
+        applied_by_id.setdefault(event_id, row)
+    for event_id, count in sorted(applied_counts.items()):
+        if count > 1:
+            identity_reasons.append(
+                "duplicate_applied_row:%sx%s" % (event_id, count))
     population = ((result.get("reconciliation") or {})
                   .get("category_population") or {})
-    fixture_covered = set(
-        str(item) for item in
-        (population.get("fixture_covered_event_ids") or []))
-    exact_covered = set(
-        str(item) for item in
-        (population.get("exact_covered_event_ids") or []))
     synthetic_only = set(
         str(item) for item in
         (population.get("synthetic_only_event_ids") or []))
@@ -4638,29 +4670,49 @@ def fresh_census_from_result(result, applied=None, now=None,
     buffer_ids = set(
         str(item) for item in
         (result.get("buffer_excluded_event_ids") or []))
-    rows = []
-    skipped_no_bet = 0
-    skipped_buffer = 0
+    slips_artefact = result.get("repository_slips")
+    if not isinstance(slips_artefact, dict) \
+            or not isinstance(slips_artefact.get("categories"), dict):
+        canonical = result.get("_canonical_slips_document")
+        slips_artefact = canonical if isinstance(canonical, dict) else {}
+    # Signed finals source and per-final producer judgement,
+    # in fixture order, duplicates kept for the census fault.
+    finals = []
+    judgements = []
+    skipped_no_bet_ids = []
+    skipped_no_bet_proof = []
+    skipped_buffer_ids = []
     for fixture in result.get("fixtures") or []:
         if not isinstance(fixture, dict):
             continue
         final = fixture.get("final_pick")
         if not isinstance(final, dict):
             continue
+        for source in (fixture, final):
+            disagreement = _alias_disagreement(source)
+            if disagreement and disagreement not in identity_reasons:
+                identity_reasons.append(disagreement)
         event_id = str(fixture.get("event_id")
-                       or final.get("event_id") or "")
+                       or fixture.get("eventId")
+                       or final.get("event_id")
+                       or final.get("eventId") or "").strip()
         if not event_id:
+            identity_reasons.append("signed_final_missing_event_id")
             continue
         if event_id in buffer_ids:
-            skipped_buffer += 1
+            skipped_buffer_ids.append(event_id)
             continue
         applied_row = applied_by_id.get(event_id) or {}
         if applied_row and applied_row.get("verdict") != "SELECTION":
-            skipped_no_bet += 1
+            skipped_no_bet_ids.append(event_id)
+            skipped_no_bet_proof.append({
+                "event_id": event_id,
+                "verdict": applied_row.get("verdict")})
             continue
-        final_id = final.get("event_id")
-        mismatched = (isinstance(final_id, str) and final_id.strip()
-                      and final_id.strip() != event_id)
+        final_id = final.get("event_id") or final.get("eventId")
+        mismatched = bool(
+            isinstance(final_id, str) and final_id.strip()
+            and final_id.strip() != event_id)
         signed_fields = (isinstance(final.get("chosen_engine"), str)
                          and bool(final.get("chosen_engine").strip())
                          and isinstance(final.get("market"), str)
@@ -4669,15 +4721,6 @@ def fresh_census_from_result(result, applied=None, now=None,
                          and bool(final.get("outcome").strip())
                          and isinstance(final.get("odds"), (int, float))
                          and not isinstance(final.get("odds"), bool))
-        unstamped = not signed_fields
-        exclusion = str(applied_row.get("exclusion_reason") or "")
-        covered = event_id in fixture_covered or \
-            exclusion.startswith("Booked on at least one slip")
-        lower_exclusion = exclusion.lower()
-        no_lawful_home = (not covered) and any(
-            marker in lower_exclusion for marker in (
-                "market gone", "kickoff", "buffer",
-                "no lawful home", "kicked off"))
         exception = fixture.get("exception") or final.get("exception")
         if exception is not None and not _d37_exception_valid(
                 exception, applied_row, final):
@@ -4690,8 +4733,6 @@ def fresh_census_from_result(result, applied=None, now=None,
         # population census. Pass a valid closed exception into
         # this row and clear synthetic_only for it, so the fresh
         # census agrees with the builder and the board verifier.
-        # A forged, mismatched or unknown exception faults by
-        # name through the recount mismatched count.
         named = population_exceptions.get(event_id)
         if named is not None:
             if _d37_exception_valid(named, applied_row, final):
@@ -4700,29 +4741,60 @@ def fresh_census_from_result(result, applied=None, now=None,
             else:
                 exception = named
                 mismatched = True
-        rows.append({
+        finals.append(dict(final, event_id=event_id))
+        judgements.append({
             "event_id": event_id,
-            "covered": bool(covered),
-            "exact_covered": bool(event_id in exact_covered),
-            "unstamped": bool(unstamped),
-            "mismatched": bool(mismatched),
-            "synthetic_only": bool(event_id in synthetic_only),
+            "unstamped": not signed_fields,
+            "mismatched": mismatched,
+            "exception": exception,
+            "exclusion_reason": str(
+                applied_row.get("exclusion_reason") or ""),
+        })
+    for _claim, leg in acr._slip_legs(slips_artefact):
+        disagreement = acr.alias_disagreement(leg)
+        if disagreement and disagreement not in identity_reasons:
+            identity_reasons.append(disagreement)
+    # Exact coverage derives from the slips artefact row by
+    # row. Population flags alone never claim exact coverage.
+    derived = acr.derive_rows(finals, slips_artefact)
+    rows = []
+    for judgement, row in zip(judgements, derived):
+        event_id = judgement["event_id"]
+        covered = bool(row["covered"])
+        exact = bool(row["exact_covered"])
+        exception = judgement["exception"]
+        valid_exception = isinstance(exception, dict) and \
+            exception.get("exception_code") in acr.CLOSED_EXCEPTIONS
+        synthetic = bool(
+            event_id in synthetic_only
+            or (covered and not exact and not valid_exception))
+        if valid_exception:
+            synthetic = False
+        exclusion = judgement["exclusion_reason"]
+        lower_exclusion = exclusion.lower()
+        no_lawful_home = (not covered) and any(
+            marker in lower_exclusion for marker in (
+                "market gone", "kickoff", "buffer",
+                "no lawful home", "kicked off"))
+        rows.append(dict(row, **{
+            "covered": covered,
+            "exact_covered": exact,
+            "unstamped": bool(judgement["unstamped"]),
+            "mismatched": bool(judgement["mismatched"]),
+            "synthetic_only": synthetic,
             "no_lawful_home": bool(no_lawful_home),
             "exception": exception,
-        })
-    hashes = artefact_hashes
-    if not isinstance(hashes, dict) or not hashes:
-        blob = {
-            "applied": applied,
-            "slips": result.get("_canonical_slips_document"),
-            "reconciliation": result.get("reconciliation"),
-        }
-        encoded = json.dumps(blob, sort_keys=True, separators=(",", ":"),
-                             default=str).encode("utf-8")
-        hashes = {
-            "applied_rows": "sha256:" + hashlib.sha256(
-                encoded).hexdigest(),
-        }
+        }))
+    # Separate named hashes always recomputed from the
+    # artefacts themselves, never trusted from a caller. The
+    # census is built before sidecars are written, so hashing
+    # files on disk would bind a stale earlier pass; the
+    # in-memory artefacts are this pass.
+    hashes = {
+        "verdicts": acr.artefact_hash(list(applied)),
+        "slips": acr.slips_artefact_hash(slips_artefact),
+        "signed_finals": acr.artefact_hash(finals),
+    }
     # Bind the census to the governing generation from every
     # artefact that carries one. Disagreement refuses by name;
     # a generation is never invented or backfilled.
@@ -4734,7 +4806,7 @@ def fresh_census_from_result(result, applied=None, now=None,
             value = source.get("generation_id")
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
-    for row in applied if isinstance(applied, (list, tuple)) else []:
+    for row in applied:
         if isinstance(row, dict):
             value = row.get("generation_id")
             if isinstance(value, str) and value.strip():
@@ -4762,7 +4834,14 @@ def fresh_census_from_result(result, applied=None, now=None,
         rows, generation_id, hashes,
         booking_allowed=booking_allowed,
         canonical_promoted=canonical_promoted, now=now)
-    census["recount"] = acr.recount_census(census)
+    census["skipped_no_bet_event_ids"] = skipped_no_bet_ids
+    census["skipped_buffer_event_ids"] = skipped_buffer_ids
+    census["skipped_no_bet_finals"] = len(skipped_no_bet_ids)
+    census["skipped_buffer_finals"] = len(skipped_buffer_ids)
+    census["skipped_no_bet_proof"] = skipped_no_bet_proof
+    census["census_hash"] = acr.census_hash(census)
+    census["recount"] = acr.recount_census(
+        census, signed_finals=finals, slips=slips_artefact)
     reasons = acr.withholding_reasons(census)
     if isinstance(census.get("recount"), dict) \
             and not census["recount"].get("ok") \
@@ -4771,12 +4850,19 @@ def fresh_census_from_result(result, applied=None, now=None,
         reasons = list(reasons) + [
             "census_recount_mismatch:%s" % item
             for item in census["recount"].get("mismatches") or []]
+    reasons = list(reasons) + [
+        fault for fault in census.get("faults") or []
+        if fault not in reasons]
+    reasons = list(reasons) + [
+        reason for reason in identity_reasons
+        if reason not in reasons]
     if generation_mismatch:
         reasons = list(reasons) + [
             "generation_mismatch:%s" % ",".join(generation_values)]
     if not generation_values:
         reasons = list(reasons) + ["generation_missing"]
     reasons = list(reasons) + generation_reasons
+    reasons = list(dict.fromkeys(reasons))
     census["withholding_reasons"] = reasons
     census["census_hash"] = acr.census_hash(census)
     if reasons:
@@ -4787,11 +4873,8 @@ def fresh_census_from_result(result, applied=None, now=None,
         census["canonical_promoted"] = False
         census["withheld"] = True
         census["census_hash"] = acr.census_hash(census)
-    census["skipped_no_bet_finals"] = skipped_no_bet
-    census["skipped_buffer_finals"] = skipped_buffer
     census["row_source"] = "arbiter_producer.build"
     return census
-
 
 def _promotion_judge_gate(result):
     """Read the mechanical judge gate for one promotion candidate."""

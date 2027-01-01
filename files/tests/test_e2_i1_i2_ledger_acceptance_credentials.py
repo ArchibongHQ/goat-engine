@@ -53,8 +53,10 @@ class TestNoticeDedup(unittest.TestCase):
                                  dedupe_content={"failing": ["a"]})
             self.assertEqual(n["artifact"], "withheld.html")
             parts = n["business_id"].split("|")
+            # Business identity uses the canonical withheld class,
+            # so spelling variants deduplicate to one notice.
             self.assertEqual(parts[:3], ["2026-12-11", "chat",
-                                         "withheld.html"])
+                                         "withheld"])
             self.assertEqual(len(parts[3]), 64)
             # Same stable content, new timestamp in file: still dedupes.
             with open(page, "w") as f:
@@ -106,10 +108,12 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
             self.assertIsNotNone(entry["content_sha256"])
 
     def _ambiguous(self, ledger, note=None):
-        key = dl.record_intent(ledger, "2026-12-08", "codes_text", "123",
-                               note=note)
+        key = dl.record_intent(
+            ledger, "2026-12-08", "codes_text", "123", note=note,
+            content=dl.proof_for_text("codes"))
         dl.record_result(ledger, key, ok=False, kind="timeout",
-                         error="timed out")
+                         error="timed out",
+                         content=dl.proof_for_text("codes"))
         return key
 
     def test_ambiguous_escalation_append_only_never_resend(self):
@@ -136,8 +140,9 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, "2026-12-08", "codes_text",
-                                   "123")
+            key = dl.record_intent(
+                ledger, "2026-12-08", "codes_text", "123",
+                content=dl.proof_for_text("codes"))
             # Force AMBIGUOUS with no reason anywhere (legacy shape).
             data = dl.load_ledger(ledger)
             data["entries"][key]["status"] = dl.AMBIGUOUS
@@ -153,9 +158,11 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
             dl.init_ledger(ledger)
-            key = dl.record_intent(ledger, "2026-12-07", "report.html",
-                                   "123")
-            dl.record_result(ledger, key, ok=True, message_id=15)
+            key = dl.record_intent(
+                ledger, "2026-12-07", "report.html", "123",
+                content=dl.proof_for_text("report"))
+            dl.record_result(ledger, key, ok=True, message_id=15,
+                             content=dl.proof_for_text("report"))
             dl.record_correction(ledger, key, "actually all-fixtures",
                                  corrected_artifact="all_fixtures.html")
             entry = dl.load_ledger(ledger)["entries"][key]

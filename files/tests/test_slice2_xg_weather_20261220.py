@@ -22,6 +22,7 @@ FETCHED = "2026-12-19T23:10:00+00:00"
 
 def verdict(event_id="sr:match:1", home="Arsenal", away="Chelsea"):
     return {"eventId": event_id, "home": home, "away": away,
+            "league": "Premier League",
             "verdict": "SELECTION", "combined_score": 55.0,
             "lambda_home": 1.4, "lambda_away": 1.1}
 
@@ -39,12 +40,17 @@ def apwin_shadow():
         "apwin_xg": 1.8, "apwin_xga": 1.0, "slug": slug,
         "url": "https://example.invalid/" + slug,
         "as_of": "2026-12-19", "source": "APWin",
-        "method": "APWin season xG/xGA (method unknown, shadow)"}
+        "method": "APWin season xG/xGA (method unknown, shadow)",
+        "page_title": slug.title() + " Standings",
+        "identity": "verified", "season": "2026/27", "matches_played": 14,
+        "performance": "Premier League 2026/27"}
     return {"shadow": True, "affects_selections": False,
             "source": "APWin",
             "coverage": {"fixtures": 1, "fixtures_both_teams": 1,
                          "fixtures_any_team": 1},
             "fixtures": {"sr:match:1": {
+                "home_team": "Arsenal", "away_team": "Chelsea",
+                "league": "Premier League",
                 "home": side("arsenal"), "away": side("chelsea"),
                 "shadow_lambda_home": 1.643,
                 "shadow_lambda_away": 1.095}}}

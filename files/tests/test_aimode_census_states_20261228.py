@@ -35,15 +35,16 @@ class CensusStatesTest(unittest.TestCase):
         job.record("agent-a", "t1", "accepted", 1002.0)
         job.record("agent-a", "t1", "joined", 1003.0)
         job.record("agent-a", "t1", "consumed", 1004.0)
+        job.note_milestone("agent-a", "t1", "reader_consumed", 1004.5, verified=True)
         job.note_milestone("agent-a", "t1", "affected", 1005.0)
         census = job.census()
         self.assertEqual(census["funnel"], {
             "answered": 1, "accepted": 1, "joined": 1,
-            "consumed": 1, "affected": 1})
+            "consumed": 1, "reader_consumed": 1, "affected": 1})
         self.assertEqual(census["xg"]["funnel"]["affected"], 1)
         self.assertEqual(census["by_field"]["referee"]["funnel"], {
             "answered": 0, "accepted": 0, "joined": 0,
-            "consumed": 0, "affected": 0})
+            "consumed": 0, "reader_consumed": 0, "affected": 0})
         self.assertEqual(census["by_state"]["consumed"], 1)
 
     def test_direct_consumed_invents_no_accepted_or_joined(self):
@@ -63,6 +64,9 @@ class CensusStatesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.note_milestone("agent-a", "t1", "affected", 1002.0)
         job.record("agent-a", "t1", "consumed", 1003.0)
+        with self.assertRaises(ValueError):
+            job.note_milestone("agent-a", "t1", "affected", 1003.5)
+        job.note_milestone("agent-a", "t1", "reader_consumed", 1003.6, verified=True)
         job.note_milestone("agent-a", "t1", "affected", 1004.0)
         job.note_milestone("agent-a", "t1", "affected", 1005.0)
         self.assertEqual(job.census()["funnel"]["affected"], 1)
@@ -93,11 +97,17 @@ class CensusStatesTest(unittest.TestCase):
                 run_dir, "2026-12-28", "gen1", pack, "agent-a", {},
                 accepted_ids=[task_id], joined_ids=[task_id],
                 consumed_ids=[task_id], affected_ids=[task_id],
+                reader_ids=[task_id],
+                verdicts=[{"eventId": "e1", "generation_id": "gen1",
+                           "xg_kind": "proxy",
+                           "xg_home_source": "google_ai",
+                           "xg_w_home": 0.5}],
                 now=1010.0)
             self.assertEqual(result["exit_code"], 0)
             self.assertEqual(result["census"]["funnel"], {
                 "answered": 1, "accepted": 1, "joined": 1,
-                "consumed": 1, "affected": 1})
+                "consumed": 1, "reader_consumed": 1,
+                "affected": 1})
 
     def test_caller_unknown_stage_id_marks_nothing(self):
         pack = {"tiers": [{"tier": "xg_all_fixtures", "entries": [

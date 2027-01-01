@@ -99,10 +99,152 @@ def _code_staging():
                 shutil.copyfile(src, dst)
                 if hashlib.sha256(dst.read_bytes()).digest() != hashlib.sha256(src.read_bytes()).digest():
                     raise ValueError("staged oracle_xg mismatch: %s" % dst)
+        # The Understat priming wrapper lives in this plumbing file;
+        # stage a hash-checked copy so the writable run folder copy
+        # is never the code that executes.
+        own = Path(__file__).resolve()
+        staged_own = staging / "oracle_xg_plumbing.py"
+        shutil.copyfile(own, staged_own)
+        if hashlib.sha256(staged_own.read_bytes()).digest() != \
+                hashlib.sha256(own.read_bytes()).digest():
+            raise ValueError("staged plumbing mismatch: %s" % staged_own)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return staging
+
+
+ORACLE_PYTHON_ENV = "ORACLE_XG_PYTHON"
+BROWSER_CHAIN_STEPS = {"fetch_xg.py", "fetch_fotmob_xg.py",
+                       "fetch_sofascore.py", "fetch_xg_fallback.py"}
+
+
+def _interpreter_has_playwright(python):
+    """True when the interpreter carries the playwright package.
+
+    Checked on disk, never by importing into this process: the
+    package beside the interpreter is what the subprocess sees.
+    """
+    exe = Path(str(python or ""))
+    if not exe.is_absolute() or not exe.is_file():
+        return False
+    if str(exe) == sys.executable:
+        # Judge the way the child sees it: user site and parent
+        # path entries are stripped there, so only the standard
+        # library site folders count.
+        import sysconfig
+        for key in ("purelib", "platlib"):
+            base = sysconfig.get_path(key)
+            if base and (Path(base) / "playwright"
+                         / "__init__.py").is_file():
+                return True
+        return False
+    root = exe.parent.parent
+    for pattern in ("lib/python*/site-packages/playwright/__init__.py",
+                    "lib/python*/dist-packages/playwright/__init__.py",
+                    "Lib/site-packages/playwright/__init__.py"):
+        if any(root.glob(pattern)):
+            return True
+    return False
+
+
+def oracle_python():
+    """Interpreter for verbatim Oracle subprocesses.
+
+    Browser tiers need Playwright. The chain once ran the system
+    Python without the package, so Understat, FotMob and
+    Sofascore all answered zero while a provisioned venv with a
+    matching Chromium sat unused. Prefer an explicit operator
+    choice, then this interpreter, then known provisioned venvs,
+    each only when it actually carries Playwright. Falls back to
+    this interpreter, and the chain then names the gap.
+    """
+    candidates = []
+    configured = str(os.environ.get(ORACLE_PYTHON_ENV) or "").strip()
+    if configured and Path(configured).is_absolute():
+        candidates.append(configured)
+    candidates.append(sys.executable)
+    home = Path.home()
+    candidates.append(str(home / "workspace" / "tools"
+                          / "google-ai-mode-venv" / "bin" / "python"))
+    candidates.append(str(TOOLS.parents[1] / ".venv" / "bin" / "python"))
+    candidates.append(str(home / ".venv" / "bin" / "python"))
+    for candidate in candidates:
+        if _interpreter_has_playwright(candidate):
+            return candidate
+    return sys.executable
+
+
+def _primed_urlopen(original, jar):
+    """Transport injection for the Understat advanced endpoint.
+
+    Oracle logic stays verbatim. The endpoint now answers the
+    plain call with a non-JSON body unless the request carries
+    the league page as Referer and a session cookie primed by
+    visiting that page, the way a normal browser arrives. This
+    wrapper adds only those two headers and delegates. A still
+    non-JSON answer stays Oracle fail-open, gap named, nothing
+    invented and no challenge solved or evaded.
+    """
+    def patched(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        match = re.search(
+            r"^https://understat\.com/getLeagueData/([^/]+)/(\d+)", url)
+        if match and hasattr(req, "add_header"):
+            req.add_header(
+                "Referer",
+                "https://understat.com/league/%s/%s" % match.groups())
+            jar.add_cookie_header(req)
+        if timeout is None:
+            return original(req)
+        return original(req, timeout=timeout)
+    return patched
+
+
+def _prime_seasons(seasons, clock_season):
+    """Board seasons plus the Oracle clock seasons, sorted."""
+    return sorted(set(seasons) | {clock_season - 1, clock_season})
+
+
+def _understat_fetch_main(argv):
+    """Run verbatim Oracle fetch_xg with a primed session.
+
+    Plumbing only: prime one league page visit per advanced
+    league and season so the cookie jar holds a session, patch
+    transport headers, then hand control to Oracle main with
+    explicit current seasons. Oracle trimming, caching, file
+    format and fail-open behaviour execute unchanged.
+    """
+    import http.cookiejar
+    import urllib.request
+    tools = Path(argv[0])
+    seasons = [int(s) for s in argv[argv.index("--seasons") + 1:]]
+    sys.path.insert(0, str(tools))
+    import fetch_xg
+    # Oracle advanced fetch uses its own UTC clock season, not
+    # the argv seasons, so prime the union of both or priming
+    # can miss the pages Oracle actually requests.
+    _clock = fetch_xg.current_understat_season()
+    prime_seasons = _prime_seasons(seasons, _clock)
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar))
+    for slug in fetch_xg.UNDERSTAT_ADVANCED_LEAGUES:
+        for season in prime_seasons:
+            page = "https://understat.com/league/%s/%s" % (slug, season)
+            req = urllib.request.Request(page, headers={
+                "User-Agent": fetch_xg._UA})
+            try:
+                with opener.open(req, timeout=25) as resp:
+                    resp.read(4096)
+            except Exception as exc:
+                print("[xg] WARN prime %s/%s: %s" % (slug, season, exc),
+                      file=sys.stderr)
+    urllib.request.urlopen = _primed_urlopen(
+        urllib.request.urlopen, jar)
+    sys.argv = ["fetch_xg.py", "--seasons"] + [str(s) for s in seasons]
+    fetch_xg.main()
+    return 0
 
 
 def _child_env(staging):
@@ -115,6 +257,10 @@ def _child_env(staging):
     env[ACQUIRE_CAP_ENV] = str(_env_cap(ACQUIRE_CAP_ENV, ACQUIRE_CAP))
     env[GAPFILL_CAP_ENV] = str(_env_cap(GAPFILL_CAP_ENV, GAPFILL_CAP))
     env[AI_MODE_OWNER_ENV] = xg_ai_mode_owner()
+    if "PLAYWRIGHT_BROWSERS_PATH" not in env:
+        browsers = Path.home() / ".cache" / "ms-playwright"
+        if browsers.is_dir():
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
     env["PYTHONPATH"] = str(Path(staging) / "tools") + os.pathsep + str(staging)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONNOUSERSITE"] = "1"
@@ -262,6 +408,8 @@ def chain_status(results):
             residual_teams = item.get("residual_teams")
         rc = item.get("returncode")
         is_optional = bool(item.get("optional")) or name in OPTIONAL_CHAIN_STEPS
+        if item.get("gap") and item["gap"] not in gaps:
+            gaps.append(item["gap"])
         if item.get("skipped"):
             optional_gaps.append({"cmd": name, "gap": item.get("skipped")})
         elif item.get("ok") is False or rc != 0 or rc is None:
@@ -405,13 +553,27 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
             if name and _key(name) not in seen_names:
                 seen_names.add(_key(name))
                 team_names.append(name)
+        python = oracle_python()
+        # Explicit current seasons: the Oracle default season list
+        # ends at 2024, so a bare invocation would silently serve
+        # stale form as current. Season starts in August.
+        if board_date:
+            from datetime import date as _date
+            _bd = _date.fromisoformat(str(board_date))
+            _cur = _bd.year if _bd.month >= 8 else _bd.year - 1
+        else:
+            import datetime as _dt
+            _now = _dt.datetime.now()
+            _cur = _now.year if _now.month >= 8 else _now.year - 1
         cmds = [
-            [sys.executable, str(tools / "fetch_xg.py")],
-            [sys.executable, str(tools / "fetch_fotmob_xg.py"),
+            [python, str(staging / "oracle_xg_plumbing.py"),
+             "--understat-fetch", str(tools),
+             "--seasons", str(_cur - 1), str(_cur)],
+            [python, str(tools / "fetch_fotmob_xg.py"),
              "--teams-file", str(teams)]
             + (["--date", str(board_date)] if board_date else [])
             + ["--out", str(run_dir / ".tmp" / "xg" / "fotmob_xg.json")],
-            [sys.executable, str(tools / "fetch_sofascore.py"),
+            [python, str(tools / "fetch_sofascore.py"),
              "--xg-teams", ",".join(team_names),
              "--xg-out", str(run_dir / ".tmp" / "xg" / "sofascore_xg.json")],
             [sys.executable, str(tools / "fetch_fbref.py")],
@@ -419,7 +581,7 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
         ]
         if owner == ORACLE_AI_MODE_OWNER:
             cmds.extend([
-                [sys.executable, str(tools / "fetch_xg_fallback.py"),
+                [python, str(tools / "fetch_xg_fallback.py"),
                  "--teams-file", str(teams),
                  "--residual-from",
                  str(run_dir / ".tmp" / "xg" / "team_xg_table.json"),
@@ -444,7 +606,8 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
         try:
             snapshot = load_table(run_dir)
             for cmd in cmds:
-                name = Path(cmd[1]).name
+                name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                        else Path(cmd[1]).name)
                 if name == "fetch_fbref.py":
                     kaggle = run_dir / ".tmp" / "kaggle"
                     has_csv = any(
@@ -524,6 +687,33 @@ def run_oracle_chain(run_dir, runner=subprocess.run, board_date=None,
                         "attempts": attempts}
                     if name in OPTIONAL_CHAIN_STEPS:
                         last_result["optional"] = True
+                    # Named gaps, never silent zeros: the board
+                    # proceeds on remaining tiers, weight zero. A
+                    # tier that delivered data carries no gap.
+                    _m = re.search(r"(\d+)/(\d+) teams matched", stdout)
+                    _matched = int(_m.group(1)) if _m else None
+                    _asked = int(_m.group(2)) if _m else None
+                    if _matched is not None:
+                        last_result["matched"] = _matched
+                        last_result["asked"] = _asked
+                    _zero = (_matched == 0 and bool(_asked))
+                    if name == "fetch_xg.py" and (
+                            "WARN advanced" in stderr
+                            or "WARN advanced" in stdout):
+                        last_result["gap"] = \
+                            "understat_advanced_unavailable"
+                    elif name == "fetch_fotmob_xg.py" and _zero:
+                        last_result["gap"] = "fotmob_zero_matched"
+                    elif name == "fetch_sofascore.py" and _zero:
+                        last_result["gap"] = "sofascore_zero_matched"
+                    elif name in BROWSER_CHAIN_STEPS and (
+                            _zero or rc != 0) and (
+                            not _interpreter_has_playwright(python)
+                            or "Playwright not installed" in stderr
+                            or "Playwright not installed" in stdout
+                            or "No module named 'playwright'" in stderr
+                            or 'No module named "playwright"' in stderr):
+                        last_result["gap"] = "playwright_unavailable"
                     if (rc != 0 and _is_transient_result(r)
                             and attempts < max_attempts):
                         time.sleep(max(0.0, retry_delay))
@@ -813,6 +1003,78 @@ def verify_seed_hashes():
     return True
 
 
+# Confirmed football-data alias entries seeded by plumbing into
+# the run copy of team_map.json, the map the verbatim Oracle
+# matcher already tries first. Oracle code is never edited.
+# Each entry is division and league scoped, and the fd_team name
+# was verified present in recent division rows on 1 Jan 2027:
+# Peterboro and Bradford in E2, Rotherham in E3, all with rows
+# through 26 Dec 2026. The generic-word refusal stays in force
+# for every unconfirmed name.
+CONFIRMED_FD_ALIASES = (
+    {"key": "E2|lg:24|peterborough united", "div": "E2",
+     "fd_team": "Peterboro", "sporty_names": ["Peterborough United"]},
+    {"key": "E2|lg:24|bradford city fc", "div": "E2",
+     "fd_team": "Bradford", "sporty_names": ["Bradford City FC"]},
+    {"key": "E3|lg:25|rotherham united", "div": "E3",
+     "fd_team": "Rotherham", "sporty_names": ["Rotherham United"]},
+)
+
+def seed_confirmed_fd_aliases(fd_dir):
+    """Merge confirmed alias entries into the run team_map copy.
+
+    Returns how many entries were added. Existing entries are
+    never overwritten, a second seed adds nothing, and a symlinked
+    team_map refuses by raising ValueError. The supplied Oracle
+    seed tree is never written.
+    """
+    fd_dir = Path(fd_dir)
+    if any(part.is_symlink()
+           for part in [fd_dir] + list(fd_dir.parents)):
+        raise ValueError("football_data_team_map_dir_symlink_refused")
+    path = fd_dir / "team_map.json"
+    if path.is_symlink():
+        raise ValueError("football_data_team_map_symlink_refused")
+    if not path.is_file():
+        raise ValueError("football_data_team_map_missing")
+    if path.stat().st_size > MAX_JSON_BYTES:
+        raise ValueError("football_data_team_map_oversize")
+    try:
+        team_map = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        # Never wipe a corrupt map to three keys: the Oracle
+        # loader would refuse that file and learned mappings
+        # would vanish silently. Refuse by name, file untouched.
+        raise ValueError("football_data_team_map_corrupt")
+    if not isinstance(team_map, dict) \
+            or not isinstance(team_map.get("teams"), dict) \
+            or not isinstance(team_map.get("leagues"), dict):
+        raise ValueError("football_data_team_map_shape_refused")
+    teams = team_map["teams"]
+    added = 0
+    for alias in CONFIRMED_FD_ALIASES:
+        existing = teams.get(alias["key"])
+        if existing is not None:
+            names = existing.get("sporty_names") \
+                if isinstance(existing, dict) else None
+            if not isinstance(existing, dict) \
+                    or existing.get("fd_team") != alias["fd_team"] \
+                    or existing.get("div") != alias["div"] \
+                    or not isinstance(names, list) \
+                    or not all(isinstance(n, str) for n in names) \
+                    or alias["sporty_names"][0] not in names:
+                raise ValueError(
+                    "football_data_alias_conflict:" + alias["key"])
+            continue
+        teams[alias["key"]] = {
+            "div": alias["div"], "fd_team": alias["fd_team"],
+            "how": "plumbing-confirmed",
+            "sporty_names": list(alias["sporty_names"])}
+        added += 1
+    if added:
+        _atomic_write_text(path, json.dumps(team_map))
+    return added
+
 def run_football_data(events, run_dir, board_date, runner=subprocess.run):
     """Seed database, stale catch-up fetch, features join. Fail-open named.
 
@@ -940,6 +1202,16 @@ def run_football_data(events, run_dir, board_date, runner=subprocess.run):
         slate_events = [dict(e, leagueId=e.get("leagueId")
                              or e.get("tournament_id")) for e in events]
         _atomic_write_text(slate, json.dumps({"events": slate_events}))
+        # Seed confirmed aliases after any catch-up fetch, right
+        # before the verbatim features matcher reads the run map.
+        try:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "added": seed_confirmed_fd_aliases(fd)})
+        except Exception as exc:
+            results.append({
+                "cmd": "seed_confirmed_fd_aliases",
+                "error": type(exc).__name__})
         out = fd / ("features_%s.json" % board_date)
         features_rc = None
         try:
@@ -990,13 +1262,82 @@ def apply_football_data(events, payload):
     feats = payload.get("features") if isinstance(payload, dict) else None
     if not isinstance(feats, dict):
         feats = {}
-    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
-              "malformed": 0}
+    if not isinstance(events, (list, tuple)):
+        events = []
+    counts = {"fixtures": len(events), "matched": 0, "by_src": {},
+              "malformed": 0, "matched_fixtures": [],
+              "refused_fixtures": [], "partial_fixtures": []}
+    matched_keys = set()
+    refused_keys = set()
+    # One shared identity rule for scan, refusal and lookup.
+    # Both identity fields normalise the same way, missing
+    # value spellings are missing in any case, and a conflicting
+    # duplicate key in either field refuses before any stamp.
+    _missing_spellings = {"", "none", "null", "undefined", "nan"}
+    def _identity(ev):
+        keys, missing = [], False
+        for field in ("eventId", "id"):
+            raw = ev.get(field)
+            if raw is None:
+                continue
+            if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+                missing = True
+                continue
+            key = str(raw).strip()
+            if key.lower() in _missing_spellings:
+                missing = True
+            elif key not in keys:
+                keys.append(key)
+        return keys, missing
+    def _fixture_name(ev):
+        return "%s v %s" % (ev.get("home"), ev.get("away"))
+    _names_by_key = {}
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        keys, _missing = _identity(ev)
+        for key in keys:
+            _names_by_key.setdefault(key, set()).add(
+                (str(ev.get("home")), str(ev.get("away"))))
+    _conflict_keys = {k for k, v in _names_by_key.items()
+                      if len(v) > 1}
     fd_cls = xg_provenance.classify_xg(source="football-data")
     for ev in events or []:
         if not isinstance(ev, dict):
             counts["malformed"] += 1; continue
-        block = feats.get(str(ev.get("eventId"))) or feats.get(str(ev.get("id")))
+        _keys, _missing = _identity(ev)
+        if not isinstance(ev.get("home"), str) \
+                or not isinstance(ev.get("away"), str) \
+                or not ev.get("home").strip() \
+                or not ev.get("away").strip():
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0] if _keys else None,
+                "reason": "event_name_malformed"})
+            continue
+        if _missing or not _keys:
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": None,
+                "reason": "event_identity_missing"})
+            continue
+        if any(k in _conflict_keys for k in _keys):
+            counts["malformed"] += 1
+            refused_keys.update(_keys)
+            counts["refused_fixtures"].append({
+                "fixture": _fixture_name(ev),
+                "eventId": _keys[0],
+                "reason": "duplicate_conflicting_fixture"})
+            continue
+        block = None
+        for _key in _keys:
+            if _key in feats:
+                block = feats.get(_key)
+                break
         if not isinstance(block, dict):
             if block is not None: counts["malformed"] += 1
             continue
@@ -1015,6 +1356,13 @@ def apply_football_data(events, payload):
                 validated[side] = (float(xgf), float(xga), fd_side.get("elo"))
         if not validated:
             continue
+        if len(validated) < 2:
+            counts["partial_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"),
+                                        ev.get("away")),
+                "eventId": ev.get("eventId"),
+                "reason": "one_side_values_invalid_or_missing"})
+        matched_keys.update(_keys)
         ev["oracle_football_data"] = {
             k: v for k, v in block.items()
             if isinstance(k, str) and (isinstance(v, (str, int, float, bool))
@@ -1024,6 +1372,8 @@ def apply_football_data(events, payload):
             ev["statscoverage"] = {}
         ev["statscoverage"]["football_data"] = True
         counts["matched"] += 1
+        counts["matched_fixtures"].append(
+            "%s v %s" % (ev.get("home"), ev.get("away")))
         counts["by_src"]["football-data"] = \
             counts["by_src"].get("football-data", 0) + 1
         if not isinstance(ev.get("xg"), dict):
@@ -1039,4 +1389,69 @@ def apply_football_data(events, payload):
                                   "measured": bool(fd_cls["measured"]),
                                   "low_confidence": bool(fd_cls["low_confidence"]),
                                   "provenance_reason": fd_cls["reason"]}
+    # Counts reconcile by fixture name: covered fixtures are the
+    # matched names plus the refused covered names, so a split
+    # like verdicts 32 against Oracle applied 29 can never hide
+    # behind bare totals again.
+    refused = payload.get("refused_covered") if isinstance(
+        payload, dict) else None
+    by_id = {}
+    for ev in events or []:
+        if isinstance(ev, dict):
+            for _k in _identity(ev)[0]:
+                by_id.setdefault(_k, ev)
+    matched_ids = matched_keys
+    if isinstance(refused, dict):
+        for eid in sorted(refused, key=str):
+            _ek = str(eid).strip() if isinstance(
+                eid, (str, int)) and not isinstance(eid, bool) else None
+            if _ek is None or _ek.lower() in _missing_spellings \
+                    or _ek in matched_keys or _ek in refused_keys:
+                continue
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid, "reason": refused[eid]})
+    # A fixture the Oracle matched but whose values failed
+    # validation is named here, never a silent count gap.
+    for eid in sorted(feats, key=str):
+        _ek = str(eid).strip() if isinstance(
+            eid, (str, int)) and not isinstance(eid, bool) else None
+        if _ek is None or _ek.lower() in _missing_spellings:
+            continue
+        if _ek not in matched_ids and _ek not in refused_keys:
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
+            counts["refused_fixtures"].append({
+                "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
+                "eventId": eid,
+                "reason": "matched_values_invalid_or_malformed"})
+    covered = payload.get("covered") if isinstance(payload, dict) else None
+    if not isinstance(covered, int) or isinstance(covered, bool):
+        covered = counts["matched"] + len(counts["refused_fixtures"])
+    gap = covered - counts["matched"] - len(counts["refused_fixtures"])
+    counts["reconciliation"] = {
+        "covered": covered,
+        "matched": counts["matched"],
+        "refused_covered": len(counts["refused_fixtures"]),
+        "partial": len(counts["partial_fixtures"]),
+        "gap_count": gap,
+        "gap_reason": ("covered_excess_unnamed_by_payload"
+                       if gap > 0 else
+                       "refused_exceeds_covered" if gap < 0
+                       else None),
+        "reconciles": gap == 0}
     return counts
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--understat-fetch":
+        raise SystemExit(_understat_fetch_main(sys.argv[2:]))
+    raise SystemExit("oracle_xg_plumbing: no direct mode")

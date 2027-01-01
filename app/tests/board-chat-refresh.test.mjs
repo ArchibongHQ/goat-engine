@@ -50,7 +50,8 @@ test('synthetic codes are labelled not bookable in chat, telegram and read model
   const { bc } = setup();
   const r = await bc.handle(msg('show me today code'));
   assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
-  assert.ok(!r.reply.includes('NONSENIOR') && !r.reply.includes('TEST01'), 'shadow slip must not reach chat');
+  assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.ok(!r.reply.includes('TEST99'), 'Feeling Lucky code must never reach chat');
   assert.match(r.reply, /synthetic/i);
   assert.match(r.reply, /not bookable/i);
   const tg = bc.telegram.webhook({
@@ -59,10 +60,16 @@ test('synthetic codes are labelled not bookable in chat, telegram and read model
   });
   assert.equal(tg.status, 200);
   assert.match(tg.reply, /TEST40/);
+  assert.match(tg.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.ok(!tg.reply.includes('TEST99'), 'Feeling Lucky code must never reach Telegram');
   assert.match(tg.reply, /synthetic/i);
   assert.match(tg.reply, /not bookable/i);
   const rm = bc.readModel('jjc');
   assert.equal(rm.synthetic, true);
+  const nonsenior = rm.slips.find((s) => s.category === 'nonsenior');
+  assert.equal(nonsenior?.code, 'TEST01');
+  assert.equal(nonsenior?.synthetic, true);
+  assert.match(nonsenior?.label ?? '', /synthetic/i);
   for (const slip of rm.slips) {
     assert.equal(slip.synthetic, true);
     assert.match(slip.label, /synthetic/i);
@@ -85,7 +92,9 @@ test('tier fencing: synthetic codes and Feeling Lucky never leak to fenced tiers
   advance(61_000);
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
   assert.match(jjc.reply, /TEST40/);
-  assert.ok(!jjc.reply.includes('TEST99'));
+  assert.match(jjc.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.match(jjc.reply, /synthetic/i);
+  assert.ok(!jjc.reply.includes('TEST99'), 'Feeling Lucky code must never reach chat');
   const freeRm = bc.readModel('free-trial');
   assert.ok(!JSON.stringify(freeRm).includes('TEST40'));
   assert.ok(!JSON.stringify(freeRm).includes('TEST01'));

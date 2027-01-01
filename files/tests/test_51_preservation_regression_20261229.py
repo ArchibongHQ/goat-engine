@@ -275,7 +275,7 @@ class Adopted51Preserved(unittest.TestCase):
 
     def test_identical_leg_sets_alias_one_code(self):
         specials = [
-            oracle_leg(10, "Player Shots On Target", "player=42",
+            oracle_leg(10, "Shots On Target", "total=0.5",
                        "Over 0.5", 2.00),
             oracle_leg(11, "Draw No Bet", "", "Home", 1.40),
         ]
@@ -283,18 +283,18 @@ class Adopted51Preserved(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "journal.json")
             result = caller.book_native_entries(
-                [oracle_entry("STATS_PLAYER_SHOTS", specials),
+                [oracle_entry("STATS_SHOTS", specials),
                  oracle_entry("STATS_BEST", specials)],
                 path,
                 mint=lambda legs, cat: minted.append(cat) or {
                     "code": "SPCL12", "loadUrl": None},
                 reload=lambda code: share_read(list(reversed(specials))))
-        self.assertEqual(minted, ["STATS_PLAYER_SHOTS"])
+        self.assertEqual(minted, ["STATS_SHOTS"])
         by = {r["category"]: r for r in result["rows"]}
-        self.assertEqual(by["STATS_PLAYER_SHOTS"]["decision"], "booked")
+        self.assertEqual(by["STATS_SHOTS"]["decision"], "booked")
         self.assertEqual(by["STATS_BEST"]["decision"], "alias")
         self.assertEqual(by["STATS_BEST"]["alias_of"],
-                         "STATS_PLAYER_SHOTS")
+                         "STATS_SHOTS")
         self.assertEqual(by["STATS_BEST"]["code"], "SPCL12")
 
     def test_feeling_lucky_is_separate(self):
@@ -441,20 +441,20 @@ class OverlapReportOnly(unittest.TestCase):
 
 class EveryMarketConsidered(unittest.TestCase):
     def test_shots_on_target_books_and_reloads_exact(self):
-        item = oracle_leg(10, "Player Shots On Target", "player=42",
+        item = oracle_leg(10, "Shots On Target", "total=0.5",
                           "Over 0.5", 2.00)
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "journal.json")
             calls = []
             result = caller.book_native_entries(
-                [oracle_entry("STATS_PLAYER_SHOTS", [item],
-                              "Stats: Player shots")],
+                [oracle_entry("STATS_SHOTS", [item],
+                              "Stats: Shots")],
                 path,
                 mint=lambda legs, cat: calls.append(cat) or {
                     "code": "SHOT12", "loadUrl": None},
                 reload=lambda code: share_read([item]))
         row = result["rows"][0]
-        self.assertEqual(calls, ["STATS_PLAYER_SHOTS"])
+        self.assertEqual(calls, ["STATS_SHOTS"])
         self.assertEqual(row["decision"], "booked")
         self.assertEqual(row["code"], "SHOT12")
         self.assertTrue(row["reload_verified"])
