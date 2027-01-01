@@ -1999,3 +1999,46 @@ test('round29 honest token fragment folded key bounds', () => {
   assert.equal(served(row({ legs: [leg({ market: 'Over 10.5',
     outcome: 'Over 10.5' })] })), 'TEST09');
 });
+
+test('round30 separator pair generation shape', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const field of ['fixture', 'home', 'market', 'league']) {
+    for (const value of ['Abc/Home', 'Abc Home', 'AbcHome', 'HomeAbcd',
+        'ABC/Code', 'ABC Code', 'ABCCode', 'CodeAbcd', 'ABC/Abcdefg',
+        'ABC Abcdefg', 'ABCAbcdefg', 'abcDefghij', 'Abc/Bodo',
+        'Abc Bodo', 'AbcBodo', 'XYZ Bodo', 'XYZBodo', 'BodoXYZ',
+        'PaokXYZ', 'XYZPaok', 'SuperXYZ', 'ShotsXYZ', 'Bodo 123',
+        'Abc Glimt', 'AbcGlimt', 'GlimtAbc']) {
+      assert.equal(served(row({ legs: [leg({ [field]: value })] })),
+        null, field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  for (const field of ['home', 'league']) {
+    for (const value of ['Abc.Home', 'ABC.Code', 'ABC.Abcdefg',
+        'abc.defghij', 'Abc.Bodo', 'Bodo.Abc']) {
+      assert.equal(served(row({ legs: [leg({ [field]: value })] })),
+        null, field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  for (const value of ['gXYZ123', 'g1XYZ123', 'gen-XYZ123',
+      'g1-XYZ123', 'Abc-Home', 'XYZ123']) {
+    assert.equal(served(row({ generation_id: value })), null, value);
+    assert.equal(client({ generation_id: value }).includes('TEST09'),
+      false, value);
+    assert.equal(served(row({ generationId: value })), null, value);
+  }
+  assert.equal(served(row({
+    generation_id: '2027-01-01-early-222846-5e7e7bff' })), 'TEST09');
+});

@@ -1385,3 +1385,40 @@ test('round29 admin honest token fragment folded key bounds', () => {
   assert.equal(ok(row({ legs: [leg({ market: 'Over 10.5',
     outcome: 'Over 10.5' })] })), true);
 });
+
+test('round30 admin separator pair generation shape', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const field of ['fixture', 'home', 'market', 'league']) {
+    for (const value of ['Abc/Home', 'Abc Home', 'AbcHome', 'HomeAbcd',
+        'ABC/Code', 'ABC Code', 'ABCCode', 'CodeAbcd', 'ABC/Abcdefg',
+        'ABC Abcdefg', 'ABCAbcdefg', 'abcDefghij', 'Abc/Bodo',
+        'Abc Bodo', 'AbcBodo', 'XYZ Bodo', 'XYZBodo', 'BodoXYZ',
+        'PaokXYZ', 'XYZPaok', 'SuperXYZ', 'ShotsXYZ', 'Bodo 123',
+        'Abc Glimt', 'AbcGlimt', 'GlimtAbc']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: value })] })), false,
+        field + ' ' + value);
+    }
+  }
+  for (const field of ['home', 'league']) {
+    for (const value of ['Abc.Home', 'ABC.Code', 'ABC.Abcdefg',
+        'abc.defghij', 'Abc.Bodo', 'Bodo.Abc']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: value })] })), false,
+        field + ' ' + value);
+    }
+  }
+  for (const value of ['gXYZ123', 'g1XYZ123', 'gen-XYZ123',
+      'g1-XYZ123', 'Abc-Home', 'XYZ123']) {
+    assert.equal(ok(row({ generation_id: value })), false, value);
+    assert.equal(ok(row({ generationId: value })), false, value);
+  }
+  assert.equal(ok(row({
+    generation_id: '2027-01-01-early-222846-5e7e7bff' })), true);
+});

@@ -1326,3 +1326,52 @@ class ReviewRound12(unittest.TestCase):
         self.assertIn("TEST09", render(row(
             status="SHORT_SHIPPED",
             shortfall_reason="pool exhausted at 123 lawful legs, never padded")))
+
+    def test_round30_separator_pair_generation_shape(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("fixture", "home", "market", "league"):
+            for value in ("Abc/Home", "Abc Home", "AbcHome",
+                          "HomeAbcd", "ABC/Code", "ABC Code",
+                          "ABCCode", "CodeAbcd", "ABC/Abcdefg",
+                          "ABC Abcdefg", "ABCAbcdefg", "abcDefghij",
+                          "Abc/Bodo", "Abc Bodo", "AbcBodo",
+                          "XYZ Bodo", "XYZBodo", "BodoXYZ",
+                          "PaokXYZ", "XYZPaok", "SuperXYZ",
+                          "ShotsXYZ", "Bodo 123", "Abc Glimt",
+                          "AbcGlimt", "GlimtAbc"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for field in ("home", "league"):
+            for value in ("Abc.Home", "ABC.Code", "ABC.Abcdefg",
+                          "abc.defghij", "Abc.Bodo", "Bodo.Abc"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        for value in ("gXYZ123", "g1XYZ123", "gen-XYZ123",
+                      "g1-XYZ123", "Abc-Home", "XYZ123"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(
+                    row(generation_id=value)))
+                self.assertNotIn("TEST09", render(
+                    row(generationId=value)))
+        self.assertIn("TEST09", render(row(
+            generation_id="2027-01-01-early-222846-5e7e7bff")))

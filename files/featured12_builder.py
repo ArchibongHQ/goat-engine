@@ -188,7 +188,7 @@ _FRAGMENT_HONEST={"not","race","title","sharp","event","after",
  "bury","elche","eibar","inter","milan","aston","villa","leeds",
  "barca","betis","porto","lecce","genoa","parma","como","pisa","bari",
  "lazio","monza","hull","luton","stoke","derby","ross","dundee","st",
- "mirren","county","albion","bodo","glimt","molde","young","boys","basel","rapid","wien","salzburg","celta","vigo","girona","brest","reims","paok","aris","brann","paris","laval","jong","man","shots","on","super","lig","hove","saint","teams","to","time","full","nil","win","miami","new","red","bulls","san","jose","timbers","salt","lake","rapids","union"}
+ "mirren","county","albion","bodo","glimt","molde","young","boys","basel","rapid","wien","salzburg","celta","vigo","girona","brest","reims","paok","aris","brann","paris","laval","jong","man","shots","on","super","lig","hove","saint","gent","koln","ajax","ahli","mainz","genk","sofia","ahly","lech","nassr","zenit","legia","teams","to","time","full","nil","win","miami","new","red","bulls","san","jose","timbers","salt","lake","rapids","union"}
 def _fragment_pair(text):
     toks=[w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
     frags=[w for w in toks if 2<=len(w)<=5
@@ -406,6 +406,26 @@ def _hyphen_pair_code(text):
                 or (len(q)>=6 and q.isalpha()) for q in parts):
             return True
     return False
+def _pair_code(text):
+    """Adjacent honest or long token beside short fragment, any separator."""
+    toks=[]
+    for raw in _code_tokens(text):
+        toks.extend(q for q in re.split(
+            r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])",raw) if q)
+    def honest(q):
+        return q.lower() in _FRAGMENT_WORDS \
+            or q.lower() in _HONEST_LONG or q.lower() in _HONEST_SIX \
+            or q.lower() in _CLUB_ABBREV \
+            or (len(q)>=6 and q.isalpha()) \
+            or (len(q)>=4 and _is_title_word(q))
+    def short(q):
+        return 2<=len(q)<=5 and q.lower() not in _FRAGMENT_WORDS \
+            and q.lower() not in _HONEST_LONG \
+            and q.lower() not in _HONEST_SIX \
+            and q.lower() not in _CLUB_ABBREV \
+            and (q.isalpha() or (q.isdigit() and len(q)==3))
+    return any((honest(a) and short(b)) or (short(a) and honest(b))
+               for a,b in zip(toks,toks[1:]))
 def _builder_shortfall(text):
     return bool(re.fullmatch(
         r"pool exhausted at \d{1,3} lawful legs, never padded"
@@ -563,7 +583,7 @@ def _classify_code_refuse(slip):
             if ctx=="unknown":
                 unknown_toks.extend(_code_tokens(v))
             elif ctx=="freeArray":
-                free_texts.append((str(v),True,False))
+                free_texts.append((str(v),True,False,""))
             return len(unknown_toks)>6000
         if not isinstance(v,(dict,list,tuple)): return False
         if id(v) in ancestors: return True
@@ -576,6 +596,13 @@ def _classify_code_refuse(slip):
                 nodes[0]+=1
                 if nodes[0]>3000: return True
                 k=str(k)
+                if k in ("generation_id","generationId") \
+                        and isinstance(x,str) and (
+                        _hyphen_pair_code(x) or any(
+                        len(tok)>=6 and any(c.isdigit() for c in tok)
+                        and any(c.isupper() for c in tok)
+                        for tok in _code_tokens(x))):
+                    return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 if _fold_confusables(k).lower() in _HONEST_LONG \
                         and isinstance(x,str) \
@@ -597,7 +624,7 @@ def _classify_code_refuse(slip):
                     if walk(x,"unknown",depth+1): return True
                     continue
                 if ctx in ("outcomes","odds"):
-                    free_texts.append((k,True,False))
+                    free_texts.append((k,True,False,""))
                     if walk(x,"structural",depth+1): return True
                     continue
                 if k in _CONTAINER_CTX and isinstance(
@@ -609,17 +636,15 @@ def _classify_code_refuse(slip):
                 if known is not None and isinstance(x,str) \
                         and (k in _LEG_FREE or k in _STRICT_FREE):
                     if k in _LEG_FREE:
-                        free_texts.append((x,True,False))
+                        free_texts.append((x,True,False,k))
                     else:
-                        free_texts.append((x,False,
-                                           k.startswith("shortfall")))
+                        free_texts.append((x,False,k.startswith("shortfall"),k))
                     continue
                 if known is not None and k in known:
                     if isinstance(x,str) and k in _LEG_FREE:
-                        free_texts.append((x,True,False))
+                        free_texts.append((x,True,False,k))
                     elif isinstance(x,str) and k in _STRICT_FREE:
-                        free_texts.append((x,False,
-                                           k.startswith("shortfall")))
+                        free_texts.append((x,False,k.startswith("shortfall"),k))
                     elif isinstance(x,(dict,list,tuple)) and walk(
                             x,"structural" if k in (
                             "booking_codes","bookingCodes",
@@ -638,7 +663,7 @@ def _classify_code_refuse(slip):
             or _split_code_in(unknown_toks,True,False,False,True):
         return True
     leg_toks=[]; strict_toks=[]
-    for text,is_leg,is_reason in free_texts:
+    for text,is_leg,is_reason,field in free_texts:
         if is_reason and _builder_shortfall(text):
             continue
         if is_reason and len(text)>500: return True
@@ -649,6 +674,10 @@ def _classify_code_refuse(slip):
         if _long_space_code(text,is_leg) or _hyphen_pair_code(text):
             return True
         if is_leg and re.search(r"\b\d{2,}\.\d{2,}\b",text):
+            return True
+        if field in ("fixture","home","away","market","league",
+                "outcome","selection","target_outcome") \
+                and _pair_code(text):
             return True
         toks=_code_tokens(text)
         if len(toks)>200: return True
@@ -662,7 +691,7 @@ def _classify_code_refuse(slip):
             and t.lower() not in _HONEST_SIX)
     if _split_code_in(strict_toks,False,False,False,True):
         return True
-    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",text) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
+    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason,field in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",text) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
 def _leg_text_valid(v):
     """A served leg text: non-blank, bounded, no link or code shape."""
     if not isinstance(v,str) or not v.strip() or len(v)>240:
