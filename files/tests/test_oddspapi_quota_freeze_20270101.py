@@ -359,6 +359,25 @@ class TestUnknownSpend(FreezeCase):
             self.assertEqual(
                 name, "oddspapi_quota_prior_log_unreadable")
 
+    def test_prior_account_timeout_refuses_as_unreadable(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            doc = {"records": [{
+                "provider": "oddspapi", "endpoint": "/v4/account",
+                "status": "timeout", "run_date": "2027-01-01",
+                "timestamp_wat": "2027-01-01T10:00:00+01:00",
+                "timestamp_utc": "2027-01-01T09:00:00+00:00",
+                "quota_cost": 1, "event_id": None,
+                "fixture_id": None}]}
+            with open(os.path.join(
+                    run_dir, "call_log_2027-01-01.json"), "w") as fh:
+                json.dump(doc, fh)
+            counter = self.counter(released_budget())
+            counter.run_dir = run_dir
+            name, _ = self.refusal_name(counter, "/v4/odds")
+            self.assertEqual(
+                name, "oddspapi_quota_prior_log_unreadable")
+            self.assertEqual(counter.records, [])
+
     def test_acceptance_survives_second_writer_merge(self):
         with tempfile.TemporaryDirectory() as run_dir:
             first = self.counter(released_budget())

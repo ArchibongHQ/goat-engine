@@ -1336,7 +1336,7 @@ class CallCounter:
                 _kind, floor = _classify_oddspapi(rec["endpoint"])
                 if rec["quota_cost"] < floor:
                     return False
-        except ValueError:
+        except (ValueError, RefusedEndpointError):
             return False
         for field in ("timestamp_wat", "timestamp_utc"):
             try:
