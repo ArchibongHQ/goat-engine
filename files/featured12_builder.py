@@ -449,7 +449,7 @@ _LEAGUE_ASSOCIATION_COMPETITIONS={
 # sponsor pairs, sponsor and league, league and sponsor or
 # state, country and sponsor. Any other coded pair is two
 # fragments joined in the league field and refuses.
-_LEAGUE_NAMED_PAIRS={("pko","bp"),("vbet","upl"),
+_LEAGUE_NAMED_PAIRS={("nb","ii"),("nb","iii"),("pko","bp"),("vbet","upl"),
  ("supersport","hnl"),("mtn","fa"),("dstv","psl"),
  ("betway","psl"),("bri","liga1"),("laliga","ea"),
  ("ligue2","bkt"),("npl","nsw"),("npl","vic"),("npl","qld"),
@@ -530,7 +530,7 @@ def _league_phrase_refuse(text,league=False):
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
                          "testing","tbd","unknown","anonymous","mock","stub",
-                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague")
+                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","bot","group","entry","athletic","reserve","standin","w1","w2")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -629,7 +629,7 @@ def _honest_league(text):
             if i==0:
                 continue
             return False
-        if len(tok)==2 and tok.isalpha() and tok.lower() not in ("de","la","le","el","da","do","di","of","in","on","at","st","fc","sc","ac","sv","cd","us","az","we","wk","tt","jd","mx","nb"):
+        if len(tok)==2 and tok.isalpha() and tok.lower() not in ("de","la","le","el","da","do","di","of","in","on","at","st","fc","sc","ac","sv","cd","us","az","we","wk","tt","jd","mx","nb","ii","iii"):
             return False
         if len(tok)>=3 and _is_title_word(tok) and vowel_word(tok) \
                 and not _sequence_word(tok):
@@ -815,9 +815,20 @@ def _league_refuse(text):
         return True
     if _league_phrase_refuse(text,True):
         return True
+    toks=_code_tokens(text)
+    if len(toks)>1 and len(toks[0])==1 and not (
+            toks[0] in ("A","K","J","I","S","V")
+            and toks[1].lower() in ("league","liga","lyga")):
+        return True
+    if len(toks)>1 and toks[-1].lower() in ("wa","nb") \
+            and toks[0].lower()=="bundesliga":
+        return True
+    if len(toks)>1 and toks[0].lower()=="nb" \
+            and toks[1].lower() not in ("i","ii","iii"):
+        return True
     if _honest_league(text):
         return False
-    toks=_code_tokens(text)
+    toks=[t for t in toks]
     if any(len(t)==2 and t.isalpha()
            and t.lower() not in _LEAGUE_ABBREV
            and t.lower() not in _LEAGUE_COUNTRY_CODES
@@ -842,6 +853,16 @@ def _league_refuse(text):
                      and i+1<len(toks) and toks[i+1].lower() in (
                          "league","liga","lyga"))
             for i,t in enumerate(toks)):
+        return True
+    if len(toks)>1 and len(toks[0])==1 and not (
+            toks[0] in ("A","K","J","I","S","V")
+            and toks[1].lower() in ("league","liga","lyga")):
+        return True
+    if len(toks)>1 and toks[-1].lower() in ("wa","nb") \
+            and toks[0].lower()=="bundesliga":
+        return True
+    if len(toks)>1 and toks[0].lower()=="nb" \
+            and toks[1].lower() not in ("i","ii","iii"):
         return True
     coded=[t for t in toks if _league_coded_token(t)]
     if len(coded)>=2:
@@ -2288,7 +2309,7 @@ def _forbidden_identity(slip,kind="feeling"):
             "stub","test","demo","mocks","stubs","tests","demos",
             "trial","fake","unknown","anonymous","placeholder",
             "sample","example","dummy","foobar","lorem","ipsum","acme","hosts","visitors","guest","guests","tba","anon","unnamed","pending","blank","opponent",
-            "testing","name","squad","three","four","five","first","second","opponents","bye","nobody","winner","loser","qualifier","finalist","null","void","empty","generic","default","seed","entrant","unknowns","nameless","awaiting","decided","yet","na","alpha","beta","gamma","delta","red","blue","green","doe","john","jane","hosts","visitors","guest","guests","tba","announced","no","rovers","town","city","tester","fl","wa","s12","determined","anon","one","two","fc","united"}
+            "testing","name","squad","three","four","five","first","second","opponents","bye","nobody","winner","loser","qualifier","finalist","null","void","empty","generic","default","seed","entrant","unknowns","nameless","awaiting","decided","yet","na","alpha","beta","gamma","delta","red","blue","green","doe","john","jane","hosts","visitors","guest","guests","tba","announced","no","rovers","town","city","tester","fl","wa","s12","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","bot","group","entry","athletic","reserve","standin","w1","w2","determined","anon","one","two","fc","united"}
         def _stem(t):
             cands=[t]
             for suf in ("fc","united","city","league","rovers","town"):
@@ -3256,7 +3277,8 @@ def _cross_row_fragment_indexes(slips):
                     over_cap[0]=True; return
                 if index in slot12_indexes and parent in (
                         "narrative_summary","shortfall_reason",
-                        "shortfallReason","reason","note"):
+                        "shortfallReason","reason","note","title",
+                        "label","channel","summary","name","meta"):
                     if len(v)>500:
                         slot12_whole[0]=True
                     _norm=re.sub(r"[-_:.#]+"," ",v.lower())
@@ -3278,7 +3300,7 @@ def _cross_row_fragment_indexes(slips):
                             r"sent only|outside board|private chat|"
                             r"pending code|exception code|"
                             r"code elsewhere|hidden code|"
-                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?)\b",
+                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot)\b",
                             _norm) or any(x in _compact for x in (
                             "whatsapp","feelinglucky","sharecode",
                             "sportybet","externaldispatch","luckyonly",
