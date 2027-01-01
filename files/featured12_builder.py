@@ -1499,7 +1499,10 @@ def _classify_code_refuse(slip):
                             r"|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                             r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
                             r"|[0-9A-HJKMNP-TV-Z]{26}",x) and (
-                        _hyphen_pair_code(x) or any(
+                        re.search(r"\b(signal|telegram|whatsapp|"
+                                  r"feeling|lucky|viber|skype|imo|"
+                                  r"discord|messenger)\b",x,re.I)
+                        or _hyphen_pair_code(x) or any(
                         len(tok)>=3 and tok.isalpha()
                         and any(c.isupper() for c in tok)
                         for tok in _code_tokens(x)) or any(
@@ -3326,7 +3329,7 @@ def _cross_row_fragment_indexes(slips):
                             r"sent only|outside board|private chat|"
                             r"pending code|exception code|"
                             r"code elsewhere|hidden code|"
-                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot|viber only|skype only|imo only|bot only|in the group|position 12)\b",
+                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|t me|wa me|slot (?:no|number) 12|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot|viber only|skype only|imo only|bot only|in the group|position 12)\b",
                             _norm) or any(x in _compact for x in (
                             "whatsapp","feelinglucky","sharecode",
                             "sportybet","externaldispatch","luckyonly",

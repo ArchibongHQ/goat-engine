@@ -3499,3 +3499,53 @@ class ReviewRound12(unittest.TestCase):
         self.assertFalse(shown([row(), dict(slot12,
             shortfall_reason="viber only")]))
         self.assertTrue(shown([row(), slot12]))
+
+class ReviewRound68(unittest.TestCase):
+    # Fresh re-review at cd438213: channel shorthand in slot 12
+    # reason and signal-only generation identity on a lawful row
+    # served; honest twins must keep serving.
+    def test_round68_channel_shorthand_and_generation(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html(
+                {"slips": rows})
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0}
+        for reason in ("t.me only", "wa.me only", "slot no 12",
+                       "slot number 12"):
+            with self.subTest(reason=reason):
+                self.assertFalse(shown([row(), dict(
+                    slot12, shortfall_reason=reason)]))
+        for gen in ("signal only", "telegram only",
+                    "whatsapp only", "feeling lucky"):
+            with self.subTest(generation_id=gen):
+                self.assertFalse(shown([row(generation_id=gen)]))
+        self.assertTrue(shown([row(
+            generation_id="2027-01-01-main-011425-55f5eabd")]))
+        self.assertTrue(shown([row(), dict(
+            slot12, shortfall_reason="Awaiting category name")]))
+        self.assertTrue(shown([row(legs=[leg(
+            fixture="Bayer 04 Leverkusen v Borussia Dortmund",
+            league="GER Bundesliga")])]))
