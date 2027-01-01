@@ -728,6 +728,29 @@ class FrozenReceiptTest(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
+    def test_40_nul_run_folder_and_resume_folder_checks(self):
+        doc = build(self.dir)
+        for bad in ("\x00", self.dir + "\x00"):
+            with self.assertRaises(receipt_mod.ReceiptRefused):
+                receipt_mod.freeze_receipt(bad, doc)
+            problems = receipt_mod.delivery_receipt_problems(
+                bad, board_date=DATE, generation_id=GEN)
+            self.assertTrue(problems, bad)
+            state = receipt_mod.resume_state(
+                bad, board_date=DATE, journal_exists=True,
+                codes_exists=True, report_exists=True,
+                sent_unrecorded_channels=())
+            self.assertEqual(state["action"], "unknown_folder_stop")
+        for bad in (None, 12345, ""):
+            state = receipt_mod.resume_state(
+                bad, board_date=DATE, journal_exists=True,
+                codes_exists=True, report_exists=True,
+                sent_unrecorded_channels=())
+            self.assertEqual(state["action"], "unknown_folder_stop")
+        padded = self._forged_problems(lambda d: d.update(
+            supersedes={"generation_id": " " + GEN + " "}))
+        self.assertTrue(padded, padded)
+
 
 if __name__ == "__main__":
     unittest.main()

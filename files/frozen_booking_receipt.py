@@ -327,7 +327,8 @@ def _artefact_hashes(artefact_paths, board_date, run_dir=None):
 
 def _run_folder_text_ok(run_dir):
     """Run folder must be non-empty text, never a made up name."""
-    return isinstance(run_dir, str) and bool(run_dir.strip())
+    return (isinstance(run_dir, str)
+            and bool(run_dir.strip()) and "\x00" not in run_dir)
 
 
 def build_receipt(*, board_date, generation_id, settled_head,
@@ -634,6 +635,10 @@ def resume_state(run_dir, *, board_date, journal_exists,
                  codes_exists, report_exists,
                  sent_unrecorded_channels, withheld=False):
     """Crash recovery decision; never remint, never blind resend."""
+    if not _run_folder_text_ok(run_dir) \
+            or _run_folder_unsafe(run_dir):
+        return {"action": "unknown_folder_stop", "remint": False,
+                "resend": False}
     if withheld:
         return {"action": "withheld_no_receipt", "remint": False,
                 "resend": False}
@@ -1000,8 +1005,8 @@ def validate_receipt_doc(doc):
                 not isinstance(supersedes["generation_id"], str)
                 or not supersedes["generation_id"].strip()
                 or len(supersedes["generation_id"]) > 200
-                or supersedes["generation_id"]
-                == doc.get("generation_id")
+                or supersedes["generation_id"].strip()
+                == str(doc.get("generation_id") or "").strip()
                 or _feeling_lucky(supersedes["generation_id"])))
             or ("content_hash" in supersedes and (
                 not isinstance(supersedes["content_hash"], str)
