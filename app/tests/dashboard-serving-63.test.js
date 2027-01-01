@@ -1436,3 +1436,45 @@ test('96 board split cue featured rationale unknown early', () => {
       label: 'plain', shortfall: 'her' } }, 'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('97 multiword split carriers and cue synonyms', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      label: 'voucher' }],
+    selections: [{ pick: 'tes aaa', story: 'ton bbb' }] });
+  assert.ok(!JSON.stringify(clean).includes('tes aaa'));
+  for (const cue of ['identity', 'number', 'digits', 'sequence', 'id']) {
+    const out = sanitizeBoardPayload({ date: '2027-01-01',
+      categories: [{ category: 'steady_2', status: 'empty', label: cue }],
+      selections: [{ pick: 'teston' }] });
+    assert.ok(!/teston/i.test(JSON.stringify(out)), cue);
+  }
+});
+
+test('98 split cue many pieces board and sanitize', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'id', away: 'en',
+      league: 'ti', pick: 'fi', rationale: 'er', runnerUp: 'teston' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('99 board split fields and honest combined', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal',
+      away: 'Chelsea', league: 'teston',
+      explanation: { story: 'vouc', alternative: 'her' } }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }],
+    shadowStripped: [{ category: 'vouc', name: 'Her' }] }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+  const honest = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, unknownRows: [{ category: 'mystery_slip',
+      name: 'Mystery Slip' }],
+    slips: [{ category: 'lottery_ticket', status: 'booked', code: 'ABC123',
+      label: 'Lottery ticket: long slip, honest hit rate is low.' }],
+    fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal', away: 'Chelsea',
+      league: 'Premier', rationale: 'Strong home form' }] }, 'jjc');
+  assert.equal(honest.fixtures[0].home, 'Arsenal');
+  assert.equal(honest.unknownRows[0].name, 'Mystery Slip');
+});
