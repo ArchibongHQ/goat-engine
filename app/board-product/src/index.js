@@ -591,7 +591,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     status,
     ...(status === 'alias'
       ? { aliasOf: cleanAliasTarget(aliasRaw) } : {}),
-    label: readField(row, 'label') === INVALID_CODE_LABEL
+    label: readField(row, 'label') === INVALID_CODE_LABEL && !code
       ? INVALID_CODE_LABEL
       : code ? boundLabel(readField(row, 'label'),
         cat === 'lottery_ticket'
@@ -614,7 +614,9 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     'Lottery ticket: long slip, honest hit rate is low.',
     'Empty today: no clean legs qualified. Ships empty, never padded.',
     'Named exception: no code or link on this row.'];
-  if (codePhrasing([def51 ? null : out.category,
+  if ((out.label === INVALID_CODE_LABEL && out.shortfall
+      && /[a-z]{6,}/i.test(out.shortfall))
+    || codePhrasing([def51 ? null : out.category,
     BOARD_51_DEFS.some((d) => d.category === out.aliasOf)
       ? null : out.aliasOf,
     out.name === def51?.name ? null : out.name,
@@ -626,7 +628,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     out.label = out.label === INVALID_CODE_LABEL ? INVALID_CODE_LABEL
       : code ? 'Booked.'
         : 'Empty today: no clean legs qualified. Ships empty, never padded.';
-    if (out.label !== INVALID_CODE_LABEL) out.shortfall = null;
+    out.shortfall = null;
     out.trimmer = null;
   }
   return out;
@@ -971,6 +973,7 @@ export function cleanFeatured12(raw) {
       boundLegs(readField(slip, 'legsCount') ?? readField(slip, 'legs'))) : 0;
     const shortfallReason = (readField(slip, 'shortfallReason')
         ?? readField(slip, 'shortfall_reason')) === INVALID_CODE_LABEL
+        && !code
       ? INVALID_CODE_LABEL
       : !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
@@ -1535,15 +1538,22 @@ export function sanitizeBoardPayload(payload) {
     'Synthetic fixture codes. Not real booking codes, not bookable.',
     ...BOARD_51_DEFS.map((d) => d.name),
     ...FEATURED12_DEFS.map(([, n]) => n)]);
-  const fixedPrefix = /^(Alias refused:|Unknown category:|Featured 12 is|Feeling Lucky is|Locked on Free Trial|Overnight is an early|Named in the 51 contract|Free Trial is simple)/;
+  const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is|Feeling Lucky is sent on WhatsApp|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract|Free Trial is simple)/;
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId']);
   const entries = [];
   const collect = (value, key = '', parent = null, path = []) => {
     if (typeof value === 'string') {
-      if (!protectedKeys.has(key) && !fixedText.has(value)
+      if ((!protectedKeys.has(key)
+          || (key === 'category'
+            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)$/i.test(value)
+              || /(^|[^a-z])(code|book)([^a-z]|$)/i.test(value)))
+          || (['name', 'display_name'].includes(key)
+            && /^[a-z]{6,}$/i.test(value)))
+        && !fixedText.has(value)
         && !fixedPrefix.test(value)
         && !(['name', 'display_name'].includes(key) && parent?.category
+          && value.trim().includes(' ')
           && honestTitleForm(parent.category, value))) {
         entries.push({ path, value });
       }
@@ -1567,13 +1577,34 @@ export function sanitizeBoardPayload(payload) {
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
-    .some((w) => stems.some((stem) => w.startsWith(stem)));
+    .some((w) => w.includes('code') || w.includes('book')
+      || stems.some((stem) => w.startsWith(stem)));
   const isPayload = (value) => wordsOf(value)
     .some((w) => w.length >= 6
       && !stems.some((stem) => w.startsWith(stem)));
   const cueEntries = entries.filter((e) => isCue(e.value));
   const payloadEntries = entries.filter((e) => isPayload(e.value));
+  let splitCue = false; let splitPayload = false;
+  const byParent = new Map();
+  for (const e of entries) {
+    const parent = e.path.slice(0, -1).join('.');
+    if (!byParent.has(parent)) byParent.set(parent, []);
+    byParent.get(parent).push(...wordsOf(e.value).filter((w) => w.length < 6));
+  }
+  for (const shortWords of byParent.values()) {
+    for (let i = 0; i < shortWords.length; i += 1) {
+      let acc = '';
+      for (let j = i; j < Math.min(i + 4, shortWords.length); j += 1) {
+        acc += shortWords[j];
+        if (acc.length >= 6) splitPayload = true;
+        if (stems.some((stem) => acc.startsWith(stem))) splitCue = true;
+      }
+    }
+  }
   const wholeJoin = entries.some((e) => codePhrasing(e.value))
+    || ((cueEntries.length || splitCue)
+      && (payloadEntries.length || splitPayload)
+      && (splitCue || splitPayload))
     || (cueEntries.length && payloadEntries.length
       && cueEntries.some((cue) => payloadEntries
         .some((payload) => payload.path.join('.') !== cue.path.join('.'))));
@@ -1582,6 +1613,12 @@ export function sanitizeBoardPayload(payload) {
       .map((e) => e.path.join('.')));
     const scrub = (value, key = '', parent = null, path = []) => {
       if (typeof value === 'string') {
+        if (key === 'category' && isPayload(value)
+            && !BOARD_51_DEFS.some((d) => d.category === value)
+            && !FEATURED12_DEFS.some(([k]) => k === value)
+            && value !== 'feeling_lucky_whatsapp') {
+          return 'unknown';
+        }
         return scrubPaths.has(path.join('.')) ? null : value;
       }
       if (Array.isArray(value)) {
@@ -1866,6 +1903,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
             .includes(normaliseRowState(status))
             ? normaliseRowState(status) : 'empty'),
         label: code ? INVALID_CODE_LABEL
+          : readField(source, 'label') === INVALID_CODE_LABEL
+            ? INVALID_CODE_LABEL
           : boundLabel(readField(source, 'label')
             ?? readField(source, 'shortfall'),
             'Empty today: no clean legs qualified. Ships empty, never padded.') };

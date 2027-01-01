@@ -1055,7 +1055,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       tier: knownTier, access: 'none', feelingLucky,
       categories: [], slips: [], fixtures: [],
       freeTrialSlip: null, earlyOvernight: null,
-      unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
+      unknownRows: (() => { const rows = mergeUnknownRows([], field(safe, 'unknownRows'));
+        const text = rows.flatMap((r) => [r.category, r.name]).join(' ');
+        return codePhrasing(text) ? rows.map((r) => ({ ...r, category: 'unknown', name: 'Unnamed category' })) : rows; })(),
       shadowStripped: [], retiredStripped: [],
       featured12: emptyFeatured12('no_board_published'),
       board51: dashboard51Surface({}, { tier: 'free-trial' }),
@@ -1070,6 +1072,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // bounded name, label, legs and odds, link rebuilt from the
   // code, alias fields dropped, even on a hand built board
   // that never went through buildBoard.
+  let wholeJoinClear = false;
   const cleanSlip = (slip) => {
     const def = resolveDef(slip);
     const cleaned = cleanServedRow(slip,
@@ -1079,6 +1082,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // board carrying only codeIssuedAt exposes null. Never
     // fall back to the document generatedAt. Absent or
     // unparseable stays null and never flags expired.
+    if (wholeJoinClear) cleaned.shortfall = null;
     return {
       ...cleaned,
       ...issuedStamp(slip, cleaned.code),
@@ -1138,6 +1142,13 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       fixture.explanation?.note,
       ...(fixture.explanation?.missing ?? [])]),
     ...view.unknownRows.flatMap((row) => [row.category, row.name]),
+    ...view.shadowStripped.flatMap((row) => [row.category, row.name]),
+    ...view.retiredStripped.flatMap((row) => [row.category, row.name]),
+    ...(view.featured12?.slips ?? []).flatMap((slip) => [
+      slip.shortfallReason, slip.label,
+      ...(slip.legs ?? []).flatMap((leg) => [leg.game, leg.market, leg.selection])]),
+    field(field(safe, 'earlyOvernight'), 'shortfall'),
+    field(field(safe, 'freeTrialSlip'), 'shortfall'),
     ...boardSlips.flatMap((slip) => [
       slip.label === 'Booked.' ? null : slip.label, slip.shortfall,
       slip.trimmer?.note, slip.trimmer?.warning,
@@ -1171,6 +1182,16 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     }
     view.unknownRows = view.unknownRows.map((row) => (
       { ...row, name: 'Unnamed category' }));
+    view.shadowStripped = view.shadowStripped.map((row) => (
+      { ...row, category: 'unknown', name: 'Unnamed category' }));
+    view.retiredStripped = view.retiredStripped.map((row) => (
+      { ...row, category: 'unknown', name: 'Unnamed category' }));
+    if (view.featured12?.slips) {
+      for (const slip of view.featured12.slips) {
+        slip.shortfallReason = null; slip.label = null;
+      }
+    }
+    wholeJoinClear = true;
     view.fixtures = boardFixtures;
     view.slips = boardSlips;
   }

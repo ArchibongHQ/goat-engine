@@ -1238,3 +1238,48 @@ test('81 invalid label reentry alias trigger honest legs', () => {
   assert.ok(!JSON.stringify(clean.categories).includes('"aliasOf":"code"'));
   assert.equal(clean.codes.slips[0].legs[0].market, 'Over 2.5');
 });
+
+test('82 whole payload exemptions split embedded cue', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categoryVersion: 'xcode',
+    categories: [{ category: 'code', name: 'plain' },
+      { category: 'teston', name: 'teston' },
+      { category: 'steady_5', status: 'booked', code: 'ABC123',
+        shortfall: 'Unknown category: teston' }],
+    selections: [{ labels: ['tes', 'ton'] }, { labels: ['teston'] }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});
+
+test('83 board featured shadow early trial unpublished join', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'sr:match:1', home: 'A', away: 'B',
+      runnerUp: 'teston' }], counts: {},
+    featured12: { slips: [{ key: 'steady_5', status: 'BOOKED',
+      code: 'ABC123', shortfallReason: 'code' }] },
+    shadowStripped: [{ category: 'teston', name: 'teston' }],
+    earlyOvernight: { category: 'overnight', status: 'booked',
+      code: 'ABC123', shortfall: 'teston' },
+    coverage: { missingEventIds: ['code'], problems: [], note: 'plain' } },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+  const withheld = boardForTier({ status: 'withheld',
+    unknownRows: [{ category: 'code', name: 'plain' },
+      { category: 'mystery', name: 'teston' }], slips: [] }, 'jjc');
+  assert.ok(!/teston/i.test(JSON.stringify(withheld)));
+});
+
+test('84 invalid label valid code surface payload', () => {
+  const invalid = 'Empty today: the recorded code was invalid, so no code or link is shown. Ships empty, never padded.';
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_5', status: 'booked', code: 'ABC123',
+      label: invalid },
+    { category: 'steady_2', status: 'empty', code: null, label: invalid,
+      shortfall: 'teston' }] });
+  const booked = clean.categories.find((c) => c.category === 'steady_5');
+  assert.notEqual(booked.label, invalid);
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const rows = dashboard51Surface({ status: 'published', categories: [
+    { category: 'steady_5', status: 'empty', code: null, label: invalid }] },
+  { tier: 'jjc' });
+  assert.equal(rows.find((r) => r.category === 'steady_5').label, invalid);
+});
