@@ -1244,30 +1244,9 @@ class CallCounter:
     def remaining(self, provider="oddspapi"):
         """Quota remaining this month AFTER this run's recorded calls,
         or None when the baseline is unknown."""
-        else:
-            daily_allowance = None
         info = PROVIDERS[provider]
         if info["cap"] is None:
             return None
-        if provider == "oddspapi" and daily_allowance is not None \
-                and cost > 0:
-            spent_today = sum(
-                r.get("quota_cost") or 0
-                for r in list(self.records) + self._prior_call_records()
-                if r.get("provider") == "oddspapi"
-                and r.get("run_date") == self.run_date)
-            if spent_today + cost > daily_allowance:
-                raise QuotaFrozenError(_typed_error(
-                    "oddspapi_quota_daily_allowance_exceeded",
-                    "OddsPapi governing daily allowance of %d would "
-                    "be exceeded: %d spent today plus %d this call. "
-                    "Refusing the call."
-                    % (daily_allowance, spent_today, cost),
-                    context={"provider": provider, "month": self.month,
-                             "daily_allowance": daily_allowance,
-                             "spent_today": spent_today,
-                             "this_call": cost},
-                    retryable="no"))
         mtd = self.month_to_date_for(provider)
         if mtd is None:
             return None
@@ -1455,6 +1434,25 @@ class CallCounter:
                     f"quota_cost must be >= 1 for a capped provider "
                     f"({provider}), got {cost}")
             is_history = False
+        if provider == "oddspapi" and daily_allowance is not None \
+                and cost > 0:
+            spent_today = sum(
+                r.get("quota_cost") or 0
+                for r in list(self.records) + self._prior_call_records()
+                if r.get("provider") == "oddspapi"
+                and r.get("run_date") == self.run_date)
+            if spent_today + cost > daily_allowance:
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_daily_allowance_exceeded",
+                    "OddsPapi governing daily allowance of %d would "
+                    "be exceeded: %d spent today plus %d this call. "
+                    "Refusing the call."
+                    % (daily_allowance, spent_today, cost),
+                    context={"provider": provider, "month": self.month,
+                             "daily_allowance": daily_allowance,
+                             "spent_today": spent_today,
+                             "this_call": cost},
+                    retryable="no"))
         mtd = self.month_to_date_for(provider)
         if mtd is None:
             # The message stays generic; the attempted sources (which
