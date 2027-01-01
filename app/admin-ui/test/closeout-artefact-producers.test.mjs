@@ -31,8 +31,10 @@ const board = {
     },
   ],
   slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
-  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' }],
-  featured12: { slips: [] },
+  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked' },
+    ...Array.from({ length: 50 }, (_, i) => ({
+      category: 'adopted_row_' + i, status: 'empty', code: null, legs: 0 }))],
+  featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })) },
 };
 const capture = {
   head: 'abc1234',
@@ -121,7 +123,7 @@ test('booking receipts cross-check board codes and generation', () => {
   }
   assert.equal(
     produceBookingReceipts(
-      { ...board, board51: [{ category: 'steady_2', code: 'OTHER1', status: 'booked' }] },
+      { ...board, board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, code: 'OTHER1' } : r) },
       reload).reason,
     'booking_receipts_board_code_conflict');
 });
@@ -158,7 +160,7 @@ test('booking receipts prove completeness over the booked population', () => {
       { category: 'steady_2', code: 'RETNXD', status: 'booked' },
       { category: 'value_six', code: 'ABC123', status: 'booked' },
     ],
-    board51: [],
+    board51: board.board51,
   };
   // A partial set refuses: value_six was booked but never verified.
   assert.equal(
@@ -176,7 +178,7 @@ test('booking receipts prove completeness over the booked population', () => {
   // An invalid board code can never earn a receipt.
   assert.equal(
     produceBookingReceipts(
-      { ...board, slips: [{ category: 'steady_2', code: 'x' }], board51: [] },
+      { ...board, slips: [{ category: 'steady_2', code: 'x', status: 'booked' }] },
       [{
         category: 'steady_2', code: 'x', generation_id: 'g1',
         booking_reload_exact: true,
@@ -184,7 +186,7 @@ test('booking receipts prove completeness over the booked population', () => {
     'booking_receipts_board_code_invalid');
   // No booked code refuses by name, never an empty receipts file.
   assert.equal(
-    produceBookingReceipts({ ...board, slips: [], board51: [] }, []).reason,
+    produceBookingReceipts({ ...board, slips: [], board51: board.board51.map((r) => ({ ...r, code: null, status: 'empty' })) }, []).reason,
     'booking_receipts_no_booked_codes');
 });
 
@@ -192,10 +194,10 @@ test('alias codes and featured rows join the booked population', () => {
   const aliased = {
     ...board,
     slips: [
-      { category: 'steady_2', code: 'RETNXD', status: 'booked' },
-      { category: 'steady_5', code: 'RETNXD', status: 'alias' },
+      { category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
+      { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] },
     ],
-    board51: [],
+    board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes' }] } : r),
     featured12: {
       slips: [
         { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes' })) },
@@ -337,7 +339,7 @@ test('malformed slip rows refuse booking receipts by name', () => {
   const produced = produceBookingReceipts({
     ...board,
     slips: [...board.slips, { status: 'empty', code: null }],
-    featured12: { slips: [] },
+    featured12: board.featured12,
   }, reload);
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.receipts.length, 1);
@@ -365,7 +367,7 @@ test('booking receipts require all three board surfaces as lists', () => {
   }
   // The featured surface may also ride as a bare list.
   assert.equal(
-    produceBookingReceipts({ ...board, featured12: [] }, reload).ok,
+    produceBookingReceipts({ ...board, featured12: board.featured12.slips }, reload).ok,
     true);
 });
 

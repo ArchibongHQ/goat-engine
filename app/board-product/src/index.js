@@ -745,7 +745,7 @@ const FEATURED_BY_KEY = new Map(FEATURED12_DEFS.map(
     { name, slot: index + 1, bounds: FEATURED_LEG_BOUNDS[key] }]));
 const normaliseIdentityText = (value) => {
   if (typeof value !== 'string') return '';
-  const text = value.slice(0, 4096).toLowerCase()
+  const text = value.trim().slice(0, 4096).toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
   return text.length <= 128 ? text : '';
 };
@@ -771,7 +771,7 @@ function cleanFeaturedLeg(leg) {
     readField(leg, 'outcome') ?? readField(leg, 'selection'));
   const odds = boundNum(readField(leg, 'bookie_odds')
     ?? readField(leg, 'odds'));
-  if (!fixture || !market || !(odds > 1)) return null;
+  if (!fixture || !market || !outcome || !(odds > 1)) return null;
   const specifier = readField(leg, 'specifier');
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
@@ -977,7 +977,7 @@ export function cleanFeatured12(raw) {
     status: 'NAMED_EXCEPTION', primary_state: 'named_exception',
     alias_of: null, code: null, bookingCodes: [], subentries: [],
     loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
-    shortfallReason: reason });
+    shortfallReason: reason, booking_reload_exact: false });
   for (const row of slips) {
     if (row.code && row.basketBound === false) {
       refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
@@ -1055,6 +1055,30 @@ export function cleanFeatured12(raw) {
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
+}
+// Exact reload proof producer: the flag is set true only from a
+// reload record naming the row, the code and exact reload. A bare
+// boolean claim on the row is never proof by itself at emit time;
+// the board owner runs this over the booked rows before serving.
+export function applyFeaturedReloadProof(rows, records) {
+  const proof = new Map();
+  for (const record of snapshotRows(records, 256)) {
+    const category = readField(record, 'category');
+    const code = validBookingCode(readField(record, 'code'));
+    if (typeof category === 'string' && code
+        && (readField(record, 'booking_reload_exact') === true
+          || readField(record, 'reload_exact') === true)) {
+      proof.set(category, code);
+    }
+  }
+  return snapshotRows(rows, 32).map((row) => {
+    const r = row && typeof row === 'object' ? row : {};
+    const rowId = readField(r, 'row_id');
+    const code = validBookingCode(
+      readField(r, 'booking_code') ?? readField(r, 'code'));
+    return { ...r, booking_reload_exact: Boolean(
+      code && proof.get(rowId) === code) };
+  });
 }
 // One canonical featured copy for every surface. Inputs may
 // carry featured 12 at the payload top level, inside the codes
