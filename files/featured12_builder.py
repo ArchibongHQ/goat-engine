@@ -940,13 +940,13 @@ def _classify_code_refuse(slip):
                                    [t for t in _code_tokens(x)
                                     if len(t)>=2 and t.lower() not in (
                                         "v","vs","x","versus","at",
-                                        "and","the","against","gen",
+                                        "and","the","against","gen","g1",
                                         "early","main","late","board",
                                         "date")],
                                    [t for t in _code_tokens(x)
                                     if len(t)>=2 and t.lower() not in (
                                         "v","vs","x","versus","at",
-                                        "and","the","against","gen",
+                                        "and","the","against","gen","g1",
                                         "early","main","late","board",
                                         "date")][1:]))))):
                     return True
@@ -1418,24 +1418,69 @@ def _fragment_matches(word,part):
         or (len(word)>=3 and _edit_within(word,part,1))
 _IDENTITY_TARGETS_JOINED=("whatsapp","slottwelve","namedexception",
     "externaldispatch","feelinglucky")
+def _collapse_repeats(word):
+    """Collapse repeated letters: whaaaats and appp read as
+    whats and ap, so extra repeats cannot break a fragment."""
+    return re.sub(r"(.)\1+",r"\1",word)
+_IDENTITY_TARGETS_COLLAPSED=tuple(
+    _collapse_repeats(t) for t in _IDENTITY_TARGETS_JOINED)
+_IDENTITY_PAIRS_COLLAPSED=tuple(
+    (_collapse_repeats(a),_collapse_repeats(b))
+    for a,b in _IDENTITY_FRAGMENT_PAIRS)
 def _is_identity_fragment(word):
+    """Candidate fragment of a forbidden identity.
+
+    A word is collected when it matches a pair half, when it is
+    any substring of a joined target of at least two letters
+    (one and two letter split points and middle pieces such as
+    fe, eling and on), when it is a single letter at either end
+    of a target, or when its repeat-collapsed form does any of
+    these. Collection alone refuses nothing; a pair or triple
+    must still join to a target within one edit.
+    """
+    collapsed=_collapse_repeats(word)
     return word=="ing" or any(
         _fragment_matches(word,part)
         for pair in _IDENTITY_FRAGMENT_PAIRS for part in pair) \
-        or any((len(word)>=3 and (target.startswith(word)
-                or target.endswith(word)))
-               or (len(word)==1 and target.endswith(word))
-               for target in _IDENTITY_TARGETS_JOINED)
+        or any(_fragment_matches(collapsed,part)
+               for pair in _IDENTITY_PAIRS_COLLAPSED
+               for part in pair) \
+        or any((len(word)>=2 and word in target)
+               or (len(collapsed)>=2
+                   and collapsed in collapsed_target)
+               or (len(word)==1 and (target.startswith(word)
+                   or target.endswith(word)))
+               for target,collapsed_target in zip(
+                   _IDENTITY_TARGETS_JOINED,
+                   _IDENTITY_TARGETS_COLLAPSED))
 def _fragment_pair_claim(a,b):
     if any(
         (_fragment_matches(a,p1) and _fragment_matches(b,p2))
         or (_fragment_matches(a,p2) and _fragment_matches(b,p1))
         for p1,p2 in _IDENTITY_FRAGMENT_PAIRS):
         return True
+    ca,cb=_collapse_repeats(a),_collapse_repeats(b)
+    if any(
+        (_fragment_matches(ca,p1) and _fragment_matches(cb,p2))
+        or (_fragment_matches(ca,p2) and _fragment_matches(cb,p1))
+        for p1,p2 in _IDENTITY_PAIRS_COLLAPSED):
+        return True
     return any(abs(len(joined)-len(target))<=1
                and _edit_within(joined,target,1)
                for joined in (a+b,b+a)
-               for target in _IDENTITY_TARGETS_JOINED)
+               for target in _IDENTITY_TARGETS_JOINED) \
+        or any(abs(len(joined)-len(target))<=1
+               and _edit_within(joined,target,1)
+               for joined in (ca+cb,cb+ca)
+               for target in _IDENTITY_TARGETS_COLLAPSED)
+def _fragment_triple_claim(a,b,c):
+    """Three fragments joining to a target, in collected order,
+    repeat-collapsed, within one edit: fe, eling, lucky."""
+    joined=_collapse_repeats(a)+_collapse_repeats(b) \
+        +_collapse_repeats(c)
+    return any(abs(len(joined)-len(target))<=1
+               and _edit_within(joined,target,1)
+               for target in _IDENTITY_TARGETS_COLLAPSED)
 
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
@@ -1554,7 +1599,8 @@ def _forbidden_identity(slip,kind="feeling"):
                     fragments.append(w.lower())
         elif isinstance(v,dict):
             for k,x in v.items():
-                if parent in ("outcomes","declared_partition") \
+                if parent in ("outcomes","declared_partition",
+                            "sharp_odds","sharp_market_odds") \
                         or str(k).lower() in ("whats","app","feeling",
                             "lucky","named","exception","external",
                             "dispatch","twelve"):
@@ -1567,8 +1613,11 @@ def _forbidden_identity(slip,kind="feeling"):
            for i in range(len(fragments))
            for j in range(i+1,len(fragments))):
         return True
-    if any(fragments[i:i+3]==["feel","ing","lucky"]
-           for i in range(len(fragments)-2)):
+    if any(_fragment_triple_claim(fragments[i],fragments[j],
+                                  fragments[k])
+           for i in range(len(fragments))
+           for j in range(i+1,len(fragments))
+           for k in range(j+1,len(fragments))):
         return True
     return False
 
@@ -2304,7 +2353,8 @@ def _cross_row_fragment_indexes(slips):
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):
                 for k,x in v.items():
-                    if parent in ("outcomes","declared_partition") \
+                    if parent in ("outcomes","declared_partition",
+                            "sharp_odds","sharp_market_odds") \
                             or str(k).lower() in ("whats","app",
                                 "feeling","lucky","named","exception",
                                 "external","dispatch","twelve"):
@@ -2319,11 +2369,14 @@ def _cross_row_fragment_indexes(slips):
             (a,i),(b,j)=fragments[n],fragments[m]
             if i!=j and _fragment_pair_claim(a,b):
                 marked.add(i); marked.add(j)
-    for n in range(len(fragments)-2):
-        words=[fragments[n+k][0] for k in range(3)]
-        indexes={fragments[n+k][1] for k in range(3)}
-        if words==["feel","ing","lucky"] and len(indexes)>1:
-            marked.update(indexes)
+    for n in range(len(fragments)):
+        for m in range(n+1,len(fragments)):
+            for q in range(m+1,len(fragments)):
+                if _fragment_triple_claim(fragments[n][0],
+                        fragments[m][0],fragments[q][0]):
+                    marked.update((fragments[n][1],
+                                   fragments[m][1],
+                                   fragments[q][1]))
     return marked
 
 def render_featured12_html(board):

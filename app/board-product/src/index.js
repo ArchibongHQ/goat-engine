@@ -1531,7 +1531,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
                 && tok !== 'g1')
               || codeTokens(x).filter((tok) => tok.length >= 2
                   && !['v', 'vs', 'x', 'versus', 'at', 'and', 'the',
-                    'against', 'gen', 'early', 'main', 'late', 'board',
+                    'against', 'gen', 'g1', 'early', 'main', 'late', 'board',
                     'date'].includes(tok.toLowerCase()))
                 .some((tok, i, toks) => i + 1 < toks.length
                   && ((/^[A-Za-z]{2,}$/.test(tok)
@@ -1932,18 +1932,67 @@ const fragmentMatches = (word, part) => word === part
   || (word.length >= 3 && editWithin(word, part, 1));
 const IDENTITY_TARGETS_JOINED = ['whatsapp', 'slottwelve',
   'namedexception', 'externaldispatch', 'feelinglucky'];
-const isIdentityFragment = (word) => word === 'ing'
-  || IDENTITY_FRAGMENT_PAIRS.some(([a, b]) => fragmentMatches(word, a)
-    || fragmentMatches(word, b))
-  || IDENTITY_TARGETS_JOINED.some((target) => (word.length >= 3
-      && (target.startsWith(word) || target.endsWith(word)))
-    || (word.length === 1 && target.endsWith(word)));
-const fragmentPairClaim = (a, b) => IDENTITY_FRAGMENT_PAIRS.some(
-  ([p1, p2]) => (fragmentMatches(a, p1) && fragmentMatches(b, p2))
-    || (fragmentMatches(a, p2) && fragmentMatches(b, p1)))
-  || [a + b, b + a].some((joined) => IDENTITY_TARGETS_JOINED.some(
-    (target) => Math.abs(joined.length - target.length) <= 1
-      && editWithin(joined, target, 1)));
+// Collapse repeated letters: whaaaats and appp read as
+// whats and ap, so extra repeats cannot break a fragment.
+const collapseRepeats = (word) => word.replace(/(.)\1+/g, '$1');
+const IDENTITY_TARGETS_COLLAPSED = IDENTITY_TARGETS_JOINED
+  .map(collapseRepeats);
+const IDENTITY_PAIRS_COLLAPSED = IDENTITY_FRAGMENT_PAIRS
+  .map(([a, b]) => [collapseRepeats(a), collapseRepeats(b)]);
+// Candidate fragment of a forbidden identity. A word is
+// collected when it matches a pair half, when it is any
+// substring of a joined target of at least two letters
+// (one and two letter split points and middle pieces such
+// as fe, eling and on), when it is a single letter at
+// either end of a target, or when its repeat-collapsed
+// form does any of these. Collection alone refuses
+// nothing; a pair or triple must still join to a target
+// within one edit.
+const isIdentityFragment = (word) => {
+  const collapsed = collapseRepeats(word);
+  return word === 'ing'
+    || IDENTITY_FRAGMENT_PAIRS.some(([a, b]) =>
+      fragmentMatches(word, a) || fragmentMatches(word, b))
+    || IDENTITY_PAIRS_COLLAPSED.some(([a, b]) =>
+      fragmentMatches(collapsed, a)
+      || fragmentMatches(collapsed, b))
+    || IDENTITY_TARGETS_JOINED.some((target, i) =>
+      (word.length >= 2 && target.includes(word))
+      || (collapsed.length >= 2
+        && IDENTITY_TARGETS_COLLAPSED[i].includes(collapsed))
+      || (word.length === 1 && (target.startsWith(word)
+        || target.endsWith(word))));
+};
+const fragmentPairClaim = (a, b) => {
+  const ca = collapseRepeats(a);
+  const cb = collapseRepeats(b);
+  return IDENTITY_FRAGMENT_PAIRS.some(
+    ([p1, p2]) => (fragmentMatches(a, p1)
+        && fragmentMatches(b, p2))
+      || (fragmentMatches(a, p2) && fragmentMatches(b, p1)))
+    || IDENTITY_PAIRS_COLLAPSED.some(
+      ([p1, p2]) => (fragmentMatches(ca, p1)
+          && fragmentMatches(cb, p2))
+        || (fragmentMatches(ca, p2)
+          && fragmentMatches(cb, p1)))
+    || [a + b, b + a].some((joined) =>
+      IDENTITY_TARGETS_JOINED.some((target) =>
+        Math.abs(joined.length - target.length) <= 1
+        && editWithin(joined, target, 1)))
+    || [ca + cb, cb + ca].some((joined) =>
+      IDENTITY_TARGETS_COLLAPSED.some((target) =>
+        Math.abs(joined.length - target.length) <= 1
+        && editWithin(joined, target, 1)));
+};
+// Three fragments joining to a target, in collected order,
+// repeat-collapsed, within one edit: fe, eling, lucky.
+const fragmentTripleClaim = (a, b, c) => {
+  const joined = collapseRepeats(a) + collapseRepeats(b)
+    + collapseRepeats(c);
+  return IDENTITY_TARGETS_COLLAPSED.some((target) =>
+    Math.abs(joined.length - target.length) <= 1
+    && editWithin(joined, target, 1));
+};
 const crossSegmentIdentity = (slip) => {
   if (slip && slip.key === 'slot12_pending_category') return false;
   const fragments = [];
@@ -1960,6 +2009,8 @@ const crossSegmentIdentity = (slip) => {
     } else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v)) {
         if (parent === 'outcomes' || parent === 'declared_partition'
+          || parent === 'sharp_odds'
+          || parent === 'sharp_market_odds'
           || ['whats', 'app', 'feeling', 'lucky', 'named', 'exception',
             'external', 'dispatch', 'twelve'].includes(k.toLowerCase())) {
           collect(k, depth + 1);
@@ -1971,8 +2022,9 @@ const crossSegmentIdentity = (slip) => {
   collect(slip);
   return fragments.some((a, i) => fragments.slice(i + 1)
       .some((b) => fragmentPairClaim(a, b)))
-    || fragments.some((a, i) => fragments.slice(i, i + 3).join('|')
-      === 'feel|ing|lucky');
+    || fragments.some((a, i) => fragments.slice(i + 1)
+      .some((b, j) => fragments.slice(i + 2 + j)
+        .some((c) => fragmentTripleClaim(a, b, c))));
 };
 
 const crossRowIdentityKeys = (rows) => {
@@ -1999,6 +2051,8 @@ const crossRowIdentityKeys = (rows) => {
       } else if (v && typeof v === 'object') {
         for (const [k, x] of Object.entries(v)) {
           if (parent === 'outcomes' || parent === 'declared_partition'
+          || parent === 'sharp_odds'
+          || parent === 'sharp_market_odds'
             || ['whats', 'app', 'feeling', 'lucky', 'named',
               'exception', 'external', 'dispatch', 'twelve']
               .includes(k.toLowerCase())) {
@@ -2017,12 +2071,14 @@ const crossRowIdentityKeys = (rows) => {
         marked.add(ka); marked.add(kb);
       }
     });
-    const triple = fragments.slice(n, n + 3);
-    if (triple.length === 3
-      && triple.map((f) => f[0]).join('|') === 'feel|ing|lucky'
-      && new Set(triple.map((f) => f[1])).size > 1) {
-      triple.forEach((f) => marked.add(f[2]));
-    }
+    fragments.slice(n + 1).forEach(([b], m) => {
+      fragments.slice(n + 2 + m).forEach(([c, , kc]) => {
+        if (fragmentTripleClaim(a, b, c)) {
+          marked.add(ka); marked.add(kc);
+          marked.add(fragments[n + 1 + m][2]);
+        }
+      });
+    });
   });
   return marked;
 };

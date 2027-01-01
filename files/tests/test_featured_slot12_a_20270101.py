@@ -2188,3 +2188,75 @@ class ReviewRound12(unittest.TestCase):
                 {"legs": [leg(league="MLS")], "note": "123"}):
             with self.subTest(patch=patch):
                 self.assertNotIn("TEST09", render(row(**patch)))
+
+    def test_round45_short_splits_repeats_keys_generation(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        def pair(a, b):
+            return {"legs": [leg(fixture=a + " v Chelsea"),
+                             leg(fixture=b + " v Chelsea")]}
+
+        for patch in (
+                pair("F", "Eelinglucky"), pair("Fe", "Elinglucky"),
+                pair("Na", "Medexception"),
+                pair("Namedexcepti", "On"),
+                pair("Ex", "Ternaldispatch"),
+                pair("Sl", "Otttwelve"),
+                pair("Whaaaats", "App"), pair("Whaaats", "App"),
+                pair("Whats", "Apppp"), pair("Slooot", "Twelve"),
+                pair("Slot", "Tweeelve"), pair("Whaaatss", "App"),
+                pair("Named", "Exceptiooon"),
+                {"legs": [leg(fixture="Fe v Chelsea"),
+                          leg(fixture="Eling v Chelsea"),
+                          leg(fixture="Lucky v Chelsea")]},
+                {"legs": [leg(fixture="Sl v Chelsea"),
+                          leg(fixture="Ott v Chelsea"),
+                          leg(fixture="Twelve v Chelsea")]},
+                {"legs": [leg(sharp_odds={"Feel": 1.8}),
+                          leg(sharp_odds={"Inglucky": 1.8})]},
+                {"legs": [leg(sharp_market_odds={"Whats": 1.8}),
+                          leg(sharp_market_odds={"App": 1.8})]},
+                {"generation_id": "xyz-g1-123"},
+                {"generation_id": "123-g1-xyz"},
+                {"generation_id": "xyz-g1-1234"}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        # Cross-row short split refuses both codes.
+        other = row(key="double_pick", name="Double Pick",
+                    row_id="featured12_double_pick", slot=4,
+                    source_key="double_pick", type="accumulator",
+                    booking_code="TEST66",
+                    legs=[leg(fixture="Elinglucky v Chelsea")])
+        html = f.render_featured12_html({"slips": [
+            row(legs=[leg(fixture="Fe v Chelsea")]), other]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)
+        # Honest controls keep serving.
+        self.assertIn("TEST09", render(row(
+            legs=[leg(league="MLS",
+                      sharp_odds={"Over 1.5": 1.8, "Other": 2.1})],
+            generation_id="g1")))
+        self.assertIn("TEST09", render(row(
+            legs=[leg(fixture="SL Benfica v Sporting CP",
+                      league="FA Cup",
+                      market="Shots on Target",
+                      outcome="Over 1.5")])))

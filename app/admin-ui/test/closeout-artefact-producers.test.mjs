@@ -1809,3 +1809,39 @@ test('round44 honest league abbreviations receipts', () => {
     assert.equal(ok(row(patch)), false, JSON.stringify(patch));
   }
 });
+
+test('round45 short splits repeats keys generation receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  const pair = (a, b) => ({ legs: [leg({ fixture: `${a} v Chelsea` }),
+    leg({ fixture: `${b} v Chelsea` })] });
+  for (const patch of [
+      pair('F', 'Eelinglucky'), pair('Fe', 'Elinglucky'),
+      pair('Na', 'Medexception'), pair('Namedexcepti', 'On'),
+      pair('Ex', 'Ternaldispatch'), pair('Sl', 'Otttwelve'),
+      pair('Whaaaats', 'App'), pair('Whats', 'Apppp'),
+      pair('Slooot', 'Twelve'), pair('Slot', 'Tweeelve'),
+      pair('Named', 'Exceptiooon'),
+      { legs: [leg({ fixture: 'Fe v Chelsea' }),
+        leg({ fixture: 'Eling v Chelsea' }),
+        leg({ fixture: 'Lucky v Chelsea' })] },
+      { legs: [leg({ sharp_odds: { Feel: 1.8 } }),
+        leg({ sharp_odds: { Inglucky: 1.8 } })] },
+      { legs: [leg({ sharp_market_odds: { Whats: 1.8 } }),
+        leg({ sharp_market_odds: { App: 1.8 } })] },
+      { generation_id: 'xyz-g1-123' },
+      { generation_id: '123-g1-xyz' }]) {
+    assert.equal(ok(row(patch)), false, JSON.stringify(patch));
+  }
+  assert.equal(ok(row({ legs: [leg({ league: 'MLS',
+    sharp_odds: { 'Over 1.5': 1.8, Other: 2.1 } })],
+    generation_id: 'g1' })), true);
+});

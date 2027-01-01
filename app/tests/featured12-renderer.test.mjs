@@ -2670,3 +2670,50 @@ test('round44 honest league abbreviations', () => {
     assert.equal(client(patch), false, JSON.stringify(patch));
   }
 });
+
+test('round45 short splits repeats keys generation', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  const pair = (a, b) => ({ legs: [leg({ fixture: `${a} v Chelsea` }),
+    leg({ fixture: `${b} v Chelsea` })] });
+  for (const patch of [
+      pair('F', 'Eelinglucky'), pair('Fe', 'Elinglucky'),
+      pair('Na', 'Medexception'), pair('Namedexcepti', 'On'),
+      pair('Ex', 'Ternaldispatch'), pair('Sl', 'Otttwelve'),
+      pair('Whaaaats', 'App'), pair('Whaaats', 'App'),
+      pair('Whats', 'Apppp'), pair('Slooot', 'Twelve'),
+      pair('Slot', 'Tweeelve'), pair('Whaaatss', 'App'),
+      pair('Named', 'Exceptiooon'),
+      { legs: [leg({ fixture: 'Fe v Chelsea' }),
+        leg({ fixture: 'Eling v Chelsea' }),
+        leg({ fixture: 'Lucky v Chelsea' })] },
+      { legs: [leg({ fixture: 'Sl v Chelsea' }),
+        leg({ fixture: 'Ott v Chelsea' }),
+        leg({ fixture: 'Twelve v Chelsea' })] },
+      { legs: [leg({ sharp_odds: { Feel: 1.8 } }),
+        leg({ sharp_odds: { Inglucky: 1.8 } })] },
+      { legs: [leg({ sharp_market_odds: { Whats: 1.8 } }),
+        leg({ sharp_market_odds: { App: 1.8 } })] },
+      { generation_id: 'xyz-g1-123' },
+      { generation_id: '123-g1-xyz' },
+      { generation_id: 'xyz-g1-1234' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  assert.equal(served(row({ legs: [leg({ league: 'MLS',
+    sharp_odds: { 'Over 1.5': 1.8, Other: 2.1 } })],
+    generation_id: 'g1' })), 'TEST09');
+  assert.equal(client({ legs: [leg({ league: 'MLS',
+    sharp_odds: { 'Over 1.5': 1.8, Other: 2.1 } })],
+    generation_id: 'g1' }), true);
+  assert.equal(served(row({ legs: [leg({
+    fixture: 'SL Benfica v Sporting CP', league: 'FA Cup',
+    market: 'Shots on Target' })] })), 'TEST09');
+});
