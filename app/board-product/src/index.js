@@ -1094,7 +1094,7 @@ export function cleanFeatured12(raw, reloadRecords) {
             market: boundFeaturedText(readField(leg, 'market')),
             outcome: boundFeaturedText(readField(leg, 'outcome')),
             specifier: boundFeaturedText(
-              String(readField(leg, 'specifier') ?? ''), 32),
+              readField(leg, 'specifier') ?? '', 32),
             event_id: boundFeaturedText(
               readField(leg, 'event_id'), 80) })),
       })).filter((record) => record.category && record.code),
@@ -1133,7 +1133,7 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
     const legKey = (leg) => JSON.stringify([readField(leg, 'fixture'),
       readField(leg, 'market'),
       readField(leg, 'outcome') ?? readField(leg, 'selection'),
-      String(readField(leg, 'specifier') ?? ''),
+      readField(leg, 'specifier') ?? '',
       readField(leg, 'event_id') ?? '']
       .map((v) => typeof v === 'string' ? v
         : v == null ? '' : typeof v + ':' + String(v)));
@@ -1162,14 +1162,18 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
 // Producer: attach exact reload records from a receipts artefact
 // onto a board so every emit path consumes proof, never a flag.
 export function attachReloadRecords(board, receipts) {
-  const records = snapshotRows(receipts, 128).map((receipt) => ({
-    category: readField(receipt, 'category'),
+  const records = snapshotRows(receipts, 128).flatMap((receipt) => {
+    const categories = snapshotRows(readField(receipt, 'categories'), 16);
+    const names = categories.length ? categories
+      : [readField(receipt, 'category')];
+    return names.map((category) => ({
+    category,
     code: readField(receipt, 'code'),
     generation_id: readField(receipt, 'generation_id'),
     booking_reload_exact:
       readField(receipt, 'booking_reload_exact') === true,
     legs: readField(receipt, 'legs'),
-  }));
+    })); });
   const featured = board?.featured12;
   return { ...board, booking_reload_records: records,
     featured12: featured && typeof featured === 'object'

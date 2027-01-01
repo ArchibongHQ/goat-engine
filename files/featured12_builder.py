@@ -61,7 +61,7 @@ def _normalise_identity_text(value):
 def _is_feeling_lucky(value):
     if not isinstance(value,str): return False
     import unicodedata
-    text=unicodedata.normalize("NFKD",value)
+    text=unicodedata.normalize("NFKD",value.lower())
     text="".join(c for c in text if not unicodedata.combining(c))
     text=text.translate({0x430:"a",0x435:"e",0x43e:"o",0x440:"p",
                          0x441:"c",0x445:"x",0x456:"i",0x458:"j"})
@@ -589,12 +589,21 @@ def _slip_identity(slip):
     """
     if not isinstance(slip,dict):
         return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-    for field in list(slip.keys())[:64]:
+    for field in ("row_id","source_key","key","name","category",
+                  "section"):
         if slip.get(field) is not None and not isinstance(
                 slip.get(field),str):
             return None,"ROW_IDENTITY_MISMATCH_REFUSED"
-        if _is_feeling_lucky(slip.get(field)):
-            return None,"FEELING_LUCKY_BOARD_REFUSED"
+    def _scan(value,depth=0):
+        if depth>4: return False
+        if isinstance(value,str): return _is_feeling_lucky(value)
+        if isinstance(value,dict):
+            return any(_scan(v,depth+1) for v in list(value.values())[:64])
+        if isinstance(value,list):
+            return any(_scan(v,depth+1) for v in value[:64])
+        return False
+    if _scan(slip):
+        return None,"FEELING_LUCKY_BOARD_REFUSED"
     if slip.get("row_id"):
         identity,refusal=resolve_identity(slip["row_id"],
                                           section=slip.get("section"))
@@ -724,7 +733,7 @@ def render_featured12_html(board):
     def _leg_set(slip):
         legs=slip.get("legs") if isinstance(slip,dict) and isinstance(
             slip.get("legs"),list) else []
-        def _t(v): return v if isinstance(v,str) else ""
+        def _t(v): return v if isinstance(v,str) else "" if v is None else type(v).__name__+":"+str(v)
         return tuple(sorted((_t(l.get("fixture")),_t(l.get("market")),
           _t(l.get("specifier")),_t(l.get("outcome")),
           _t(l.get("event_id")))

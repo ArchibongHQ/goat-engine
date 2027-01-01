@@ -206,9 +206,19 @@ const normaliseIdentityText = (value) => {
   return text.length <= 4096 ? text : text.slice(0, 4096);
 };
 const isFeelingLuckyClaim = (row) => {
-  const values = row && typeof row === 'object'
-    ? Object.values(row).filter((v) => typeof v === 'string') : [];
-  return values.some((value) => value.normalize('NFKD')
+  const values = [];
+  const walk = (value, depth) => {
+    if (depth > 4 || values.length > 256) return;
+    if (typeof value === 'string') values.push(value);
+    else if (Array.isArray(value)) value.slice(0, 64)
+      .forEach((v) => walk(v, depth + 1));
+    else if (value && typeof value === 'object') {
+      Object.values(value).slice(0, 64)
+        .forEach((v) => walk(v, depth + 1));
+    }
+  };
+  walk(row, 0);
+  return values.some((value) => value.toLowerCase().normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
       (ch) => ({ '\u0430': 'a', '\u0435': 'e', '\u043e': 'o',
@@ -232,12 +242,12 @@ function bookedPopulation(board) {
     ...containers[0].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 0];
+        isFeelingLuckyClaim(r), false, false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 0, r];
     }),
     ...containers[1].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 1];
+        isFeelingLuckyClaim(r), false, false, r?.primary_state ?? null, r?.alias_of ?? null, null, null, 1, r];
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
@@ -263,7 +273,7 @@ function bookedPopulation(board) {
           || r?.source_key !== key));
       return [
         identity, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), mismatch, true, r?.primary_state, r?.alias_of, key, r?.subentries, 2,
+        isFeelingLuckyClaim(r), mismatch, true, r?.primary_state, r?.alias_of, key, r?.subentries, 2, r,
       ];
     }),
   ];
@@ -279,7 +289,7 @@ function bookedPopulation(board) {
     if (!row[7] || !row[1] || !Array.isArray(row[4])) continue;
     const legKeys = row[4].map((leg) => { const l = obj(leg) || {};
       return [l.fixture, l.event_id, l.market, l.specifier, l.outcome]
-        .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)); });
+        .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? 'number:' + v : 'object:' + JSON.stringify(v)); });
     const legSet = row[10] === 'singles_basket'
       ? JSON.stringify([legKeys[0]])
       : JSON.stringify([...legKeys].sort());
@@ -289,7 +299,7 @@ function bookedPopulation(board) {
   }
   for (const [category, code, status, isRecord, legs, feeling,
     mismatch, isFeatured, primaryState, aliasOf, featuredKey,
-    subentries, containerId] of rows) {
+    subentries, containerId, rawRow] of rows) {
     if (feeling) return 'booking_receipts_feeling_lucky_board_refused';
     if (mismatch) return 'booking_receipts_board_row_malformed';
     if (isFeatured && nonEmpty(category)) {
@@ -367,6 +377,13 @@ function bookedPopulation(board) {
         && primaryState !== 'named_exception') {
       return 'booking_receipts_board_row_malformed';
     }
+    if (rawRow && (rawRow.loadUrl != null || rawRow.load_url != null
+        || (Array.isArray(rawRow.booking_codes)
+          && rawRow.booking_codes.some((c) => c !== code))
+        || (Array.isArray(rawRow.bookingCodes)
+          && rawRow.bookingCodes.some((c) => c !== code)))) {
+      return 'booking_receipts_board_row_malformed';
+    }
     if (!isFeatured && (!Array.isArray(legs) || legs.length === 0)) {
       return 'booking_receipts_board_row_malformed';
     }
@@ -380,7 +397,7 @@ function bookedPopulation(board) {
       const keys = legs.map((leg) => { const l = obj(leg) || {};
         return JSON.stringify([l.fixture, l.event_id, l.market,
           l.specifier, l.outcome]
-          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v))); });
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? 'number:' + v : 'object:' + JSON.stringify(v))); });
       if (new Set(keys).size !== keys.length) {
         return 'booking_receipts_board_row_malformed';
       }
@@ -390,7 +407,7 @@ function bookedPopulation(board) {
         const l = obj(leg) || {};
         return JSON.stringify([l.fixture, l.event_id, l.market,
           l.specifier, l.outcome]
-          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)));
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? 'number:' + v : 'object:' + JSON.stringify(v)));
       });
       if (new Set(legKeys).size !== legKeys.length) {
         return 'booking_receipts_board_row_malformed';
@@ -435,7 +452,7 @@ function bookedPopulation(board) {
         ? JSON.stringify(legs.map((leg) => {
             const l = obj(leg) || {};
             return [l.fixture, l.event_id, l.market, l.specifier,
-              l.outcome].map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v));
+              l.outcome].map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? 'number:' + v : 'object:' + JSON.stringify(v));
           }).sort()) : null;
       if (allCodeLegs.has(code)
           && allCodeLegs.get(code) !== adoptedLegs) {
@@ -473,7 +490,7 @@ function bookedPopulation(board) {
         const leg = obj(legs[index]) || {};
         const legKey = JSON.stringify([leg.fixture, leg.event_id,
           leg.market, leg.specifier, leg.outcome]
-          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v + ':' + String(v)));
+          .map((v) => typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? 'number:' + v : 'object:' + JSON.stringify(v)));
         if (seenSub.has(subCode) && seenSub.get(subCode) !== legKey) {
           return 'booking_receipts_board_code_conflict';
         }
@@ -500,6 +517,18 @@ function bookedPopulation(board) {
       return 'booking_receipts_board_code_conflict';
     }
     byCategory.set(category, code);
+  }
+  const adoptedCodeGroups = new Map();
+  for (const row of rows) {
+    if (row[7] || !row[1] || row[12] !== 1) continue;
+    if (!adoptedCodeGroups.has(row[1])) adoptedCodeGroups.set(row[1], []);
+    adoptedCodeGroups.get(row[1]).push(row);
+  }
+  for (const group of adoptedCodeGroups.values()) {
+    if (group.length > 1
+        && group.filter((row) => row[2] !== 'alias').length !== 1) {
+      return 'booking_receipts_board_code_conflict';
+    }
   }
   const featuredKeys = rows.filter((row) => row[7])
     .map((row) => row[10]);
