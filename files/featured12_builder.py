@@ -530,7 +530,7 @@ def _league_phrase_refuse(text,league=False):
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
                          "testing","tbd","unknown","anonymous","mock","stub",
-                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
+                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","chat","united","rovers","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","chat","united","rovers","chat","01","02","03","04","05","06","07","08","09","10","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -587,6 +587,11 @@ def _honest_league(text):
     if _league_phrase_refuse(text,True):
         return False
     toks=_code_tokens(text)
+    if [t.lower() for t in toks] in (["group","league"],
+            ["chat","league"]) or (
+            len(toks)>1 and toks[0].lower()=="bundesliga"
+            and toks[-1].lower() in ("united","rovers","chat")):
+        return False
     # A trailing kickoff time is not part of the name.
     if len(toks)>=3 and toks[-1].isdigit() and toks[-2].isdigit() \
             and len(toks[-1])==2 and len(toks[-2])<=2 \
@@ -816,6 +821,9 @@ def _league_refuse(text):
     if _league_phrase_refuse(text,True):
         return True
     toks=_code_tokens(text)
+    if len(toks)==2 and toks[0].lower()=="group" \
+            and toks[1].lower()=="league":
+        return True
     if any(t.lower()=="bot" for t in toks) and not (
             toks and toks[0]=="BOT" and len(toks)>1
             and toks[1].lower() in ("premier","first","premiership",
@@ -3280,17 +3288,21 @@ def _cross_row_fragment_indexes(slips):
                     return
                 if len(v)>20000:
                     over_cap[0]=True; return
-                if index in slot12_indexes and parent not in (
-                        "key","category","source_key","sourceKey",
-                        "row_id","rowId","slot","section","type",
-                        "status","generation_id","generationId","id",
-                        "slug") and v!="Featured Slot 12":
+                if index in slot12_indexes and v not in (
+                        "slot12_pending_category",
+                        "featured12_slot12_pending_category",
+                        "featured12","named_exception",
+                        "NAMED_EXCEPTION","Featured Slot 12","g1") \
+                        and not re.fullmatch(
+                            r"\d{4}-\d{2}-\d{2}-(early|main|late)-generation"
+                            r"|[0-9a-fA-F-]{36}|[0-9A-Z]{26}",v):
                     if len(v)>500:
                         slot12_whole[0]=True
-                    _norm=re.sub(r"[-_:.#]+"," ",v.lower())
+                    _folded=_fold_confusables(v)
+                    _norm=re.sub(r"[-_:.#]+"," ",_folded.lower())
                     _norm=re.sub(r"\s+"," ",_norm)
-                    _compact=re.sub(r"[^a-z0-9]","",v.lower())
-                    if re.search(
+                    _compact=re.sub(r"[^a-z0-9]","",_folded.lower())
+                    if len(v)<=500 and re.search(
                             r"\b(?:s12|sl ?12|slot ?12|twelfth|12th|"
                             r"watsap\w*|whatsap\w*|wapp|wa only|wa|"
                             r"extern\w*|mint\w*|dispatch\w*|"
@@ -3306,7 +3318,7 @@ def _cross_row_fragment_indexes(slips):
                             r"sent only|outside board|private chat|"
                             r"pending code|exception code|"
                             r"code elsewhere|hidden code|"
-                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot)\b",
+                            r"sent elsewhere|messenger( only)?|signal only|discord only|instagram only|url only|href only|dms only|message me|text me|luck only|telegram( only)?|inbox only|via chat|group chat|outside the board|not on board|sent separately|off platform|elsewhere( only)?|phone only|mobile only|texted only|sent by text|private channel|slot dozen|direct message( only)?|telegrams only|signals only|inboxes only|dms|chat apps only|messages only|mail only|call( only| me)?|private( only| group| message| channel)?|members only|never on board|not bookable|off site|by chat|community only|broadcast( channel)?|no link|in chat|group only|signal|discord|instagram|facebook only|dm me|bonus code|secret( slip| code)?|row 12|slot xii|dozen|channel|status only|sent privately|t\.me|signal group|chat group|off the board|delivered separately|hidden chat|vip chat|backchannel|unnamed slot|viber only|skype only|imo only|bot only|in the group|position 12)\b",
                             _norm) or any(x in _compact for x in (
                             "whatsapp","feelinglucky","sharecode",
                             "sportybet","externaldispatch","luckyonly",
@@ -3359,6 +3371,9 @@ def _cross_row_fragment_indexes(slips):
                             over_cap[0]=True; return
                         fragments.append((w.lower(),index))
             elif isinstance(v,dict):
+                for k in v:
+                    if isinstance(k,str):
+                        collect(k,depth+1,"__key")
                 for k,x in v.items():
                     if parent in ("outcomes","declared_partition",
                             "sharp_odds","sharp_market_odds") \

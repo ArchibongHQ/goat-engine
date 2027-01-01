@@ -3673,3 +3673,39 @@ test('round66 team numbers bot chat group', () => {
     assert.equal(clientCards(rows).includes('TEST09'), true, league);
   }
 });
+
+test('round67 canonical exempt keys filler', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    booking_code: 'TEST09', code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  for (const extra of [{ generation_id: 'signal only' },
+      { meta: { 'signal only': 1 } },
+      { shortfall_reason: 'viber only', shortfallReason: 'viber only' }]) {
+    const rows = [row(), { ...slot12, ...extra }];
+    assert.equal(served(rows).includes('TEST09'), false);
+    assert.equal(clientCards(rows).includes('TEST09'), false);
+  }
+  const team = [row({ legs: [leg(
+    { fixture: 'Team 01 v Team 02' })] })];
+  assert.equal(served(team).includes('TEST09'), false);
+  assert.equal(clientCards(team).includes('TEST09'), false);
+  for (const league of ['Bundesliga United', 'Group League',
+      'Chat League']) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, league);
+    assert.equal(clientCards(rows).includes('TEST09'), false, league);
+  }
+  assert.equal(served([row(), slot12]).includes('TEST09'), true);
+});

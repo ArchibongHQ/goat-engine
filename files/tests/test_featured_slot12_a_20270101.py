@@ -3459,3 +3459,43 @@ class ReviewRound12(unittest.TestCase):
         self.assertTrue(shown([row(legs=[leg(league="Group A")])]))
         self.assertTrue(shown([row(legs=[leg(
             league="BOT Premier League")])]))
+
+    def test_round67_canonical_exempt_keys_filler(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html({"slips": rows})
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [], "legs_count": 0}
+        self.assertFalse(shown([row(), dict(slot12,
+            generation_id="signal only")]))
+        self.assertFalse(shown([row(), dict(slot12,
+            meta={"signal only": 1})]))
+        self.assertFalse(shown([row(legs=[leg(
+            fixture="Team 01 v Team 02")])]))
+        for league in ("Bundesliga United", "Group League",
+                       "Chat League"):
+            self.assertFalse(shown([row(legs=[leg(league=league)])]))
+        self.assertFalse(shown([row(), dict(slot12,
+            shortfall_reason="viber only")]))
+        self.assertTrue(shown([row(), slot12]))
