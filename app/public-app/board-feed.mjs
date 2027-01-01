@@ -921,6 +921,12 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
+const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
+  && !/\b(codes?|booking)\b[^A-Za-z0-9]{0,12}(is\s+)?[A-Za-z0-9]{6}\b/i.test(t)
+  && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
+    && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase())
+  ? t : null;
 export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null, freeTrialRevealState = null } = {}) {
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, linkStatus: 'no_code', legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   // Allowlist, never denylist: a corrupt or renamed entitlement tier
@@ -953,7 +959,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     return { status,
       reason: (() => { const r = boundText(field(safe, 'reason'),
         'no_board_published');
-        return r && !/\b[A-Z0-9]{6}\b/.test(r) ? r : 'no_board_published'; })(),
+        return scrubFeedText(r) ?? 'no_board_published'; })(),
       date: boundDate(field(safe, 'date')), counts,
       coverage: boardCoverage([]),
       note: 'No board published yet. Empty is honest, never padded.',
@@ -1015,9 +1021,8 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       : null,
     note: (() => { const n = boundText(field(safe, 'note'),
       'Clean slips ship short or empty, never padded.');
-      return n && !/\b[A-Z0-9]{6}\b/.test(n)
-        && !/\bcode\s+[A-Za-z0-9]{6}\b/i.test(n)
-        ? n : 'Clean slips ship short or empty, never padded.'; })(),
+      return scrubFeedText(n)
+        ?? 'Clean slips ship short or empty, never padded.'; })(),
     unknownRows: mergeUnknownRows([], field(safe, 'unknownRows')),
     shadowStripped: mergeUnknownRows([], field(safe, 'shadowStripped'))
       .map((r) => ({ ...r, status: 'shadow-stripped' })),
@@ -1064,12 +1069,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
       legs: field(freeTrialSlip, 'legs'),
       name: field(freeTrialSlip, 'name'),
       label: field(freeTrialSlip, 'label'),
-      status: field(freeTrialSlip, 'status') ?? field(freeTrialSlip, 'state'),
+      status: field(freeTrialSlip, 'status'),
+      state: field(freeTrialSlip, 'state'),
       aliasOf: field(freeTrialSlip, 'aliasOf')
         ?? field(freeTrialSlip, 'alias_of'),
       trimmer: field(freeTrialSlip, 'trimmer') } : null;
   const revealed = revealedSnap?.category === 'three_odds'
-    && !['alias', 'locked', 'lawful-empty', 'named-exception', 'empty'].includes(normaliseRowState(revealedSnap.status))
+    && ![revealedSnap.status, revealedSnap.state].map(normaliseRowState)
+      .some((x) => ['alias', 'locked', 'lawful-empty',
+        'named-exception', 'empty'].includes(x))
     && !revealedSnap.aliasOf
     && validBookingCode(revealedSnap.code) ? cleanSlip(revealedSnap) : null;
   const revealState = revealed ? 'revealed'

@@ -693,3 +693,48 @@ test('44 codeless early copy does not shadow booked overnight', () => {
     legs: 0 } }, { tier: 'odogwu' });
   assert.ok(JSON.stringify(rows).includes('TESTON'));
 });
+
+test('45 revealed alias marker any spelling refuses', () => {
+  for (const slip of [
+    { category: 'three_odds', status: 'booked', aliasOf: 'overnight', code: 'TESTON', legs: 3 },
+    { category: 'three_odds', status: 'booked', alias_of: 'overnight', code: 'TESTON', legs: 3 },
+    { category: 'three_odds', status: 'booked', state: 'alias', code: 'TESTON', legs: 3 },
+    { category: 'three_odds', status: 'booked', state: 'locked', code: 'TESTON', legs: 3 }]) {
+    const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+      categories: [] }, 'free-trial', { freeTrialSlip: slip });
+    assert.ok(!JSON.stringify(rm).includes('TESTON'), JSON.stringify(slip));
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      slips: [], fixtures: [], counts: {} }, 'free-trial',
+    { freeTrialSlip: slip });
+    assert.ok(!JSON.stringify(view).includes('TESTON'), JSON.stringify(slip));
+  }
+});
+
+test('46 booked status alias marker overnight fences paid', () => {
+  const rows = [
+    { category: 'overnight', status: 'booked', code: 'TESTON', legs: 3 },
+    { category: 'oracle_best_40', status: 'booked', aliasOf: 'overnight',
+      code: 'TESTON', legs: 3 }];
+  const rm = tierReadModel({ date: '2027-01-01', status: 'published',
+    categories: rows }, 'jjc');
+  assert.ok(!JSON.stringify(rm).includes('TESTON'));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: rows, fixtures: [], counts: {} }, 'jjc');
+  assert.ok(!JSON.stringify(view).includes('TESTON'));
+});
+
+test('47 text scrub phrasing variants every surface', () => {
+  for (const text of ['codes teston', 'the code is teston',
+    'booking teston here', 'note TeStOn here']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      note: text, slips: [], fixtures: [], counts: {} }, 'jjc');
+    assert.ok(!/teston/i.test(JSON.stringify(view.note)), text);
+    const withheld = boardForTier({ status: 'withheld', reason: text,
+      slips: [] }, 'jjc');
+    assert.ok(!/teston/i.test(JSON.stringify(withheld.reason)), text);
+  }
+});

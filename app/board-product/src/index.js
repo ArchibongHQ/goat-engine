@@ -523,10 +523,14 @@ function cleanTrimmer(t) {
 }
 export function cleanServedRow(row, { category = null, name = null } = {}) {
   const rawCode = readField(row, 'code');
-  const claimed = normaliseRowState(readField(row, 'status')
-    ?? readField(row, 'state'));
-  const codeless = ['lawful-empty', 'named-exception', 'empty', 'locked']
-    .includes(claimed);
+  const stateFields = [readField(row, 'status'), readField(row, 'state')]
+    .map(normaliseRowState);
+  const aliasMarker = readField(row, 'aliasOf') ?? readField(row, 'alias_of')
+    ?? readField(row, 'aliasTarget');
+  const claimed = stateFields.includes('alias') || aliasMarker
+    ? 'alias' : stateFields.find(Boolean) ?? null;
+  const codeless = stateFields.some((x) =>
+    ['lawful-empty', 'named-exception', 'empty', 'locked'].includes(x));
   const legsCount = boundLegs(readField(row, 'legs'));
   const code = codeless ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
@@ -727,7 +731,7 @@ const codeToken = (value) => typeof value === 'string'
 const scrubbedText = (value, max = 1000) => {
   const t = boundText(value, max);
   if (!t || codeToken(t)) return null;
-  if (/\bcode\s+[A-Za-z0-9]{6}\b/i.test(t)) return null;
+  if (/\b(codes?|booking)\b[^A-Za-z0-9]{0,12}(is\s+)?[A-Za-z0-9]{6}\b/i.test(t)) return null;
   const mixed = t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
     /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
     && tok !== tok[0].toUpperCase() + tok.slice(1).toLowerCase());
@@ -1535,16 +1539,19 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       // Lane 4859: surface legs route through the same guarded
       // capped helper as every other served row.
       const legs = boundLegs(readField(source, 'legs'));
-      const claimedState = normaliseRowState(readField(source, 'status')
-        ?? readField(source, 'state'));
+      const claimedState = [readField(source, 'status'),
+        readField(source, 'state')].map(normaliseRowState)
+        .find((x) => ['locked', 'lawful-empty', 'named-exception',
+          'empty', 'alias'].includes(x))
+        ?? normaliseRowState(readField(source, 'status'));
       if (validBookingCode(code)
         && !['locked', 'lawful-empty', 'named-exception', 'empty']
           .includes(claimedState)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
-        const claimed = normaliseRowState(readField(source, 'status')
-          ?? readField(source, 'state'));
+        const claimed = (readField(source, 'aliasOf')
+          ?? readField(source, 'alias_of')) ? 'alias' : claimedState;
         return { ...base,
           status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
           ...(claimed === 'alias'
@@ -1802,10 +1809,16 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
         name: readField(freeTrialSlip, 'name'),
         label: readField(freeTrialSlip, 'label'),
         trimmer: readField(freeTrialSlip, 'trimmer'),
+        state: readField(freeTrialSlip, 'state'),
+        aliasOf: readField(freeTrialSlip, 'aliasOf')
+          ?? readField(freeTrialSlip, 'alias_of'),
         linkStatus: readField(freeTrialSlip, 'linkStatus'),
         recordedLinks: recordedLinks(freeTrialSlip) } : null;
     const revealed = String(readField(board, 'status') ?? '').trim().toLowerCase() !== 'withheld'
-      && !['alias', 'locked', 'lawful-empty', 'named-exception', 'empty'].includes(normaliseRowState(trialSnap?.status ?? trialSnap?.state))
+      && !trialSnap?.aliasOf
+      && ![trialSnap?.status, trialSnap?.state].map(normaliseRowState)
+        .some((x) => ['alias', 'locked', 'lawful-empty',
+          'named-exception', 'empty'].includes(x))
       && trialSnap?.category === 'three_odds'
       && validBookingCode(trialSnap.code) ? trialSnap : null;
     return { ...base, pick: null,
