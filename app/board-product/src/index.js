@@ -1146,8 +1146,13 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   // Oracle slips_meta derives counts from actual legs and an
   // empty slip gets no code: a plain code needs actual legs, a
   // basket parent never carries a code, subentries carry theirs.
+  // A derived served row re-cleaned with legs 0 keeps its code;
+  // a direct claimed empty or malformed leg set refuses it.
+  const derivedRow = hasField(row, 'display_name')
+    && hasField(row, 'linkStatus') && hasField(row, 'label');
   const code = codeExpired || codeless || isBasketRow
-    || legsClaimedEmpty(row)
+    || (legsClaimedEmpty(row)
+      && !(derivedRow && readField(row, 'legs') === 0))
     ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(codeless || codeExpired ? null : rawCode,
@@ -3189,7 +3194,16 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
         readField(readField(codesJson, 'load_urls'), category),
       ],
       linkStatus: readField(slip, 'linkStatus'),
-      legs: readField(slip, 'legs') ?? readField(entry, 'legs'),
+      legs: (() => {
+        const legs = readField(slip, 'legs')
+          ?? readField(entry, 'legs');
+        // A code from the codes map with leg detail placeholders
+        // publishes by count; direct malformed detail refuses.
+        return Array.isArray(legs) && legs.length >= 1
+          && legs.length <= 50 && codeById.has(category)
+          && !validBookingCode(readField(slip, 'code'))
+          && actualLegCount({ legs }) < 1 ? legs.length : legs;
+      })(),
       combinedOdds: readField(slip, 'combined_odds')
         ?? readField(slip, 'combinedOdds')
         ?? readField(entry, 'combinedOdds'),

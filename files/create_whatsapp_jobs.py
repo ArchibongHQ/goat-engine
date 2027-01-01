@@ -208,12 +208,6 @@ def codes_leg_count(entry):
     """
     if not isinstance(entry, dict):
         return None
-    if isinstance(entry.get("legs"), list) or isinstance(entry.get("leg_detail"), list):
-        for key in ("leg_detail", "legs"):
-            value = entry.get(key)
-            if isinstance(value, list):
-                actual=[l for l in value if isinstance(l,dict) and any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
-                return len(actual) if value and len(actual)==len(value) else 0
     for key in ("leg_count", "booked_legs", "legs"):
         value = entry.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
