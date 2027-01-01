@@ -1,0 +1,266 @@
+"""Checklist emitter slips-state tests, 1 January 2027.
+
+Purpose: pin explicit slips state (present, empty, absent, corrupt)
+in the checklist fingerprint and dated validator result, and the
+emitter rule that absent is accepted only beside blocking failures
+with codes absent and booking absent. Missing never means empty.
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import emit_withheld  # noqa: E402
+import run_checklist  # noqa: E402
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _item(iid, status, blocking=True):
+    return {"id": iid, "stage": "B", "title": "Title " + iid,
+            "rule": "blocking rule", "blocking": blocking,
+            "status": status, "evidence": "some evidence"}
+
+
+def _checklist(items, slips_state="absent", slips_sha=None,
+               verdicts_name="verdicts.json",
+               slips_name="slips.json", verdicts_body=b"[]"):
+    fp = {
+        "verdicts": {"file": verdicts_name,
+                     "sha256": _sha(verdicts_body)},
+        "slips": {"file": slips_name, "sha256": slips_sha,
+                  "slips_state": slips_state},
+        "slips_state": slips_state,
+    }
+    return {"run_dir": "2027-01-01", "version": "2",
+            "validator_exit": 0, "board_fingerprint": fp,
+            "slips_state": slips_state,
+            "summary": {"PASS": 0, "FAIL": 1, "WARN": 0,
+                        "N/A": 0, "PENDING": 0},
+            "items": items}
+
+
+class ChecklistSlipsStateTests(unittest.TestCase):
+    def _run_checklist(self, run_dir, extra=()):
+        argv = ["run_checklist.py", run_dir, "--final", *extra]
+        with mock.patch.object(sys, "argv", argv):
+            return run_checklist.main()
+
+    def _read(self, run_dir, name):
+        with open(os.path.join(run_dir, name),
+                  encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_01_absent_slips_full_run_blocked_naming_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                fh.write("[]")
+            code = self._run_checklist(tmp)
+            self.assertEqual(code, 1)
+            checklist = self._read(tmp, "checklist.json")
+            self.assertEqual(checklist["slips_state"], "absent")
+            self.assertTrue(checklist["final_gate"]["blocked"])
+            slips_fp = checklist["board_fingerprint"]["slips"]
+            self.assertEqual(slips_fp["slips_state"], "absent")
+            self.assertIsNone(slips_fp["sha256"])
+            validator = self._read(
+                tmp, "validator_result_%s.json"
+                % run_checklist.validator_result_date(tmp))
+            self.assertEqual(validator["slips_state"], "absent")
+            self.assertIsNone(validator["slips_sha256"])
+            self.assertFalse(os.path.exists(
+                os.path.join(tmp, "codes.json")))
+
+    def test_02_empty_slips_stay_empty_and_present_twin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_path = os.path.join(tmp, "slips.json")
+            with open(empty_path, "w") as fh:
+                json.dump({"slips": [{"name": "x", "legs": []}]}, fh)
+            doc = run_checklist.write_validator_result(
+                tmp, generation_id=None, val_exit=1, complete=True,
+                by_rule={}, slips_path=empty_path,
+                date_label="2027-01-01")
+            self.assertEqual(doc["slips_state"], "empty")
+            with open(empty_path, "rb") as fh:
+                self.assertEqual(doc["slips_sha256"],
+                                 _sha(fh.read()))
+            present_path = os.path.join(tmp, "present_slips.json")
+            with open(present_path, "w") as fh:
+                json.dump({"slips": [{"name": "x", "legs": [
+                    {"eventId": "sr:match:1"}]}]}, fh)
+            doc = run_checklist.write_validator_result(
+                tmp, generation_id=None, val_exit=0, complete=True,
+                by_rule={}, slips_path=present_path,
+                date_label="2027-01-01")
+            self.assertEqual(doc["slips_state"], "present")
+            with open(present_path, "rb") as fh:
+                self.assertEqual(doc["slips_sha256"],
+                                 _sha(fh.read()))
+
+    def test_03_corrupt_slips_record_corrupt_and_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                fh.write("[]")
+            body = b"{not json"
+            with open(os.path.join(tmp, "slips.json"), "wb") as fh:
+                fh.write(body)
+            code = self._run_checklist(tmp)
+            self.assertEqual(code, 1)
+            checklist = self._read(tmp, "checklist.json")
+            self.assertEqual(checklist["slips_state"], "corrupt")
+            self.assertTrue(checklist["final_gate"]["blocked"])
+            slips_fp = checklist["board_fingerprint"]["slips"]
+            self.assertEqual(slips_fp["slips_state"], "corrupt")
+            self.assertEqual(slips_fp["sha256"], _sha(body))
+            validator = self._read(
+                tmp, "validator_result_%s.json"
+                % run_checklist.validator_result_date(tmp))
+            self.assertEqual(validator["slips_state"], "corrupt")
+            self.assertEqual(validator["slips_sha256"], _sha(body))
+
+    def test_09_validator_write_failure_leaves_judged_checklist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                fh.write("[]")
+            with mock.patch.object(
+                    run_checklist, "write_validator_result",
+                    side_effect=OSError("forced validator write fail")):
+                code = self._run_checklist(tmp)
+            self.assertEqual(code, 1)
+            checklist = self._read(tmp, "checklist.json")
+            self.assertEqual(checklist["slips_state"], "absent")
+            self.assertIn("forced validator write fail",
+                          checklist["validator_result_write_failure"])
+            self.assertTrue(checklist["final_gate"]["blocked"])
+
+
+class EmitterAbsentStateTests(unittest.TestCase):
+    def _emit(self, run_dir):
+        return emit_withheld.main(
+            [run_dir, "--run-date", "2027-01-01", "--ledger",
+             os.path.join(run_dir, "ledger.json")])
+
+    def _run_dir(self, items, checklist_name="checklist.json",
+                 verdicts_name="verdicts.json",
+                 slips_name="slips.json", **checklist_kw):
+        tmp = tempfile.mkdtemp(prefix="checklist_emitter_")
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(tmp,
+                                               ignore_errors=True))
+        with open(os.path.join(tmp, verdicts_name), "wb") as fh:
+            fh.write(b"[]")
+        checklist = _checklist(
+            items, verdicts_name=verdicts_name,
+            slips_name=slips_name, **checklist_kw)
+        with open(os.path.join(tmp, checklist_name), "w") as fh:
+            json.dump(checklist, fh)
+        return tmp
+
+    def test_04_emitter_accepts_absent_beside_blocking_failures(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")])
+        self.assertEqual(self._emit(tmp), 0)
+        with open(os.path.join(tmp, "withheld.html"),
+                  encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("an-dnb", page)
+        self.assertNotIn("sportybet", page.lower())
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertEqual(event["status"], "withheld")
+        self.assertEqual(
+            [c["id"] for c in event["failing_checks"]], ["an-dnb"])
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "codes.json")))
+
+    def test_05_emitter_refuses_absent_beside_codes_or_booking(self):
+        for name, body in (
+                ("codes.json",
+                 {"slips": [{"category": "x", "code": "ABC123"}]}),
+                ("booking.json",
+                 {"slips": {"x": {"code": "ABC123"}}})):
+            with self.subTest(name=name):
+                tmp = self._run_dir([_item("an-dnb", "FAIL")])
+                with open(os.path.join(tmp, name), "w") as fh:
+                    json.dump(body, fh)
+                self.assertEqual(self._emit(tmp), 1)
+                self.assertFalse(os.path.exists(
+                    os.path.join(tmp, "withheld.html")))
+                self.assertFalse(os.path.exists(os.path.join(
+                    tmp, "withheld_2027-01-01.json")))
+
+    def test_06_absent_claimed_while_slips_exist_refuses(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")])
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            fh.write("{}")
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+
+    def test_06b_absent_with_hash_and_present_mismatch_withhold(self):
+        tmp = self._run_dir([_item("an-dnb", "FAIL")],
+                            slips_sha=_sha(b"{}"))
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+        tmp = self._run_dir([_item("an-dnb", "FAIL")],
+                            slips_state="present",
+                            slips_sha=_sha(b"other"))
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            json.dump({"slips": [{"name": "x", "legs": [
+                {"eventId": "sr:match:1"}]}]}, fh)
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertIn("checklist-fingerprint",
+                      [c["id"] for c in event["failing_checks"]])
+
+    def test_07_clean_checklist_claiming_absent_refuses(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")])
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
+
+    def test_08_early_shape_emits_through_early_checklist_name(self):
+        tmp = self._run_dir(
+            [_item("an-dnb", "FAIL")],
+            checklist_name="early_checklist.json",
+            verdicts_name="early_verdicts.json",
+            slips_name="early_slips.json")
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertEqual(event["verdict_file"],
+                         "early_checklist.json")
+        with open(os.path.join(tmp, "withheld.html"),
+                  encoding="utf-8") as fh:
+            self.assertNotIn("sportybet", fh.read().lower())
+        # Prebooking variant: a blocked early prebooking record
+        # emits naming the real failure only. The six lawful
+        # prebooking pending items never stand as the cause.
+        pending = [_item(iid, "PENDING") for iid in (
+            "book-live", "book-buffer", "book-verify",
+            "postbook-quality", "rep-deliver", "wa-deliver")]
+        tmp = self._run_dir(
+            [_item("an-dnb", "FAIL")] + pending,
+            checklist_name="early_checklist_prebooking.json",
+            verdicts_name="early_verdicts.json",
+            slips_name="early_slips.json")
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertEqual(event["verdict_file"],
+                         "early_checklist_prebooking.json")
+        self.assertEqual(
+            [c["id"] for c in event["failing_checks"]], ["an-dnb"])
+
+
+if __name__ == "__main__":
+    unittest.main()
