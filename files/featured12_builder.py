@@ -2250,7 +2250,7 @@ def _forbidden_identity(slip,kind="feeling"):
             "team a","team b","team 1","team 2","home","away",
             "club","player","name","unknown","anonymous",
             "placeholder","sample","example","dummy","foobar",
-            "lorem","ipsum","testing","tbd"}
+            "lorem","ipsum","testing","tbd","x","y"}
         for leg in legs:
             if not isinstance(leg,dict):
                 continue
@@ -2261,11 +2261,9 @@ def _forbidden_identity(slip,kind="feeling"):
             if isinstance(leg.get("fixture"),str):
                 sides=re.split(r"\s+(?:v|vs)\.?\s+",
                                leg["fixture"].strip().lower())
-                if len(sides)>=2 and (
-                        any(side.strip() in _filler_sides
-                            for side in sides)
-                        or all(len(side.strip())==1
-                               for side in sides)):
+                if len(sides)>=2 and any(
+                        side.strip() in _filler_sides
+                        for side in sides):
                     return True
         if _league_phrase_refuse(leg_text):
             return True

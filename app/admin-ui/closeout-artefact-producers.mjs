@@ -2157,7 +2157,7 @@ const forbiddenIdentity = (row) => {
       'trial', 'fake', 'team a', 'team b', 'team 1', 'team 2',
       'home', 'away', 'club', 'player', 'name', 'unknown',
       'anonymous', 'placeholder', 'sample', 'example', 'dummy',
-      'foobar', 'lorem', 'ipsum', 'testing', 'tbd']);
+      'foobar', 'lorem', 'ipsum', 'testing', 'tbd', 'x', 'y']);
     if (Array.isArray(row.legs) && row.legs.some((l) => {
       if (!l || typeof l !== 'object') return false;
       if (['home', 'away'].some((f) => typeof l[f] === 'string'
@@ -2165,9 +2165,8 @@ const forbiddenIdentity = (row) => {
       if (typeof l.fixture !== 'string') return false;
       const sides = l.fixture.trim().toLowerCase()
         .split(/\s+(?:v|vs)\.?\s+/);
-      return sides.length >= 2 && (sides.some((side) =>
-        fillerSides.has(side.trim()))
-        || sides.every((side) => side.trim().length === 1));
+      return sides.length >= 2 && sides.some((side) =>
+        fillerSides.has(side.trim()));
     })) return true;
     for (const f of ['name', 'title', 'label', 'status', 'type',
         'key', 'category', 'source_key', 'sourceKey', 'row_id',
