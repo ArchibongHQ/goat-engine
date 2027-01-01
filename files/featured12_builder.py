@@ -61,7 +61,7 @@ def _canon_identity(v):
     if not isinstance(v,str): return ""
     t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",v.strip())
     t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
-    t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12")
+    t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12").replace("whats_app","whatsapp")
     if t.startswith("featured12_"): t=t[len("featured12_"):]
     return t
 
@@ -144,6 +144,9 @@ def _code_shaped_text(v):
         return True
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3} [A-Za-z0-9]{3}(?![A-Za-z0-9])",t):
         return True
+    for tok in re.findall(r"[A-Za-z0-9]+[ _/][A-Za-z0-9]+",t):
+        if len(re.sub(r"[ _/]","",tok))==6 and not tok.lower().startswith(("pool","legs","never","padded","lawful","strict")):
+            return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
             if len(tok.replace("-",""))==6: return True
@@ -673,7 +676,7 @@ def render_featured12_html(board):
             title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
         out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
-          _esc(slip.get("status")),slip.get("legs_count",0),
+          _esc(slip.get("status") if slip.get("status") in ("BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE","NAMED_EXCEPTION") else "EMPTY"),slip.get("legs_count",0),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason") and not _code_shaped_text(str(slip["shortfall_reason"])):
             out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))

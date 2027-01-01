@@ -230,7 +230,7 @@ function bookedPopulation(board) {
       const canon = (v) => typeof v === 'string'
         ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-          .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12')
+          .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
       const identityConflict = ['source_key', 'sourceKey', 'row_id',

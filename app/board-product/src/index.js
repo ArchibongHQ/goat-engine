@@ -751,6 +751,9 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
     || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
     || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
     || /(?:^|[^a-z0-9])[a-z0-9]{3} [a-z0-9]{3}(?:$|[^a-z0-9])/i.test(t)
+    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+[ _/][a-z0-9]+(?![a-z0-9])/gi) || [])
+      .some((w) => w.replace(/[ _/]/g, '').length === 6
+        && !/^(pool|legs|never|padded|lawful|strict)/i.test(w))
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9])/gi) || [])
       .some((w) => w.replace(/-/g, '').length === 6)
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
@@ -760,7 +763,7 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
 const canonFeaturedIdentity = (v) => typeof v === 'string'
   ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-    .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12')
+    .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
     .replace(/^featured12_/, '') : '';
 function cleanFeaturedLeg(leg) {
   const fixture = boundFeaturedText(readField(leg, 'fixture'));
