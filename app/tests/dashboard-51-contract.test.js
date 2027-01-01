@@ -172,7 +172,7 @@ test('hostile unknownRows shapes fail closed, never throw', () => {
   assert.ok(!JSON.stringify(out).includes('PWN1'));
 });
 
-test('singles basket numbered rows stay separate named rows', () => {
+test('singles basket numbered rows fold into one basket row', () => {
   const out = sanitizeBoardPayload({
     date: '2026-12-28',
     categories: [
@@ -180,10 +180,10 @@ test('singles basket numbered rows stay separate named rows', () => {
       { category: 'singles_basket_02', name: 'Singles Basket', code: 'SB2', legs: 1, status: 'booked' },
     ],
   });
-  assert.deepEqual(out.unknownRows.map((r) => [r.category, r.layer]), [
-    ['singles_basket_01', 'goat-core'],
-    ['singles_basket_02', 'goat-core'],
-  ]);
+  assert.deepEqual(out.unknownRows, []);
+  assert.equal(out.categories.length, 1);
+  assert.equal(out.categories[0].category, 'singles_basket');
+  assert.equal(out.categories[0].code, null);
   assert.ok(!JSON.stringify(out).includes('SB1'));
 });
 

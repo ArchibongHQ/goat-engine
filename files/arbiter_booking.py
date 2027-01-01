@@ -91,6 +91,28 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
         return _refuse("board_stale_zero_codes")
 
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
+    basket_indexes = []
+    for slip in bookable:
+        if slip.get("key") == "singles_basket":
+            for pos, leg in enumerate(slip["legs"], 1):
+                idx = leg.get("subentry_index")
+                if idx is None:
+                    idx = leg.get("subentryIndex")
+                if idx is None:
+                    idx = slip.get("subentry_index")
+                    if idx is None:
+                        idx = slip.get("subentryIndex")
+                    if idx is None:
+                        idx = pos
+                if isinstance(idx, bool) or not isinstance(idx, int) \
+                        or idx < 1 or idx > 10:
+                    return _refuse("adopted_basket_index_invalid_zero_codes")
+                basket_indexes.append(idx)
+    if len(basket_indexes) != len(set(basket_indexes)):
+        return _refuse("adopted_basket_duplicate_index_zero_codes")
+    if sum(len(s["legs"]) for s in bookable
+           if s.get("key") == "singles_basket") > 10:
+        return _refuse("adopted_basket_cap_10_exceeded_zero_codes")
     for slip in bookable:
         for leg in slip["legs"]:
             if not _leg_bookable(slip, leg):
@@ -106,7 +128,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
         return {"status": "already_booked", "codes": existing_manifest["codes"],
                 "minted": False, "dropped": [], "manifest": manifest}
 
-    codes, dropped = [], []
+    codes, dropped, slip_records = [], [], []
     # Identical leg sets alias to one code, Peter 28 Dec 2026:
     # the first category in board order mints, every later
     # category with the same bound leg identity set is named
@@ -114,7 +136,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
     minted_by_identity = {}
     for slip in bookable:
         bound = []
-        for leg in slip["legs"]:
+        for leg_index, leg in enumerate(slip["legs"], 1):
             identity = leg_identity(leg)
             live = live_lookup(identity)
             if not live or leg_identity(live) != identity:
@@ -135,6 +157,10 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             # Drift magnitude never drops an open market; the
             # threshold below only sets drift_flagged.
             bound_leg = dict(leg)
+            bound_leg["_subentry_index"] = leg.get("subentry_index") \
+                or leg.get("subentryIndex") \
+                or slip.get("subentry_index") or slip.get("subentryIndex") \
+                or leg_index
             bound_leg["odds"] = bound_odds
             bound_leg["analysed_odds"] = analysed
             bound_leg["drift_fraction"] = drift
@@ -142,19 +168,44 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 booking_cfg["bind_drift_max_fraction"])
             bound.append(bound_leg)
         if not bound:
+            slip_records.append({
+                "slip_key": slip["slip_key"], "display": slip["display"],
+                "code": None, "sportybet_link": None,
+                "state": "named_exception",
+                "reason": "all_legs_dropped_at_rebind",
+                "legs": [], "bound_odds": [],
+                "ships_short": True, "load_only_no_stake": True})
             continue
-        identity_set = tuple(sorted(leg_identity(l) for l in bound))
-        if slip["key"] != "singles_basket" \
-                and identity_set in minted_by_identity:
-            minted_by_identity[identity_set].setdefault(
-                "alias_categories", []).append(slip["key"])
-            continue
-        if slip["key"] == "singles_basket":
-            chunks = [[leg] for leg in bound]
-        else:
-            chunks = split_for_booking(bound, cfg)
-        for chunk in chunks:
+        chunks = [[leg] for leg in bound] \
+            if slip["key"] == "singles_basket" \
+            else split_for_booking(bound, cfg)
+        for chunk_pos, chunk in enumerate(chunks, 1):
+            chunk_index = chunk[0].get("_subentry_index") or chunk_pos
+            identity_set = tuple(sorted(leg_identity(l) for l in chunk))
+            if identity_set in minted_by_identity:
+                prior = minted_by_identity[identity_set]
+                prior.setdefault("alias_categories", []).append(slip["key"])
+                slip_records.append({
+                    "slip_key": slip["slip_key"],
+                    "display": slip["display"], "code": prior["code"],
+                    "sportybet_link": prior.get("sportybet_link"),
+                    "state": "alias",
+                    "alias_target": prior.get("subentry_id")
+                    or prior["slip_key"],
+                    "subentry_index": chunk_index
+                    if slip["key"] == "singles_basket" else None,
+                    "subentry_id": "singles_basket:%02d" % chunk_index
+                    if slip["key"] == "singles_basket" else None,
+                    "legs": [leg_identity(l) for l in chunk],
+                    "bound_odds": [l["odds"] for l in chunk],
+                    "ships_short": len(bound) < len(slip["legs"]),
+                    "load_only_no_stake": True})
+                continue
             code = mint_code(chunk)
+            try:
+                code = booking_links.validate_share_code(code)
+            except ValueError:
+                code = None
             # A minted code is already live; a link build
             # failure must never crash and lose its record.
             # The failure is named on the record by shape.
@@ -166,6 +217,13 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             record = {
                 "slip_key": slip["slip_key"],
                 "display": slip["display"],
+                "state": "bookable" if code else "named_exception",
+                "reason": None if code else "mint_returned_no_valid_code",
+                "subentry_index": chunk_index
+                if slip["key"] == "singles_basket" else None,
+                "subentry_id": "singles_basket:%02d" % chunk_index
+                if slip["key"] == "singles_basket" else None,
+                "alias_target": None,
                 "code": code,
                 # SportyBet load link beside every booked code,
                 # Peter 28 Dec 2026, built and validated by
@@ -177,12 +235,21 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 "ships_short": len(bound) < len(slip["legs"]),
                 "load_only_no_stake": True,
             }
-            codes.append(record)
-            if slip["key"] != "singles_basket":
+            if code and any(r.get("code") == code for r in codes):
+                record = {**record, "failed_code": code, "code": None,
+                          "sportybet_link": None, "state": "named_exception",
+                          "reason": "duplicate_minted_code"}
+                slip_records.append(record)
+            elif code:
+                codes.append(record)
                 minted_by_identity.setdefault(identity_set, record)
+            else:
+                slip_records.append(record)
     manifest["codes"] = codes
-    return {"status": "booked", "codes": codes, "minted": bool(codes),
-            "dropped": dropped, "manifest": manifest}
+    return {"status": "booked" if codes else "empty", "codes": codes,
+            "minted": bool(codes),
+            "dropped": dropped, "slip_records": slip_records,
+            "manifest": manifest}
 
 
 # Trinity change three, 21 December 2026: Arbiter slip manifest
@@ -296,6 +363,12 @@ def verify_manifest(record, slips, final_picks, cfg=None):
     return {"verified": not reasons, "reasons": reasons}
 
 
+def _dropped_record(result):
+    """Dropped legs plus hash for journal and frozen receipt."""
+    dropped = result.get("dropped") or []
+    return dropped, _canonical_hash({"dropped": dropped})
+
+
 def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                          mint_code, journal, reload_code, now=None,
                          cfg=None):
@@ -325,37 +398,115 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
     result = book_final_slips(slips, board, live_lookup, mint_code,
                               now=now, cfg=cfg)
     if result["status"] != "booked":
+        dropped, dropped_hash = _dropped_record(result)
+        result["dropped"] = dropped
+        result["dropped_hash"] = dropped_hash
         result["manifest"] = record
+        if result.get("slip_records"):
+            journal[manifest_hash] = {
+                "status": result["status"],
+                "signing_record_hash": record["signing_record_hash"],
+                "codes": result.get("codes") or [],
+                "dropped": dropped, "dropped_hash": dropped_hash,
+                "slip_records": result["slip_records"],
+            }
         return result
+    failed = None
     for code in result["codes"]:
-        reloaded = [tuple(leg) for leg in reload_code(code["code"])]
+        if not code.get("code"):
+            continue
+        try:
+            reloaded = [tuple(leg) for leg in reload_code(code["code"])]
+        except Exception:
+            reloaded = []
         booked = [tuple(leg) for leg in code["legs"]]
-        if sorted(reloaded) != sorted(booked):
+        code["reload_verified"] = sorted(reloaded) == sorted(booked)
+        if not code["reload_verified"] and failed is None:
+            failed = code
+    if failed is not None:
+        code = failed
+        if True:
+            dropped, dropped_hash = _dropped_record(result)
+            safe_codes = []
+            for item in result["codes"]:
+                item = dict(item)
+                if item.get("code") and item.get("reload_verified") is False:
+                    item["failed_code"] = item["code"]
+                    item["code"] = None
+                    item["sportybet_link"] = None
+                    item["state"] = "named_exception"
+                    item["reason"] = "exact_reload_mismatch"
+                safe_codes.append(item)
             journal[manifest_hash] = {
                 "status": "reload_failed",
                 "signing_record_hash": record["signing_record_hash"],
-                "codes": result["codes"],
+                "codes": safe_codes,
                 "failed_code": code["code"],
+                "dropped": dropped, "dropped_hash": dropped_hash,
+                "slip_records": [
+                    {**item, "failed_code": item.get("code"),
+                     "code": None, "sportybet_link": None,
+                     "state": "named_exception",
+                     "reason": "exact_reload_mismatch"}
+                    if item.get("code") in {
+                        r.get("code") for r in result["codes"]
+                        if r.get("reload_verified") is False} else item
+                    for item in result.get("slip_records") or []],
             }
-            return {"status": "reload_failed", "codes": result["codes"],
+            return {"status": "reload_failed", "codes": safe_codes,
                     "minted": True, "failed_code": code["code"],
+                    "dropped": dropped, "dropped_hash": dropped_hash,
+                    "slip_records": journal[manifest_hash]["slip_records"],
                     "manifest": record}
+    try:
+        import basket_contract as _basket
+        adopted = [r for r in result["codes"] + result.get("slip_records", [])
+                   if "singlesbasket" in "".join(ch for ch in str(r.get("slip_key") or r.get("key") or "").lower() if ch.isalnum())]
+        featured = []
+        for slip in (board.get("featured12") or {}).get("slips") or []:
+            if "singlesbasket" in "".join(ch for ch in str(slip.get("key") or slip.get("category") or "").lower() if ch.isalnum()):
+                featured.extend(slip.get("subentries") or [])
+        result["basket_denominators"] = _basket.denominators(
+            len(featured), len(adopted),
+            booked_claims=sum(1 for r in adopted + featured
+                              if r.get("state") == "bookable" and r.get("code")),
+            verified_aliases=sum(1 for r in adopted + featured
+                                 if r.get("state") == "alias" and r.get("code")),
+            featured_aliases=sum(1 for r in featured
+                                 if r.get("state") == "alias" and r.get("code")),
+            featured_exceptions=sum(1 for r in featured if r.get("state") == "named_exception"),
+            adopted_aliases=sum(1 for r in adopted
+                                if r.get("state") == "alias" and r.get("code")),
+            adopted_exceptions=sum(1 for r in adopted
+                                   if r.get("state") == "named_exception"))
+    except Exception as exc:
+        result["basket_denominators"] = {"error": "basket_denominators_failed:%s" % exc}
+        result["status"] = "denominator_failed"
+    dropped, dropped_hash = _dropped_record(result)
     journal[manifest_hash] = {
-        "status": "booked",
+        "status": result.get("status") if result.get("status") == "denominator_failed" else "booked",
         "signing_record_hash": record["signing_record_hash"],
         "codes": result["codes"],
+        "dropped": dropped, "dropped_hash": dropped_hash,
+        "slip_records": result.get("slip_records") or [],
+        "basket_denominators": result.get("basket_denominators"),
     }
+    result["dropped"] = dropped
+    result["dropped_hash"] = dropped_hash
     result["manifest"] = record
     result["reload_verified"] = True
     return result
 
 
-def book_featured12_board(board, live_lookup, mint_code, now=None):
+def book_featured12_board(board, live_lookup, mint_code, now=None,
+                          reload_code=None):
     """Book featured12 through same withheld/stale gate; seams injected.
 
     live_lookup(leg) returns live dict with odds or None. Featured
     drift rules apply inside featured12_builder. Empty mints nothing.
     """
+    if reload_code is None:
+        return _refuse("featured_reload_seam_required_zero_codes")
     if not isinstance(board, dict) or board.get("withheld") \
             or board.get("gate_passed") is not True:
         return _refuse("board_withheld_zero_codes")
@@ -373,7 +524,7 @@ def book_featured12_board(board, live_lookup, mint_code, now=None):
             receipts)
     booked = featured12_builder.book_featured12(
         featured, live_lookup, mint_code, now=now,
-        link_builder=booking_links.load_url,
+        link_builder=booking_links.load_url, reload_code=reload_code,
         reload_records=featured.get("booking_reload_records")
             or featured.get("reload_records")
             or board.get("booking_reload_records")
