@@ -69,6 +69,12 @@ def fresh_census_doc(event_ids=("sr:match:1",),
                      hashes=None):
     rows = [{
         "event_id": event_id,
+        "market": "Over/Under",
+        "specifier": "total=1.5",
+        "outcome": "Over 1.5",
+        "claiming_categories": ["steady_5"],
+        "exact_claim_count": 1,
+        "variant_identities": [],
         "covered": True,
         "exact_covered": True,
         "unstamped": False,
@@ -78,9 +84,9 @@ def fresh_census_doc(event_ids=("sr:match:1",),
     } for event_id in event_ids]
     if hashes is None:
         hashes = {
-            "verdicts_arbiter.json": "sha256:aaa",
-            "slips_arbiter.json": "sha256:bbb",
-            "arbiter_record.json": "sha256:ccc",
+            "verdicts": "sha256:aaa",
+            "slips": "sha256:bbb",
+            "signed_finals": "sha256:ccc",
         }
     return arbiter_census_recount.fresh_census(
         rows, generation_id, hashes, booking_allowed=True,
