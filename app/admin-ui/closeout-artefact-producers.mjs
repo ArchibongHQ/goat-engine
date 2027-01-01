@@ -261,6 +261,9 @@ function bookedPopulation(board) {
       ];
     }),
   ];
+  if (rows.some((row) => row[5])) {
+    return 'booking_receipts_feeling_lucky_board_refused';
+  }
   const featuredPresent = rows.filter((row) => row[7]);
   if (featuredPresent.length > 0 && featuredPresent.length !== 12) {
     return 'booking_receipts_board_row_malformed';

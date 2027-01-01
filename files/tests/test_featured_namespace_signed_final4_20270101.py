@@ -343,7 +343,7 @@ class ReviewBlockers(unittest.TestCase):
     def test_render_drops_refused_and_escapes_count_rebuilds_link(self):
         board = f.build_featured12(with_fillers(signed_legs(4)), NOW)
         row = slot12(board)
-        row.update(status="BOOKED", booking_code="ABC123",
+        row.update(status="BOOKED", booking_code="ABC123", primary_state="bookable", booking_reload_exact=True,
                    legs_count="<script>x</script>",
                    sportybet_link="https://evil.example/ABC123")
         forged = {"key": "feeling_lucky_whatsapp", "status": "BOOKED",

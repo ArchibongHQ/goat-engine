@@ -121,7 +121,7 @@ test('booking receipts cross-check board codes and generation', () => {
   }
   assert.equal(
     produceBookingReceipts(
-      { ...board, board51: [{ category: 'steady_2', code: 'OTHER1' }] },
+      { ...board, board51: [{ category: 'steady_2', code: 'OTHER1', status: 'booked' }] },
       reload).reason,
     'booking_receipts_board_code_conflict');
 });
@@ -155,8 +155,8 @@ test('booking receipts prove completeness over the booked population', () => {
   const twoBooked = {
     ...board,
     slips: [
-      { category: 'steady_2', code: 'RETNXD' },
-      { category: 'value_six', code: 'ABC123' },
+      { category: 'steady_2', code: 'RETNXD', status: 'booked' },
+      { category: 'value_six', code: 'ABC123', status: 'booked' },
     ],
     board51: [],
   };
@@ -192,19 +192,14 @@ test('alias codes and featured rows join the booked population', () => {
   const aliased = {
     ...board,
     slips: [
-      { category: 'steady_2', code: 'RETNXD' },
-      { category: 'steady_5', code: 'RETNXD' },
+      { category: 'steady_2', code: 'RETNXD', status: 'booked' },
+      { category: 'steady_5', code: 'RETNXD', status: 'alias' },
     ],
     board51: [],
     featured12: {
       slips: [
         { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes' })) },
-        { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'EMPTY', code: null },
-        {
-          key: 'signed_final_4', row_id: 'featured12_signed_final_4',
-          section: 'featured12', slot: 12,
-          source_key: 'signed_final_4', status: 'EMPTY', code: null,
-        },
+        ...[['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })),
       ],
     },
   };
@@ -342,7 +337,7 @@ test('malformed slip rows refuse booking receipts by name', () => {
   const produced = produceBookingReceipts({
     ...board,
     slips: [...board.slips, { status: 'empty', code: null }],
-    featured12: { slips: [{ status: 'EMPTY', code: null }] },
+    featured12: { slips: [] },
   }, reload);
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.receipts.length, 1);
@@ -423,12 +418,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
       { category: 'shadow_row', status: 'shadow-stripped', code: null,
         legs: 0 },
       { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
-    featured12: { slips: [
-      { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
-      { key: 'signed_final_4', row_id: 'featured12_signed_final_4',
-        section: 'featured12', slot: 12,
-        source_key: 'signed_final_4', status: 'EMPTY',
-        code: null, legs: [] }] },
+    featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: key === 'goal_rush' ? 'UNAVAILABLE' : 'EMPTY', primary_state: key === 'goal_rush' ? 'named_exception' : 'lawful_empty', code: null, legs: [] })) },
   }, reload);
   assert.equal(produced.ok, true);
   assert.equal(produced.artefact.receipts.length, 1);

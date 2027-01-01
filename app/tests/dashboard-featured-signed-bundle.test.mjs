@@ -175,7 +175,7 @@ test('tier read model carries featured paid, empty named free', () => {
 });
 
 const featuredWithCode = (code) => ({ slips: [
-  { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: code,
+  { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: code, booking_reload_exact: true, primary_state: 'bookable',
     combined_odds: 1.9,
     legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
       specifier: '1.5', bookie_odds: 1.9 }] },
