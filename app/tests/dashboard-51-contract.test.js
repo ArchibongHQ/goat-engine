@@ -45,17 +45,17 @@ test('known 51 rows serve with code, link and layer', () => {
     date: '2027-01-01',
     categories: [
       { category: 'stats_best_40', name: 'Stats Best 40', code: 'TEST10', legs: 40, status: 'booked' },
-      { category: 'oracle_best_40', name: 'Oracle only Best 40', code: 'BEST40', legs: 40, status: 'booked' },
-      { category: 'double_pick', name: 'Double Pick', code: 'GOAT12', legs: 2, status: 'booked' },
+      { category: 'oracle_best_40', name: 'Oracle only Best 40', code: 'TEST40', legs: 40, status: 'booked' },
+      { category: 'double_pick', name: 'Double Pick', code: 'TEST12', legs: 2, status: 'booked' },
     ],
   });
   assert.deepEqual(out.categories.map((c) => [c.category, c.name, c.code, c.loadUrl, c.layer]), [
     ['STATS_BEST', 'Stats Best 40', 'TEST10',
       'https://www.sportybet.com/ng/?shareCode=TEST10', 'oracle-native'],
-    ['oracle_best_40', 'Oracle only Best 40', 'BEST40',
-      'https://www.sportybet.com/ng/?shareCode=BEST40', 'best-40'],
-    ['steady_2', 'Double Pick', 'GOAT12',
-      'https://www.sportybet.com/ng/?shareCode=GOAT12', 'goat-core'],
+    ['oracle_best_40', 'Oracle only Best 40', 'TEST40',
+      'https://www.sportybet.com/ng/?shareCode=TEST40', 'best-40'],
+    ['steady_2', 'Double Pick', 'TEST12',
+      'https://www.sportybet.com/ng/?shareCode=TEST12', 'goat-core'],
   ]);
   assert.deepEqual(out.unknownRows, []);
   assert.deepEqual(out.shadowStripped, []);
@@ -116,8 +116,8 @@ test('engine keys and retired aliases serve on their contract row', () => {
       { category: 'LADDER_OVER15', code: 'TEST21', legs: 5, status: 'booked' },
       { category: 'MORNING_KO', code: 'TEST22', legs: 5, status: 'booked' },
       { category: 'TOP39_PRICE_ONLY', code: 'TEST23', legs: 39, status: 'booked' },
-      { category: 'double_pick', code: 'GOAT12', legs: 2, status: 'booked' },
-      { category: 'corners_rush_10', code: 'GOAT13', legs: 10, status: 'booked' },
+      { category: 'double_pick', code: 'TEST12', legs: 2, status: 'booked' },
+      { category: 'corners_rush_10', code: 'TEST13', legs: 10, status: 'booked' },
       { category: 'stats_best_40', code: 'TEST24', legs: 40, status: 'booked' },
     ],
   });
@@ -130,10 +130,10 @@ test('engine keys and retired aliases serve on their contract row', () => {
       'https://www.sportybet.com/ng/?shareCode=TEST22', 'oracle-native'],
     ['TOP39_PRICE_ONLY', 'Top best 40 (price only)', 'TEST23',
       'https://www.sportybet.com/ng/?shareCode=TEST23', 'oracle-native'],
-    ['steady_2', 'Double Pick', 'GOAT12',
-      'https://www.sportybet.com/ng/?shareCode=GOAT12', 'goat-core'],
-    ['corners_10', 'Corners Rush 10', 'GOAT13',
-      'https://www.sportybet.com/ng/?shareCode=GOAT13', 'goat-core'],
+    ['steady_2', 'Double Pick', 'TEST12',
+      'https://www.sportybet.com/ng/?shareCode=TEST12', 'goat-core'],
+    ['corners_10', 'Corners Rush 10', 'TEST13',
+      'https://www.sportybet.com/ng/?shareCode=TEST13', 'goat-core'],
   ]);
   assert.deepEqual(out.unknownRows, []);
   assert.deepEqual(out.shadowStripped, []);
@@ -232,32 +232,32 @@ test('exact NONSENIOR and lowercase nonsenior serve as distinct rows', () => {
   const out = sanitizeBoardPayload({
     date: '2027-01-01',
     categories: [
-      { category: 'NONSENIOR', name: "Women's, youth & reserve", code: 'NSEN01', legs: 5, status: 'booked' },
-      { category: 'nonsenior', name: 'NONSENIOR', code: 'NSEN02', legs: 5, status: 'booked' },
+      { category: 'NONSENIOR', name: "Women's, youth & reserve", code: 'TEST61', legs: 5, status: 'booked' },
+      { category: 'nonsenior', name: 'NONSENIOR', code: 'TEST62', legs: 5, status: 'booked' },
     ],
   });
   assert.deepEqual(out.categories.map((c) => [c.category, c.layer, c.name, c.code, c.loadUrl]), [
-    ['NONSENIOR', 'oracle-native', "Women's, youth & reserve", 'NSEN01',
-      'https://www.sportybet.com/ng/?shareCode=NSEN01'],
-    ['nonsenior', 'goat-optional', 'NONSENIOR', 'NSEN02',
-      'https://www.sportybet.com/ng/?shareCode=NSEN02'],
+    ['NONSENIOR', 'oracle-native', "Women's, youth & reserve", 'TEST61',
+      'https://www.sportybet.com/ng/?shareCode=TEST61'],
+    ['nonsenior', 'goat-optional', 'NONSENIOR', 'TEST62',
+      'https://www.sportybet.com/ng/?shareCode=TEST62'],
   ]);
   assert.deepEqual(out.unknownRows, []);
   assert.deepEqual(out.shadowStripped, []);
   const board = boardFromCodes({
     date: '2027-01-01', synthetic: true,
-    codes: { NONSENIOR: 'NSEN03', nonsenior: 'NSEN04' },
+    codes: { NONSENIOR: 'TEST63', nonsenior: 'TEST64' },
     slips: [
-      { category: 'NONSENIOR', display_name: "Women's, youth & reserve", code: 'NSEN03', legs: 5 },
-      { category: 'nonsenior', display_name: 'NONSENIOR', code: 'NSEN04', legs: 5 },
+      { category: 'NONSENIOR', display_name: "Women's, youth & reserve", code: 'TEST63', legs: 5 },
+      { category: 'nonsenior', display_name: 'NONSENIOR', code: 'TEST64', legs: 5 },
     ],
   });
   assert.equal(board.categories.length, 51);
   const upper = board.categories.find((c) => c.category === 'NONSENIOR');
   const lower = board.categories.find((c) => c.category === 'nonsenior');
-  assert.equal(upper.code, 'NSEN03');
+  assert.equal(upper.code, 'TEST63');
   assert.equal(upper.layer, 'oracle-native');
-  assert.equal(lower.code, 'NSEN04');
+  assert.equal(lower.code, 'TEST64');
   assert.equal(lower.layer, 'goat-optional');
   assert.deepEqual(board.unknownRows, []);
   assert.deepEqual(board.shadowStripped, []);
@@ -314,7 +314,7 @@ test('honest names beside strict six shapes still named, contract resolves first
     { category: 'goat_fans', name: 'GOAT Fans' },
     { category: 'ai_mode_fans', name: 'AI Mode Fans' },
     { category: 'double_pick', name: 'Double Pick' },
-    { category: 'TOP39', name: 'Top best 40 (price only)' },
+    { category: 'TEST39', name: 'Top best 40 (price only)' },
     { category: 'x_row', name: 'Oracle and GOAT Best 40' },
   ]);
   assert.deepEqual(rows.map((r) => [r.category, r.name]), [
