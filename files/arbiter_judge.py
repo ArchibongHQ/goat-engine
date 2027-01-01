@@ -656,7 +656,12 @@ class _CircuitBreaker:
 
     def __init__(self, failure_threshold=3, cooldown_s=60.0,
                  clock=time.monotonic):
-        self.failure_threshold = max(1, int(failure_threshold))
+        try:
+            if isinstance(failure_threshold, bool):
+                raise ValueError("boolean threshold")
+            self.failure_threshold = max(1, int(failure_threshold))
+        except (TypeError, ValueError, OverflowError):
+            self.failure_threshold = 3
         try:
             cooldown = float(cooldown_s)
         except (TypeError, ValueError, OverflowError):
@@ -1355,11 +1360,18 @@ def _sender_checker(sender, provider, route_name, intended_model,
                             return breaker.before_call()
                         if deadline is not None \
                                 and now + wait > deadline:
-                            pacing["circuit_open_after_budget"] += 1
-                            raise JudgeUnavailable(
-                                "circuit_open", latency_ms=None,
-                                transport_attempts=0, attempted=False)
+                            # Closed circuit, spacing only: proceed
+                            # unspaced rather than degrade a lawful
+                            # call with a false circuit_open cause.
+                            pacing["next_allowed"] = None
+                            return breaker.before_call()
                         sleep(wait)
+                        with latch_lock:
+                            latched = latch["kind"]
+                        if latched:
+                            raise JudgeUnavailable(
+                                latched, latency_ms=None,
+                                transport_attempts=0, attempted=False)
                         pacing["spacing_waits"] += 1
                         pacing["spacing_seconds"] += wait
                         pacing["pacing_seconds"] += wait
@@ -1521,14 +1533,36 @@ def _sender_checker(sender, provider, route_name, intended_model,
                 break
             except JudgeUnavailable as error:
                 if error.retryable and attempts < max_transport_attempts:
-                    delay = error.retry_after_s
+                    try:
+                        delay = float(error.retry_after_s)
+                        if isinstance(error.retry_after_s, bool):
+                            raise ValueError("boolean retry-after")
+                    except (TypeError, ValueError, OverflowError):
+                        delay = None
                     if delay is None or not math.isfinite(delay):
-                        delay = retry_backoff_s * attempts
+                        try:
+                            delay = float(retry_backoff_s) * attempts
+                        except (TypeError, ValueError, OverflowError):
+                            delay = 0.0
+                        if not math.isfinite(delay):
+                            delay = 0.0
                     waited = min(30.0, max(0.0, delay))
-                    sleep(waited)
                     with pacing_lock:
-                        pacing["retry_after_seconds"] += waited
-                    continue
+                        supply_wait = (pacing["pacing_seconds"]
+                                       + pacing["retry_after_seconds"])
+                    if supply_wait + waited > 150.0 or (
+                            deadline is not None
+                            and clock() + waited > deadline):
+                        # Supply waiting is bounded in aggregate
+                        # and by the board deadline. Degrade by
+                        # the exact kind instead of sleeping past
+                        # either bound.
+                        pass
+                    else:
+                        sleep(waited)
+                        with pacing_lock:
+                            pacing["retry_after_seconds"] += waited
+                        continue
                 if error.kind in latch_kinds:
                     with latch_lock:
                         latch["kind"] = error.kind
@@ -1812,7 +1846,8 @@ def _unavailable_sender(kind, message=None):
 
 
 def _adapter_checker(environ, route, transport_class, host,
-                     connector_env, model_env, model_ok):
+                     connector_env, model_env, model_ok,
+                     board_deadline=None):
     """Build one agnostic adapter route from operator configuration.
 
     Configuration carries connector and model names only, never a
@@ -1866,7 +1901,7 @@ def _adapter_checker(environ, route, transport_class, host,
             route, route, None, max_transport_attempts=1)
     return make_judge_checker(
         sender=sender, provider=route, route_name=route,
-        intended_model=model)
+        intended_model=model, board_deadline=board_deadline)
 
 
 # The authorised cap is 100 routed rows for the whole proof
@@ -2414,13 +2449,15 @@ def default_judge_checker(environ=None, board_deadline=None):
             environ, route, ClaudeConnectorTransport, _CLAUDE_HOST,
             "GOAT_JUDGE_CLAUDE_CONNECTOR", "GOAT_JUDGE_CLAUDE_MODEL",
             lambda model: bool(_MODEL_RE.match(model or ""))
-            and _model_in_family(model, "claude"))
+            and _model_in_family(model, "claude"),
+            board_deadline=board_deadline)
     if route == "vercel_gateway":
         return _adapter_checker(
             environ, route, VercelGatewayTransport, _GATEWAY_HOST,
             "GOAT_JUDGE_GATEWAY_CONNECTOR", "GOAT_JUDGE_GATEWAY_MODEL",
             lambda model: bool(_GATEWAY_MODEL_RE.match(model or ""))
-            and not _is_deepseek_text(model or ""))
+            and not _is_deepseek_text(model or ""),
+            board_deadline=board_deadline)
     if route == "gemini_testing":
         try:
             timeout_s = float(environ.get("GOAT_JUDGE_TIMEOUT_S") or 75)

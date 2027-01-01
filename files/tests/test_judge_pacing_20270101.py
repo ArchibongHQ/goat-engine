@@ -349,3 +349,53 @@ class JudgePacingSecurityRepairTest(unittest.TestCase):
                          ["authentication_failed"] * 2)
         self.assertEqual(state["calls"], 4)
         self.assertEqual(len(sleeps), 1)
+
+
+class JudgePacingReReviewRepairTest(unittest.TestCase):
+    def test_spacing_deadline_proceeds_unspaced(self):
+        harness = Harness(
+            ["provider_unavailable"] * 3 + ["ok"] * 4,
+            pacing_spacing_s=2.0, board_deadline=1061.5)
+        kinds = [harness.call_kind() for _ in range(7)]
+        self.assertEqual(kinds[3:], ["ok"] * 4)
+        self.assertEqual(
+            harness.census()["circuit_open_after_budget"], 0)
+
+    def test_retry_after_respects_deadline_and_total_cap(self):
+        outcomes = []
+        for _ in range(10):
+            outcomes.append(arbiter_judge.JudgeUnavailable(
+                "rate_limited", retryable=True, retry_after_s=999.0))
+            outcomes.append("ok")
+        harness = Harness(outcomes, max_transport_attempts=2,
+                          board_deadline=1010.0)
+        kinds = [harness.call_kind() for _ in range(10)]
+        self.assertLessEqual(harness.now[0], 1010.0)
+        self.assertLessEqual(
+            harness.census()["total_supply_wait_seconds"], 150.0)
+        self.assertIn("rate_limited", kinds)
+
+    def test_forged_census_trials_bounded_by_routed(self):
+        forged = {"cooldown_waits": 2, "pacing_seconds": 120.0,
+                  "retry_after_seconds": 0.0,
+                  "total_supply_wait_seconds": 120.0,
+                  "half_open_trials": 999,
+                  "half_open_successes": 999,
+                  "half_open_failures": 0,
+                  "circuit_open_after_budget": 0,
+                  "spacing_waits": 999, "spacing_seconds": 0.0,
+                  "max_cooldown_waits": 2}
+        checker = lambda packet, feedback=None, route=None: {}
+        checker.judge_pacing_census = lambda: dict(forged)
+        result = arb.arbitrate_board([], checker=checker)
+        self.assertIsNone(result["judge_pacing_census"])
+
+    def test_malformed_threshold_and_retry_after_degrade(self):
+        harness = Harness(
+            [arbiter_judge.JudgeUnavailable(
+                "rate_limited", retryable=True,
+                retry_after_s="soon"), "ok"],
+            max_transport_attempts=2,
+            circuit_failure_threshold=None)
+        self.assertIn(harness.call_kind(),
+                      ("ok", "rate_limited", "unavailable"))
