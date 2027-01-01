@@ -340,6 +340,53 @@ def _title_honest(w):
 def _code_tokens(text):
     return [w for w in re.split(r"[^A-Za-z0-9]+",
             _fold_confusables(str(text))) if w]
+
+_LEAGUE_ABBREV={"mls","nwsl","usl","uslc","epl","npfl","spl","spfl","wsl","wpl","nnl","nlo","gpl","psl","isl","csl","cpl","afcon","wafcon","chan","ucl","uel","uecl","uyl","uwcl","fa","usa","mx","loi","fifa","ofc","euro","kpl","tpl","zpl","bpl","mfl","vpl","npl","qsl","msl","pfl","nifl","cosafa","cecafa","aff","safc","waff","asean","ligamx","knvb","concacaf","conmebol","aleague","kleague","jleague","sleague","ileague","bri","dstv","mtn","azam","crdb","fufa","lpf","nbc","betway","uefa","caf","afc","efl","dfb","uae","sa","ng","gh","ke","tz","za","eg","ma","dz","tn","cm","sn","ao","mz","zm","zw","bw","na","ug","rw","et","ly","iq","ir","qa","ae","kw","om","bh","jo","lb","uz","kz","az","ge","am","by","ua","rs","hr","ba","me","mk","al","bg","ro","hu","sk","cz","pl","de","fr","es","it","pt","nl","be","ch","at","se","no","dk","fi","is","ie","gb","uk","us","ca","br","ar","cl","co","pe","uy","py","ec","ve","bo","au","nz","jp","kr","cn","id","th","vn","my","sg","ph","bd","lk","np","pk","gr","tr","ru","il","cy","mt","lu"}
+_LEAGUE_DIGIT_TOKENS={"laliga1","laliga2","ligue1","ligue2","seriea","serieb","bundesliga2","liga1","liga2","liga3"}
+def _honest_league(text):
+    """Honest league or competition name, abbreviations included.
+
+    Every token must be a known league abbreviation, honest
+    vocabulary, a titlecase word with a vowel, a single letter,
+    a youth or letter-digit division, a named digit-suffix
+    league, or a lawful year or division number. An unknown
+    uppercase fragment such as XYZ is not a league name, so a
+    split alias code cannot hide in the league field. Identity
+    fragments are still refused by the identity scan, which
+    collects every string in the row.
+    """
+    if not isinstance(text,str) or not text.strip() \
+            or len(text)>80:
+        return False
+    toks=_code_tokens(text)
+    if not toks or len(toks)>8:
+        return False
+    if not any(any(c.isalpha() for c in t) for t in toks):
+        return False
+    for i,tok in enumerate(toks):
+        low=tok.lower()
+        if low in _LEAGUE_ABBREV or low in _CLUB_ABBREV \
+                or low in _FRAGMENT_WORDS or low in _HONEST_LONG \
+                or low in _HONEST_SIX or low in _LEAGUE_DIGIT_TOKENS:
+            continue
+        if len(tok)==1 and tok.isalpha():
+            continue
+        if len(tok)>=3 and _is_title_word(tok) and _has_vowel(tok) \
+                and not _sequence_word(tok):
+            continue
+        if tok.isalpha() and tok.islower() and len(tok)>=5 \
+                and _has_vowel(tok) and not _sequence_word(tok):
+            continue
+        if re.fullmatch(r"[Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)"
+                r"|[A-Za-z]\d{1,3}",tok):
+            continue
+        if tok.isdigit() and (re.fullmatch(r"(18|19|20)\d{2}",tok)
+                or len(tok)==1 or (len(tok)<=3 and i>0
+                    and toks[i-1].lower() in ("under","league",
+                        "division","group","round","tier","level"))):
+            continue
+        return False
+    return True
 def _long_suffix_code(text,underscore=False):
     """Honest long word joined to a short non-honest fragment."""
     for m in re.finditer(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+" if underscore else r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",
@@ -615,6 +662,8 @@ def _scrub_digit_sequences(text,field):
                       " odds ",folded,flags=re.I)
         folded=re.sub(r"\bin\s+last\s+\d+\b"," odds ",folded,flags=re.I)
     if field=="league":
+        if _honest_league(text):
+            return "odds"
         folded=re.sub(r"^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$",
                       "odds",folded.strip(),flags=re.I)
     if field=="specifier":
@@ -991,10 +1040,7 @@ def _classify_code_refuse(slip):
                     return True
                 if _long_suffix_code(k, _known0 is None
                         or k not in _known0) or (isinstance(x,str)
-                        and not (k=="league" and re.fullmatch(
-                            r"(?:[A-Za-z]\d{1,3}|(?:League|Division|"
-                            r"Group|Round|Tier|Level)[\s-]+\d{1,3})",
-                            x.strip(),re.I))
+                        and not (k=="league" and _honest_league(x))
                         and _long_suffix_code(x,True)
                         and (ctx=="unknown" or _known0 is None
                              or k not in _known0 or k in _LEG_FREE
@@ -1224,7 +1270,8 @@ def _structural_refuse(slip):
                         and not isinstance(x,dict):
                     return True
                 if isinstance(x,str) and k not in code_keys \
-                        and parent not in code_keys:
+                        and parent not in code_keys \
+                        and not (k=="league" and _honest_league(x)):
                     folded=_fold_confusables(x).upper()
                     if re.fullmatch(r"[A-Z0-9]{6}",folded) and (
                             any(c.isdigit() for c in folded)

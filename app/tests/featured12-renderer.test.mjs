@@ -2627,3 +2627,46 @@ test('round43 finer splits and generation fillers', () => {
       generation);
   }
 });
+
+test('round44 honest league abbreviations', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const league of ['MLS', 'USA MLS', 'NWSL', 'USL',
+      'USL Championship', 'USL League One', 'EPL', 'NPFL',
+      'Nigeria NPFL', 'NPFL U19', 'FA Cup', 'FA WSL', 'WSL', 'SPL',
+      'SPFL', 'NNL', 'NLO', 'GPL', 'PSL', 'SA PSL', 'ISL', 'CSL',
+      'CPL', 'CONCACAF Champions Cup', 'CONMEBOL Copa Libertadores',
+      'Liga MX', 'LaLiga2', 'K-League', 'J-League', 'A-League',
+      'LOI Premier Division', 'EURO 2028', 'AFCON', 'WAFCON', 'CHAN',
+      'UCL', 'UEL', 'UECL', 'UYL', 'UWCL', 'KPL', 'TPL', 'ZPL',
+      'BPL', 'MFL', 'VPL', 'NPL', 'QSL', 'MSL', 'PFL', 'NIFL',
+      'COSAFA Cup', 'CECAFA Cup', 'AFF Championship',
+      'SAFC Championship', 'OFC Nations Cup', 'FIFA World Cup',
+      'MLS Next Pro', 'NWSL Challenge Cup', 'LigaMX', 'I-League',
+      'S-League', 'KNVB Beker', 'DFB Pokal', 'UEFA Youth League',
+      'EFL Championship']) {
+    const patch = { legs: [leg({ league })] };
+    assert.equal(served(row(patch)), 'TEST09', league);
+    assert.equal(client(patch), true, league);
+  }
+  for (const patch of [
+      { legs: [leg({ league: 'XYZ' })] },
+      { legs: [leg({ league: 'XYZ Cup' })] },
+      { legs: [leg({ league: 'MLS XYZ' })] },
+      { legs: [leg({ league: 'XYZ MLS' })] },
+      { legs: [leg({ league: 'Abc Cup' })] },
+      { legs: [leg({ league: 'MLS 123' })] },
+      { legs: [leg({ league: 'Whats App' })] },
+      { legs: [leg({ league: 'Named Exception' })] },
+      { legs: [leg({ league: 'MLS' })], note: '123' }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+});

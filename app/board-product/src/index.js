@@ -997,6 +997,48 @@ const titleHonest = (w) => w.length >= 4 && isTitleWord(w)
   && hasVowel(w) && !sequenceWord(w);
 const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/)
   .filter(Boolean);
+
+// Honest league or competition name, abbreviations included.
+// Every token must be a known league abbreviation, honest
+// vocabulary, a titlecase word with a vowel, a single letter,
+// a youth or letter-digit division, a named digit-suffix
+// league, or a lawful year or division number. An unknown
+// uppercase fragment such as XYZ is not a league name, so a
+// split alias code cannot hide in the league field. Identity
+// fragments are still refused by the identity scan, which
+// collects every string in the row.
+const LEAGUE_ABBREV = new Set(['mls', 'nwsl', 'usl', 'uslc', 'epl', 'npfl', 'spl', 'spfl', 'wsl', 'wpl', 'nnl', 'nlo', 'gpl', 'psl', 'isl', 'csl', 'cpl', 'afcon', 'wafcon', 'chan', 'ucl', 'uel', 'uecl', 'uyl', 'uwcl', 'fa', 'usa', 'mx', 'loi', 'fifa', 'ofc', 'euro', 'kpl', 'tpl', 'zpl', 'bpl', 'mfl', 'vpl', 'npl', 'qsl', 'msl', 'pfl', 'nifl', 'cosafa', 'cecafa', 'aff', 'safc', 'waff', 'asean', 'ligamx', 'knvb', 'concacaf', 'conmebol', 'aleague', 'kleague', 'jleague', 'sleague', 'ileague', 'bri', 'dstv', 'mtn', 'azam', 'crdb', 'fufa', 'lpf', 'nbc', 'betway', 'uefa', 'caf', 'afc', 'efl', 'dfb', 'uae', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu']);
+const LEAGUE_DIGIT_TOKENS = new Set(['laliga1', 'laliga2', 'ligue1', 'ligue2', 'seriea', 'serieb', 'bundesliga2', 'liga1', 'liga2', 'liga3']);
+const honestLeague = (text) => {
+  if (typeof text !== 'string' || !text.trim() || text.length > 80) {
+    return false;
+  }
+  const toks = codeTokens(text);
+  if (!toks.length || toks.length > 8
+      || !toks.some((t) => /[A-Za-z]/.test(t))) return false;
+  return toks.every((tok, i) => {
+    const low = tok.toLowerCase();
+    if (LEAGUE_ABBREV.has(low) || CLUB_ABBREV.has(low)
+        || FRAGMENT_WORDS.has(low) || HONEST_LONG.has(low)
+        || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)) {
+      return true;
+    }
+    if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
+    if (tok.length >= 3 && isTitleWord(tok) && hasVowel(tok)
+        && !sequenceWord(tok)) return true;
+    if (/^[a-z]+$/.test(tok) && tok.length >= 5 && hasVowel(tok)
+        && !sequenceWord(tok)) return true;
+    if (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|[A-Za-z]\d{1,3})$/
+        .test(tok)) return true;
+    if (/^\d+$/.test(tok) && (/^(18|19|20)\d{2}$/.test(tok)
+        || tok.length === 1 || (tok.length <= 3 && i > 0
+          && ['under', 'league', 'division', 'group', 'round',
+            'tier', 'level'].includes(toks[i - 1].toLowerCase())))) {
+      return true;
+    }
+    return false;
+  });
+};
 const shortFragment = (tok) => tok.length >= 1 && tok.length <= 5
   && !/^(v|vs)$/i.test(tok)
   && !FRAGMENT_WORDS.has(tok.toLowerCase())
@@ -1212,6 +1254,7 @@ const scrubDigitSequences = (text, field) => {
       .replace(/\bin\s+last\s+\d+\b/gi, ' odds ');
   }
   if (field === 'league') {
+    if (honestLeague(text)) return 'odds';
     folded = folded.trim().replace(
       /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$/i,
       'odds');
@@ -1559,8 +1602,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
                   && !HONEST_SIX.has(tok.toLowerCase())
                   && !CLUB_ABBREV.has(tok.toLowerCase()))))))) return true;
         if (longSuffixCode(k, !known0 || !known0.has(k)) || (typeof x === 'string'
-            && !(k === 'league'
-              && /^(?:[A-Za-z]\d{1,3}|(?:League|Division|Group|Round|Tier|Level)[\s-]+\d{1,3})$/i.test(x.trim()))
+            && !(k === 'league' && honestLeague(x))
             && longSuffixCode(x, true)
             && (ctx === 'unknown' || !known0 || !known0.has(k)
               || LEG_FREE.has(k) || STRICT_FREE.has(k)
@@ -1768,7 +1810,8 @@ const structuralRefuse = (slip) => {
         if (containers.has(k) && x !== undefined && x !== null
           && (typeof x !== 'object' || Array.isArray(x))) return true;
         if (typeof x === 'string' && !codeKeys.has(k)
-          && !codeKeys.has(parent)) {
+          && !codeKeys.has(parent)
+          && !(k === 'league' && honestLeague(x))) {
           const folded = foldConfusables(x).toUpperCase();
           if (/^[A-Z0-9]{6}$/.test(folded)
             && (/\d/.test(folded) || !honestUpper.has(folded))) {

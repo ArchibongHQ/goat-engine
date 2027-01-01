@@ -2133,3 +2133,58 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(generation=generation):
                 self.assertIn("TEST09", render(row(
                     generation_id=generation)))
+
+    def test_round44_honest_league_abbreviations(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for league in (
+                "MLS", "USA MLS", "NWSL", "USL", "USL Championship",
+                "USL League One", "EPL", "NPFL", "Nigeria NPFL",
+                "NPFL U19", "FA Cup", "FA WSL", "WSL", "SPL", "SPFL",
+                "NNL", "NLO", "GPL", "PSL", "SA PSL", "ISL", "CSL",
+                "CPL", "CONCACAF Champions Cup",
+                "CONMEBOL Copa Libertadores", "Liga MX", "LaLiga2",
+                "K-League", "J-League", "A-League",
+                "LOI Premier Division", "EURO 2028", "AFCON",
+                "WAFCON", "CHAN", "UCL", "UEL", "UECL", "UYL",
+                "UWCL", "KPL", "TPL", "ZPL", "BPL", "MFL", "VPL",
+                "NPL", "QSL", "MSL", "PFL", "NIFL", "COSAFA Cup",
+                "CECAFA Cup", "AFF Championship", "SAFC Championship",
+                "OFC Nations Cup", "FIFA World Cup", "MLS Next Pro",
+                "NWSL Challenge Cup", "LigaMX", "I-League",
+                "S-League", "KNVB Beker", "DFB Pokal",
+                "UEFA Youth League", "EFL Championship"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        for patch in (
+                {"legs": [leg(league="XYZ")]},
+                {"legs": [leg(league="XYZ Cup")]},
+                {"legs": [leg(league="MLS XYZ")]},
+                {"legs": [leg(league="XYZ MLS")]},
+                {"legs": [leg(league="Abc Cup")]},
+                {"legs": [leg(league="MLS 123")]},
+                {"legs": [leg(league="Whats App")]},
+                {"legs": [leg(league="Named Exception")]},
+                {"legs": [leg(league="MLS")], "note": "123"}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))

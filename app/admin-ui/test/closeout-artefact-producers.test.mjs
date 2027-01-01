@@ -1775,3 +1775,37 @@ test('round43 finer splits and generation fillers receipts', () => {
   }
   assert.equal(ok(row({ generation_id: 'gen-20270101-0500' })), true);
 });
+
+test('round44 honest league abbreviations receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const league of ['MLS', 'USA MLS', 'NWSL', 'USL',
+      'USL Championship', 'EPL', 'NPFL', 'Nigeria NPFL', 'NPFL U19',
+      'FA Cup', 'FA WSL', 'WSL', 'SPL', 'SPFL', 'NNL', 'GPL',
+      'PSL', 'ISL', 'CSL', 'CPL', 'CONCACAF Champions Cup',
+      'Liga MX', 'LaLiga2', 'K-League', 'J-League',
+      'LOI Premier Division', 'EURO 2028', 'AFCON', 'WAFCON',
+      'UCL', 'UEL', 'UECL', 'UYL', 'UWCL', 'KPL', 'COSAFA Cup',
+      'FIFA World Cup', 'MLS Next Pro', 'LigaMX', 'I-League',
+      'KNVB Beker', 'EFL Championship']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+  for (const patch of [
+      { legs: [leg({ league: 'XYZ' })] },
+      { legs: [leg({ league: 'XYZ Cup' })] },
+      { legs: [leg({ league: 'MLS XYZ' })] },
+      { legs: [leg({ league: 'Abc Cup' })] },
+      { legs: [leg({ league: 'MLS 123' })] },
+      { legs: [leg({ league: 'Whats App' })] },
+      { legs: [leg({ league: 'MLS' })], note: '123' }]) {
+    assert.equal(ok(row(patch)), false, JSON.stringify(patch));
+  }
+});
