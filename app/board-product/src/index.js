@@ -443,40 +443,49 @@ export const snapshotRows = (value, max = 2000) => {
   } catch { return out; }
   return out;
 };
+// Option B, coordinator decision 1 January 2027: text checking
+// judges actual code carriage, not cue synonyms. A cue word
+// beside an honest word is honest copy. Only an explicit code
+// shaped token, a share link, or the exact forbidden Feeling
+// Lucky identity refuses here; real board codes carried in
+// free text are scrubbed by sanitizeBoardPayload against the
+// codes that board actually carries, split or fused.
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
-  const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
-    'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
-    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
-    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
-    'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
-    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
-    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
-    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
-    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
-    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
-  const isTrigger = (w) => w.includes('code')
-    || stems.some((stem) => w.startsWith(stem));
-  if (words.some((w) => w.length >= 9
-    && stems.some((stem) => w.includes(stem)))) return true;
-  if (!words.some(isTrigger)) return false;
-  if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
-  const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
-  for (let i = 0; i < shorts.length; i += 1) {
-    let joined = '';
-    for (let j = i; j < shorts.length && joined.length < 12; j += 1) {
-      joined += shorts[j];
-      if (j > i && joined.length >= 6) return true;
+  if (/sharecode\s*=|sportybet\.com/i.test(t)) return true;
+  const squashed = t.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (squashed.includes('FEELINGLUCKY')
+    && !t.includes('Feeling Lucky is sent on WhatsApp')) return true;
+  return t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Z0-9]{6}$/.test(tok) && /[0-9]/.test(tok));
+};
+export const carriesBoardCode = (text, codes) => {
+  if (typeof text !== 'string' || !codes?.size) return false;
+  const squashed = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return [...codes].some((code) => squashed.includes(code));
+};
+export const collectBoardCodes = (root, depth = 0, out = new Set()) => {
+  if (!root || typeof root !== 'object' || depth > 12) return out;
+  if (Array.isArray(root)) {
+    for (const v of snapshotRows(root, 512)) {
+      collectBoardCodes(v, depth + 1, out);
+    }
+    return out;
+  }
+  let pairs = [];
+  try { pairs = Object.entries(root); } catch { return out; }
+  for (const [k, v] of pairs) {
+    if (['code', 'bookingCode', 'booking_code', 'shareCode'].includes(k)) {
+      const valid = validBookingCode(v);
+      if (valid) out.add(valid);
+    } else if (k === 'loadUrl' && typeof v === 'string') {
+      const m = v.match(/shareCode=([A-Z0-9]{6})/);
+      if (m) out.add(m[1]);
+    } else if (v && typeof v === 'object') {
+      collectBoardCodes(v, depth + 1, out);
     }
   }
-  return false;
+  return out;
 };
 const mixedCodeToken = (t) => typeof t === 'string'
   && t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
@@ -604,7 +613,9 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
       ? { aliasOf: cleanAliasTarget(aliasRaw) } : {}),
     label: readField(row, 'label') === INVALID_CODE_LABEL && !code
       ? INVALID_CODE_LABEL
-      : code ? boundLabel(readField(row, 'label'),
+      : code ? boundLabel(
+        readField(row, 'label') === INVALID_CODE_LABEL
+          ? null : readField(row, 'label'),
         cat === 'lottery_ticket'
           ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.')
       : (rawCode && !codeless ? INVALID_CODE_LABEL
@@ -1551,244 +1562,88 @@ export function sanitizeBoardPayload(payload) {
     readField(payload, 'shadowStripped'), shadow, 'shadow');
   out.retiredStripped = mergeStripped(
     readField(payload, 'retiredStripped'), retired, 'retired');
+  // Option B actual code fence: free text is scrubbed only
+  // when it carries a real code from this board, exact, split
+  // across separators or fields, or fused inside a longer
+  // token, or the exact forbidden Feeling Lucky identity.
+  // Cue synonyms beside honest words survive whole. Canonical
+  // code and link fields are protected and rebuilt from row
+  // identity above, never copied from free text.
   const fixedText = new Set([INVALID_CODE_LABEL, 'Booked.',
     'Lottery ticket: long slip, honest hit rate is low.',
     'Empty today: no clean legs qualified. Ships empty, never padded.',
     'Named exception: no code or link on this row.',
     'Board withheld: no code is served on any tier.',
     'Rationale withheld: code shaped text refused.',
+    'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.',
     'Synthetic fixture codes. Not real booking codes, not bookable.',
     ...BOARD_51_DEFS.map((d) => d.name),
     ...FEATURED12_DEFS.map(([, n]) => n)]);
-  const fixedPrefix = /^(Alias refused: (target must be an earlier booked row with the same code\. No code or link is shown|target must be a booked row with the same code)\.|Unknown category: (stripped, no code or link shown|not in the (63|51) contract\. Reported here, never shown with a code)\.|Featured 12 is (a strict positive-value view\. Empty stays empty, never padded\. Chance is judgement until calibration proof|not served on this tier or board state\. Nothing is padded)\.|Feeling Lucky is sent on WhatsApp once daily\. It is never served in the app or dashboard\.|Locked on Free Trial\. Paid plans see the board rows\.|Overnight is an early Odogwu row only\.|Named in the 51 contract \([a-z0-9-]+\)\. Reported here with code stripped because this copy did not arrive as a served row\.|Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it\. It stays visible for 24 hours, then disappears\.)$/;
   const protectedKeys = new Set(['category', 'status', 'code', 'loadUrl',
     'linkStatus', 'bookmaker', 'layer', 'date', 'key', 'eventId',
     'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
-    'categoryVersion', 'version']);
+    'categoryVersion', 'version', 'generation_id']);
   const entries = [];
-  const collect = (value, key = '', parent = null, path = []) => {
+  const collect = (value, key = '', path = []) => {
     if (typeof value === 'string') {
-      if ((!protectedKeys.has(key)
-          || (key === 'category'
-            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|link|confirmation|verification|receipt|id)$/i.test(value)
-              || /(^|[^a-z])(code|book)([^a-z]|$)/i.test(value)))
-          || (['name', 'display_name'].includes(key)
-            && /^[a-z]{6,}$/i.test(value)))
-        && !fixedText.has(value)
-        && !(path[0] === 'codes' && path[1] === 'codes')
-        && !fixedPrefix.test(value)
-        && !(['name', 'display_name'].includes(key) && parent?.category
-          && value.trim().includes(' ')
-          && (value === 'Mystery Slip'
-            || !/(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier)/i.test(value))
-          && honestTitleForm(parent.category, value))) {
+      if (!protectedKeys.has(key) && !fixedText.has(value)
+        && !(path[0] === 'codes' && path[1] === 'codes')) {
         entries.push({ path, value });
       }
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach((v, i) => collect(v, key, parent, [...path, i]));
+      value.forEach((v, i) => collect(v, key, [...path, i]));
       return;
     }
     if (value && typeof value === 'object') {
       Object.entries(value)
-        .forEach(([k, v]) => collect(v, k, value, [...path, k]));
+        .forEach(([k, v]) => collect(v, k, [...path, k]));
     }
   };
   collect(out);
-  const stems = ['code', 'book', 'reference', 'voucher', 'coupon', 'slip',
-    'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token', 'key',
-    'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
-    'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
-    'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
-    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
-    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
-    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
-    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
-    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
-  const wordsOf = (value) => value.toLowerCase()
-    .split(/[^a-z0-9]+/).filter(Boolean);
-  const isCue = (value) => wordsOf(value)
-    .some((w) => w.includes('code') || w.includes('book')
-      || stems.some((stem) => w.startsWith(stem)
-        || (stem.length >= 4 && w.includes(stem))
-        || w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? d))
-          .includes(stem)
-        || w.replace(/[0-9]/g, '').includes(stem)));
-  const isPayload = (value) => wordsOf(value)
-    .some((w) => w.length >= 6
-      && !stems.some((stem) => w.startsWith(stem)));
-  const cueEntries = entries.filter((e) => isCue(e.value)
-    || (e.value.trim().toLowerCase() === 'id'
-      && ['label', 'shortfall', 'pick', 'story'].includes(e.path.at(-1))));
-  const payloadEntries = entries.filter((e) => isPayload(e.value));
-  let splitCue = false; let splitPayload = false;
-  const splitContributors = new Set();
-  const labelWords = entries.flatMap((e) => wordsOf(e.value)
-    .filter((w) => w.length <= 5).map((w) => ({ w, e })));
-  for (let i = 0; i < labelWords.length; i += 1) {
-    let acc = '';
-    for (let j = i; j < Math.min(i + 12, labelWords.length); j += 1) {
-      acc += labelWords[j].w;
-      if (j > i && acc.length >= 6 && acc.length - labelWords[j].w.length < 6) {
-        splitPayload = true;
-        for (let k = i; k <= j; k += 1) if (!labelWords[k].e.path.some((x) => ['rationale','name','display_name'].includes(x))) splitContributors.add(labelWords[k].e);
-      }
-      if (j > i && (stems.some((stem) => acc === stem) || acc === 'id')) {
-        splitCue = true;
-        for (let k = i; k <= j; k += 1) if (!labelWords[k].e.path.some((x) => ['rationale','name','display_name'].includes(x))) splitContributors.add(labelWords[k].e);
-      }
+  const boardCodes = collectBoardCodes(payload);
+  collectBoardCodes(out, 0, boardCodes);
+  const squash = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const scrubPaths = new Set();
+  for (const e of entries) {
+    if (carriesBoardCode(e.value, boardCodes)
+      || squash(e.value).includes('FEELINGLUCKY')) {
+      scrubPaths.add(e.path.join('.'));
     }
   }
-  const allWords = entries.flatMap((e) => wordsOf(e.value)
-    .filter((w) => w.length <= 15).map((w) => ({ w, e })));
-  let partials = new Map([['', []]]);
-  for (const { w, e } of allWords) {
-    const next = new Map(partials);
-    for (const [acc, contributors] of partials) {
-      const joined = acc + w;
-      if (joined.length > 12) continue;
-      if (contributors.length && (stems.includes(joined) || joined === 'id')) {
-        splitCue = true;
-        for (const c of [...contributors, e]) {
-          if (!c.path.some((x) => ['rationale', 'name', 'display_name', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target', 'categoryVersion', 'version', 'codes'].includes(x))) {
-            splitContributors.add(c);
-          }
+  // Split across fields: join squashed free text in order and
+  // scrub every entry overlapping a real code occurrence.
+  if (boardCodes.size) {
+    let joined = '';
+    const owner = [];
+    entries.forEach((e, i) => {
+      const sq = squash(e.value);
+      joined += sq;
+      for (let n = 0; n < sq.length; n += 1) owner.push(i);
+    });
+    for (const code of boardCodes) {
+      let at = joined.indexOf(code);
+      while (at >= 0) {
+        for (let n = at; n < at + code.length; n += 1) {
+          scrubPaths.add(entries[owner[n]].path.join('.'));
         }
-      }
-      if (stems.some((stem) => stem.startsWith(joined)) || 'id'.startsWith(joined)) {
-        if (!next.has(joined)) next.set(joined, [...contributors, e]);
-      }
-    }
-    partials = next;
-  }
-  {
-    const counts = new Map();
-    const addCount = (w) => { if (w) counts.set(w, (counts.get(w) ?? 0) + 1); };
-    for (const { w } of allWords) {
-      addCount(w);
-      const leet = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
-      addCount(leet);
-      addCount(w.replace(/[0-9]/g, ''));
-      const normW = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
-      for (let i = 0; i < normW.length; i += 1) {
-        for (let j = i + 3; j <= normW.length; j += 1) {
-          const sub = normW.slice(i, j);
-          if (normW.length - sub.length <= 3 && stems.some((stem) => stem.startsWith(sub)
-              || stem.endsWith(sub))) addCount(sub);
-        }
-      }
-    }
-    const canSegment = (stem) => {
-      const memo = new Map();
-      const go = (pos, used) => {
-        if (pos === stem.length) return used.length > 1;
-        const key = `${pos}|${[...used].sort().join(',')}`;
-        if (memo.has(key)) return memo.get(key);
-        let ok = false;
-        for (let end = pos + 1; end <= stem.length && !ok; end += 1) {
-          const piece = stem.slice(pos, end);
-          const have = counts.get(piece) ?? 0;
-          const taken = used.filter((x) => x === piece).length;
-          if (have > taken) ok = go(end, [...used, piece]);
-        }
-        memo.set(key, ok);
-        return ok;
-      };
-      return go(0, []);
-    };
-    if ([...stems, 'id'].some(canSegment)) splitCue = true;
-  }
-  const rawTexts = [];
-  const walkRaw = (value, depth = 0) => {
-    if (depth > 12 || rawTexts.length > 5000) return;
-    if (typeof value === 'string') { rawTexts.push(value); return; }
-    if (Array.isArray(value)) { value.forEach((v) => walkRaw(v, depth + 1)); return; }
-    if (value && typeof value === 'object') {
-      Object.values(value).forEach((v) => walkRaw(v, depth + 1));
-    }
-  };
-  try { walkRaw(payload); } catch { /* hostile getter fails closed elsewhere */ }
-  const rawCue = rawTexts.some((t) => {
-    const norm = t.trim().toLowerCase()
-      .replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))
-      .replace(/[^a-z]/g, '');
-    return ['link', 'confirmation', 'verification', 'receipt', 'identity',
-      'identifier', 'serial', 'number', 'digits', 'sequence', 'reference',
-      'credential', 'passphrase', 'pass', 'reservation', 'order', 'invoice',
-      'transaction', 'activation', 'giftcard', 'wager', 'stake', 'permit',
-      'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr',
-      'handle', 'tag', 'badge', 'stamp', 'seal', 'cipher', 'combination',
-      'combo', 'wallet', 'account', 'member', 'guest', 'attendee',
-      'entrant', 'parlay', 'accumulator', 'acca', 'authenticator', 'totp',
-      'faceid', 'touchid', 'fingerprint', 'biometric', 'acknowledgement']
-      .includes(norm) || norm === 'id'
-      || /^[a-z]+(code|link|pass)$/.test(norm)
-      || norm === 'confirmationnumber' || norm === 'bookinglocator'
-      || ['locator', 'reference', 'key', 'pnr', 'itinerary', 'folio',
-        'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill', 'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'passengerrecord', 'entrypermit', 'confirmationnumber', 'passcode'].some((stem) => norm.includes(stem)) || norm === 'bet';
-  });
-  const rawWords = rawTexts.flatMap((t) => t.toLowerCase()
-    .split(/[^a-z0-9]+/).filter(Boolean)
-    .map((w) => w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))));
-  const rawCounts = new Map();
-  const addRaw = (w) => { if (w) rawCounts.set(w, (rawCounts.get(w) ?? 0) + 1); };
-  for (const w of rawWords) {
-    addRaw(w);
-    for (let i = 0; i < w.length; i += 1) {
-      for (let j = i + 3; j <= w.length; j += 1) {
-        const sub = w.slice(i, j);
-        if (w.length - sub.length <= 3
-            && stems.some((stem) => stem.startsWith(sub)
-              || stem.endsWith(sub))) addRaw(sub);
+        at = joined.indexOf(code, at + 1);
       }
     }
   }
-  const rawSplitCue = stems.filter((stem) => stem.length >= 7).some((stem) => {
-    const go = (pos, used) => pos === stem.length ? used.length > 1
-      : [...Array(stem.length - pos)].some((_, i) => {
-        const piece = stem.slice(pos, pos + i + 1);
-        return (rawCounts.get(piece) ?? 0)
-          > used.filter((x) => x === piece).length
-          && go(pos + i + 1, [...used, piece]);
-      });
-    return go(0, []);
-  });
-  const wholeJoin = ((rawCue || rawSplitCue) && payloadEntries.length > 0)
-    || entries.some((e) => codePhrasing(e.value))
-    || ((cueEntries.length || splitCue)
-      && (payloadEntries.length || splitPayload)
-      && (splitCue || splitPayload))
-    || (cueEntries.length && payloadEntries.length
-      && cueEntries.some((cue) => payloadEntries
-        .some((payload) => payload.path.join('.') !== cue.path.join('.'))));
-  if (wholeJoin) {
-    const scrubPaths = new Set([...cueEntries, ...payloadEntries,
-      ...((splitCue || splitPayload) ? [...splitContributors] : [])]
-      .map((e) => e.path.join('.')));
-    const scrub = (value, key = '', parent = null, path = []) => {
+  if (scrubPaths.size) {
+    const scrub = (value, key = '', path = []) => {
       if (typeof value === 'string') {
-        if (key === 'category' && isPayload(value)
-            && !BOARD_51_DEFS.some((d) => d.category === value)
-            && !FEATURED12_DEFS.some(([k]) => k === value)
-            && value !== 'feeling_lucky_whatsapp') {
-          return 'unknown';
-        }
         return scrubPaths.has(path.join('.')) ? null : value;
       }
       if (Array.isArray(value)) {
-        return value.map((v, i) => scrub(v, key, parent, [...path, i]))
+        return value.map((v, i) => scrub(v, key, [...path, i]))
           .filter((v) => v !== null || typeof v === 'object');
       }
       if (value && typeof value === 'object') {
         for (const k of Object.keys(value)) {
-          value[k] = scrub(value[k], k, value, [...path, k]);
+          value[k] = scrub(value[k], k, [...path, k]);
         }
       }
       return value;
@@ -2034,12 +1889,14 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
         const surfaceLabel = boundLabel(readField(source, 'label'),
           def.category === 'lottery_ticket'
             ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.');
-        const surfaceJoin = codePhrasing([
+        const surfaceText = [
           ['Booked.', 'Lottery ticket: long slip, honest hit rate is low.']
             .includes(surfaceLabel) ? null : surfaceLabel,
           surfaceTrimmer?.note, surfaceTrimmer?.warning,
           ...(surfaceTrimmer?.weakestLegs ?? []).flatMap((l) =>
-            [l.game, l.market, l.selection])].filter(Boolean).join(' '));
+            [l.game, l.market, l.selection])].filter(Boolean).join(' ');
+        const surfaceJoin = codePhrasing(surfaceText)
+          || carriesBoardCode(surfaceText, collectBoardCodes(board));
         return { ...base,
           status: ['alias', 'short'].includes(claimed) ? claimed : 'booked',
           ...(claimed === 'alias'

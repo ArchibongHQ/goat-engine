@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
-import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, cleanFeatured12, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
+import { BOARD_51_DEFS, boundLegs, boundOdds, boundTimestamp, CATEGORY_DEFS, canonicalFeatured12, carriesBoardCode, cleanFeatured12, collectBoardCodes, cleanServedRow, dashboard51Surface, dashboard63Surface, emptyFeatured12, fenceAliases, fingerprint, INVALID_CODE_LABEL, linkStatusFor, mergeUnknownRows, normaliseRowState, parseCodesList, recordedLinkSources, resolveDef, safeDisplayName, snapshotRows, sportyBetLoadUrl, validBookingCode } from '../board-product/src/index.js';
 
 export { cleanFeatured12, emptyFeatured12 };
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
@@ -986,43 +986,18 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
+// Option B, coordinator decision 1 January 2027: explicit code
+// carriage only, never cue synonyms beside honest words. Real
+// board codes in free text are scrubbed against the codes that
+// board actually carries in boardForTier below.
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
-  const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
-    'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
-    'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
-    'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
-    'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-    'number', 'digits', 'sequence', 'link', 'confirmation',
-    'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice', 'transaction',
-    'activation', 'giftcard', 'wager', 'stake', 'permit',
-    'admission', 'boarding', 'checkout', 'payment', 'locator', 'qr', 'handle', 'tag', 'badge', 'stamp', 'seal',
-    'cipher', 'combination', 'combo', 'wallet', 'account', 'member',
-    'guest', 'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
-    'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-    'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
-    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
-    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet'];
-  const isTrigger = (w) => w.includes('code')
-    || stems.some((stem) => w.startsWith(stem)
-      || (w.length - stem.length <= 2 && (w.includes(stem)
-        || w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''))
-          .includes(stem))));
-  if (words.some((w) => w.length >= 9
-    && stems.some((stem) => w.includes(stem)))) return true;
-  if (!words.some(isTrigger)) return false;
-  if (words.some((w) => w.length >= 6 && !isTrigger(w))) return true;
-  const shorts = words.filter((w) => w.length < 6 && !isTrigger(w));
-  for (let i = 0; i < shorts.length; i += 1) {
-    let joined = '';
-    for (let j = i; j < shorts.length && joined.length < 12; j += 1) {
-      joined += shorts[j];
-      if (j > i && joined.length >= 6) return true;
-    }
-  }
-  return false;
+  if (/sharecode\s*=|sportybet\.com/i.test(t)) return true;
+  const squashed = t.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (squashed.includes('FEELINGLUCKY')
+    && !t.includes('Feeling Lucky is sent on WhatsApp')) return true;
+  return t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
+    /^[A-Z0-9]{6}$/.test(tok) && /[0-9]/.test(tok));
 };
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)
@@ -1086,7 +1061,6 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   // bounded name, label, legs and odds, link rebuilt from the
   // code, alias fields dropped, even on a hand built board
   // that never went through buildBoard.
-  let wholeJoinClear = false;
   const cleanSlip = (slip) => {
     const def = resolveDef(slip);
     const cleaned = cleanServedRow(slip,
@@ -1096,12 +1070,6 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     // board carrying only codeIssuedAt exposes null. Never
     // fall back to the document generatedAt. Absent or
     // unparseable stays null and never flags expired.
-    if (wholeJoinClear) {
-      cleaned.shortfall = null;
-      cleaned.label = cleaned.code ? 'Booked.'
-        : 'Empty today: no clean legs qualified. Ships empty, never padded.';
-      if (def) { cleaned.name = def[1]; cleaned.display_name = def[1]; }
-    }
     return {
       ...cleaned,
       ...issuedStamp(slip, cleaned.code),
@@ -1146,199 +1114,74 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     bundleKeyId: scrubFeedText(boundText(field(safe, 'bundleKeyId'), null)),
     featured12: cleanFeatured12(field(safe, 'featured12')),
   };
-  const suppliedNote = view.note
-    === 'Clean slips ship short or empty, never padded.' ? null : view.note;
-  const splitTexts = [...boardFixtures.flatMap((f) => [f.home, f.away,
-      f.league, f.pick, f.rationale, f.runnerUp, ...(f.labels ?? [])]),
-    ...boardSlips.flatMap((s) => [s.label, s.shortfall]),
-    ...view.unknownRows.flatMap((r) => [r.category, r.name]),
-    ...view.shadowStripped.flatMap((r) => [r.category, r.name]),
-    ...view.retiredStripped.flatMap((r) => [r.category, r.name]),
-    view.source, view.note, view.bundleKeyId, view.coverage?.note,
-    ...boardFixtures.flatMap((f) => [f.kickoffWat, f.explanation?.story,
-      f.explanation?.alternative, f.explanation?.note,
-      ...(f.explanation?.missing ?? [])]),
-    ...boardSlips.flatMap((s) => [s.name, s.trimmer?.note,
-      s.trimmer?.warning,
-      ...(s.trimmer?.weakestLegs ?? []).flatMap((l) => [l.game, l.market,
-        l.selection])]),
-    ...(view.coverage?.problems ?? []).flatMap((p) => [p.eventId,
-      p.issue === 'no-bet-missing-reason' ? null : p.issue]),
-    ...(view.coverage?.missingEventIds ?? []),
-    ...(view.coverage?.extraEventIds ?? []),
-    ...(view.coverage?.duplicateEventIds ?? []),
-    ...boardFixtures.flatMap((f) => [f.eventId, f.xgProvenance?.xg_kind,
-      f.xgProvenance?.xg_source]),
-    field(field(field(safe, 'earlyOvernight'), 'trimmer'), 'note'),
-    field(field(field(safe, 'earlyOvernight'), 'trimmer'), 'warning'),
-    field(field(field(safe, 'freeTrialSlip'), 'trimmer'), 'note'),
-    field(field(field(safe, 'freeTrialSlip'), 'trimmer'), 'warning'),
-    field(field(safe, 'freeTrialSlip'), 'name'),
-    ...(view.featured12?.slips ?? []).flatMap((s) => [s.shortfallReason,
-      ...(s.legs ?? []).flatMap((l) => [l.fixture, l.market, l.outcome])]),
-    field(field(safe, 'earlyOvernight'), 'name'),
-    field(field(safe, 'earlyOvernight'), 'label'),
-    field(field(safe, 'earlyOvernight'), 'shortfall'),
-    field(field(safe, 'freeTrialSlip'), 'label'),
-    field(field(safe, 'freeTrialSlip'), 'shortfall')];
-  const splitPieces = splitTexts
-    .filter((t) => typeof t === 'string')
-    .flatMap((t) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))
-    .filter((w) => w.length <= 15
-      && !['empty', 'today', 'clean', 'legs', 'qualified', 'ships',
-        'never', 'padded', 'booked', 'lottery', 'ticket', 'long', 'slip',
-        'honest', 'hit', 'rate', 'low', 'plain', 'strong', 'home', 'form']
-        .includes(w));
-  let boardSplitCue = false;
-  for (let i = 0; i < splitPieces.length; i += 1) {
-    let acc = '';
-    for (let j = i; j < Math.min(i + 12, splitPieces.length); j += 1) {
-      acc += splitPieces[j].toLowerCase();
-      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier|identity|number|digits|sequence|link|confirmation|verification|receipt|id)$/.test(acc)) boardSplitCue = true;
-    }
-  }
-  {
-    const stemList = ['code', 'book', 'reference', 'voucher', 'coupon',
-      'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token',
-      'key', 'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
-      'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
-      'credential', 'passkey', 'promo', 'serial', 'identifier', 'identity',
-      'number', 'digits', 'sequence', 'link', 'confirmation',
-      'verification', 'receipt', 'pass', 'reservation', 'order', 'invoice',
-      'transaction', 'activation', 'giftcard', 'wager', 'stake',
-      'permit', 'admission', 'boarding', 'checkout', 'payment', 'locator',
-      'qr', 'handle', 'tag', 'badge', 'stamp', 'seal', 'cipher',
-      'combination', 'combo', 'wallet', 'account', 'member', 'guest',
-      'attendee', 'entrant', 'parlay', 'accumulator', 'acca',
-      'authenticator', 'totp', 'faceid', 'touchid', 'fingerprint',
-      'biometric', 'acknowledgement', 'pnr', 'itinerary', 'folio', 'stub', 'docket', 'checkin', 'manifest', 'waybill', 'consignment', 'airwaybill',
-    'seatassignment', 'traveldocument', 'baggage', 'lading', 'embarkation', 'shipment', 'parcel', 'courier', 'tracking',
-    'deliverynote', 'dispatchnote', 'delivery', 'freight', 'cargo',
-    'betting', 'passengerrecord', 'entrypermit', 'bagtag', 'gatepass', 'bet', 'id'];
-    let partials = new Set(['']);
-    for (const w of splitPieces) {
-      const next = new Set(partials);
-      for (const acc of partials) {
-        const joined = acc + w;
-        if (acc && stemList.includes(joined)) boardSplitCue = true;
-        if (stemList.some((stem) => stem.startsWith(joined))) next.add(joined);
-      }
-      partials = next;
-    }
-    const counts = new Map();
-    const addCount = (w) => { if (w) counts.set(w, (counts.get(w) ?? 0) + 1); };
-    for (const w of splitPieces) {
-      addCount(w);
-      addCount(w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? '')));
-      addCount(w.replace(/[0-9]/g, ''));
-      const normW = w.replace(/[0-9]/g, (d) => ({ 0: 'o', 3: 'e' }[d] ?? ''));
-      for (let i = 0; i < normW.length; i += 1) {
-        for (let j = i + 3; j <= normW.length; j += 1) {
-          const sub = normW.slice(i, j);
-          if (normW.length - sub.length <= 3 && stemList.some((stem) => stem.startsWith(sub)
-              || stem.endsWith(sub))) addCount(sub);
-        }
-      }
-    }
-    const canSegment = (stem) => {
-      const go = (pos, used) => {
-        if (pos === stem.length) return used.length > 1;
-        for (let end = pos + 1; end <= stem.length; end += 1) {
-          const piece = stem.slice(pos, end);
-          const have = counts.get(piece) ?? 0;
-          const taken = used.filter((x) => x === piece).length;
-          if (have > taken && go(end, [...used, piece])) return true;
-        }
-        return false;
-      };
-      return go(0, []);
-    };
-    if (stemList.some(canSegment)) boardSplitCue = true;
-  }
-  if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'
-      && /[a-z]{6,}/i.test(t)))
-    || codePhrasing([view.source, suppliedNote, view.bundleKeyId,
-    view.coverage?.note, view.freeTrialClaim?.generationId,
-    field(field(safe, 'freeTrialClaim'), 'generationId'),
-    ...snapshotRows(field(field(safe, 'coverage'), 'missingEventIds'), 100),
-    ...snapshotRows(field(field(safe, 'coverage'), 'extraEventIds'), 100),
-    ...snapshotRows(field(field(safe, 'coverage'), 'duplicateEventIds'), 100),
-    ...snapshotRows(field(safe, 'fixtures'), 2000)
-      .flatMap((fixture) => [field(fixture, 'home'), field(fixture, 'away'),
-        field(fixture, 'league'), field(fixture, 'rationale')]),
-    ...boardFixtures.flatMap((fixture) => [fixture.home, fixture.away,
-      fixture.league, fixture.pick, fixture.rationale, fixture.runnerUp,
-      fixture.kickoffWat, ...(fixture.labels ?? []),
-      fixture.explanation?.story, fixture.explanation?.alternative,
-      fixture.explanation?.note,
-      ...(fixture.explanation?.missing ?? [])]),
-    ...view.unknownRows.filter((row) => !(row.category === 'mystery_slip'
-      && row.name === 'Mystery Slip'))
-      .flatMap((row) => [row.category, row.name]),
-    ...view.shadowStripped.flatMap((row) => [row.category, row.name]),
-    ...view.retiredStripped.flatMap((row) => [row.category, row.name]),
-    ...(view.featured12?.slips ?? []).flatMap((slip) => [
-      slip.shortfallReason, slip.label,
-      ...(slip.legs ?? []).flatMap((leg) => [leg.game, leg.fixture,
-        leg.market, leg.selection, leg.outcome, leg.specifier])]),
-    field(field(safe, 'earlyOvernight'), 'shortfall'),
-    field(field(safe, 'earlyOvernight'), 'label'),
-    field(field(safe, 'earlyOvernight'), 'name'),
-    field(field(safe, 'freeTrialSlip'), 'shortfall'),
-    field(field(safe, 'freeTrialSlip'), 'label'),
-    field(field(safe, 'freeTrialSlip'), 'name'),
-    ...boardSlips.flatMap((slip) => [
-      ['Booked.', 'Lottery ticket: long slip, honest hit rate is low.']
-        .includes(slip.label) ? null : slip.label,
-      BOARD_51_DEFS.some((d) => d.name === slip.name) ? null : slip.name,
-      slip.shortfall,
-      slip.trimmer?.note, slip.trimmer?.warning,
-      ...(slip.trimmer?.weakestLegs ?? []).flatMap((l) =>
-        [l.game, l.market, l.selection])]),
-    ...(view.coverage?.problems ?? []).flatMap((problem) =>
-      [problem.eventId, problem.issue])]
-    .filter(Boolean).join(' '))) {
-    view.source = null;
-    view.bundleKeyId = null;
+  // Option B actual code fence, targeted: a free text field is
+  // scrubbed only when it carries a real code from this board,
+  // exact, split across separators, or fused, or the exact
+  // forbidden Feeling Lucky identity. Honest cue synonyms and
+  // honest fixture copy survive whole. Canonical code and link
+  // stay rebuilt from row identity in cleanServedRow.
+  const boardCodes = collectBoardCodes(safe);
+  collectBoardCodes(view, 0, boardCodes);
+  const carries = (t) => typeof t === 'string'
+    && (carriesBoardCode(t, boardCodes)
+      || (t.toUpperCase().replace(/[^A-Z0-9]/g, '').includes('FEELINGLUCKY')
+        && !t.includes('Feeling Lucky is sent on WhatsApp')));
+  if (carries(view.source)) view.source = null;
+  if (carries(view.bundleKeyId)) view.bundleKeyId = null;
+  if (carries(view.note)) {
     view.note = 'Clean slips ship short or empty, never padded.';
-    if (view.coverage) {
-      view.coverage.note =
-        'Coverage is stated from the board audit, never estimated.';
-      view.coverage.problems = (view.coverage.problems ?? [])
-        .map(() => ({ eventId: null, issue: null }));
-      view.coverage.missingEventIds = [];
-      view.coverage.extraEventIds = [];
-      view.coverage.duplicateEventIds = [];
-      view.freeTrialClaim = null;
+  }
+  if (view.coverage && carries(view.coverage.note)) {
+    view.coverage.note =
+      'Coverage is stated from the board audit, never estimated.';
+  }
+  for (const fixture of boardFixtures) {
+    for (const f of ['home', 'away', 'league', 'pick', 'rationale',
+      'runnerUp', 'kickoffWat']) {
+      if (carries(fixture[f])) fixture[f] = null;
     }
-    for (const fixture of boardFixtures) {
-      fixture.home = null; fixture.away = null; fixture.league = null;
-      fixture.pick = null; fixture.rationale = null;
-      fixture.runnerUp = null; fixture.labels = [];
-      fixture.explanation = null; fixture.kickoffWat = null;
+    fixture.labels = (fixture.labels ?? []).filter((l) => !carries(l));
+    if (fixture.explanation) {
+      for (const f of ['story', 'alternative', 'note']) {
+        if (carries(fixture.explanation[f])) fixture.explanation[f] = null;
+      }
+      fixture.explanation.missing =
+        (fixture.explanation.missing ?? []).filter((m) => !carries(m));
     }
-    for (const slip of boardSlips) {
+  }
+  for (const slip of boardSlips) {
+    if (carries(slip.label)) {
       slip.label = slip.code ? 'Booked.'
         : 'Empty today: no clean legs qualified. Ships empty, never padded.';
-      slip.shortfall = null; slip.trimmer = null;
-      const def = resolveDef(slip);
-      if (def) { slip.name = def[1]; slip.display_name = def[1]; }
     }
-    view.unknownRows = view.unknownRows.map((row) => (
-      { ...row, category: 'unknown', name: 'Unnamed category' }));
-    view.shadowStripped = view.shadowStripped.map((row) => (
-      { ...row, category: 'unknown', name: 'Unnamed category' }));
-    view.retiredStripped = view.retiredStripped.map((row) => (
-      { ...row, category: 'unknown', name: 'Unnamed category' }));
-    if (view.featured12?.slips) {
-      for (const slip of view.featured12.slips) {
-        slip.shortfallReason = null; slip.label = null; slip.legs = [];
-      }
+    if (carries(slip.shortfall)) slip.shortfall = null;
+    if (slip.trimmer && [slip.trimmer.note, slip.trimmer.warning,
+      ...(slip.trimmer.weakestLegs ?? []).flatMap((l) =>
+        [l.game, l.market, l.selection])].some(carries)) {
+      slip.trimmer = null;
     }
-    wholeJoinClear = true;
-    view.fixtures = boardFixtures;
-    view.slips = boardSlips;
+    const def = resolveDef(slip);
+    if (def && carries(slip.name) && slip.name !== def[1]) {
+      slip.name = def[1]; slip.display_name = def[1];
+    }
   }
+  for (const key of ['unknownRows', 'shadowStripped', 'retiredStripped']) {
+    view[key] = view[key].map((row) => (carries(row.category)
+      || carries(row.name)
+      ? { ...row, category: 'unknown', name: 'Unnamed category' }
+      : row));
+  }
+  if (view.featured12?.slips) {
+    for (const slip of view.featured12.slips) {
+      if (carries(slip.shortfallReason)) slip.shortfallReason = null;
+      if (carries(slip.label)) slip.label = null;
+      slip.legs = (slip.legs ?? []).filter((leg) =>
+        ![leg.game, leg.fixture, leg.market, leg.selection,
+          leg.outcome, leg.specifier].some(carries));
+    }
+  }
+  view.fixtures = boardFixtures;
+  view.slips = boardSlips;
   // Fence even a hand built board: adopted 51 rows, Overnight Odogwu only.
   const userSlips = fenceAliases(boardSlips.filter(
     (slip) => resolveDef(slip) && resolveDef(slip)[2] !== 'retired'
