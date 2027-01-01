@@ -616,3 +616,36 @@ test('round 14 cleaner refuses feeling lucky leg and incomplete leg', () => {
   assert.equal(lawful.reload_records[0].generation_id, 'g1');
   assert.equal(lawful.reload_records[0].booking_reload_exact, true);
 });
+
+test('round 16 served records and specifier fence', () => {
+  const featured = cleanFeatured12({
+    generation_id: 'g1',
+    reload_records: [{
+      category: 'feeling_lucky', code: 'XYZ789',
+      generation_id: 'other', booking_reload_exact: true,
+      legs: [{ fixture: 'Feeling Lucky v B', market: 'Over',
+        outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:9' }],
+    }],
+    slips: [],
+  });
+  assert.deepEqual(featured.reload_records, []);
+  const noSpecifier = cleanFeatured12({
+    generation_id: 'g1',
+    reload_records: [{
+      category: 'featured12_single_pick', code: 'ABC123',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+        event_id: 'sr:match:1' }],
+    }],
+    slips: [{
+      key: 'single_pick', row_id: 'featured12_single_pick',
+      section: 'featured12', slot: 1, source_key: 'single_pick',
+      name: 'Single Pick (Anchor)', status: 'BOOKED',
+      booking_code: 'ABC123', booking_reload_exact: true,
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
+        bookie_odds: 1.9, event_id: 'sr:match:1' }],
+    }],
+  });
+  assert.equal(noSpecifier.slips[0].code, null);
+  assert.deepEqual(noSpecifier.reload_records, []);
+});

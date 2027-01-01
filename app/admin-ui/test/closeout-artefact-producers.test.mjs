@@ -30,8 +30,8 @@ const board = {
       odds: 2.1, confidencePct: 40, lbEv: null,
     },
   ],
-  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }] }],
-  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }] },
+  slips: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] }],
+  board51: [{ category: 'steady_2', code: 'RETNXD', status: 'booked', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] },
     ...["STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10", "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS", "STATS_RESULT_HANDICAP", "STATS_HALVES", "STATS_CORRECT_SCORE", "STATS_CORNERS", "STATS_CARDS", "STATS_SHOTS", "STATS_FOULS", "STATS_OFFSIDES", "STATS_PLAYER_SHOTS", "LADDER_OVER15", "LADDER_OVER25", "LADDER_WEH", "STATS_TOP20", "STATS_ODDS100", "STATS_ODDS1000", "MORNING_KO", "EVENING_KO", "NONSENIOR", "TOP39_PRICE_ONLY", "three_odds", "lottery_ticket", "steady_5", "bold_10", "bold_20", "long_50", "long_100", "goal_rush", "corners_10", "banker_treble", "single_pick", "singles_basket", "three_odds_enhanced", "halves_10", "value_picks", "clean_sheet", "ev_plus_six", "xg_10", "nonsenior", "overnight", "oracle_best_40", "goat_best_40", "oracle_goat_best_40", "agreement_best_40", "arbiter_best_40"].map((category) => ({ category, status: 'empty', code: null, legs: 0 }))],
   featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })) },
 };
@@ -110,7 +110,7 @@ test('booking receipts cross-check board codes and generation', () => {
   assert.deepEqual(produced.artefact.receipts, [{
     category: 'steady_2', categories: ['steady_2'], code: 'RETNXD',
     generation_id: 'g1', booking_reload_exact: true,
-    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '', event_id: 'sr:match:1' }],
+    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1' }],
   }]);
   for (const bad of [
     [],
@@ -157,7 +157,7 @@ test('written artefacts read back through the registered loaders', () => {
 test('booking receipts prove completeness over the booked population', () => {
   const twoBooked = {
     ...board,
-    board51: board.board51.map((r) => r.category === 'single_pick' ? { category: 'single_pick', code: 'ABC123', status: 'booked', legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:2' }] } : r),
+    board51: board.board51.map((r) => r.category === 'single_pick' ? { category: 'single_pick', code: 'ABC123', status: 'booked', legs: [{ fixture: 'C v D', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:2' }] } : r),
   };
   twoBooked.slips = twoBooked.board51;
   // A partial set refuses: value_six was booked but never verified.
@@ -191,10 +191,10 @@ test('booking receipts prove completeness over the booked population', () => {
 test('alias codes and featured rows join the booked population', () => {
   const aliased = {
     ...board,
-    board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }] } : r.category === 'steady_5' ? { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }] } : r),
+    board51: board.board51.map((r) => r.category === 'steady_2' ? { ...r, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] } : r.category === 'steady_5' ? { category: 'steady_5', code: 'RETNXD', status: 'alias', legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }] } : r),
     featured12: {
       slips: [
-        { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:'+i })) },
+        { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:'+i })) },
         ...[['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: 'EMPTY', primary_state: 'lawful_empty', code: null, legs: [] })),
       ],
     },
@@ -218,13 +218,13 @@ test('alias codes and featured rows join the booked population', () => {
     {
       category: 'steady_2', categories: ['steady_2', 'steady_5'],
       code: 'RETNXD', generation_id: 'g1', booking_reload_exact: true,
-      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '', event_id: 'sr:match:1' }],
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1' }],
     },
     {
       category: 'featured12_value_six',
       categories: ['featured12_value_six'], code: 'ABC123',
       generation_id: 'g1', booking_reload_exact: true,
-      legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', specifier: '', event_id: 'sr:match:'+i })),
+      legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:'+i })),
     },
   ]);
 });
@@ -476,7 +476,7 @@ test('round 13 extra code claims and deep feeling lucky refuse', () => {
       row.code = 'RETNXD';
       row.status = 'booked';
       row.primary_state = 'bookable';
-      row.legs = [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', odds: 1.9, event_id: 'sr:match:1' }];
+      row.legs = [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', odds: 1.9, event_id: 'sr:match:1' }];
     }
   });
   assert.equal(produceBookingReceipts(reversedAlias, reload).ok, false);
@@ -501,5 +501,32 @@ test('round 14 extra code shapes in safe named fields refuse', () => {
   ];
   for (const mutate of cases) {
     assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, false);
+  }
+});
+
+test('round 16 residual extra code shapes refuse', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const cases = [
+    (row) => { if (row.category === 'steady_2') row.note = 'use XYZ789 today'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'ABCDEF'; },
+    (row) => { if (row.category === 'steady_2') row.XYZ789 = 'x'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%253DXYZ789'; },
+    (row) => { if (row.category === 'steady_2') delete row.legs[0].specifier; },
+  ];
+  // The booked leg market is Over with no line in the base board,
+  // so give the lawful shape a specifier first in every case.
+  for (const mutate of cases) {
+    const shaped = mirror((row) => {
+      if (row.category === 'steady_2') row.legs[0].specifier = '1.5';
+      mutate(row);
+    });
+    assert.equal(produceBookingReceipts(shaped, reload).ok, false);
   }
 });

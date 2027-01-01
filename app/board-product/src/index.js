@@ -800,10 +800,15 @@ function cleanFeaturedLeg(leg) {
   const odds = boundNum(readField(leg, 'bookie_odds')
     ?? readField(leg, 'odds'));
   const eventId = boundFeaturedText(readField(leg, 'event_id'), 80);
-  if (!fixture || !market || !outcome || !(odds > 1) || !eventId) {
+  const specifier = readField(leg, 'specifier');
+  const needsSpecifier = /over|under|total|handicap|spread|corner|card|shot|foul|offside/i
+    .test(market || '') && !/[0-9]/.test(market || '');
+  const hasSpecifier = (typeof specifier === 'string' && specifier.trim())
+    || typeof specifier === 'number';
+  if (!fixture || !market || !outcome || !(odds > 1) || !eventId
+      || (needsSpecifier && !hasSpecifier)) {
     return null;
   }
-  const specifier = readField(leg, 'specifier');
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
       typeof specifier === 'string' ? specifier
@@ -907,7 +912,7 @@ export function cleanFeatured12(raw, reloadRecords) {
     const rawLegs = rawLegRows.map(cleanFeaturedLeg).filter(Boolean);
     const [minLegs, maxLegs] = FEATURED_BY_KEY.get(key).bounds;
     const legKeys = rawLegs.map((leg) => [leg.fixture, leg.market,
-      leg.specifier || '', leg.outcome || ''].join('|'));
+      leg.specifier || '', leg.outcome || '', leg.event_id || ''].join('|'));
     const lawfulLegs = rawLegs.length >= minLegs
       && rawLegs.length <= maxLegs
       && rawLegRows.length === rawLegs.length
@@ -1009,11 +1014,12 @@ export function cleanFeatured12(raw, reloadRecords) {
   // name that earliest bookable owner, basket codes must bind.
   const legSet = (row) => JSON.stringify(row.legs.map((leg) =>
     [leg.fixture, leg.market, leg.specifier || '',
-      leg.outcome || '']).sort());
+      leg.outcome || '', leg.event_id || '']).sort());
   const boundSet = (row) => row.source_key === 'singles_basket'
     && row.legs.length
     ? JSON.stringify([[row.legs[0].fixture, row.legs[0].market,
-        row.legs[0].specifier || '', row.legs[0].outcome || '']])
+        row.legs[0].specifier || '', row.legs[0].outcome || '',
+        row.legs[0].event_id || '']])
     : legSet(row);
   const refuseRow = (row, reason) => Object.assign(row, {
     status: 'NAMED_EXCEPTION', primary_state: 'named_exception',
@@ -1070,7 +1076,7 @@ export function cleanFeatured12(raw, reloadRecords) {
     row.subentries.forEach((entry, index) => {
       const leg = row.legs[index];
       const legKey = [leg.fixture, leg.market, leg.specifier || '',
-        leg.outcome || ''].join('|');
+        leg.outcome || '', leg.event_id || ''].join('|');
       if (seenSub.has(entry.code) && seenSub.get(entry.code) !== legKey) {
         bad = true;
       }
@@ -1079,14 +1085,14 @@ export function cleanFeatured12(raw, reloadRecords) {
         && x.code === entry.code);
       if (other && boundSet(other) !== JSON.stringify(
           [[leg.fixture, leg.market, leg.specifier || '',
-            leg.outcome || '']])) bad = true;
+            leg.outcome || '', leg.event_id || '']])) bad = true;
       if (entry.alias_of) {
         const target = slips.find((x) => x.row_id === entry.alias_of);
         const targetCodes = target
           ? [target.code, ...(target.bookingCodes || [])] : [];
         const targetLegs = target ? target.legs.map((l) =>
-          [l.fixture, l.market, l.specifier || '', l.outcome || '']
-            .join('|')) : [];
+          [l.fixture, l.market, l.specifier || '', l.outcome || '',
+            l.event_id || ''].join('|')) : [];
         if (!target || target.slot >= row.slot
             || !targetCodes.includes(entry.code)
             || !targetLegs.includes(legKey)) bad = true;
@@ -1106,9 +1112,21 @@ export function cleanFeatured12(raw, reloadRecords) {
     }
   }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
+  const servedGeneration = readField(doc0, 'generation_id')
+    ?? readField(doc0, 'generationId');
+  const provedRecords = new Set();
+  for (const row of slips) {
+    if (!row.code) continue;
+    provedRecords.add(row.row_id + '|' + row.code);
+    if (row.alias_of) provedRecords.add(row.alias_of + '|' + row.code);
+    (row.subentries || []).forEach((entry, index) => {
+      if (entry.code) {
+        provedRecords.add(row.row_id + '#' + index + '|' + entry.code);
+      }
+    });
+  }
   return { status: booked ? 'published' : 'empty', slips,
-    generation_id: readField(doc0, 'generation_id')
-      ?? readField(doc0, 'generationId'),
+    generation_id: servedGeneration,
     reload_records: (Array.isArray(records) ? records : [])
       .slice(0, 128).map((record) => ({
         category: boundFeaturedText(readField(record, 'category'), 80),
@@ -1131,7 +1149,10 @@ export function cleanFeatured12(raw, reloadRecords) {
                 : readField(leg, 'specifier') ?? '', 32),
             event_id: boundFeaturedText(
               readField(leg, 'event_id'), 80) })),
-      })).filter((record) => record.category && record.code),
+      })).filter((record) => record.category && record.code
+        && record.booking_reload_exact
+        && record.generation_id === servedGeneration
+        && provedRecords.has(record.category + '|' + record.code)),
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
 }
 // Exact reload proof producer: the flag is set true only from a
@@ -1198,15 +1219,19 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
 // onto a board so every emit path consumes proof, never a flag.
 export function attachReloadRecords(board, receipts) {
   const records = snapshotRows(receipts, 128).flatMap((receipt) => {
-    const categories = snapshotRows(readField(receipt, 'categories'), 16);
+    const rawCategories = readField(receipt, 'categories');
+    const categories = typeof rawCategories === 'string'
+      ? [rawCategories] : snapshotRows(rawCategories, 16);
     const names = categories.length ? categories
       : [readField(receipt, 'category')];
     return names.map((category) => ({
     category,
     code: readField(receipt, 'code'),
-    generation_id: readField(receipt, 'generation_id'),
+    generation_id: readField(receipt, 'generation_id')
+      ?? readField(receipt, 'generationId'),
     booking_reload_exact:
-      readField(receipt, 'booking_reload_exact') === true,
+      readField(receipt, 'booking_reload_exact') === true
+        || readField(receipt, 'reload_exact') === true,
     legs: readField(receipt, 'legs'),
     })); });
   const featured = board?.featured12;

@@ -258,8 +258,18 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         return true;
       }
     } else if (typeof value === 'string') {
-      for (const match of value.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
+      let decoded = value;
+      for (let i = 0; i < 3; i += 1) {
+        try { decoded = decodeURIComponent(decoded); } catch { break; }
+      }
+      for (const match of decoded.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
         if (!allowed.has(match[1])) return true;
+      }
+      for (const match of value.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
+        const token = match[0];
+        if (!allowed.has(token)
+            && ((/[A-Za-z]/.test(token) && /[0-9]/.test(token))
+              || /^[A-Z0-9]{6}$/.test(token))) return true;
       }
       const token = value.trim();
       if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
@@ -277,6 +287,10 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       if (seen.has(value)) continue;
       seen.add(value);
       for (const [childKey, item] of Object.entries(value)) {
+        if (/^[A-Za-z0-9]{6}$/.test(childKey)
+            && !allowed.has(childKey)
+            && ((/[A-Za-z]/.test(childKey) && /[0-9]/.test(childKey))
+              || /^[A-Z0-9]{6}$/.test(childKey))) return true;
         stack.push([item, childKey]);
       }
     }
@@ -455,10 +469,17 @@ function bookedPopulation(board) {
     }
     if (Array.isArray(legs) && legs.length > 0
         && legs.some((leg) => { const l = obj(leg) || {};
+          const needsSpecifier = typeof l.market === 'string'
+            && /over|under|total|handicap|spread|corner|card|shot|foul|offside/i
+              .test(l.market) && !/[0-9]/.test(l.market);
+          const hasSpecifier = (typeof l.specifier === 'string'
+              && l.specifier.trim())
+            || typeof l.specifier === 'number';
           return ![l.fixture, l.market, l.outcome]
             .every((v) => typeof v === 'string' && v.trim())
             || !((l.bookie_odds ?? l.odds) > 1)
-            || !(typeof l.event_id === 'string' && l.event_id.trim()); })) {
+            || !(typeof l.event_id === 'string' && l.event_id.trim())
+            || (needsSpecifier && !hasSpecifier); })) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!isFeatured && Array.isArray(legs)) {

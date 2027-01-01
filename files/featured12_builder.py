@@ -829,6 +829,10 @@ def render_featured12_html(board):
                     and isinstance(l.get("bookie_odds",l.get("odds")),(int,float))
                     and not isinstance(l.get("bookie_odds",l.get("odds")),bool)
                     and l.get("bookie_odds",l.get("odds"))>1
+                    and (not re.search(r"over|under|total|handicap|spread|corner|card|shot|foul|offside",l["market"],re.I)
+                         or re.search(r"[0-9]",l["market"])
+                         or (isinstance(l.get("specifier"),str) and l["specifier"].strip())
+                         or isinstance(l.get("specifier"),(int,float)))
                     for l in (slip.get("legs") or [])) \
             and slip.get("primary_state") in ("bookable","alias") else None
         if code:
