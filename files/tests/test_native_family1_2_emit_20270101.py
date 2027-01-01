@@ -797,6 +797,71 @@ class StructuralIdentityTest(unittest.TestCase):
             self.assertEqual(self.state(row), "bookable",
                              row["book_as"])
 
+    def test_structural_rereview6_identity_shapes(self):
+        # A result, win-to-nil, lead or first/last event
+        # identity names a side or team, never Yes or GG.
+        # Next team to score names one side only. GG and
+        # Even belong to their own classes, not the
+        # fallback. A team name is a lawful half result.
+        cases = [
+            leg("e1", "HALVES", 1.80,
+                market="First Half Result", outcome="Yes",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Half Time Result", outcome="GG",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Win To Nil", outcome="GG",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Win To Nil", outcome="GG",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Lead At Half Time", outcome="GG",
+                specifier=""),
+            leg("e1", "CORNERS", 1.80, market="First Corner",
+                outcome="Yes", specifier=""),
+            leg("e1", "CORNERS", 1.80, market="Last Corner",
+                outcome="GG", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Next Team To Score", outcome="Yes",
+                specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Next Team To Score", outcome="Both",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Posts",
+                outcome="GG", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Crossbars",
+                outcome="Even", specifier=""),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
+        lawful = [
+            leg("e1", "HALVES", 1.80,
+                market="First Half Result",
+                outcome="Arsenal", specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="First Half Result", outcome="Draw",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Win To Nil", outcome="Arsenal",
+                specifier=""),
+            leg("e1", "CORNERS", 1.80, market="First Corner",
+                outcome="Home", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Next Team To Score", outcome="Home",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Posts",
+                outcome="Yes", specifier=""),
+            leg("e1", "BTTS", 1.80,
+                market="Both Teams To Score", outcome="GG",
+                specifier=""),
+        ]
+        for row in lawful:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
+
 
 if __name__ == "__main__":
     unittest.main()

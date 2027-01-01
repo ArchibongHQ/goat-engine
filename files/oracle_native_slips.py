@@ -529,7 +529,7 @@ _MARKET_KEYWORDS = {
     "scorer", "goalscorer", "bounds", "range", "first",
     "last", "next", "highest", "scoring", "sending",
     "substitutions", "throw", "ins", "saves", "posts",
-    "crossbars", "lead", "nil", "both", "teams", "to",
+    "crossbars", "lead", "nil", "result", "both", "teams", "to",
     "in", "or", "and", "h", "1st", "2nd",
 }
 
@@ -654,6 +654,25 @@ def _identity_allowlisted(market, outcome, specifier, story):
         if "no bet" in m and o == "draw":
             return False
         return bool(o)
+    if "result" in mtokens or {"win", "to", "nil"} <= mtokens \
+            or "lead" in mtokens \
+            or (mtokens & {"first", "last"}
+                and mtokens & {"corner", "corners", "card",
+                               "cards", "shot", "shots"}):
+        # A result, win-to-nil, lead or first/last event
+        # identity names a side or team, as a result
+        # identity does. Yes and GG are not sides, and a
+        # win-to-nil or lead identity carries no Draw.
+        if set(o.split()) & {"no", "ng", "under", "none",
+                              "neither"} \
+                or o in ("yes", "gg", "even", "odd") \
+                or o.startswith("over") \
+                or re.fullmatch(r"\d+ \d+", o):
+            return False
+        if ({"win", "to", "nil"} <= mtokens
+                or "lead" in mtokens) and o == "draw":
+            return False
+        return bool(o)
     if {"highest", "scoring", "half"} <= mtokens:
         # A scoring-half identity names a half or the draw
         # between halves. A Yes or GG outcome is not a half.
@@ -674,7 +693,7 @@ def _identity_allowlisted(market, outcome, specifier, story):
         # First and last team to score name one side. Which
         # team to score may name both. A plain team to score
         # identity may also carry its Yes.
-        if mtokens & {"first", "last"}:
+        if mtokens & {"first", "last", "next"}:
             return o in ("home", "away")
         if "which" in mtokens:
             return o in ("home", "away", "both")
@@ -721,8 +740,9 @@ def _identity_allowlisted(market, outcome, specifier, story):
         return over_line
     # Every remaining canonical class books on an Over
     # line, a Yes, a score pair or a result combo only.
-    return over_line or o in ("yes", "gg", "odd", "even") \
-        or score_ok or combo
+    # GG and Odd/Even belong to their own classes above,
+    # never to this fallback.
+    return over_line or o == "yes" or score_ok or combo
 
 
 def _family_leg_lawful(leg):
