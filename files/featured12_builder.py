@@ -573,66 +573,91 @@ def _esc(v):
     return html.escape("" if v is None else str(v))
 
 def render_featured12_html(board):
-    """Featured-first presentation, all dynamic text escaped."""
+    """Featured-first presentation, all dynamic text escaped.
+
+    Basket subentry codes render only under canonical identity,
+    parent agreement, duplicate and leg identity gates. A gated
+    basket never falls back to a parent code.
+    """
     slips=(board or {}).get("slips") or []
-    out=['<section class="featured12"><h2>Featured 12</h2>']; _seen=set()
+    out=['<section class="featured12"><h2>Featured 12</h2>']; seen=set()
     for slip in slips:
+        if not isinstance(slip,dict): continue
+        legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
-            title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
+            target=slip.get("target_legs")
+            target=target if isinstance(target,int) and not isinstance(target,bool) and 0<=target<=50 else len(legs)
+            title += " (%d/%d legs shipped)"%(len(legs),target)
         out.append('<article class="featured-slip"><h3>%s</h3>'%_esc(title))
-        out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
-          _esc(slip.get("status")),slip.get("legs_count",0),
+        out.append('<p>Status %s | legs %d | combined %s | joint %s | slip EV %s</p>'%(
+          _esc(slip.get("status")),len(legs),
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
-        _had_subs=bool(slip.get("subentries"))
-        subentries=slip.get("subentries") or [] \
-            if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []
+        had_subs=slip.get("subentries") is not None
+        subentries=slip.get("subentries") if isinstance(slip.get("subentries"),list) else []
+        if slip.get("status") not in ("BOOKED","SHORT_SHIPPED"): subentries=[]
         if subentries:
-            _nums=set()
-            for _f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId"):
-                _v=slip.get(_f)
-                if isinstance(_v,str):
-                    _norm=re.sub(r"[^a-z0-9]+","_",_v.strip().lower()).strip("_")
-                    _m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",_norm) or re.fullmatch(r"(?:featured12_)?singles_basket_(?:separate_codes_)?(\d+)",_norm)
-                    if _m: _nums.add(int(_m.group(1)))
-            _pa=slip.get("subentry_index"); _pb=slip.get("subentryIndex")
-            _dual=_pa is not None and _pb is not None and _pa!=_pb
-            _pidx=_pa if _pa is not None else _pb
-            if _pidx is not None:
-                if isinstance(_pidx,int) and not isinstance(_pidx,bool): _nums.add(_pidx)
-                else: _dual=True
-            _ids=[x.get("subentry_id") or x.get("subentryId") for x in subentries if isinstance(x,dict)]
-            _idxs=[x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex") for x in subentries if isinstance(x,dict)]
-            _codes=[x.get("code") for x in subentries if isinstance(x,dict) and x.get("code")]
-            _legs=[tuple(str(y).strip().lower() for y in x["leg_identity"]) if isinstance(x.get("leg_identity"),(list,tuple)) else None for x in subentries if isinstance(x,dict)]
-            _bad=(_dual or len(_ids)!=len(subentries) or len(set(map(repr,_ids)))!=len(_ids)
-                  or any(x.get("subentry_id") is not None and x.get("subentryId") is not None and x.get("subentry_id")!=x.get("subentryId") for x in subentries if isinstance(x,dict))
-                  or any(x.get("subentry_index") is not None and x.get("subentryIndex") is not None and x.get("subentry_index")!=x.get("subentryIndex") for x in subentries if isinstance(x,dict))
-                  or len(set([l for l in _legs if l]))!=len([l for l in _legs if l])
-                  or any(v in _seen for v in _ids+_codes+[l for l in _legs if l])
-                  or len(set(map(repr,_idxs)))!=len(_idxs)
-                  or len(set(map(repr,_codes)))!=len(_codes)
-                  or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8
-                         or sid!="featured12_singles_basket:%02d"%i
-                         for sid,i in zip(_ids,_idxs))
-                  or (_nums and (len(_nums)!=1 or len(subentries)!=1 or _idxs[0] not in _nums)))
-            if _bad: subentries=[]
-            else: _seen.update(_ids+_codes+[l for l in _legs if l])
+            nums=set()
+            for f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId"):
+                v=slip.get(f)
+                if isinstance(v,str):
+                    norm=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+                    m=re.fullmatch(r"(?:featured12_?)?singles_?basket_?(\d+)",norm) or re.fullmatch(r"(?:featured12_)?singles_basket_(?:separate_codes_|no_)?(\d+)(?:_of_\d+)?",norm) or re.fullmatch(r"featured12_singles_basket_(\d+)",norm)
+                    if m: nums.add(int(m.group(1)))
+            pa=slip.get("subentry_index"); pb=slip.get("subentryIndex")
+            bad=pa is not None and pb is not None and pa!=pb
+            pidx=pa if pa is not None else pb
+            if pidx is not None:
+                if isinstance(pidx,int) and not isinstance(pidx,bool): nums.add(pidx)
+                else: bad=True
+            ids=[]; idxs=[]; codes=[]; legids=[]
+            parent_legids=set()
+            for leg in legs:
+                if isinstance(leg,dict):
+                    try: parent_legids.add(tuple(str(y).strip().lower() for y in _basket.leg_identity(leg)))
+                    except Exception: pass
+            for x in subentries:
+                if not isinstance(x,dict): bad=True; continue
+                if x.get("subentry_id") is not None and x.get("subentryId") is not None and x.get("subentry_id")!=x.get("subentryId"): bad=True
+                if x.get("subentry_index") is not None and x.get("subentryIndex") is not None and x.get("subentry_index")!=x.get("subentryIndex"): bad=True
+                ids.append(x.get("subentry_id") or x.get("subentryId"))
+                idxs.append(x.get("subentry_index") if x.get("subentry_index") is not None else x.get("subentryIndex"))
+                if x.get("code") is not None:
+                    if not isinstance(x.get("code"),str) or not re.fullmatch(r"[A-Z0-9]{6}",x["code"]): bad=True
+                    else: codes.append(x["code"])
+                xlegs=x.get("legs") if isinstance(x.get("legs"),list) else []
+                lid=None
+                if len(xlegs)==1 and isinstance(xlegs[0],dict):
+                    try: lid=tuple(str(y).strip().lower() for y in _basket.leg_identity(xlegs[0]))
+                    except Exception: lid=None
+                if x.get("code") and (not lid or len(lid)!=4 or not lid[0] or not lid[1] or not lid[3] or (parent_legids and lid not in parent_legids)): bad=True
+                supplied=x.get("leg_identity")
+                if supplied is not None:
+                    if not isinstance(supplied,(list,tuple)) or tuple(str(y).strip().lower() for y in supplied)!=lid: bad=True
+                legids.append(lid)
+            bad=bad or len(ids)!=len(subentries) or len(set(map(repr,ids)))!=len(ids) or len(set(map(repr,idxs)))!=len(idxs) or len(set(codes))!=len(codes) or len(set([l for l in legids if l]))!=len([l for l in legids if l]) or any(v in seen for v in ids+codes+[l for l in legids if l]) or any(not isinstance(i,int) or isinstance(i,bool) or i<1 or i>8 or sid!="featured12_singles_basket:%02d"%i for sid,i in zip(ids,idxs)) or (nums and (len(nums)!=1 or len(subentries)!=1 or idxs[0] not in nums))
+            if bad: subentries=[]
+            else: seen.update(ids+codes+[l for l in legids if l])
         if subentries:
             for sub in subentries:
-                if sub.get("state") in ("bookable","alias") and sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
-                    out.append('<p>%s Code %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["code"])))
-                    link="https://www.sportybet.com/ng/?shareCode="+str(sub["code"])
+                sid=sub.get("subentry_id") or sub.get("subentryId")
+                if sub.get("state") in ("bookable","alias") and isinstance(sub.get("code"),str) and re.fullmatch(r"[A-Z0-9]{6}",sub["code"]):
+                    out.append('<p>%s Code %s</p>'%(_esc(sid),_esc(sub["code"])))
+                    link="https://www.sportybet.com/ng/?shareCode="+sub["code"]
                     out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
                 elif sub.get("reason"):
-                    out.append('<p>%s %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["reason"])))
-        elif not _had_subs and slip.get("booking_code") and re.fullmatch(r"[A-Z0-9]{6}",str(slip["booking_code"])):
-            out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
-            link="https://www.sportybet.com/ng/?shareCode="+str(slip["booking_code"])
-            out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+                    out.append('<p>%s %s</p>'%(_esc(sid),_esc(sub["reason"])))
+        elif not had_subs and slip.get("status") in ("BOOKED","SHORT_SHIPPED") and slip.get("key")!="singles_basket" and "singlesbasket" not in re.sub(r"[^a-z0-9]","",str(slip.get("name") or "").lower()):
+            code=slip.get("booking_code"); alt=slip.get("bookingCode")
+            if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) and (alt is None or alt==code) and code not in seen:
+                seen.add(code)
+                out.append('<p>Code %s</p>'%_esc(code))
+                link="https://www.sportybet.com/ng/?shareCode="+code
+                out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
-        for leg in slip.get("legs") or []:
+        for leg in legs:
+            if not isinstance(leg,dict): continue
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
               _esc(leg.get("fixture")),_esc(leg.get("market")),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
