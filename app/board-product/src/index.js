@@ -835,7 +835,10 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  const knownWord = (token) => ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token);
+  const knownWord = (token) => ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
+    || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
+      && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN', 'WINDOW',
+        'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN'].includes(token));
   const tokenBad = (token, field) => {
     if (/^[0-9]{6}$/.test(token)) return false;
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
@@ -856,7 +859,8 @@ function cleanFeaturedLeg(leg) {
         const slice = groups.slice(i, j + 1);
         if (token.length === 6
             && !(field === 'fixture' && slice.length > 1
-              && /^[A-Za-z]{6}$/.test(token))
+              && /^[A-Za-z]{6}$/.test(token)
+              && slice.every((g) => g.length <= 3 && !/[aeiou]/i.test(g)))
             && tokenBad(token, field)) return true;
       }
     }

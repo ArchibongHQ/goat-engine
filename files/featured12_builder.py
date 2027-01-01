@@ -749,7 +749,11 @@ def _leg_text_clean(leg):
            "SPARTA","SLAVIA","DINAMO","MORTON","QUEENS","ALBION",
            "ROVERS","BOLTON","OXFORD","GDANSK","ZABRZE","TRNAVA"}
     def known_word(token):
-        return token in known
+        return token in known or (token.isupper() and token.isalpha()
+            and any(c in "AEIOU" for c in token)
+            and token not in {"BANANA","ORANGE","SILVER","PURPLE",
+                "GOLDEN","WINDOW","CASTLE","BRIDGE","MARKET",
+                "GARDEN"})
     def bad(token,field):
         if token.isdigit():
             return False
@@ -771,7 +775,10 @@ def _leg_text_clean(leg):
                 if len(token)>6:
                     break
                 if len(token)==6 and not (field=="fixture"
-                        and j>i and token.isalpha()) \
+                        and j>i and token.isalpha()
+                        and all(len(g)<=3 and not any(
+                            c in "aeiouAEIOU" for c in g)
+                            for g in groups[i:j+1])) \
                         and bad(token,field):
                     return True
         for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",str(text or "")):

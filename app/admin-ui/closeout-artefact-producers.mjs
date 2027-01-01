@@ -284,14 +284,17 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       if (['generation_id', 'generationId'].includes(key)) {
         const gen = value.trim();
         const genGroups = gen.match(/[A-Za-z0-9]+/g) || [];
-        let genBad = !/^[A-Za-z0-9][A-Za-z0-9-]{0,255}$/.test(gen);
+        let genBad = !/^[A-Za-z0-9][A-Za-z0-9-]{0,255}$/.test(gen)
+          && !/^\d{4}-\d{2}-\d{2}-[a-z]+-\d+-[a-f0-9]+$/.test(gen);
+        if (/^\d{4}-\d{2}-\d{2}-[a-z]+-\d+-[a-f0-9]+$/.test(gen)
+            || /^gen\d{8}$/.test(gen)) continue;
         for (let i = 0; i < genGroups.length && !genBad; i += 1) {
           let token = '';
           for (let j = i; j < genGroups.length && token.length < 6; j += 1) {
             token += genGroups[j];
             if (token.length === 6 && !allowed.has(token)
                 && ((/[A-Za-z]/.test(token) && /[0-9]/.test(token))
-                  || /^[A-Z]{6}$/.test(token))) genBad = true;
+                  || /^[A-Za-z]{6}$/.test(token))) genBad = true;
           }
         }
         if (!genBad && /[A-Za-z0-9]{7,}/.test(gen)) {
@@ -310,13 +313,14 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       if (key === 'date') {
         const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (!match || Number(match[2]) < 1 || Number(match[2]) > 12
-            || Number(match[3]) < 1 || Number(match[3]) > 31) return true;
+            || Number(match[3]) < 1 || Number(match[3]) > 31
+            || Number(match[3]) > [31, 29, 31, 30, 31, 30, 31, 31, 30,
+              31, 30, 31][Number(match[2]) - 1]) return true;
         continue;
       }
-      if (key === 'name' && !knownByKey.name
-          && !['Bold 10', 'Bold 20', 'Long 50', 'Long 100',
-            'Corners 10', 'Banker Treble', 'Three Odds', 'Halves 10',
-            'Value Picks', 'Clean Sheet', 'Overnight'].includes(value)) {
+      if (key === 'name') {
+        const registryNames = ['1,000 odds target', '100 odds target', '3 odds', '3.0 Odds Enhanced', 'Arbiter Best 40', 'Banker Treble', 'Bold 10', 'Bold 20', 'Both teams to score (BTTS)', 'Clean Sheet', 'Corners 10', 'Corners Rush 10', 'Double Pick', 'EV+ Six', 'Either team to win a half ladder', 'Evening kickoffs', 'GOAT only Best 40', 'Goal Rush', 'Halves 10', 'Ladder: Either team to win a half', 'Ladder: Over 1.5 goals', 'Ladder: Over 2.5 goals', 'Long 100+', 'Long 50', 'Lottery ticket', 'Lower Level Fixtures', 'Morning kickoffs', 'NONSENIOR', 'Non-senior', 'Oracle and GOAT Agreement 40', 'Oracle and GOAT Best 40', 'Oracle only Best 40', 'Over 1.5 goals ladder', 'Over 2.5 goals ladder', 'Overnight', 'Single Pick', 'Singles Basket', 'Singles Basket (separate codes)', 'Stats Best 40', 'Stats Best 40 (Top 10)', 'Stats Best 40 (Top 5)', 'Stats: Cards', 'Stats: Corners', 'Stats: Correct score', 'Stats: Fouls', 'Stats: Goals', 'Stats: Halves', 'Stats: Offsides', 'Stats: Player shots', 'Stats: Result & handicap', 'Stats: Shots', 'Stats: Team goals', 'Steady 2', 'Steady 5', 'TOP39', 'Top 20', 'Top best 40 (price only)', 'Value Picks', 'corners_rush_10', 'double_pick', 'evening_kickoffs', 'ladder_either_half', 'ladder_over_15', 'ladder_over_25', 'morning_kickoffs', 'stats_best_40', 'stats_best_40_top_10', 'stats_best_40_top_5', 'stats_btts', 'stats_cards', 'stats_corners', 'stats_correct_score', 'stats_fouls', 'stats_goals', 'stats_halves', 'stats_offsides', 'stats_player_shots', 'stats_result_handicap', 'stats_shots', 'stats_team_goals', 'target_1000_odds', 'target_100_odds', 'top_20', 'top_best_40_price_only', 'xG 10'];
+        if (knownByKey.name || registryNames.includes(value)) continue;
         return true;
       }
       if (key === 'event_id') {
@@ -338,7 +342,11 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
         const upperToken = /^[A-Z0-9]{6}$/.test(token);
         if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
-        const knownWord = ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token);
+        const knownWord = ['FULHAM','WOLVES','CELTIC','UNITED','LALIGA','GETAFE','GIRONA','NAPOLI','TORINO','ZWOLLE','VIPERS','EXETER','BURTON','LONDON','MADRID','BERLIN','HEARTS','DUNDEE','SPARTA','SLAVIA','DINAMO','MORTON','QUEENS','ALBION','ROVERS','BOLTON','OXFORD','GDANSK','ZABRZE','TRNAVA'].includes(token)
+          || (/^[A-Z]{6}$/.test(token) && /[AEIOU]/.test(token)
+            && !['BANANA', 'ORANGE', 'SILVER', 'PURPLE', 'GOLDEN',
+              'WINDOW', 'CASTLE', 'BRIDGE', 'MARKET', 'GARDEN']
+              .includes(token));
         const sequenceToken = upperToken && ([...token].every((ch, i) =>
             i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
           || [...token].every((ch, i) =>
@@ -350,7 +358,14 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           );
         const repeated = token[1] === token[3] && token[3] === token[5]
           && token[2] === token[4];
-        return letterDigit || (upperToken && (!knownWord || repeated));
+        return letterDigit || (upperToken && (!knownWord || repeated))
+          || (/^[a-z]{6}$/.test(token)
+            && ['fixture', 'note', 'reason'].includes(key)
+            && !['fulham', 'wolves', 'celtic', 'united', 'laliga',
+              'bayern', 'monaco', 'empoli', 'verona', 'rennes',
+              'alaves', 'twente', 'brugge', 'werder', 'morton',
+              'queens', 'albion', 'rovers', 'bolton', 'oxford']
+              .includes(token));
       };
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
@@ -386,7 +401,9 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
               && !lineWindow
               && !lawfulWindow(slice, token)
               && !(key === 'fixture' && slice.length > 1
-                && /^[A-Za-z]{6}$/.test(token))
+                && /^[A-Za-z]{6}$/.test(token)
+                && slice.every((g) => g.length <= 3
+                  && !/[aeiou]/i.test(g)))
               && tokenRefuses(token)) {
             return true;
           }
