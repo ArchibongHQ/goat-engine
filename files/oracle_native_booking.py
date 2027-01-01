@@ -356,17 +356,24 @@ def _checked_legs(entry):
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
         leg = journal_leg(raw)
-        if "player" in leg["market"].lower():
+        raw_story = str(raw.get("story") or "").upper() \
+            if type(raw) is dict else ""
+        if raw_story == "PLAYER_SHOTS" \
+                or "player" in leg["market"].lower():
             raise ValueError(
                 "player shots census-only named exception; "
                 "never booked under any category")
-        story = raw.get("story") if type(raw) is dict else None
         kind_story = {"STATS_CARDS": "CARDS",
                       "STATS_FOULS": "FOULS",
                       "STATS_OFFSIDES": "OFFSIDES"}.get(
                           entry.get("category"))
-        basis_story = story if story in (
-            "CARDS", "FOULS", "OFFSIDES") else kind_story
+        market_story = None
+        for name in ("CARDS", "FOULS", "OFFSIDES"):
+            if name.lower().rstrip("s") in leg["market"].lower():
+                market_story = name
+        basis_story = raw_story if raw_story in (
+            "CARDS", "FOULS", "OFFSIDES") else (
+                market_story or kind_story)
         if basis_story and not _basis_ok(raw, basis_story):
             raise ValueError(
                 "pricing basis not proven first for %s; held, "
@@ -460,25 +467,48 @@ def _bounded_int(value, low, high):
     return value if low <= value <= high else None
 
 
-def _safe_census(value):
+_NATIVE_ROW = {
+    "STATS_BEST": 1, "STATS_BEST_TOP5": 2, "STATS_BEST_TOP10": 3,
+    "STATS_GOALS": 4, "STATS_BTTS": 5, "STATS_TEAM_GOALS": 6,
+    "STATS_RESULT_HANDICAP": 7, "STATS_HALVES": 8,
+    "STATS_CORRECT_SCORE": 9, "STATS_CORNERS": 10,
+    "STATS_CARDS": 11, "STATS_SHOTS": 12, "STATS_FOULS": 13,
+    "STATS_OFFSIDES": 14, "STATS_PLAYER_SHOTS": 15,
+    "LADDER_OVER15": 16, "LADDER_OVER25": 17, "LADDER_WEH": 18,
+    "STATS_TOP20": 19, "STATS_ODDS100": 20,
+    "STATS_ODDS1000": 21, "MORNING_KO": 22, "EVENING_KO": 23,
+    "NONSENIOR": 24, "TOP39_PRICE_ONLY": 25}
+
+
+def _safe_census(value, known=None):
     if type(value) is not dict:
         return None
+    bookable = _bounded_int(value.get("bookable"), 0, 100000)
+    if known in NAMED_EXCEPTION:
+        bookable = 0
     return {
         "selected": _bounded_int(value.get("selected"), 0, 100000),
-        "bookable": _bounded_int(value.get("bookable"), 0, 100000),
+        "bookable": bookable,
     }
 
 
 def _derived_name(entry, known):
-    """Row name derived in the resolver. Only the exact
-    generated shortfall shape for the two target rows is
-    accepted from the entry; every other name is canonical."""
     name = entry.get("name")
     if known in ("STATS_ODDS100", "STATS_ODDS1000") \
-            and type(name) is str and re.fullmatch(
-                r"\d+\.\d{2} odds achieved \(target "
-                r"(100|1000), shortfall \d+\.\d{2}\)", name):
-        return name
+            and type(name) is str:
+        match = re.fullmatch(
+            r"(\d+\.\d{2}) odds achieved \(target "
+            r"(100|1000), shortfall (\d+\.\d{2})\)", name)
+        target = 100 if known == "STATS_ODDS100" else 1000
+        achieved = _bounded_num(
+            entry.get("achieved_odds"), 0.0, 100000000.0)
+        if match and int(match.group(2)) == target \
+                and achieved is not None \
+                and abs(float(match.group(1)) - achieved) < 0.01 \
+                and abs(float(match.group(3))
+                        - (target - achieved)) < 0.01 \
+                and achieved < target:
+            return name
     return DISPLAY.get(known)
 
 
@@ -505,12 +535,12 @@ def _row(entry, state, reason, legs=None, code=None,
         "category": known,
         "name": _derived_name(entry, known),
         "primary_state": _derived_primary(entry, known, state),
-        "native_row": _bounded_int(entry.get("native_row"), 1, 25),
-        "board_position": _bounded_int(
-            entry.get("board_position"), 1, 63),
-        "census": _safe_census(entry.get("census")),
-        "target_odds": _bounded_num(
-            entry.get("target_odds"), 1.0, 100000.0),
+        "native_row": _NATIVE_ROW.get(known),
+        "board_position": (12 + _NATIVE_ROW[known]
+                           if known in _NATIVE_ROW else None),
+        "census": _safe_census(entry.get("census"), known),
+        "target_odds": {"STATS_ODDS100": 100,
+                        "STATS_ODDS1000": 1000}.get(known),
         "achieved_odds": _bounded_num(
             entry.get("achieved_odds"), 0.0, 100000000.0),
         "combined_odds": _bounded_num(
@@ -568,6 +598,7 @@ def _reload_check(kind, legs, code, reload_legs):
         if live and live["odds"] != leg["odds"]:
             drift.append({
                 "eventId": leg["eventId"],
+                "identity": list(_identity(leg)),
                 "analysed_odds": leg["odds"],
                 "reload_odds": live["odds"],
             })
@@ -781,15 +812,23 @@ def resolve_native_booking(entries, journal, reload_legs=None,
         if drift and kind in ("STATS_ODDS100", "STATS_ODDS1000"):
             # Name and achieved odds regenerate from bound
             # reload prices, never the analysed figure.
-            bound = {leg["eventId"]: leg["odds"] for leg in legs}
+            bound = {_identity(leg): leg["odds"] for leg in legs}
             for item in drift:
-                bound[item["eventId"]] = item["reload_odds"]
+                key = tuple(item.get("identity") or [])
+                if key in bound:
+                    bound[key] = item["reload_odds"]
             combined = 1.0
             for odds in bound.values():
                 combined *= odds
             target = 100 if kind == "STATS_ODDS100" else 1000
             row["combined_odds"] = round(combined, 2)
             row["achieved_odds"] = round(combined, 2)
+            row["implied_probability"] = round(
+                1.0 / combined, 6) if combined else None
+            joint = row.get("joint_probability")
+            row["expected_value"] = (
+                round(joint * combined - 1.0, 6)
+                if isinstance(joint, (int, float)) else None)
             row["target_odds"] = target
             if combined < target:
                 row["name"] = (

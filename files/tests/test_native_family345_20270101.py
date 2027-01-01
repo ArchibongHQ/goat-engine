@@ -156,7 +156,8 @@ class Specials(unittest.TestCase):
         proven = leg(
             "c2", story="CARDS", market="Cards", outcome="Over 3.5",
             specifier="total=3.5",
-            pricing_basis={"proven": True, "sample_home": 12,
+            pricing_basis={"proven": True, "story": "CARDS",
+                           "eventId": "c2", "sample_home": 12,
                            "sample_away": 11, "rate_home": 2.1,
                            "rate_away": 1.9,
                            "opponent_adjusted": True,
