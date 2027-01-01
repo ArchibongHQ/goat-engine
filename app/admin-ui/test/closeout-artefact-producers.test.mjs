@@ -508,3 +508,36 @@ test('nested forbidden identity earns no featured receipt', () => {
     assert.equal(produced.ok, false, JSON.stringify(meta));
   }
 });
+
+test('type, status, category identity and hostile rows refuse', () => {
+  const featuredRow = (patch) => ({
+    ...board, slips: [], board51: [],
+    featured12: { slips: [
+      { key: 'single_pick', status: 'BOOKED', code: 'ABC123', ...patch },
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+        code: null },
+    ] },
+  });
+  const reloadRow = [{
+    category: 'featured12:single_pick', code: 'ABC123',
+    generation_id: 'g1', booking_reload_exact: true,
+  }];
+  for (const patch of [{ type: 'feeling_lucky' }, { type: 'slot12' },
+    { type: 'slot12_pending_category' }, { status: 'feeling_lucky' },
+    { meta: { channel: 'fee1ing lucky' } },
+    { meta: { a: 'feel', b: 'ing lucky' } }]) {
+    assert.equal(produceBookingReceipts(featuredRow(patch), reloadRow).ok,
+      false, JSON.stringify(patch));
+  }
+  const adopted = { ...board,
+    slips: [{ category: 'fee1ing_lucky', code: 'ABC123' }],
+    board51: [], featured12: { slips: [] } };
+  assert.equal(produceBookingReceipts(adopted, [{
+    category: 'fee1ing_lucky', code: 'ABC123', generation_id: 'g1',
+    booking_reload_exact: true }]).ok, false);
+  const hostile = { ...board };
+  Object.defineProperty(hostile, 'slips',
+    { get() { throw new Error('boom'); } });
+  assert.doesNotThrow(() => produceBookingReceipts(hostile, reload));
+  assert.equal(produceBookingReceipts(hostile, reload).ok, false);
+});

@@ -44,29 +44,74 @@ const foldConfusables = (v) => typeof v === 'string'
       (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
-const FORBIDDEN_IDENTITY =
-  /f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp|sl[0o]t(?:12|[1i]2)|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n/;
+const identityVariants = (text) => {
+  const base = foldConfusables(text).toLowerCase()
+    .replace(/\btwelve\b/g, '12').replace(/\bxii\b/g, '12')
+    .replace(/[^a-z0-9@$!]/g, '');
+  const common = (t) => t.replace(/@/g, 'a').replace(/\$/g, 's')
+    .replace(/!/g, 'i').replace(/5/g, 's').replace(/7/g, 't')
+    .replace(/9/g, 'g').replace(/8/g, 'b').replace(/4/g, 'a')
+    .replace(/3/g, 'e').replace(/0/g, 'o')
+    .replace(/ph/g, 'f').replace(/vv/g, 'w').replace(/rn/g, 'm')
+    .replace(/cl/g, 'd').replace(/(.)\1+/g, '$1');
+  return [base.replace(/1/g, 'i'), base.replace(/1/g, 'l'),
+    base.replace(/l/g, '1'), base.replace(/z/g, '2')]
+    .map(common);
+};
+const FORBIDDEN_TARGETS = ['feling', 'whatsap', 'slot12',
+  'externaldispatch', 'namedexception'];
 const forbiddenIdentity = (row) => {
   try {
-    const probe = { ...row, key: undefined, category: undefined,
-      name: undefined, status: undefined, type: undefined,
-      shortfall_reason: undefined, shortfallReason: undefined,
-      code: undefined, booking_code: undefined, loadUrl: undefined,
-      load_url: undefined, link: undefined, href: undefined,
-      url: undefined, shareCode: undefined, share_code: undefined,
-      legs: Array.isArray(row?.legs)
-        ? row.legs.map((l) => l && typeof l === 'object'
-          ? { ...l, fixture: undefined, market: undefined,
-            outcome: undefined, selection: undefined,
-            specifier: undefined }
-          : l)
-        : row?.legs };
-    const folded = foldConfusables(JSON.stringify(probe));
-    if (/[^\x00-\x7f]/.test(folded)) return true;
-    return FORBIDDEN_IDENTITY.test(
-      folded.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    if (!row || typeof row !== 'object') return true;
+    for (const [k, v] of Object.entries(row)) {
+      if (k !== 'legs' && k !== 'booking_codes' && k !== 'guidance'
+        && v && typeof v === 'object') return true;
+    }
+    if (Array.isArray(row.legs)) {
+      for (const leg of row.legs) {
+        if (leg && typeof leg === 'object') {
+          for (const [k, v] of Object.entries(leg)) {
+            if (!['sharp_record', 'oracle_pick', 'goat_pick', 'arbiter_scores',
+              'goal_verifier', 'sharp_market_odds'].includes(k)
+              && v && typeof v === 'object') {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    const skipTop = new Set(['key', 'category', 'name', 'status',
+      'type', 'shortfall_reason', 'shortfallReason', 'code',
+      'booking_code', 'loadUrl', 'load_url', 'link', 'href', 'url',
+      'shareCode', 'share_code']);
+    const skipFree = new Set(['shortfall_reason', 'shortfallReason',
+      'fixture', 'market', 'outcome', 'selection', 'specifier']);
+    const values = [];
+    const walk = (v, depth, top) => {
+      if (depth > 20) { values.push('feeling'); return; }
+      if (typeof v === 'string' || typeof v === 'number') {
+        values.push(String(v)); return;
+      }
+      if (Array.isArray(v)) { v.forEach((x) => walk(x, depth + 1, false)); return; }
+      if (v && typeof v === 'object') {
+        for (const [k, x] of Object.entries(v)) {
+          if (skipFree.has(k)) continue;
+          if (top && skipTop.has(k)) continue;
+          walk(x, depth + 1, false);
+        }
+      }
+    };
+    walk(row, 0, true);
+    const joined = values.join(' ');
+    if (joined.length > 20000) return true;
+    if (/[^\x00-\x7f]/.test(foldConfusables(joined))) return true;
+    return identityVariants(joined).some(
+      (v) => FORBIDDEN_TARGETS.some((t) => v.includes(t)));
   } catch { return true; }
 };
+const forbiddenText = (text) => typeof text === 'string'
+  && identityVariants(text).some(
+    (v) => FORBIDDEN_TARGETS.some((t) => v.includes(t)));
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -227,6 +272,10 @@ const FEATURED12_KEYS = new Set([
   'slot12_pending_category',
 ]);
 function bookedPopulation(board) {
+  try { return bookedPopulationInner(board); }
+  catch { return 'booking_receipts_board_row_malformed'; }
+}
+function bookedPopulationInner(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
     ? featured : obj(featured)?.slips;
@@ -234,12 +283,17 @@ function bookedPopulation(board) {
   if (!containers.every((container) => Array.isArray(container))) {
     return 'booking_receipts_board_surface_missing';
   }
+  if (containers.some((container) => container.length > 256)) {
+    return 'booking_receipts_board_row_malformed';
+  }
   const rows = [
     ...containers.slice(0, 2).flatMap((container) => container.map((row) => {
       const r = obj(row);
       const cat = typeof r?.category === 'string'
         ? r.category.toLowerCase().replace(/[^a-z0-9]+/g, '_') : '';
-      const forged = cat.includes('feeling_lucky')
+      const forged = forbiddenText(r?.category)
+        || forbiddenText(r?.status)
+        || cat.includes('feeling_lucky')
         || cat.includes('feelinglucky')
         || cat.includes('slot12_pending_category')
         || cat.includes('slot_12_pending_category')
@@ -296,9 +350,16 @@ function bookedPopulation(board) {
         || (canon(r?.section) && canon(r?.section) !== 'featured12')
         || (r?.slot !== undefined && r?.slot !== null
           && r?.slot !== registrySlot)
-        || ['external_dispatch', 'named_exception', 'whatsapp'].some(
-          (w) => canon(r?.type).includes(w)
-            && !(key === 'slot12_pending_category' && w === 'named_exception'))
+        || (() => { const t = r?.type;
+            const expected = { single_pick: 'single',
+              singles_basket: 'individual_codes',
+              slot12_pending_category: 'named_exception' }[key]
+              || 'accumulator';
+            return t !== undefined && t !== null && t !== ''
+              && t !== expected; })()
+        || (r?.status !== undefined && r?.status !== null
+          && !['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE',
+            'NAMED_EXCEPTION'].includes(r.status))
         || (canon(r?.name).includes('featured_slot_12')
           && key !== 'slot12_pending_category')
         || ['whatsapp', 'external_dispatch', 'named_exception'].some(

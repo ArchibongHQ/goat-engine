@@ -747,27 +747,72 @@ export const FEATURED12_DEFS = Object.freeze([
 // identity fields bound elsewhere are excluded from the scan;
 // any remaining unlisted-script letter in the identity region
 // also refuses, because honest identity fields are ASCII.
-const FORBIDDEN_IDENTITY =
-  /f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp|sl[0o]t(?:12|[1i]2)|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n/;
+const identityVariants = (text) => {
+  const base = foldConfusables(text).toLowerCase()
+    .replace(/\btwelve\b/g, '12').replace(/\bxii\b/g, '12')
+    .replace(/[^a-z0-9@$!]/g, '');
+  const common = (t) => t.replace(/@/g, 'a').replace(/\$/g, 's')
+    .replace(/!/g, 'i').replace(/5/g, 's').replace(/7/g, 't')
+    .replace(/9/g, 'g').replace(/8/g, 'b').replace(/4/g, 'a')
+    .replace(/3/g, 'e').replace(/0/g, 'o')
+    .replace(/ph/g, 'f').replace(/vv/g, 'w').replace(/rn/g, 'm')
+    .replace(/cl/g, 'd').replace(/(.)\1+/g, '$1');
+  return [base.replace(/1/g, 'i'), base.replace(/1/g, 'l'),
+    base.replace(/l/g, '1'), base.replace(/z/g, '2')]
+    .map(common);
+};
+const FORBIDDEN_TARGETS = ['feling', 'whatsap', 'slot12',
+  'externaldispatch', 'namedexception'];
 const forbiddenIdentity = (slip) => {
   try {
-    const probe = { ...slip, key: undefined, category: undefined,
-      name: undefined, status: undefined, type: undefined,
-      shortfall_reason: undefined, shortfallReason: undefined,
-      code: undefined, booking_code: undefined, loadUrl: undefined,
-      load_url: undefined, link: undefined, href: undefined,
-      url: undefined, shareCode: undefined, share_code: undefined,
-      legs: Array.isArray(slip?.legs)
-        ? slip.legs.map((l) => l && typeof l === 'object'
-          ? { ...l, fixture: undefined, market: undefined,
-            outcome: undefined, selection: undefined,
-            specifier: undefined }
-          : l)
-        : slip?.legs };
-    const folded = foldConfusables(JSON.stringify(probe));
-    if (/[^\x00-\x7f]/.test(folded)) return true;
-    return FORBIDDEN_IDENTITY.test(
-      folded.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    if (!slip || typeof slip !== 'object') return true;
+    // A nested object outside legs, or inside a leg outside the
+    // sharp record, is not honest row shape and refuses outright,
+    // whatever identity spelling it carries.
+    for (const [k, v] of Object.entries(slip)) {
+      if (k !== 'legs' && k !== 'booking_codes' && k !== 'guidance'
+        && v && typeof v === 'object') return true;
+    }
+    if (Array.isArray(slip.legs)) {
+      for (const leg of slip.legs) {
+        if (leg && typeof leg === 'object') {
+          for (const [k, v] of Object.entries(leg)) {
+            if (!['sharp_record', 'oracle_pick', 'goat_pick', 'arbiter_scores',
+              'goal_verifier', 'sharp_market_odds'].includes(k)
+              && v && typeof v === 'object') {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    const skipTop = new Set(['key', 'category', 'name', 'status',
+      'type', 'shortfall_reason', 'shortfallReason', 'code',
+      'booking_code', 'loadUrl', 'load_url', 'link', 'href', 'url',
+      'shareCode', 'share_code']);
+    const skipFree = new Set(['shortfall_reason', 'shortfallReason',
+      'fixture', 'market', 'outcome', 'selection', 'specifier']);
+    const values = [];
+    const walk = (v, depth, top) => {
+      if (depth > 20) { values.push('feeling'); return; }
+      if (typeof v === 'string' || typeof v === 'number') {
+        values.push(String(v)); return;
+      }
+      if (Array.isArray(v)) { v.forEach((x) => walk(x, depth + 1, false)); return; }
+      if (v && typeof v === 'object') {
+        for (const [k, x] of Object.entries(v)) {
+          if (skipFree.has(k)) continue;
+          if (top && skipTop.has(k)) continue;
+          walk(x, depth + 1, false);
+        }
+      }
+    };
+    walk(slip, 0, true);
+    const joined = values.join(' ');
+    if (joined.length > 20000) return true;
+    if (/[^\x00-\x7f]/.test(foldConfusables(joined))) return true;
+    return identityVariants(joined).some(
+      (v) => FORBIDDEN_TARGETS.some((t) => v.includes(t)));
   } catch { return true; }
 };
 const FEATURED_STATUSES = new Set(
@@ -821,9 +866,29 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
                 .includes(joined.toLowerCase())) return true;
             if (total > 6) break; } }
         return false; })();
+  const fillerSplit = (() => {
+    if (!tf) return false;
+    if (/%2e/i.test(tf)
+      || /\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/i.test(tf)) return true;
+    const toks = tf.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+      .filter((w) => !['fans', 'market', 'and', 'the', 'legs',
+        'leg', 'slip', 'slips'].includes(w));
+    for (let i = 0; i < toks.length; i++) {
+      let joined = '';
+      for (let j = i; j < toks.length; j++) {
+        joined += toks[j];
+        if (joined.length === 6 && j > i
+          && !['drawno', 'homeor', 'ordraw', 'alahli', 'alert1'].includes(joined)) {
+          return true;
+        }
+        if (joined.length > 6) break;
+      }
+    }
+    return false;
+  })();
   const unlisted = t && t.split(/[^\p{L}\p{N}]+/u)
     .some((w) => w.length === 6 && /[^\x00-\x7f]/.test(w));
-  return t && !unlisted && !codeShaped(tf) && !lowerCode
+  return t && !unlisted && !fillerSplit && !codeShaped(tf) && !lowerCode
     ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
@@ -839,6 +904,31 @@ function cleanFeaturedLeg(leg) {
   const odds = boundNum(readField(leg, 'bookie_odds')
     ?? readField(leg, 'odds'));
   if (!fixture || !market || !(odds > 1)) return null;
+  const exemptMarket = /^(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(market)
+    || ['Draw No Bet', 'Home or Draw'].includes(market);
+  const exemptOutcome = outcome && (['Draw No Bet', 'Home or Draw',
+    'Draw or Away'].includes(outcome)
+    || /^(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(outcome));
+  const combined = [fixture, exemptMarket ? '' : market,
+    exemptOutcome ? '' : (outcome || '')].join(' ');
+  const legToks = foldConfusables(combined).toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+  const honestWords = new Set(['over', 'under', 'yes', 'draw', 'home',
+    'away', 'both', 'halves', 'team', 'totals', 'double', 'chance',
+    'winner', 'match', 'goals', 'score', 'clean', 'sheet', 'half',
+    'first', 'second', 'result', 'handicap', 'corners', 'cards']);
+  for (let i = 0; i < legToks.length; i++) {
+    let joined = '';
+    for (let j = i; j < legToks.length; j++) {
+      joined += legToks[j];
+      if (joined.length === 6 && j > i
+        && !legToks.slice(i, j + 1).some((w) => honestWords.has(w))
+        && !['drawno', 'homeor', 'ordraw', 'alahli'].includes(joined)) {
+        return null;
+      }
+      if (joined.length > 6) break;
+    }
+  }
   const specifier = readField(leg, 'specifier');
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
@@ -879,8 +969,13 @@ export function cleanFeatured12(raw) {
           !== 'featured12')
       || (slotClaim !== undefined && slotClaim !== null
         && slotClaim !== identity.slot)
-      || ['external_dispatch', 'named_exception', 'whatsapp'].some(
-        (w) => canonFeaturedIdentity(readField(slip, 'type')).includes(w))
+      || (() => { const t = readField(slip, 'type');
+          const expected = { single_pick: 'single',
+            singles_basket: 'individual_codes',
+            slot12_pending_category: 'named_exception' }[key]
+            || 'accumulator';
+          return t !== undefined && t !== null && t !== ''
+            && t !== expected; })()
       || (canonFeaturedIdentity(readField(slip, 'name'))
           .includes('featured_slot_12')
         && key !== 'slot12_pending_category');

@@ -82,38 +82,62 @@ _FREE_TEXT_KEYS={"shortfall_reason","shortfallReason","fixture","market",
 _TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
  "booking_code","loadUrl","load_url","link","href","url","shareCode",
  "share_code"}
-_FORBIDDEN_IDENTITY={
- "feeling":re.compile(r"f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp"
-   r"|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch"),
- "named":re.compile(r"sl[0o]t(?:12|[1i]2)"
-   r"|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n")}
 def _identity_region_strings(v,depth=0,top=True):
-    """Strings in the identity region, free text excluded."""
-    if depth>20: return ["feeling_lucky"]
+    """Values in the identity region, free text excluded."""
+    if depth>20: return ["feeling"]
     if isinstance(v,str): return [v]
+    if isinstance(v,(int,float)) and not isinstance(v,bool):
+        return [str(v)]
     if isinstance(v,dict):
         out=[]
         for k,x in v.items():
             if k in _FREE_TEXT_KEYS: continue
             if top and k in _TOP_IDENTITY_KEYS: continue
-            out.append(str(k)); out+=_identity_region_strings(x,depth+1,False)
+            out+=_identity_region_strings(x,depth+1,False)
         return out
     if isinstance(v,(list,tuple)):
         return [s for x in v for s in _identity_region_strings(x,depth+1,False)]
     return []
+def _identity_variants(text):
+    base=re.sub(r"\btwelve\b","12",_fold_confusables(text).lower())
+    base=re.sub(r"\bxii\b","12",base)
+    base=re.sub(r"[^a-z0-9@$!]","",base)
+    def common(t):
+        for a,b in (("@","a"),("$","s"),("!","i"),("5","s"),("7","t"),
+                    ("9","g"),("8","b"),("4","a"),("3","e"),("0","o"),
+                    ("ph","f"),("vv","w"),("rn","m"),("cl","d")):
+            t=t.replace(a,b)
+        return re.sub(r"(.)\1+",r"\1",t)
+    return [common(base.replace("1","i")),common(base.replace("1","l")),
+            common(base.replace("l","1")),common(base.replace("z","2"))]
 def _forbidden_identity(slip,kind="feeling"):
     """True for a nested forbidden identity claim, any spelling.
 
     Same canonicalisation as the served and client surfaces:
-    confusable and accent fold, compact form, leet-aware
-    patterns. An unlisted-script letter in the identity region
-    also refuses, because honest identity fields are ASCII.
+    confusable and accent fold, values-only compact form, leet
+    and lookalike variants. A nested object outside legs, or
+    inside a leg outside the sharp record, is not honest row
+    shape and refuses outright. An unlisted-script letter in
+    the identity region also refuses.
     """
     if not isinstance(slip,dict): return False
-    folded=_fold_confusables(" ".join(_identity_region_strings(slip)))
-    if any(ord(c)>127 for c in folded): return True
-    compact=re.sub(r"[^a-z0-9]","",folded.lower())
-    return bool(_FORBIDDEN_IDENTITY[kind].search(compact))
+    for k,v in slip.items():
+        if k not in ("legs","booking_codes","guidance") and isinstance(v,(dict,list,tuple)): return True
+    legs=slip.get("legs")
+    if isinstance(legs,list):
+        for leg in legs:
+            if isinstance(leg,dict):
+                for k,v in leg.items():
+                    if k not in ("sharp_record","oracle_pick","goat_pick","arbiter_scores","goal_verifier","sharp_market_odds") and isinstance(v,(dict,list,tuple)):
+                        return True
+    joined=" ".join(_identity_region_strings(slip))
+    if len(joined)>20000: return True
+    if any(ord(c)>127 for c in _fold_confusables(joined)): return True
+    targets=("feling","whatsap") if kind=="feeling" else \
+        ("slot12","externaldispatch","namedexception")
+    if kind=="feeling":
+        targets=targets+("externaldispatch",)
+    return any(t in v for v in _identity_variants(joined) for t in targets)
 
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
@@ -162,6 +186,8 @@ def _identity_conflict(slip):
     if section and section!="featured12": return True
     slot=slip.get("slot")
     if slot is not None and slot!=SLOT[key]: return True
+    typ=slip.get("type")
+    if typ is not None and typ!="" and typ!=SPEC[key][2]: return True
     name=_canon_identity(slip.get("name"))
     if name and name!=_canon_identity(SPEC[key][1]):
         return True
@@ -215,6 +241,18 @@ def _code_shaped_text(v):
     t=_fold_confusables(v.strip())
     if re.search(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/\S*)?",t,re.I):
         return True
+    if re.search(r"%2e|\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b",t,re.I):
+        return True
+    ftoks=[w for w in re.split(r"[^a-z0-9]+",t.lower()) if w and w not in
+           ("fans","market","and","the","legs","leg","slip","slips")]
+    for i in range(len(ftoks)):
+        joined=""
+        for j in range(i,len(ftoks)):
+            joined+=ftoks[j]
+            if len(joined)==6 and j>i and joined not in (
+                    "drawno","homeor","ordraw","alahli","alert1"):
+                return True
+            if len(joined)>6: break
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])",t):
         # Six character token with a digit, or beside code wording.
         for tok in re.findall(r"[A-Za-z0-9]{6}",t):
@@ -793,9 +831,29 @@ def render_featured12_html(board):
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
         for leg in [x for x in legs if isinstance(x,dict)] if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []:
+            _fx=str(leg.get("fixture") or ""); _mk=str(leg.get("market") or "")
+            _exempt_mk=bool(re.fullmatch(r"(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?",_mk.strip())) or _mk.strip() in ("Draw No Bet","Home or Draw")
+            _oc=str(leg.get("outcome") or "")
+            _exempt_oc=_oc.strip() in ("Draw No Bet","Home or Draw","Draw or Away") or bool(re.fullmatch(r"(Over|Under) [0-9]+\.[0-9]( Yes| No)?",_oc.strip()))
+            _leg_toks=[w for w in re.split(r"[^a-z0-9]+",_fold_confusables(
+                _fx+" "+("" if _exempt_mk else _mk)+" "+("" if _exempt_oc else _oc)).lower()) if w]
+            _honest={"over","under","yes","draw","home","away","both",
+              "halves","team","totals","double","chance","winner","match",
+              "goals","score","clean","sheet","half","first","second",
+              "result","handicap","corners","cards"}
+            _leg_shaped=False
+            for _i in range(len(_leg_toks)):
+                _joined=""
+                for _j in range(_i,len(_leg_toks)):
+                    _joined+=_leg_toks[_j]
+                    if len(_joined)==6 and _j>_i and not any(
+                            w in _honest for w in _leg_toks[_i:_j+1]) \
+                            and _joined not in ("drawno","homeor","ordraw","alahli","alert1"):
+                        _leg_shaped=True
+                    if len(_joined)>6: break
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
-              _esc(leg.get("fixture") if not _code_shaped_text(str(leg.get("fixture") or "")) else ""),
-              _esc(leg.get("market") if not _code_shaped_text(str(leg.get("market") or "")) else ""),
+              _esc(_fx if not _leg_shaped and not _code_shaped_text(_fx) else ""),
+              _esc(_mk if not _leg_shaped and not _code_shaped_text(_mk) else ""),
               _esc(_f(leg.get("bookie_odds"))),_esc(_f(leg.get("devig_prob"))),
               _esc(_f(leg.get("model_prob"))),_esc(_f(leg.get("calibrated_ev"))),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at") if not _code_shaped_text(str(leg.get("sharp_captured_at") or "")) else "")))
         out.append('</tbody></table></article>')

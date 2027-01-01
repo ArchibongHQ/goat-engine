@@ -112,14 +112,16 @@ function featured12Cards(featured){
   const rawToks=v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if(rawToks.some(w=>w.length===6&&/[^\x00-\x7f]/.test(w)))return null;
   if(toks.some((w,i)=>w.length===6&&(/\d/.test(w)||(!honest.includes(w)&&(rawToks[i]===rawToks[i].toLowerCase()||rawToks[i]===rawToks[i].toUpperCase())))))return null;
-  for(let i=0;i<toks.length;i++){let j='';for(let k=i;k<toks.length;k++){j+=toks[k];if(j.length===6&&k>i&&!['drawno','homeor','ordraw','alahli'].includes(j))return null;if(j.length>6)break}}
+  if(/%2e/.test(t)||/\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b/.test(t))return null;
+  const ftoks=toks.filter(w=>!['fans','market','and','the','legs','leg','slip','slips'].includes(w));
+  for(let i=0;i<ftoks.length;i++){let j='';for(let k=i;k<ftoks.length;k++){j+=ftoks[k];if(j.length===6&&k>i&&!['drawno','homeor','ordraw','alahli','alert1'].includes(j))return null;if(j.length>6)break}}
   return v.trim()||null;
  };
  let slips=[];try{slips=(featured&&Array.isArray(featured.slips))?featured.slips:[]}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];
- for(let n=0;n<slips.length;n++){let s;try{s=slips[n]}catch{continue}
+ for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
   rows.push((()=>{
@@ -140,17 +142,25 @@ function featured12Cards(featured){
    if(s.type!==undefined&&s.type!==null&&s.type!=='')return unavailable;
    if(s.booking_code!==undefined&&s.booking_code!==null&&s.booking_code!==s.code)return unavailable;
    if(!['BOOKED','SHORT_SHIPPED','EMPTY','UNAVAILABLE'].includes(s.status))return unavailable;
-   // Identity scan over everything except free text and the
-   // code/link fields this renderer rebuilds or ignores, with
-   // confusables folded and separators removed, so a nested
-   // Feeling Lucky or slot 12 claim earns nothing.
-   const probe={...s,key:undefined,name:undefined,status:undefined,type:undefined,shortfallReason:undefined,shortfall_reason:undefined,code:undefined,booking_code:undefined,loadUrl:undefined,legs:Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?{...l,fixture:undefined,market:undefined,outcome:undefined,specifier:undefined}:l):s.legs};
-   const folded=fold(JSON.stringify(probe));
-   if(/[^\x00-\x7f]/.test(folded))return unavailable;
-   const compact=folded.replace(/[^a-z0-9]/g,'');
-   if(/f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp|sl[0o]t(?:12|[1i]2)|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n/.test(compact))return unavailable;
+   // Identity scan: a nested object outside legs, or inside a
+   // leg outside the sharp record, is not honest row shape and
+   // refuses outright. Remaining identity values are scanned in
+   // compact form with leet and lookalike folding, free text
+   // excluded, so split or respelled claims earn nothing.
+   for(const[k,v]of Object.entries(s))if(k!=='legs'&&k!=='booking_codes'&&k!=='guidance'&&v&&typeof v==='object')return unavailable;
+   if(Array.isArray(s.legs))for(const l of s.legs)if(l&&typeof l==='object')for(const[k,v]of Object.entries(l))if(!['sharp_record','oracle_pick','goat_pick','arbiter_scores','goal_verifier','sharp_market_odds'].includes(k)&&v&&typeof v==='object')return unavailable;
+   const skipTop=new Set(['key','name','status','type','shortfallReason','shortfall_reason','code','booking_code','loadUrl']);
+   const skipFree=new Set(['shortfallReason','shortfall_reason','fixture','market','outcome','selection','specifier']);
+   const values=[];const walk=(v,depth,top)=>{if(depth>20){values.push('feeling');return}if(typeof v==='string'||typeof v==='number'){values.push(String(v));return}if(Array.isArray(v)){v.forEach(x=>walk(x,depth+1,false));return}if(v&&typeof v==='object')for(const[k,x]of Object.entries(v)){if(skipFree.has(k))continue;if(top&&skipTop.has(k))continue;walk(x,depth+1,false)}};
+   walk(s,0,true);
+   const joined=values.join(' ');
+   if(joined.length>20000||/[^\x00-\x7f]/.test(fold(joined)))return unavailable;
+   const base=fold(joined).replace(/\btwelve\b/g,'12').replace(/\bxii\b/g,'12').replace(/[^a-z0-9@$!]/g,'');
+   const common=t=>t.replace(/@/g,'a').replace(/\$/g,'s').replace(/!/g,'i').replace(/5/g,'s').replace(/7/g,'t').replace(/9/g,'g').replace(/8/g,'b').replace(/4/g,'a').replace(/3/g,'e').replace(/0/g,'o').replace(/ph/g,'f').replace(/vv/g,'w').replace(/rn/g,'m').replace(/cl/g,'d').replace(/(.)\1+/g,'$1');
+   const variants=[base.replace(/1/g,'i'),base.replace(/1/g,'l'),base.replace(/l/g,'1'),base.replace(/z/g,'2')].map(common);
+   if(variants.some(v=>['feling','whatsap','slot12','externaldispatch','namedexception'].some(t=>v.includes(t))))return unavailable;
    const validCode=(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
-   const legRows=validCode&&Array.isArray(s.legs)?s.legs:[];
+   const legRows=validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[];
    const legs=legRows.map(l=>{
     if(!l||typeof l!=='object'||Array.isArray(l))return '';
     const fixture=safeText(l.fixture),market=safeText(l.market);
@@ -159,6 +169,11 @@ function featured12Cards(featured){
     if(!fixture||!market||!(Number.isFinite(l.odds)&&l.odds>1))return '';
     if(l.outcome!=null&&!outcome)return '';
     if(l.specifier!=null&&!specifier)return '';
+    const exemptM=/^(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(market)||['Draw No Bet','Home or Draw'].includes(market);
+    const exemptO=outcome&&(['Draw No Bet','Home or Draw','Draw or Away'].includes(outcome)||/^(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(outcome));
+    const legToks=fold([fixture,exemptM?'':market,exemptO?'':(outcome||'')].join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
+    const honestW=new Set(['over','under','yes','draw','home','away','both','halves','team','totals','double','chance','winner','match','goals','score','clean','sheet','half','first','second','result','handicap','corners','cards']);
+    for(let i=0;i<legToks.length;i++){let j='';for(let k=i;k<legToks.length;k++){j+=legToks[k];if(j.length===6&&k>i&&!legToks.slice(i,k+1).some(w=>honestW.has(w))&&!['drawno','homeor','ordraw','alahli'].includes(j))return '';if(j.length>6)break}}
     return '<li>'+esc(fixture)+' - '+esc(market)+(outcome?' '+esc(outcome):'')+(specifier?' '+esc(specifier):'')+' @ '+esc(l.odds)+'</li>';
    }).filter(Boolean);
    const reason=safeText(s.shortfallReason,true);

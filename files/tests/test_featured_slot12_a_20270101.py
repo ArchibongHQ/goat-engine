@@ -204,3 +204,34 @@ class NestedIdentityAndSplitCodes(unittest.TestCase):
             self.assertTrue(f._code_shaped_text(text), text)
         self.assertFalse(f._code_shaped_text(
             "Market closed before booking"))
+
+class LeetNeighboursAndTypeBinding(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_leet_split_and_type_identity_render_no_code(self):
+        for patch in ({"meta": {"channel": "fee1ing lucky"}},
+                      {"meta": {"channel": "whats@pp"}},
+                      {"meta": {"channel": "s10t12"}},
+                      {"meta": {"a": "feel", "b": "ing lucky"}},
+                      {"meta": {"slot": 12}},
+                      {"type": "slot12"},
+                      {"type": "slot12_pending_category"},
+                      {"type": "featured_slot_12"}):
+            html = f.render_featured12_html({"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, patch)
+    def test_filler_and_whole_leg_code_text(self):
+        for text in ("abc fans def", "abc market def",
+                     "a b c market d e f", "open evil . com today",
+                     "open evil%2ecom today"):
+            self.assertTrue(f._code_shaped_text(text), text)
+        slip = self._slip({})
+        slip["legs"] = [{**self.LEG, "fixture": "ABC", "market": "DEF"}]
+        html = f.render_featured12_html({"slips": [slip]})
+        self.assertNotIn("<td>ABC</td>", html)

@@ -669,3 +669,88 @@ test('client dedupes canonical rows and guards hostile featured', () => {
   hostileRows.length = 2;
   assert.doesNotThrow(() => fn({ slips: hostileRows }));
 });
+
+test('leet neighbours, split fields and type identity refuse', () => {
+  const claims = ['fee1ing lucky', 'feeiing lucky', 'feeeeling lucky',
+    'feelin9 lucky', 'pheeling lucky', 'whats@pp only', 'wh@tsapp only',
+    'whattsapp only', 'vvhatsapp', 'what5app', 'wha7sapp', 's10t12',
+    '510t12', 'slott12', 's1ot12', '5lot12', '$lot12', 'slotl2',
+    'slot1z', 'slot twelve', 'slot xii', 'externa1 dispatch',
+    'external disp@tch', 'external clispatch', 'n@med exception',
+    'named except!on', 'named exceptlon', 'narned exception'];
+  for (const claim of claims) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        meta: { channel: claim },
+        legs: [{ fixture: 'A v B', market: 'Over 1.5',
+          bookie_odds: 1.9 }] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, claim);
+    const html = clientCards([bookedRow({ meta: { channel: claim } })]);
+    assert.equal(html.includes('ABC123'), false, claim);
+  }
+  for (const meta of [{ a: 'feel', b: 'ing lucky' },
+    { a: 'whats', b: 'app only' }, { a: 'slot', b: 12 },
+    { a: 'external', b: 'dispatch' }, { a: 'named', b: 'exception' }]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        meta, legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(meta));
+    assert.equal(clientCards([bookedRow({ meta })]).includes('ABC123'),
+      false, JSON.stringify(meta));
+  }
+  for (const type of ['feeling_lucky', 'Feeling Lucky', 'slot12',
+    'slot12_pending_category', 'featured_slot_12']) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+        type, legs: [] }] });
+    assert.equal(featured.slips[0].code, null, type);
+  }
+  // Honest builder type for the row still serves.
+  const honest = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      type: 'accumulator',
+      legs: [{ fixture: 'A v B', market: 'Over 1.5',
+        bookie_odds: 1.9 }] }] });
+  assert.equal(honest.slips.find((x) => x.key === 'steady_5').code,
+    'ABC123');
+});
+
+test('filler split codes, spaced domains, whole leg refuse', () => {
+  for (const text of ['abc fans def', 'abc market def',
+    'a b c market d e f', 'open evil . com today',
+    'open evil%2ecom today']) {
+    const html = clientCards([bookedRow({ status: 'EMPTY', code: null,
+      legs: [], shortfallReason: text })]);
+    assert.equal(html.includes(text), false, text);
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY', shortfall_reason: text,
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, null, text);
+  }
+  for (const leg of [
+    { fixture: 'ABC', market: 'DEF', odds: 1.9 },
+    { fixture: 'abc', market: 'def', odds: 1.9 },
+    { fixture: 'AB', market: 'CDEF', odds: 1.9 },
+    { fixture: 'Bolton ABC', market: 'DEF Oxford', odds: 1.9 }]) {
+    const html = clientCards([bookedRow({ legs: [leg] })]);
+    assert.equal(html.includes(leg.fixture + ' - ' + leg.market),
+      false, leg.fixture);
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    assert.deepEqual(featured.slips.find((x) => x.key === 'steady_5')
+      .legs, [], leg.fixture);
+  }
+});
+
+test('client caps rows and legs', () => {
+  const many = Array.from({ length: 5000 }, (_, i) => (
+    { key: 'unknown_' + i, status: 'BOOKED', code: 'ABC123' }));
+  assert.ok(clientCards(many).length < 20000);
+  const legs = Array.from({ length: 5000 }, () => honestLeg);
+  const html = clientCards([bookedRow({ legs })]);
+  assert.ok((html.match(/<li>/g) || []).length <= 50);
+});
