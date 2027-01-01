@@ -2142,11 +2142,12 @@ def channel_kind(channel):
     Telegram chat ids, apart from bare kind names."""
     name = _fold_identity(channel).strip().lower()
     compact = re.sub(r"[^a-z]", "", name)
-    for kind in ("dashboard", "whatsapp", "telegram"):
-        if kind in compact:
-            return kind
-    if compact.startswith("main"):
-        return "main"
+    found = [(compact.find(kind), kind)
+             for kind in ("dashboard", "whatsapp", "telegram",
+                          "main")
+             if compact.find(kind) >= 0]
+    if found:
+        return min(found)[1]
     return "telegram"
 
 def expected_families(channel):
