@@ -225,6 +225,17 @@ class LegIdentityCanonicalTest(unittest.TestCase):
             basket_contract.leg_identity(
                 {"event_id": "e1", "market": "m",
                  "specifier": 2.5, "outcome": "over"}))
+    def test_specifier_underscore_and_exponent_stay_distinct(self):
+        base = {"event_id": "e1", "market": "m", "outcome": "over"}
+        self.assertNotEqual(
+            basket_contract.leg_identity({**base, "specifier": "2_5"}),
+            basket_contract.leg_identity({**base, "specifier": "25"}))
+        self.assertNotEqual(
+            basket_contract.leg_identity({**base, "specifier": "1e999"}),
+            basket_contract.leg_identity({**base, "specifier": "10e998"}))
+        self.assertNotEqual(
+            basket_contract.canonical_identity_tuple([None, "m", "", "o"]),
+            basket_contract.canonical_identity_tuple(["none", "m", "", "o"]))
 
 
 if __name__ == "__main__":

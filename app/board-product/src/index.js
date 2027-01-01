@@ -470,6 +470,28 @@ export function boundLegs(value) {
   return Number.isFinite(value) && value >= 0
     ? Math.min(Math.floor(value), MAX_SERVED_COUNT) : 0;
 }
+// Oracle slips_meta counts actual legs and an empty slip gets
+// no code. Placeholder entries are not legs, and no plain code
+// serves past the 50 leg cap on any surface.
+export function actualLegCount(row) {
+  const legs = readField(row, 'legs') ?? readField(row, 'leg_detail');
+  if (Array.isArray(legs)) {
+    if (legs.length < 1 || legs.length > 50) return 0;
+    const actual = legs.filter((leg) => {
+      if (Array.isArray(leg)) return leg.length >= 4
+        && leg.slice(0, 4).some((x) => typeof x === 'string' && x.trim());
+      if (!leg || typeof leg !== 'object') return false;
+      return ['event_id', 'eventId', 'fixture', 'game', 'market',
+        'market_name', 'marketName', 'outcome', 'selection']
+        .some((f) => { const v = readField(leg, f);
+          return typeof v === 'string' && v.trim().length > 0; });
+    });
+    return actual.length === legs.length ? actual.length : 0;
+  }
+  const count = Number.isInteger(legs) ? legs
+    : readField(row, 'leg_count') ?? readField(row, 'booked_legs');
+  return Number.isInteger(count) && count >= 1 && count <= 50 ? count : 0;
+}
 // Lane 4877: odds carry a named upper cap on every served
 // path. A 50 leg slip cannot honestly price past it, and the
 // cap keeps downstream stake and payout maths finite.
@@ -533,7 +555,7 @@ function servedLegIdentity(sub) {
   if (specifier) {
     const raw = specifier.split('=').pop().trim();
     const num = Number(raw);
-    if (raw !== '' && Number.isFinite(num)) {
+    if (/^[+-]?\d+(\.\d+)?$/.test(raw) && Number.isFinite(num)) {
       specifier = String(num);
     } else if (/^(nan|infinity|-infinity)$/.test(raw)) {
       specifier = null;
@@ -571,7 +593,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     .map((f) => String(f ?? '')).join(' ');
   const isBasketRow = cat === 'singles_basket'
     || basketLabel.toLowerCase().replace(/[^a-z0-9]/g,'').includes('singlesbasket');
-  const code = isBasketRow || boundLegs(readField(row, 'legs')) < 1 ? null : validBookingCode(rawCode);
+  const code = isBasketRow || actualLegCount(row) < 1 ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
     readField(row, 'linkStatus'));
@@ -608,7 +630,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
   return {
     category: cat, name: boundedName, display_name: boundedName,
     code, bookmaker: loadUrl ? 'SportyBet' : null, loadUrl, linkStatus,
-    legs: boundLegs(readField(row, 'legs')),
+    legs: actualLegCount(row),
     combinedOdds: code ? boundOdds(readField(row, 'combinedOdds')
       ?? readField(row, 'combined_odds')) : null,
     status: cat === 'singles_basket'
@@ -1117,6 +1139,10 @@ function cleanCodesDoc(doc) {
       ?? cleanLegTuples(readField(slip, 'leg_detail'));
     slips.push(tuples ? { ...row, legs: tuples } : row);
   }
+  for (const key of Object.keys(codes)) {
+    const match = slips.find((s) => s.category === key && s.code === codes[key]);
+    if (!match || actualLegCount(match) < 1) delete codes[key];
+  }
   const out = { date: boundDate(readField(doc, 'date')), codes, slips };
   for (const f of ['generation_id', 'generationId', 'board_generation']) {
     const v = boundId(readField(doc, f));
@@ -1496,8 +1522,8 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const code = readField(source, 'code');
       // Lane 4859: surface legs route through the same guarded
       // capped helper as every other served row.
-      const legs = boundLegs(readField(source, 'legs'));
-      if (validBookingCode(code)) {
+      const legs = actualLegCount(source);
+      if (legs >= 1 && validBookingCode(code)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
           ?? readField(source, 'combined_odds');
@@ -1671,6 +1697,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     // account reveal. Without an explicitly revealed slip, this
     // read model serves no code and no pick.
     const revealed = freeTrialSlip?.category === 'three_odds'
+      && actualLegCount(freeTrialSlip) >= 1
       && validBookingCode(freeTrialSlip?.code) ? freeTrialSlip : null;
     return { ...base, pick: null,
       pickLabel: revealed

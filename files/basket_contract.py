@@ -18,6 +18,8 @@ ROW_DENOMINATOR = 63
 
 
 def _canon_text(value):
+    if value is None:
+        return None
     return " ".join(str(value).split()).lower()
 
 
@@ -26,6 +28,8 @@ def _canon_specifier(value):
     if not text:
         return ""
     raw = text.rsplit("=", 1)[-1].strip()
+    if not re.fullmatch(r"[+-]?\d+(\.\d+)?", raw):
+        return text
     try:
         from decimal import Decimal
         number = Decimal(raw)

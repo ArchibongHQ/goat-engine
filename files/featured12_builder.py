@@ -659,7 +659,8 @@ def render_featured12_html(board):
                     out.append('<p>%s %s</p>'%(_esc(sid),_esc(sub["reason"])))
         elif not had_subs and slip.get("status") in ("BOOKED","SHORT_SHIPPED") and not any("singlesbasket" in re.sub(r"[^a-z0-9]","",str(slip.get(f) or "").lower()) for f in ("category","key","slip_key","slipKey","row_id","rowId","name","display_name","displayName","id","slip_id","slipId","subentry_id","subentryId")):
             code=slip.get("booking_code"); alt=slip.get("bookingCode")
-            if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) and (alt is None or alt==code) and code not in seen:
+            actual=[l for l in legs if any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
+            if 1<=len(actual)<=50 and len(actual)==len(legs) and isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) and (alt is None or alt==code) and code not in seen:
                 seen.add(code)
                 out.append('<p>Code %s</p>'%_esc(code))
                 link="https://www.sportybet.com/ng/?shareCode="+code

@@ -351,3 +351,15 @@ test('empty plain slip renders no code on cards', () => {
     code: 'TEST01', legs: [],
   }] }), /data-copy=/);
 });
+
+test('empty and placeholder plain codes never serve', () => {
+  for (const legs of [0, undefined, null, 51, [null], [{}], ['x']]) {
+    const row = dashboard51Surface(
+      { slips: [{ category: 'steady_5', code: 'TEST01', legs }] })
+      .find((r) => r.category === 'steady_5');
+    assert.equal(row.code, null, String(legs));
+    assert.equal(row.loadUrl, null, String(legs));
+    assert.equal(cleanServedRow(
+      { category: 'steady_5', code: 'TEST01', legs }).code, null);
+  }
+});

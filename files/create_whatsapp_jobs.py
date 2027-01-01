@@ -208,6 +208,12 @@ def codes_leg_count(entry):
     """
     if not isinstance(entry, dict):
         return None
+    if isinstance(entry.get("legs"), list) or isinstance(entry.get("leg_detail"), list):
+        for key in ("leg_detail", "legs"):
+            value = entry.get(key)
+            if isinstance(value, list):
+                actual=[l for l in value if isinstance(l,dict) and any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
+                return len(actual) if value and len(actual)==len(value) else 0
     for key in ("leg_count", "booked_legs", "legs"):
         value = entry.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
@@ -215,7 +221,8 @@ def codes_leg_count(entry):
     for key in ("leg_detail", "legs"):
         value = entry.get(key)
         if isinstance(value, list) and value:
-            return len(value)
+            actual=[l for l in value if isinstance(l,dict) and any(isinstance(l.get(f),str) and l.get(f).strip() for f in ("fixture","event_id","eventId","market","market_name","outcome","selection"))]
+            return len(actual) if len(actual)==len(value) else 0
     if isinstance(entry.get("leg_detail"), list) \
             or isinstance(entry.get("legs"), list):
         return 0
@@ -545,8 +552,8 @@ def slip_lines(run_dir, date_str):
             code = code or ("" if name == "singles_basket"
                             or entry.get("state") in ("named_exception", "lawful_empty")
                             else codes.get(name) or "")
-            if code:
-                _count = codes_leg_count(entry)
+            _count = codes_leg_count(entry)
+            if code and _count is not None and 1 <= _count <= 50:
                 legs = _count if _count is not None else "?"
                 odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
                 # F-351: achieved-odds display name, never the internal
