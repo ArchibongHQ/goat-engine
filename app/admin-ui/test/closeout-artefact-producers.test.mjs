@@ -487,3 +487,24 @@ test('forged slot12 booked and alias rows earn no receipt', () => {
       'booking_receipts_board_row_malformed', JSON.stringify(row));
   }
 });
+
+test('nested forbidden identity earns no featured receipt', () => {
+  for (const meta of [{ identity: 'slot12_pending_category' },
+    { identity: 'external_dispatch' }, { channel: 'f33ling lucky' },
+    { channel: 'feeling lucky'.replace('i', '\u0456') },
+    { identity: 'named_exception' }, { channel: 'whats app only' }]) {
+    const forged = {
+      ...board, slips: [], board51: [],
+      featured12: { slips: [
+        { key: 'single_pick', status: 'BOOKED', code: 'ABC123', meta },
+        { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+          code: null },
+      ] },
+    };
+    const produced = produceBookingReceipts(forged, [{
+      category: 'featured12:single_pick', code: 'ABC123',
+      generation_id: 'g1', booking_reload_exact: true,
+    }]);
+    assert.equal(produced.ok, false, JSON.stringify(meta));
+  }
+});

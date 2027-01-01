@@ -99,22 +99,30 @@ function featured12Cards(featured){
  // only on a booked or short-shipped canonical row; free text
  // that carries a code or link shape is dropped, never echoed.
  const defs=[['single_pick','Single Pick (Anchor)'],['singles_basket','Singles Basket'],['3_odds','3 Odds (Priority)'],['double_pick','Double Pick'],['steady_5','Steady 5'],['consensus_8','Consensus 8'],['value_six','Value Six (EV+)'],['goal_rush','Goal Rush'],['xg_edge_6','xG Edge 6'],['halves_tempo_6','Halves & Tempo 6'],['lottery_ticket','Lottery Ticket (Priority)'],['slot12_pending_category','Featured Slot 12']];
- const fold=v=>String(v).normalize('NFKC').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
+ const fold=v=>String(v).normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\u0430\u03b1]/g,'a').replace(/[\u0435\u0454\u03b5]/g,'e').replace(/[\u043e\u03bf]/g,'o').replace(/[\u0440\u03c1]/g,'p').replace(/[\u0441]/g,'c').replace(/[\u0445\u03c7]/g,'x').replace(/[\u0443]/g,'y').replace(/[\u0456\u0457\u03b9]/g,'i').replace(/[\u0458]/g,'j').replace(/[\u0455]/g,'s').replace(/[\u04bb]/g,'h').replace(/[\u043a\u03ba]/g,'k').replace(/[\u043c]/g,'m').replace(/[\u043d]/g,'h').replace(/[\u0442\u03c4]/g,'t').replace(/[\u0432]/g,'b').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'');
  const safeText=(v,reason)=>{
   if(typeof v!=='string'||v.length>240||/[<>]/.test(v))return null;
+  if(/^(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?$/.test(v.trim()))return v.trim();
+  if(['Draw No Bet','Home or Draw'].includes(v.trim()))return v.trim();
   const t=fold(v);
-  if(/https?:|www\.|[a-z0-9-]+\.[a-z]{2,}(?:\/|\s|$)/.test(t))return null;
+  if(/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/.test(t))return null;
   if(/[_|:;]/.test(t))return null;
   const toks=t.split(/[^a-z0-9]+/).filter(Boolean);
-  const honest=['lawful','strict','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','exceed','demand','supply','rushes'];
-  if(toks.some(w=>w.length===6&&(/\d/.test(w)||(reason&&!honest.includes(w)))))return null;
-  for(let i=0;i<toks.length;i++){let j='';for(let k=i;k<toks.length;k++){j+=toks[k];if(j.length===6&&k>i&&toks.slice(i,k+1).every(x=>x.length<=3)&&(/\d/.test(j)||reason))return null;if(j.length>6)break}}
+  const honest=['lawful','strict','padded','target','rebind','source','within','before','market','single','double','chance','steady','basket','filled','closed','exceed','demand','supply','rushes','united','madrid','bolton','oxford','celtic','fulham','wolves','palace','forest','hearts','galaxy','munich'];
+  const rawToks=v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if(rawToks.some(w=>w.length===6&&/[^\x00-\x7f]/.test(w)))return null;
+  if(toks.some((w,i)=>w.length===6&&(/\d/.test(w)||(!honest.includes(w)&&(rawToks[i]===rawToks[i].toLowerCase()||rawToks[i]===rawToks[i].toUpperCase())))))return null;
+  for(let i=0;i<toks.length;i++){let j='';for(let k=i;k<toks.length;k++){j+=toks[k];if(j.length===6&&k>i&&!['drawno','homeor','ordraw','alahli'].includes(j))return null;if(j.length>6)break}}
   return v.trim()||null;
  };
- const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
+ let slips=[];try{slips=(featured&&Array.isArray(featured.slips))?featured.slips:[]}catch{slips=[]}
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- return head+slips.map(s=>{
+ const seen=new Set();const rows=[];
+ for(let n=0;n<slips.length;n++){let s;try{s=slips[n]}catch{continue}
+  let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
+  if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);
+  rows.push((()=>{
   try{
    const slot12='<div class="card featured-slip"><b>Featured Slot 12</b> <small>Named exception. Category not named yet, never padded. No code.</small></div>';
    if(!s||typeof s!=='object'||Array.isArray(s))return '<div class="card featured-slip"><b>Featured slip</b> <small>Unavailable. No code.</small></div>';
@@ -136,9 +144,11 @@ function featured12Cards(featured){
    // code/link fields this renderer rebuilds or ignores, with
    // confusables folded and separators removed, so a nested
    // Feeling Lucky or slot 12 claim earns nothing.
-   const probe={...s,shortfallReason:undefined,code:undefined,loadUrl:undefined,legs:Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?{...l,fixture:undefined,market:undefined,outcome:undefined,specifier:undefined}:l):s.legs};
-   const compact=fold(JSON.stringify(probe)).replace(/[^a-z0-9]/g,'').replace(/1/g,'i').replace(/0/g,'o').replace(/3/g,'e').replace(/4/g,'a').replace(/5/g,'s').replace(/7/g,'t');
-   if(/feeling|whatsapp|slot12|externaldispatch|namedexception/.test(compact))return unavailable;
+   const probe={...s,key:undefined,name:undefined,status:undefined,type:undefined,shortfallReason:undefined,shortfall_reason:undefined,code:undefined,booking_code:undefined,loadUrl:undefined,legs:Array.isArray(s.legs)?s.legs.map(l=>l&&typeof l==='object'?{...l,fixture:undefined,market:undefined,outcome:undefined,specifier:undefined}:l):s.legs};
+   const folded=fold(JSON.stringify(probe));
+   if(/[^\x00-\x7f]/.test(folded))return unavailable;
+   const compact=folded.replace(/[^a-z0-9]/g,'');
+   if(/f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp|sl[0o]t(?:12|[1i]2)|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n/.test(compact))return unavailable;
    const validCode=(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
    const legRows=validCode&&Array.isArray(s.legs)?s.legs:[];
    const legs=legRows.map(l=>{
@@ -157,7 +167,8 @@ function featured12Cards(featured){
    const odds=validCode&&Number.isFinite(s.combinedOdds)&&s.combinedOdds>1?', '+esc(s.combinedOdds)+' odds':'';
    return '<div class="card featured-slip"><b>'+esc(name)+'</b> <small>'+esc(status)+' - '+legs.length+' legs'+odds+'</small> '+coded+(legs.length?'<ul>'+legs.join('')+'</ul>':'')+'</div>';
   }catch{return '<div class="card featured-slip"><b>Featured slip</b> <small>Unavailable. No code.</small></div>'}
- }).join('');
+  })())}
+ return head+rows.join('');
 }
 function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>'+sportyLink({code:b.dataset.lotteryAck});slot.hidden=false;b.remove();bindCopy(scope)})}
 function pickCard(f,label){if(!f)return '';const e=f.explanation||{};

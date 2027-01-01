@@ -29,6 +29,45 @@ export const BOOKING_RECEIPTS_SOURCE_ID = 'closeout-booking-receipts-producer';
 // anything else as a code is a board defect, never a receipt.
 const BOOKING_CODE = /^[A-Z0-9]{6}$/;
 
+// Forbidden Featured identity at any nesting depth, same
+// canonicalisation as the served surface: confusable and accent
+// fold, compact form, leet-aware patterns for Feeling Lucky,
+// WhatsApp, slot 12, external dispatch and named exception.
+// Free text and top identity fields bound elsewhere are
+// excluded; an unlisted-script letter in the identity region
+// also refuses. A forged row earns no booking receipt.
+const CONFUSABLES = { '\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041c':'M','\u041d':'H','\u041e':'O','\u0420':'P','\u0421':'C','\u0422':'T','\u0425':'X','\u0406':'I','\u0408':'J','\u0405':'S','\u04ba':'H','\u0430':'a','\u0432':'b','\u0435':'e','\u043a':'k','\u043c':'m','\u043d':'h','\u043e':'o','\u0440':'p','\u0441':'c','\u0442':'t','\u0445':'x','\u0443':'y','\u0456':'i','\u0457':'i','\u0458':'j','\u0455':'s','\u04bb':'h','\u0391':'A','\u0392':'B','\u0395':'E','\u0397':'H','\u0399':'I','\u039a':'K','\u039c':'M','\u039d':'N','\u039f':'O','\u03a1':'P','\u03a4':'T','\u03a7':'X','\u0396':'Z','\u03b1':'a','\u03b5':'e','\u03b9':'i','\u03ba':'k','\u03bd':'v','\u03bf':'o','\u03c1':'p','\u03c4':'t','\u03c5':'u','\u03c7':'x','\u03c9':'w' };
+const foldConfusables = (v) => typeof v === 'string'
+  ? v.normalize('NFKC').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
+      (c) => CONFUSABLES[c] ?? c)
+    .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
+  : v;
+const FORBIDDEN_IDENTITY =
+  /f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp|sl[0o]t(?:12|[1i]2)|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n/;
+const forbiddenIdentity = (row) => {
+  try {
+    const probe = { ...row, key: undefined, category: undefined,
+      name: undefined, status: undefined, type: undefined,
+      shortfall_reason: undefined, shortfallReason: undefined,
+      code: undefined, booking_code: undefined, loadUrl: undefined,
+      load_url: undefined, link: undefined, href: undefined,
+      url: undefined, shareCode: undefined, share_code: undefined,
+      legs: Array.isArray(row?.legs)
+        ? row.legs.map((l) => l && typeof l === 'object'
+          ? { ...l, fixture: undefined, market: undefined,
+            outcome: undefined, selection: undefined,
+            specifier: undefined }
+          : l)
+        : row?.legs };
+    const folded = foldConfusables(JSON.stringify(probe));
+    if (/[^\x00-\x7f]/.test(folded)) return true;
+    return FORBIDDEN_IDENTITY.test(
+      folded.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  } catch { return true; }
+};
+
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0; // rule-map: D36 effect=cap
@@ -207,7 +246,8 @@ function bookedPopulation(board) {
         || /slot_?12|whatsapp|whats_app|external_dispatch|named_exception/.test(cat)
         || ['name', 'sourceKey', 'source_key', 'channel', 'product',
           'origin'].some((f) => typeof r?.[f] === 'string'
-          && /feeling|whatsapp|whats_app/i.test(r[f]));
+          && /feeling|whatsapp|whats_app/i.test(r[f]))
+        || forbiddenIdentity(r);
       return [forged ? `forged:${r?.category}` : r?.category,
         r?.code, r?.status, r !== null, r?.legs];
     })),
@@ -239,12 +279,12 @@ function bookedPopulation(board) {
           && !(Array.isArray(v) && v.length === 0);
       });
       const canon = (v) => typeof v === 'string'
-        ? v.normalize('NFKC').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b\u0300-\u036f]/g,'').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
-      const identityConflict = (()=>{try{return /feeling|whatsapp|whats_app/i.test(JSON.stringify({...r, shortfall_reason: undefined, shortfallReason: undefined}).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/\u0441/g,'c').replace(/\u0440/g,'p').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,''))}catch{return true}})()
+      const identityConflict = forbiddenIdentity(r)
         || ['source_key', 'sourceKey', 'row_id',
         'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
         'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {

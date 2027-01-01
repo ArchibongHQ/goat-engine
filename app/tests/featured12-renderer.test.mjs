@@ -591,3 +591,81 @@ test('server bound refuses Cyrillic lookalike code text', () => {
   const steady = featured.slips.find((x) => x.key === 'steady_5');
   assert.deepEqual(steady.legs, []);
 });
+
+test('split, letters-only and unlisted-script codes refuse everywhere',
+  () => {
+    for (const text of ['use abcd 12 today', 'use abcde 1 today',
+      'use ab cdef today', 'use abcd ef today', 'use a bcdef today',
+      'abcd-12', 'abcd/12', 'abcd.12',
+      'open sportybet.com?sharecode=abcdefghi now',
+      '\u13aa\u13f4\u13df123', '\ua532\ua4d0\ua4da123',
+      '\u0561\u0562\u057d123', 'A\u0301BC123']) {
+      const html = clientCards([bookedRow({ status: 'EMPTY',
+        code: null, legs: [], shortfallReason: text })]);
+      assert.equal(html.includes(text), false, text);
+      const featured = cleanFeatured12({ slips: [
+        { key: 'steady_5', status: 'EMPTY',
+          shortfall_reason: text, legs: [] }] });
+      assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+        .shortfallReason, null, text);
+    }
+    for (const fixture of ['ABCDEF vs Chelsea', 'ABC DEF vs Chelsea',
+      'sportybet.com?sharecode=abcdefghi vs Chelsea']) {
+      const html = clientCards([bookedRow({ legs: [
+        { fixture, market: 'Over 1.5', odds: 1.9 }] })]);
+      assert.equal(html.includes(fixture), false, fixture);
+    }
+    const market = clientCards([bookedRow({ legs: [
+      { fixture: 'A v B', market: 'abcd 12', odds: 1.9 }] })]);
+    assert.equal(market.includes('abcd 12'), false);
+    // Honest controls beside the refusals.
+    const honest = clientCards([bookedRow({ status: 'EMPTY',
+      code: null, legs: [],
+      shortfallReason: 'Market closed before booking' })]);
+    assert.ok(honest.includes('Market closed before booking'));
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'EMPTY',
+        shortfall_reason: 'Only three strict legs filled today',
+        legs: [] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5')
+      .shortfallReason, 'Only three strict legs filled today');
+  });
+
+test('nested forbidden identity earns no served code', () => {
+  for (const meta of [{ identity: 'slot12_pending_category', slot: 12 },
+    { identity: 'external_dispatch' }, { identity: 'named_exception' },
+    { channel: 'f33l1ng lucky whats4pp' },
+    { channel: 'f e e l i n g lucky' }, { channel: 'whats app only' },
+    { identity: 'sl0t12' }]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123',
+        meta,
+        legs: [{ fixture: 'A v B', market: 'Over 1.5',
+          bookie_odds: 1.9 }] }] });
+    const single = featured.slips[0];
+    assert.equal(single.code, null, JSON.stringify(meta));
+    assert.equal(single.loadUrl, null, JSON.stringify(meta));
+    const html = clientCards([bookedRow({ meta })]);
+    assert.equal(html.includes('ABC123'), false, JSON.stringify(meta));
+  }
+});
+
+test('client dedupes canonical rows and guards hostile featured', () => {
+  const html = clientCards([bookedRow(), bookedRow()]);
+  assert.equal(html.split('data-copy').length - 1, 1);
+  const js = readFileSync(join(HERE, '../public-app/app.js'), 'utf8');
+  const start = js.indexOf('function featured12Cards');
+  const end = js.indexOf('\nfunction bindCopy', start);
+  const fn = new Function('esc', 'sportyLink',
+    js.slice(start, end) + '\nreturn featured12Cards;')(
+    (v) => String(v ?? ''), (s) => '<a>' + s.code + '</a>');
+  const hostile = {};
+  Object.defineProperty(hostile, 'slips',
+    { get() { throw new Error('boom'); } });
+  assert.doesNotThrow(() => fn(hostile));
+  const hostileRows = [bookedRow()];
+  Object.defineProperty(hostileRows, '1',
+    { get() { throw new Error('boom'); } });
+  hostileRows.length = 2;
+  assert.doesNotThrow(() => fn({ slips: hostileRows }));
+});

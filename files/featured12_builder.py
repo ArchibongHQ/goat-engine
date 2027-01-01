@@ -57,10 +57,68 @@ def row_identity(key):
     return {"row_id":"featured12_"+key,"section":"featured12",
             "slot":SLOT[key],"source_key":key}
 
+_CONFUSABLES=str.maketrans({
+ "\u0410":"A","\u0412":"B","\u0415":"E","\u041a":"K","\u041c":"M",
+ "\u041d":"H","\u041e":"O","\u0420":"P","\u0421":"C","\u0422":"T",
+ "\u0425":"X","\u0406":"I","\u0408":"J","\u0405":"S","\u04ba":"H",
+ "\u0430":"a","\u0432":"b","\u0435":"e","\u043a":"k","\u043c":"m",
+ "\u043d":"h","\u043e":"o","\u0440":"p","\u0441":"c","\u0442":"t",
+ "\u0445":"x","\u0443":"y","\u0456":"i","\u0457":"i","\u0458":"j",
+ "\u0455":"s","\u04bb":"h","\u0391":"A","\u0392":"B","\u0395":"E",
+ "\u0397":"H","\u0399":"I","\u039a":"K","\u039c":"M","\u039d":"N",
+ "\u039f":"O","\u03a1":"P","\u03a4":"T","\u03a7":"X","\u0396":"Z",
+ "\u03b1":"a","\u03b5":"e","\u03b9":"i","\u03ba":"k","\u03bd":"v",
+ "\u03bf":"o","\u03c1":"p","\u03c4":"t","\u03c5":"u","\u03c7":"x",
+ "\u03c9":"w"})
+def _fold_confusables(v):
+    """Fold lookalikes and accents to Latin, case preserved."""
+    t=unicodedata.normalize("NFKC",v)
+    t="".join(c for c in unicodedata.normalize("NFD",t)
+              if not unicodedata.combining(c))
+    return t.translate(_CONFUSABLES)
+
+_FREE_TEXT_KEYS={"shortfall_reason","shortfallReason","fixture","market",
+ "outcome","selection","specifier"}
+_TOP_IDENTITY_KEYS={"key","category","name","status","type","code",
+ "booking_code","loadUrl","load_url","link","href","url","shareCode",
+ "share_code"}
+_FORBIDDEN_IDENTITY={
+ "feeling":re.compile(r"f[3e][3e]l[1i]ng|wh[4a]ts[4a]pp"
+   r"|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch"),
+ "named":re.compile(r"sl[0o]t(?:12|[1i]2)"
+   r"|[3e]xt[3e]rn[4a]ld[1i]sp[4a]tch|n[4a]m[3e]d[3e]xc[3e]pt[1i][0o]n")}
+def _identity_region_strings(v,depth=0,top=True):
+    """Strings in the identity region, free text excluded."""
+    if depth>20: return ["feeling_lucky"]
+    if isinstance(v,str): return [v]
+    if isinstance(v,dict):
+        out=[]
+        for k,x in v.items():
+            if k in _FREE_TEXT_KEYS: continue
+            if top and k in _TOP_IDENTITY_KEYS: continue
+            out.append(str(k)); out+=_identity_region_strings(x,depth+1,False)
+        return out
+    if isinstance(v,(list,tuple)):
+        return [s for x in v for s in _identity_region_strings(x,depth+1,False)]
+    return []
+def _forbidden_identity(slip,kind="feeling"):
+    """True for a nested forbidden identity claim, any spelling.
+
+    Same canonicalisation as the served and client surfaces:
+    confusable and accent fold, compact form, leet-aware
+    patterns. An unlisted-script letter in the identity region
+    also refuses, because honest identity fields are ASCII.
+    """
+    if not isinstance(slip,dict): return False
+    folded=_fold_confusables(" ".join(_identity_region_strings(slip)))
+    if any(ord(c)>127 for c in folded): return True
+    compact=re.sub(r"[^a-z0-9]","",folded.lower())
+    return bool(_FORBIDDEN_IDENTITY[kind].search(compact))
+
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=unicodedata.normalize("NFKC",v.strip()).replace("\u0435","e").replace("\u0430","a").replace("\u0456","i").replace("\u0443","y").replace("\u0441","c").replace("\u0440","p")
+    t=_fold_confusables(v.strip())
     t="".join(c for c in t if c not in "\u200b\u200c\u200d\u2060\ufeff\u180e\u00ad")
     t="".join(c for c in unicodedata.normalize("NFD",t) if not unicodedata.combining(c))
     t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",t)
@@ -87,8 +145,9 @@ def _is_feeling_lucky(slip):
     if "external_dispatch" in t or "whatsapp" in t: return True
     vals=_identity_values(slip)+[_canon_identity(x) for k,x in slip.items() if isinstance(x,str) and k!="shortfall_reason"]
     vals+= [_canon_identity(' '.join(str(x) for x in _row_strings(slip)))]
-    return any(v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
-               for v in vals)
+    return _forbidden_identity(slip) or any(
+        v in FEELING_LUCKY_KEYS or "feeling_lucky" in v or "whatsapp" in v
+        for v in vals)
 
 def _identity_conflict(slip):
     """Claimed identity disagreeing with registry key refuses."""
@@ -119,6 +178,7 @@ def _is_named_exception_row(slip):
     st=_canon_identity(slip.get("status"))
     if "named_exception" in st or "whatsapp" in st or "external_dispatch" in st: return True
     if slip.get("status")=="NAMED_EXCEPTION": return True
+    if _forbidden_identity(slip,"named"): return True
     return "slot_12_pending_category" in _identity_values(slip)
 
 def _strip_code_link(slip):
@@ -149,7 +209,10 @@ def _code_shaped_text(v):
         return False
     """True when free text carries a code, link or split code."""
     if not isinstance(v,str): return False
-    t=unicodedata.normalize("NFKC",v.strip())
+    if any(len(w)==6 and any(ord(c)>127 for c in w)
+           for w in re.split(r"[^\w]+",v,flags=re.UNICODE) if w):
+        return True
+    t=_fold_confusables(v.strip())
     if re.search(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/\S*)?",t,re.I):
         return True
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])",t):
@@ -161,7 +224,9 @@ def _code_shaped_text(v):
         if tok not in ("lawful","strict","padded","target","rebind",
                        "source","within","before","market","single",
                        "double","chance","steady","basket","united","script",
-                       "madrid"):
+                       "madrid","filled","closed","bolton","oxford",
+                       "celtic","fulham","wolves","palace","forest",
+                       "hearts","galaxy","munich"):
             return True
     if re.search(r"(?<![A-Za-z0-9])[A-Z]{6}(?![A-Za-z0-9])",t):
         return True
@@ -172,7 +237,7 @@ def _code_shaped_text(v):
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3} [A-Za-z0-9]{3}(?![A-Za-z0-9])",t):
         return True
     for tok in re.findall(r"[A-Za-z0-9]+[ _/][A-Za-z0-9]+",t):
-        if len(re.sub(r"[ _/]","",tok))==6 and not tok.lower().startswith(("pool","legs","never","padded","lawful","strict")):
+        if len(re.sub(r"[ _/]","",tok))==6 and re.sub(r"[ _/]","",tok).lower() not in ("drawno","homeor","ordraw","alahli") and not tok.lower().startswith(("pool","legs","never","padded","lawful","strict")):
             return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,3}-){1,5}[A-Za-z0-9]{1,3}(?![A-Za-z0-9])",t):
         for tok in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+",t):
@@ -185,7 +250,8 @@ def _code_shaped_text(v):
         total=0; joined=""
         for j in range(i,len(toks)):
             total+=len(toks[j]); joined+=toks[j]
-            if total==6 and j>i and any(c.isdigit() for c in joined) and "alert" not in joined: return True
+            if total==6 and j>i and joined.lower() not in (
+                    "drawno","homeor","ordraw","alahli","alert1"): return True
             if total>6: break
     return False
 

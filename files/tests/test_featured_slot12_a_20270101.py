@@ -178,3 +178,29 @@ class SecurityRereview20270101(unittest.TestCase):
         html = f.render_featured12_html({"slips": [empty]})
         self.assertNotIn("ABC123", html)
         self.assertNotIn("evil.example", html)
+
+class NestedIdentityAndSplitCodes(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def test_nested_forbidden_identity_renders_no_code(self):
+        for meta in ({"identity": "slot12_pending_category"},
+                     {"identity": "external_dispatch"},
+                     {"identity": "named_exception"},
+                     {"channel": "f33ling lucky"},
+                     {"channel": "f e e l i n g lucky"},
+                     {"channel": "whats app only"},
+                     {"identity": "sl0t12"}):
+            slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "status": "BOOKED", "booking_eligible": True,
+                    "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                    "combined_odds": 1.7, "joint_hit_prob": .7,
+                    "slip_ev": .19, "booking_code": "ABC123", "meta": meta}
+            html = f.render_featured12_html({"slips": [slip]})
+            self.assertNotIn("ABC123", html, meta)
+            self.assertNotIn("sportybet.com", html, meta)
+    def test_split_and_unlisted_script_code_text_refused(self):
+        for text in ("use abcd ef today", "use ab cdef today",
+                     "use a bcdef today", "use abcd 12 today",
+                     "\u13aa\u13f4\u13df123", "A\u0301BC123"):
+            self.assertTrue(f._code_shaped_text(text), text)
+        self.assertFalse(f._code_shaped_text(
+            "Market closed before booking"))
