@@ -868,6 +868,12 @@ def _league_refuse(text):
             and not (t in ("A","K","J","I","S","V")
                      and i+1<len(toks) and toks[i+1].lower() in (
                          "league","liga","lyga"))
+            # A single digit that is the hour of a time in the
+            # league text, as in Kickoff 9:05 League, is honest
+            # time text, not a split code fragment.
+            and not (t.isdigit() and i+1<len(toks)
+                     and len(toks[i+1])==2 and toks[i+1].isdigit()
+                     and t+":"+toks[i+1] in text)
             for i,t in enumerate(toks)):
         return True
     if len(toks)>1 and len(toks[0])==1 and toks[0].isalpha() and not (

@@ -669,7 +669,13 @@ const leagueRefuse = (text) => {
       && !(['A','K','J','I','S','V'].includes(t)
         && i + 1 < toks.length
         && ['league','liga','lyga']
-          .includes(toks[i + 1].toLowerCase())))) return true;
+          .includes(toks[i + 1].toLowerCase()))
+      // A single digit that is the hour of a time in the league
+      // text, as in Kickoff 9:05 League, is honest time text,
+      // not a split code fragment.
+      && !(/^[0-9]$/.test(t) && i + 1 < toks.length
+        && /^[0-9]{2}$/.test(toks[i + 1])
+        && text.includes(t + ':' + toks[i + 1])))) return true;
   if (toks.length > 1 && toks[0].length === 1
       && !(['A','K','J','I','S','V'].includes(toks[0])
         && ['league','liga','lyga']

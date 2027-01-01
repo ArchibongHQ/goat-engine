@@ -3549,3 +3549,65 @@ class ReviewRound68(unittest.TestCase):
         self.assertTrue(shown([row(legs=[leg(
             fixture="Bayer 04 Leverkusen v Borussia Dortmund",
             league="GER Bundesliga")])]))
+
+class ReviewRound69(unittest.TestCase):
+    # Combined fresh and security re-review at c23cc41de: honest
+    # single-digit kickoff time league refused; round 68 shapes
+    # must stay refused and honest twins must keep serving.
+    def test_round69_kickoff_time_league(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html(
+                {"slips": rows})
+        for league in ("Kickoff 9:05 League", "Kickoff 9:05 league",
+                       "Kickoff 8:05 League", "Kickoff 9:15 League",
+                       "Kickoff 19:05 League", "Kickoff 09:05 League",
+                       "ENG Kickoff 9:05", "9:05 League",
+                       "Stage 9:05 League", "Kickoff 9:05"):
+            with self.subTest(league=league):
+                self.assertTrue(shown([row(legs=[
+                    leg(league=league)])]))
+        for league in ("Feeling 9:05 League",
+                       "Share 9:05 Code League",
+                       "Bundesliga United", "Group League",
+                       "Chat League", "Bot League"):
+            with self.subTest(league=league):
+                self.assertFalse(shown([row(legs=[
+                    leg(league=league)])]))
+        self.assertFalse(shown([row(legs=[leg(
+            fixture="Team 01 v Team 02")])]))
+        slot12 = {"key": "slot12_pending_category",
+                  "name": "Featured Slot 12",
+                  "row_id": "featured12_slot12_pending_category",
+                  "section": "featured12", "slot": 12,
+                  "source_key": "slot12_pending_category",
+                  "type": "named_exception",
+                  "status": "NAMED_EXCEPTION",
+                  "booking_eligible": False, "legs": [],
+                  "legs_count": 0}
+        for reason in ("t.me only", "wa.me only", "slot no 12",
+                       "slot number 12"):
+            with self.subTest(reason=reason):
+                self.assertFalse(shown([row(), dict(
+                    slot12, shortfall_reason=reason)]))
+        for gen in ("signal only", "telegram only",
+                    "whatsapp only", "feeling lucky"):
+            with self.subTest(generation_id=gen):
+                self.assertFalse(shown([row(generation_id=gen)]))
+        self.assertTrue(shown([row(
+            generation_id="2027-01-01-main-011425-55f5eabd")]))
