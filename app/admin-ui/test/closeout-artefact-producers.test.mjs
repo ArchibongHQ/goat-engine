@@ -418,7 +418,8 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
   // Recognised codeless statuses from the real surfaces stay out.
   const produced = produceBookingReceipts({
     ...board,
-    slips: board.slips,
+    slips: board.slips.map((r) => ({ ...r, status: ({ STATS_BEST: 'benchmark', STATS_GOALS: 'shadow-stripped', STATS_BTTS: 'not-live', STATS_PLAYER_SHOTS: 'named_exception' }[r.category] ?? r.status), ...(r.category === 'STATS_PLAYER_SHOTS' ? { primary_state: 'named_exception' } : {}) })),
+    board51: board.board51.map((r) => ({ ...r, status: ({ STATS_BEST: 'benchmark', STATS_GOALS: 'shadow-stripped', STATS_BTTS: 'not-live', STATS_PLAYER_SHOTS: 'named_exception' }[r.category] ?? r.status), ...(r.category === 'STATS_PLAYER_SHOTS' ? { primary_state: 'named_exception' } : {}) })),
     featured12: { slips: [['single_pick','Single Pick (Anchor)',1],['singles_basket','Singles Basket',2],['3_odds','3 Odds (Priority)',3],['double_pick','Double Pick',4],['steady_5','Steady 5',5],['consensus_8','Consensus 8',6],['value_six','Value Six (EV+)',7],['goal_rush','Goal Rush',8],['xg_edge_6','xG Edge 6',9],['halves_tempo_6','Halves & Tempo 6',10],['lottery_ticket','Lottery Ticket (Priority)',11],['signed_final_4','Signed Final 4',12]].map(([key,name,slot]) => ({ key, row_id: 'featured12_'+key, section: 'featured12', slot, source_key: key, name, status: key === 'goal_rush' ? 'UNAVAILABLE' : 'EMPTY', primary_state: key === 'goal_rush' ? 'named_exception' : 'lawful_empty', code: null, legs: [] })) },
   }, reload);
   assert.equal(produced.ok, true);
@@ -862,6 +863,12 @@ test('round 41 camelCase identity keys refuse bound club name', () => {
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.eventId = 'BAYERN'; } },
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.generation = 'BAYERN'; } },
     (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.slot = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.row_id = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.source_key = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.alias_of = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.primary_state = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.event_id = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.generation_id = 'BAYERN'; } },
   ]) {
     const mutated = mirror(mutate);
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
@@ -874,5 +881,191 @@ test('round 41 camelCase identity keys refuse bound club name', () => {
   ]) {
     const mutated = mirror(mutate);
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+});
+
+// Merge note, 1 Jan 2027: the slot 12 branch structural tests
+// below are adapted to the Signed Final 4 namespace. Slot 12 is
+// a bookable Signed Final 4 row with an actual code, reload
+// records prove the exact leg tuple, Feeling Lucky refuses by
+// name wherever it is claimed, and the receipts artefact copies
+// no arbitrary row fields. The identity tests above remain.
+
+test('forged featured rows earn no booking receipt', () => {
+  for (const [row, reason] of [
+    [{ key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: 'ABC123', legs: [] },
+      'booking_receipts_feeling_lucky_board_refused'],
+    [{ key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+      'booking_receipts_feeling_lucky_board_refused'],
+    [{ key: 'not_a_featured_key', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ key: 'goal_rush', status: 'EMPTY', code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      reason, row.key);
+  }
+});
+
+test('forged slot12 booked and alias rows earn no receipt', () => {
+  for (const [row, reason] of [
+    [{ key: 'slot12_pending_category', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ key: 'slot12_pending_category', status: 'SHORT_SHIPPED',
+      code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      booking_code: 'ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ key: 'goal_rush', status: 'EMPTY',
+      booking_code: 'ABC123', link: 'https://x/ABC123', legs: [] },
+      'booking_receipts_board_row_malformed'],
+    [{ sourceKey: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+      'booking_receipts_feeling_lucky_board_refused'],
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      reason, JSON.stringify(row));
+  }
+});
+
+test('structural receipts identity code link and signed final 4', () => {
+  const singleLeg = { fixture: 'Arsenal v Chelsea', market: 'Over',
+    outcome: 'Yes', specifier: '1.5', odds: 1.8,
+    event_id: 'sr:match:9' };
+  const finalLegs = [0, 1, 2, 3].map((i) => ({
+    fixture: 'Final' + i + ' v Other' + i, market: 'Over',
+    outcome: 'Yes', specifier: '1.5', odds: 1.9,
+    event_id: 'sr:match:3' + i }));
+  const tuple = (leg) => ({ fixture: leg.fixture, market: leg.market,
+    outcome: leg.outcome, specifier: leg.specifier,
+    event_id: leg.event_id });
+  const withSingle = (over = {}) => ({ ...board,
+    featured12: { slips: board.featured12.slips.map((row) =>
+      row.key === 'single_pick' ? { ...row, status: 'BOOKED',
+        primary_state: 'bookable', code: 'TEST09',
+        generation_id: 'g1', note: 'honest note', team: 'ARSENAL',
+        venue: 'CHELSEA', legs: [singleLeg], ...over }
+        : row.key === 'signed_final_4' ? { ...row, status: 'BOOKED',
+          primary_state: 'bookable', code: 'FINAL4',
+          legs: finalLegs } : row) } });
+  const records = [reload[0],
+    { category: 'featured12_single_pick', code: 'TEST09',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [tuple(singleLeg)] },
+    { category: 'featured12_signed_final_4', code: 'FINAL4',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: finalLegs.map(tuple) }];
+  const produced = produceBookingReceipts(withSingle(), records);
+  assert.equal(produced.ok, true);
+  // Slot 12 Signed Final 4 serves with its actual code.
+  const finalReceipt = produced.artefact.receipts
+    .find((receipt) => receipt.code === 'FINAL4');
+  assert.deepEqual(finalReceipt.categories,
+    ['featured12_signed_final_4']);
+  // The artefact copies no arbitrary row fields: honest team,
+  // venue and note text serve on the row and stay off the
+  // receipt, and each receipt leg carries the tuple only.
+  const singleReceipt = produced.artefact.receipts
+    .find((receipt) => receipt.code === 'TEST09');
+  assert.deepEqual(Object.keys(singleReceipt).sort(),
+    ['booking_reload_exact', 'categories', 'category', 'code',
+      'generation_id', 'legs']);
+  assert.equal('note' in singleReceipt, false);
+  assert.equal('team' in singleReceipt, false);
+  assert.equal('venue' in singleReceipt, false);
+  assert.deepEqual(Object.keys(singleReceipt.legs[0]).sort(),
+    ['event_id', 'fixture', 'market', 'outcome', 'specifier']);
+  // A canonical link carrying the row code serves. An extra
+  // code claim, nested or in a link, refuses.
+  assert.equal(produceBookingReceipts(withSingle({
+    sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST09' }),
+    records).ok, true);
+  for (const over of [
+    { nested: { booking_code: 'TEST99' } },
+    { sportybet_link:
+      'https://www.sportybet.com/ng/?shareCode=TEST99' },
+    { key: 'feeling_lucky' },
+    { source_key: 'feeling_lucky' },
+    { sourceKey: 'other_pick' },
+    { rowId: 'featured12_other_pick' },
+    { name: 'Feeling Lucky' },
+    { slot: 12 },
+    { section: 'whatsapp' },
+    { type: 'accumulator' },
+    { shareCode: 'TEST99' },
+  ]) {
+    assert.equal(produceBookingReceipts(
+      withSingle(over), records).ok, false, JSON.stringify(over));
+  }
+});
+
+test('structural basket codes bound to cleaned legs', () => {
+  const basketBoard = (secondFixture) => ({ ...board,
+    featured12: { slips: board.featured12.slips.map((row) =>
+      row.key === 'singles_basket' ? { ...row, status: 'BOOKED',
+        primary_state: 'bookable', code: 'TEST09',
+        booking_codes: ['TEST09', 'TEST99', 'TEST98'],
+        subentries: [{ code: 'TEST09' }, { code: 'TEST99' },
+          { code: 'TEST98' }],
+        legs: [
+          { fixture: 'Arsenal v Chelsea', market: 'Over',
+            outcome: 'Yes', specifier: '1.5', odds: 1.8,
+            event_id: 'sr:match:21' },
+          { fixture: secondFixture, market: 'Over',
+            outcome: 'Yes', specifier: '1.5', odds: 1.8,
+            event_id: 'sr:match:22' },
+          { fixture: 'Liverpool v Everton', market: 'Over',
+            outcome: 'Yes', specifier: '1.5', odds: 1.8,
+            event_id: 'sr:match:23' }] } : row) } });
+  const basketRecords = (secondFixture) => [reload[0],
+    { category: 'featured12_singles_basket', code: 'TEST09',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [
+        { fixture: 'Arsenal v Chelsea', market: 'Over',
+          outcome: 'Yes', specifier: '1.5',
+          event_id: 'sr:match:21' },
+        { fixture: secondFixture, market: 'Over', outcome: 'Yes',
+          specifier: '1.5', event_id: 'sr:match:22' },
+        { fixture: 'Liverpool v Everton', market: 'Over',
+          outcome: 'Yes', specifier: '1.5',
+          event_id: 'sr:match:23' }] },
+    { category: 'featured12_singles_basket#1', code: 'TEST99',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [{ fixture: secondFixture, market: 'Over',
+        outcome: 'Yes', specifier: '1.5',
+        event_id: 'sr:match:22' }] },
+    { category: 'featured12_singles_basket#2', code: 'TEST98',
+      generation_id: 'g1', booking_reload_exact: true,
+      legs: [{ fixture: 'Liverpool v Everton', market: 'Over',
+        outcome: 'Yes', specifier: '1.5',
+        event_id: 'sr:match:23' }] }];
+  // Honest basket legs serve with every bound code.
+  assert.equal(produceBookingReceipts(
+    basketBoard('Chelsea v Arsenal'),
+    basketRecords('Chelsea v Arsenal')).ok, true);
+  // A leg fixture carrying the second code as text, plain or
+  // folded through confusables, earns no receipt.
+  for (const fixture of ['TEST99 v Chelsea',
+    '\u0422\u0415ST99 v Chelsea',
+    '\u1d1b\u1d07\ua731\u1d1b99 v Chelsea',
+    'TEST\u0669\u0669 v Chelsea',
+    '\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f9}99 v Chelsea',
+    'TEST\ufe0f99 v Chelsea']) {
+    assert.equal(produceBookingReceipts(
+      basketBoard(fixture), basketRecords(fixture)).ok, false,
+      fixture);
   }
 });

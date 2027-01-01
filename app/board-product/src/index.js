@@ -207,6 +207,54 @@ function resolve51(entry) {
 // it: a bare code, a separator or single letter form, a code
 // inside a longer name, a share link, or a script shaped name
 // all refuse, so code stripped holds for the name fields too.
+// Confusable lookalikes fold to their Latin twins before any
+// code-shape or identity check, so a Cyrillic or Greek spelling
+// of a code or name cannot slip past a Latin-only pattern.
+// Case is preserved: an uppercase lookalike folds uppercase.
+const CONFUSABLES = { '\u0410':'A','\u0412':'B','\u0415':'E','\u041a':'K','\u041c':'M','\u041d':'H','\u041e':'O','\u0420':'P','\u0421':'C','\u0422':'T','\u0425':'X','\u0406':'I','\u0408':'J','\u0405':'S','\u04ba':'H','\u0430':'a','\u0432':'b','\u0435':'e','\u043a':'k','\u043c':'m','\u043d':'h','\u043e':'o','\u0440':'p','\u0441':'c','\u0442':'t','\u0445':'x','\u0443':'y','\u0456':'i','\u0457':'i','\u0458':'j','\u0455':'s','\u04bb':'h','\u0391':'A','\u0392':'B','\u0395':'E','\u0397':'H','\u0399':'I','\u039a':'K','\u039c':'M','\u039d':'N','\u039f':'O','\u03a1':'P','\u03a4':'T','\u03a7':'X','\u0396':'Z','\u03b1':'a','\u03b5':'e','\u03b9':'i','\u03ba':'k','\u03bd':'v','\u03bf':'o','\u03c1':'p','\u03c4':'t','\u03c5':'u','\u03c7':'x','\u03c9':'w' };
+const DIGIT_BASES = [0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66,
+  0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0,
+  0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80,
+  0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900,
+  0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10, 0x104a0, 0x10d30,
+  0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0,
+  0x11650, 0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50,
+  0x11da0, 0x11f50, 0x16a60, 0x16ac0, 0x16b50, 0x1d7ce, 0x1d7d8,
+  0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e950,
+  0x1fbf0, 0x11e50];
+const foldDigit = (c) => {
+  const cp = c.codePointAt(0);
+  for (const base of DIGIT_BASES) {
+    if (cp >= base && cp <= base + 9) return String(cp - base);
+  }
+  return c;
+};
+const SMALL_CAPS = { '\u1d00': 'A', '\u0299': 'B', '\u1d04': 'C',
+  '\u1d05': 'D', '\u1d07': 'E', '\ua730': 'F', '\u0262': 'G',
+  '\u029c': 'H', '\u026a': 'I', '\u1d0a': 'J', '\u1d0b': 'K',
+  '\u029f': 'L', '\u1d0d': 'M', '\u0274': 'N', '\u1d0f': 'O',
+  '\u1d18': 'P', '\ua7af': 'Q', '\u0280': 'R', '\ua731': 'S',
+  '\u1d1b': 'T', '\u1d1c': 'U', '\u1d20': 'V', '\u1d21': 'W',
+  '\u028f': 'Y', '\u1d22': 'Z' };
+const foldSmallCaps = (v) => v
+  .replace(/[\u{1f1e6}-\u{1f1ff}]/gu,
+    (c) => String.fromCharCode(65 + c.codePointAt(0) - 0x1f1e6))
+  .replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g,
+    (c) => SMALL_CAPS[c] ?? c);
+const foldConfusables = (v) => typeof v === 'string'
+  ? foldSmallCaps(v).normalize('NFKC').normalize('NFD').replace(/\p{Nd}/gu, foldDigit)
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ø/g, 'o').replace(/Ø/g, 'O').replace(/æ/g, 'ae')
+    .replace(/Æ/g, 'Ae').replace(/å/g, 'a').replace(/Å/g, 'A')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/ł/g, 'l')
+    .replace(/Ł/g, 'L').replace(/þ/g, 'th').replace(/Þ/g, 'Th')
+    .replace(/ð/g, 'd').replace(/Ð/g, 'D').replace(/ß/g, 'ss')
+    .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
+    .replace(/ı/g, 'i').replace(/İ/g, 'I')
+    .replace(/[\u0391-\u03c9\u0406\u0408\u0405\u0410-\u044f\u0456\u0457\u0458\u0455\u04ba\u04bb]/g,
+    (c) => CONFUSABLES[c] ?? c)
+    .replace(/[\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u00ad]/g, '').replace(/[\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '')
+  : v;
 // A strict six code is six uppercase letters or digits, and
 // padding it cannot print it back: a kept value carrying six
 // or more uppercase letters or digits in total, in order,
@@ -220,6 +268,7 @@ function resolve51(entry) {
 // Mystery, and contract names resolve before this guard is
 // reached, so a contract name is never refused by it.
 function codeShaped(v) {
+  v = foldConfusables(v);
   if (/:\/\/|www\.|sharecode|sportybet|javascript:|data:|vbscript:/i.test(v)) return true;
   if (/=/.test(v)) return true;
   // Total count: six or more uppercase letters or digits in
@@ -234,8 +283,8 @@ function codeShaped(v) {
   const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
-    const letters = (t.match(/[A-Za-z]/g) ?? []).length;
-    const digits = (t.match(/\d/g) ?? []).length;
+    const letters = ((t || '').match(/[A-Za-z]/g) ?? []).length;
+    const digits = ((t || '').match(/\d/g) ?? []).length;
     // Short mixed tokens are codes too, A123 and AB12, not only
     // length five and up. Honest short forms carry one digit,
     // xG 10 resolves in the contract, U21 stays a name.
@@ -709,10 +758,13 @@ const boundIds = (value) => Array.isArray(value)
 // audit logs or presentation HTML to subscribers or into a signed
 // payload. Feeling Lucky is WhatsApp only and never a board row:
 // slot 12 is Signed Final 4, and a claimed Feeling Lucky slip is
-// refused, never served. Every served row carries row_id, section,
-// slot and source_key together; a bare colliding slug claim with
-// no section or row identity is refused, never guessed into the
-// Featured section. Codes ride only when shape valid on
+// refused, never served. An actual code or link claimed for
+// slot 12 under any other identity refuses the whole board, so
+// slot 12 carries a code or link only as Signed Final 4. Every
+// served row carries row_id, section, slot and source_key
+// together, all read from this one registry; a bare colliding
+// slug claim with no section or row identity is refused, never
+// guessed into the Featured section. Codes ride only when shape valid on
 // a booked or short-shipped slip, legs and combined odds ride
 // only with that code, and the SportyBet link is rebuilt from
 // the code, never trusted from the row.
@@ -730,6 +782,59 @@ export const FEATURED12_DEFS = Object.freeze([
   ['lottery_ticket', 'Lottery Ticket (Priority)'],
   ['signed_final_4', 'Signed Final 4'],
 ].map((row) => Object.freeze(row)));
+
+// Structural helpers: identity folding for registry names only,
+// hostile-shape guard, and small shape readers. Free text is
+// never judged by spelling under structural convergence.
+const hasHostileValue = (v, depth = 0) => {
+  if (typeof v === 'number') return !Number.isFinite(v);
+  if (typeof v === 'bigint' || typeof v === 'function'
+      || typeof v === 'symbol') return true;
+  if (!v || typeof v !== 'object') return false;
+  if (v instanceof Date) return true;
+  if (depth > 20) return true;
+  if (Object.getOwnPropertySymbols(v).length) return true;
+  return Object.keys(v).some((k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    return d && 'value' in d && hasHostileValue(d.value, depth + 1);
+  });
+};
+const legTextValid = (v) => typeof v === 'string' && v.trim()
+  && v.length <= 240
+  && !(foldConfusables(v)
+      .match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+    .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok))
+  && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
+    .test(foldConfusables(v).replace(/\b([A-Za-z])\.([A-Za-z])\./g, '$1$2').replace(/\b(st|f|dc)\./gi, '$1'))
+;
+const bookingCodesRefuse = (slip, rowCode) => {
+  const snake = slip.booking_codes;
+  const camel = slip.bookingCodes;
+  if (snake !== undefined && snake !== null
+    && camel !== undefined && camel !== null
+    && JSON.stringify(snake) !== JSON.stringify(camel)) return true;
+  const codes = snake ?? camel;
+  if (codes === undefined || codes === null) return false;
+  if (!Array.isArray(codes) || codes.length > 50) return true;
+  if (codes.some((c) => typeof c !== 'string'
+    || !/^[A-Z0-9]{6}$/.test(c))) return true;
+  if (slip.key === 'singles_basket') {
+    const legCount = Array.isArray(slip.legs)
+      ? slip.legs.filter((l) => l && typeof l === 'object'
+        && legTextValid(l.fixture) && legTextValid(l.market)
+        && Number.isFinite(l.bookie_odds ?? l.odds)
+        && (l.bookie_odds ?? l.odds) > 1).length : 0;
+    if (codes.length > legCount) return true;
+    return Boolean(rowCode && codes.length
+      && !codes.includes(rowCode));
+  }
+  return codes.some((c) => c !== rowCode);
+};
+// Structural field validation: stake percentages are bounded,
+// event identity and capture stamps carry their honest shapes,
+// containers carry object shape, numeric fields carry numeric
+// bounds, and a code-shaped string in any known field refuses.
+// A known field is not a hiding place for an alias code.
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE',
     'NAMED_EXCEPTION']);
@@ -787,10 +892,23 @@ const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
 const featuredIdentity = (key, slot) => ({
   row_id: 'featured12_' + key, section: 'featured12', slot,
   source_key: key });
+// Structural convergence (coordinator decision 1 Jan 2027,
+// reversible by Peter exact words, never Peter approval):
+// free text is bounded and markup-free only. Honest club and
+// league names serve; a league, fixture, market, reason or
+// generation spelling never refuses a row by itself. Refusal
+// binds to registry identity and to actual code or link
+// presence, and construction is allowlisted.
+const actualCodeOrLink = (value) => typeof value === 'string'
+  && ((v) => /https?:\/\/|www\.|shareCode=/.test(v)
+    || (v.match(/(?<![A-Za-z0-9])[A-Z0-9]{6}(?![A-Za-z0-9])/g) || [])
+      .some((tok) => /\d/.test(tok) && /[A-Z]/.test(tok)))(
+    foldConfusables(value));
 const boundFeaturedText = (value, max = 160) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
-    ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
-  return t ? boundText(t, max) : null;
+    ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-')
+    : null;
+  return t && !actualCodeOrLink(t) ? boundText(t, max) : null;
 };
 const canonicalGeneration = (value) => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -835,13 +953,13 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  // Leg identity text is bound, not shape judged: a code serves
-  // only when the reload record proves the exact leg tuple
-  // (fixture, market, outcome, specifier, event_id), so a club
-  // spelled like a code token is lawful and a fixture the record
-  // does not prove serves no code. Identity shape only here: the
-  // fixture names two sides, the event identity matches its
-  // grammar. A single-token fixture is not a fixture identity.
+  // Honest club and league names serve. Leg text is bounded
+  // and an actual code or link token in it refuses the text,
+  // and a code serves only when the reload record proves the
+  // exact leg tuple (fixture, market, outcome, specifier,
+  // event_id). Identity shape only here: the fixture names two
+  // sides, the event identity matches its grammar. A
+  // single-token fixture is not a fixture identity.
   const fixtureSides = String(fixture || '')
     .split(/\s+(?:v|vs\.?)\s+/i);
   const fixtureIdentity = fixtureSides.length >= 2
@@ -876,26 +994,118 @@ export function cleanFeatured12(raw, reloadRecords) {
   const byKey = new Map();
   const refused = new Map();
   let feelingClaimed = false;
-  for (const slip of snapshotRows(readField(doc, 'slips'), 32)) {
+  // Origin slot 12 hard refusal, adapted to the named twelfth
+  // row: more than 256 claimed slips, or an actual code, link
+  // or booked status claimed for slot 12 under the pending
+  // identity, a featured slot 12 alias, or the slot number
+  // alone with no registry identity, refuses every row. Slot
+  // 12 carries a code or link only as Signed Final 4.
+  const rawSlipsAll = readField(doc0, 'slips');
+  const overCap = Array.isArray(rawSlipsAll)
+    && rawSlipsAll.length > 256;
+  const canonClaim = (v) => typeof v === 'string'
+    ? foldConfusables(v).trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+      .toLowerCase().replace('slot12', 'slot_12')
+      .replace(/^featured12_/, '') : '';
+  const codeLinkFields = ['booking_code', 'bookingCode', 'code',
+    'shareCode', 'share_code', 'booking_codes', 'bookingCodes',
+    'loadUrl', 'load_url', 'loadURL', 'url', 'link', 'href',
+    'booking_link', 'sportybet_link', 'sportyBetLink',
+    'sportybetLink', 'share_url', 'booking_url'];
+  const hasCodeLinkOrBooked = (slip) =>
+    ['BOOKED', 'SHORT_SHIPPED'].includes(readField(slip, 'status'))
+    || codeLinkFields.some((f) => { const v = readField(slip, f);
+      return v !== undefined && v !== null && v !== ''
+        && !(Array.isArray(v) && v.length === 0); });
+  const identityClaimFields = ['key', 'category', 'source_key',
+    'sourceKey', 'row_id', 'rowId', 'id', 'slug', 'name'];
+  const forgedSlot12 = snapshotRows(rawSlipsAll, 256).some((slip) => {
+    if (!slip || typeof slip !== 'object') return false;
+    const keyField = readField(slip, 'key');
+    if (typeof keyField === 'string'
+        && FEATURED_BY_KEY.has(keyField)) return false;
+    const pendingClaim = identityClaimFields.some((f) =>
+      ['slot_12_pending_category', 'featured_slot_12']
+        .includes(canonClaim(readField(slip, f))));
+    const namesRegistry = identityClaimFields.some((f) => {
+      const v = readField(slip, f);
+      return typeof v === 'string' && (FEATURED_BY_KEY.has(v)
+        || (v.startsWith('featured12_')
+          && FEATURED_BY_KEY.has(v.slice('featured12_'.length)))
+        || FEATURED12_DEFS.some(([, n]) => n === v));
+    });
+    const slotClaim = [12, '12'].includes(readField(slip, 'slot'))
+      && !namesRegistry;
+    return (pendingClaim || slotClaim) && hasCodeLinkOrBooked(slip);
+  });
+  if (overCap || forgedSlot12) {
+    for (const [k] of FEATURED12_DEFS) {
+      refused.set(k, overCap ? 'FEATURED_SLIP_CAP_REFUSED'
+        : 'SLOT12_CODE_LINK_REFUSED');
+    }
+  }
+  for (const rawSlip of snapshotRows(readField(doc, 'slips'), 32)) {
+    // Hostile shapes never reach identity or rendering: the
+    // claim is replaced by its key alone, so it can serve no
+    // code, link or legs. Plain claims are deep cloned, so a
+    // getter or prototype cannot change identity mid-read.
+    let slip;
+    try {
+      if (rawSlip && typeof rawSlip === 'object'
+        && (hasHostileValue(rawSlip)
+          || Object.keys(rawSlip).length > 100
+          || (() => { const d = Object.getOwnPropertyDescriptor(
+            rawSlip, 'guidance');
+            return d && d.value && typeof d.value === 'object'
+              && Object.keys(d.value).length > 50; })())) {
+        slip = { key: readField(rawSlip, 'key')
+          ?? readField(rawSlip, 'category'), note: 'TEST99' };
+      } else slip = JSON.parse(JSON.stringify(rawSlip));
+    } catch {
+      const badKey = readField(rawSlip, 'key')
+        ?? readField(rawSlip, 'category');
+      if (typeof badKey === 'string' && FEATURED_BY_KEY.has(badKey)
+          && !refused.has(badKey)) {
+        refused.set(badKey, 'ROW_IDENTITY_MISMATCH_REFUSED');
+        byKey.delete(badKey);
+      }
+      continue;
+    }
+    if (!slip || typeof slip !== 'object') continue;
     const fields = {
       row_id: readField(slip, 'row_id'),
+      rowId: readField(slip, 'rowId'),
       source_key: readField(slip, 'source_key'),
+      sourceKey: readField(slip, 'sourceKey'),
       key: readField(slip, 'key'),
       category: readField(slip, 'category'),
+      id: readField(slip, 'id'),
+      slug: readField(slip, 'slug'),
       name: readField(slip, 'name'),
       section: readField(slip, 'section'),
       slot: readField(slip, 'slot'),
+      type: readField(slip, 'type'),
     };
     if (slipHasFeelingLuckyClaim(slip)) {
       feelingClaimed = true;
       continue;
     }
+    // Identity is read from the one registry only. A row id,
+    // source key, key, category, id, slug or exact registry
+    // name may name the row; every identity field present is
+    // then checked against that same registry entry below, so
+    // no field carries a second identity opinion.
     let key = null;
-    if (typeof fields.row_id === 'string'
-        && fields.row_id.startsWith('featured12_')) {
-      key = fields.row_id.slice('featured12_'.length);
+    const rowIdClaim = typeof fields.row_id === 'string'
+      ? fields.row_id : fields.rowId;
+    if (typeof rowIdClaim === 'string'
+        && rowIdClaim.startsWith('featured12_')) {
+      key = rowIdClaim.slice('featured12_'.length);
     } else {
-      key = fields.source_key ?? fields.key ?? fields.category;
+      key = fields.source_key ?? fields.sourceKey ?? fields.key
+        ?? fields.category ?? fields.id ?? fields.slug
+        ?? FEATURED12_DEFS.find(([, n]) => n === fields.name)?.[0];
     }
     if (typeof key !== 'string' || !FEATURED_BY_KEY.has(key)) {
       continue;
@@ -904,18 +1114,38 @@ export function cleanFeatured12(raw, reloadRecords) {
     // Every identity field present must agree with the registry.
     // A mismatch, a wrong slot or a bare colliding claim refuses
     // the row by name; identity is never rewritten into place.
+    const codeFields = ['booking_code', 'bookingCode', 'code',
+      'shareCode', 'share_code'].map((f) => readField(slip, f))
+      .filter((v) => v !== undefined && v !== null && v !== '');
+    const rowCode = codeFields.length
+      && codeFields.every((v) => validBookingCode(v) === v)
+      && new Set(codeFields).size === 1 ? codeFields[0] : null;
+    const expectedType = { single_pick: 'single',
+      singles_basket: 'individual_codes' }[key] || 'accumulator';
     const mismatch = (fields.row_id != null
         && fields.row_id !== 'featured12_' + key)
+      || (fields.rowId != null
+        && fields.rowId !== 'featured12_' + key)
       || (fields.source_key != null && fields.source_key !== key)
+      || (fields.sourceKey != null && fields.sourceKey !== key)
       || (fields.key != null && fields.key !== key)
       || (fields.category != null && fields.category !== key)
+      || (fields.id != null && fields.id !== key)
+      || (fields.slug != null && fields.slug !== key)
       || (fields.name != null && fields.name !== def.name)
       || (fields.section != null && fields.section !== 'featured12')
       || (fields.slot != null && fields.slot !== def.slot)
-      || (fields.row_id == null && fields.section !== 'featured12'
+      || (fields.type != null && fields.type !== ''
+        && fields.type !== expectedType)
+      || (codeFields.length > 1 && !rowCode)
+      || bookingCodesRefuse({ ...slip, key }, rowCode)
+      || (fields.row_id == null && fields.rowId == null
+        && fields.section !== 'featured12'
         && (FEATURED_COLLIDING.has(key) || key === 'double_pick'));
     if (mismatch) {
-      refused.set(key, 'ROW_IDENTITY_MISMATCH_REFUSED');
+      if (!refused.has(key)) {
+        refused.set(key, 'ROW_IDENTITY_MISMATCH_REFUSED');
+      }
       byKey.delete(key);
       continue;
     }
@@ -928,7 +1158,9 @@ export function cleanFeatured12(raw, reloadRecords) {
           === JSON.stringify(slip);
       } catch { identical = false; }
       if (!identical) {
-        refused.set(key, 'DUPLICATE_ROW_ID_REFUSED');
+        if (!refused.has(key)) {
+          refused.set(key, 'DUPLICATE_ROW_ID_REFUSED');
+        }
         byKey.delete(key);
       }
       continue;
@@ -966,9 +1198,13 @@ export function cleanFeatured12(raw, reloadRecords) {
       && rawLegRows.length === rawLegs.length
       && new Set(legKeys).size === legKeys.length;
     const reloadExact = readField(slip, 'booking_reload_exact') === true;
-    const code = (claimed === 'BOOKED'
+    const claimedCode = (claimed === 'BOOKED'
       || claimed === 'SHORT_SHIPPED') && lawfulLegs && reloadExact
       ? validBookingCode(rawCode) : null;
+    const cleanedLegs = claimedCode
+      ? snapshotRows(readField(slip, 'legs'), 50)
+        .map(cleanFeaturedLeg).filter(Boolean) : [];
+    const code = claimedCode && cleanedLegs.length ? claimedCode : null;
     // Legs and combined odds are a pick only when the slip booked
     // with a valid code. An empty, unavailable or refused-code row
     // serves no legs, so subscribers never see selections with no
@@ -977,13 +1213,13 @@ export function cleanFeatured12(raw, reloadRecords) {
     const status = code ? claimed
       : claimed === 'UNAVAILABLE' || claimed === 'NAMED_EXCEPTION'
         ? claimed : 'EMPTY';
-    const legs = code ? rawLegs : [];
+    const legs = code ? cleanedLegs : [];
     const shortfallReason = !code && rawCode
       && (claimed === 'BOOKED' || claimed === 'SHORT_SHIPPED')
       ? INVALID_CODE_LABEL
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
-        ?? readField(slip, 'shortfallReason'), 240);
+        ?? readField(slip, 'shortfallReason'), 1000);
     // One primary state per row, carried through the allowlist.
     // An alias pointer rides only with a code and only naming a
     // different Featured row.
@@ -1394,7 +1630,7 @@ function cleanCodesDoc(doc) {
   }
   const slips = [];
   const seen = new Set();
-  for (const slip of snapshotRows(readField(doc, 'slips'), 128)) {
+  for (const slip of snapshotRows(readField(doc, 'slips'), 256)) {
     if (isOracleNonsenior(slip)) continue;
     const def = resolveDef(slip);
     if (!def || !['user', 'free-trial', 'early'].includes(def[2])) continue;

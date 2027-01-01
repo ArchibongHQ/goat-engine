@@ -30,7 +30,7 @@ class T(unittest.TestCase):
   self.assertFalse(f.devig(2.0,[])[1]); self.assertFalse(f.devig(2.0,[2.5,2.5])[1])
  def test_negative_pool_empty(self):
   r=f.build_featured12([leg(i,.5,1.5) for i in range(30)],NOW)
-  self.assertTrue(all(s["status"]=="EMPTY" and not s["booking_code"] for s in r["slips"]))
+  self.assertTrue(all(s["status"] in ("EMPTY","NAMED_EXCEPTION") and not s["booking_code"] for s in r["slips"]))
  def test_3odds_exact_and_league_gate(self):
   r=f.build_featured12([leg3(i) for i in range(10)],NOW); s=r["slips"][2]
   self.assertEqual(s["key"],"3_odds");self.assertEqual(s["legs_count"],3)
@@ -63,17 +63,17 @@ class T(unittest.TestCase):
   self.assertEqual(f.rebind_featured(s,live,NOW)["status"],"EMPTY")
  def test_thin_not_supported_no_signed_bypass(self):
   r=f.build_featured12([leg3(i,thin_data=True,is_signed_arbiter=True) for i in range(10)],NOW)
-  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertTrue(all(s["status"] in ("EMPTY","NAMED_EXCEPTION") for s in r["slips"]))
   self.assertIn("THIN_DATA",[x["rejection_code"] for x in r["rejected_audit_log"]])
   r=f.build_featured12([leg3(i,audit_status="NOT_SUPPORTED",is_signed_arbiter=True) for i in range(10)],NOW)
-  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertTrue(all(s["status"] in ("EMPTY","NAMED_EXCEPTION") for s in r["slips"]))
   self.assertIn("NOT_SUPPORTED",[x["rejection_code"] for x in r["rejected_audit_log"]])
  def test_nested_not_supported_wins_and_missing_sharp(self):
   x=leg3(1,audit_status="SUPPORTED",
    goal_verifier={"evidence_audit":{"verdict":"NOT_SUPPORTED"}})
   self.assertEqual(f.normalize(x)["audit_status"],"NOT_SUPPORTED")
   r=f.build_featured12([leg3(i,sharp_record=None) for i in range(10)],NOW)
-  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertTrue(all(s["status"] in ("EMPTY","NAMED_EXCEPTION") for s in r["slips"]))
   self.assertIn("SHARP_RECORD_MISSING",[x["rejection_code"] for x in r["rejected_audit_log"]])
  def test_banned_markets_and_under(self):
   cases=[dict(market="Correct Score",outcome="1-0",family="correct score"),
@@ -94,11 +94,12 @@ class T(unittest.TestCase):
   slot12=r["slips"][11]
   self.assertEqual(slot12["row_id"],"featured12_signed_final_4")
   self.assertEqual(slot12["status"],"EMPTY")
+  self.assertEqual(slot12["legs_count"],0)
   self.assertIn("KICKOFF_BUFFER",[x["rejection_code"] for x in r["rejected_audit_log"]])
   legs=[leg3(i,.72,1.70,league=f"L{i}",kickoff_iso="2026-12-29T12:05:00+01:00") for i in range(10)]
   for x in legs: x["sharp_record"]=dict(x["sharp_record"],captured_at="2026-12-29T11:50:00+01:00",kickoff="2026-12-29T12:05:00+01:00")
   r=f.build_featured12(legs,NOW)
-  self.assertTrue(all(s["status"]=="EMPTY" for s in r["slips"]))
+  self.assertTrue(all(s["status"] in ("EMPTY","NAMED_EXCEPTION") for s in r["slips"]))
  def test_field_sort_and_refill(self):
   pool=[leg3(1,.75,1.55,league="L1"),leg3(2,.74,1.55,league="L1"),leg3(5,.70,1.55,league="L2")]
   pool[0].update(family="double chance"); pool[1].update(family="draw no bet"); pool[2].update(family="draw no bet")
@@ -119,6 +120,38 @@ class T(unittest.TestCase):
   self.assertEqual(f.SPEC["3_odds"][3:12],(3,3,3,1.38,1.56,2.85,3.65,.02,.68))
   self.assertEqual(f.SPEC["lottery_ticket"][3:12],(12,18,20,1.28,1.75,100.0,1000.0,.015,.60))
   self.assertEqual(f.SPEC["signed_final_4"][3:12],(3,4,4,1.45,1.85,3.00,11.50,.03,.60))
+  self.assertNotIn("feeling_lucky_whatsapp",f.SPEC)
+  self.assertNotIn("slot12_pending_category",f.SPEC)
+ def test_registry_single_table_and_feeling_lucky_fold(self):
+  # CATS is the single table; REGISTRY and IDENTITY derive from it
+  # once, with no parallel SLOT or row_identity system beside them.
+  self.assertEqual([r["source_key"] for r in f.REGISTRY],
+                   [c[0] for c in f.CATS])
+  self.assertEqual(f.IDENTITY["signed_final_4"]["slot"],12)
+  self.assertFalse(hasattr(f,"SLOT"))
+  self.assertFalse(hasattr(f,"row_identity"))
+  # Feeling Lucky identity claims refuse; honest free text survives.
+  row={"key":"signed_final_4","row_id":"featured12_signed_final_4",
+       "section":"featured12","slot":12,"source_key":"signed_final_4",
+       "name":"Signed Final 4","type":"accumulator","status":"EMPTY",
+       "generation_id":"feeling lucky",
+       "shortfall_reason":"whatsapp only league, slot 12"}
+  identity,refusal=f._slip_identity(row)
+  self.assertIsNone(refusal); self.assertEqual(identity["slot"],12)
+  identity,refusal=f._slip_identity(dict(row,key="feeling-lucky"))
+  self.assertEqual(refusal,"FEELING_LUCKY_BOARD_REFUSED")
+  identity,refusal=f._slip_identity(dict(row,shareCode="TEST99",
+                                         booking_code="TEST09"))
+  self.assertEqual(refusal,"ROW_IDENTITY_MISMATCH_REFUSED")
+  # A forged placeholder claim with a code mints nothing at all.
+  calls=[]
+  board={"slips":[dict(row,status="BOOKED",booking_eligible=True),
+          {"category":"slot12_pending_category",
+           "status":"NAMED_EXCEPTION","shareCode":"TEST99"}]}
+  out=f.book_featured12(board,lambda l:{"odds":1.7},
+      lambda chunk:calls.append(chunk) or "XYZ789",now=NOW)
+  self.assertEqual(calls,[])
+  self.assertNotIn("TEST99",out["presentation_html"])
  def test_arbiter_choose_single_signed_never_invents(self):
   o=leg(1,.70,1.7); o["audit_status"]="SUPPORTED"; o["data_completeness"]=1
   g=leg(2,.69,1.7); g["audit_status"]="WEAK"; g["data_completeness"]=0
@@ -178,7 +211,7 @@ class LiteralFramework(unittest.TestCase):
   self.assertIn("LITERAL_TIER_A_B_REQUIRED",[x["rejection_code"] for x in r["rejected_audit_log"]])
   # Priced-in streak rejected in Featured
   r=f.build_featured12([leg3(i,.72,1.45,league=f"L{i}",streak_priced_in=True) for i in range(10)],NOW)
-  self.assertTrue(all(x["status"]=="EMPTY" for x in r["slips"]))
+  self.assertTrue(all(x["status"] in ("EMPTY","NAMED_EXCEPTION") for x in r["slips"]))
   self.assertIn("STREAK_PRICED_IN",[x["rejection_code"] for x in r["rejected_audit_log"]])
  def test_motivation_named_unavailable(self):
   n=f.normalize(leg(1))

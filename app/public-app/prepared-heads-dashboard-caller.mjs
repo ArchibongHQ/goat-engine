@@ -277,7 +277,8 @@ export function observeDashboardSource(options = {}) {
       && Array.isArray(x.legs) && x.legs.length === 0)
     && paidFeatured.at(-1)?.key === 'signed_final_4'
     && paidFeatured.at(-1)?.row_id === 'featured12_signed_final_4'
-    && paidFeatured.at(-1)?.slot === 12;
+    && paidFeatured.at(-1)?.slot === 12
+    && paidFeatured.at(-1)?.code === null;
   // Board-view fencing alone is not dashboard evidence: probe
   // createDashboard itself with a raw provider board.
   checks.featured12_service_fence = serviceFenceProbe( // rule-map: D36 effect=gate
