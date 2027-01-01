@@ -1475,3 +1475,43 @@ test('round31 admin digit sequence lowercase key youth', () => {
       narrative_summary: value })] })), true, value);
   }
 });
+
+test('round32 admin honest clubs leagues markets generation', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+
+  for (const fixture of ['Al-Ahli v Al-Nassr', 'Al-Hilal v Al-Ittihad', 'Al-Sadd v Al-Duhail', 'Al-Fayha v Al-Okhdood', 'Sint-Truiden v Genk', 'Lausanne-Sport v Servette', 'Torpedo-BelAZ Zhodino v Dinamo Minsk', 'Araz-Naxcivan v Qarabag', 'Weston-super-Mare v Bath City', 'FC St Pauli v Hamburger SV', 'Casa Pia v Rio Ave', 'Sao Paulo v Corinthians', 'Boca Juniors v River Plate', 'Cork City v Derry City', 'Remo Stars v Shooting Stars', 'Raja Casablanca v Wydad Casablanca', 'LA Galaxy v LAFC', 'Chicago Fire v Columbus Crew', 'Perth Glory v Adelaide United', 'Mohun Bagan v East Bengal', 'The New Saints v Connah\'s Quay Nomads', 'HJK Helsinki v KuPS Kuopio', 'FCSB v CFR Cluj']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), true, fixture);
+  }
+  for (const league of ['UEFA Champions League', 'CAF Champions League', 'AFC Champions League Elite', 'Saudi Pro League', 'Qatar Stars League', 'UAE Pro League', 'League One', 'J1 League', 'A-League Men', 'UEFA Europa League', 'Premier League']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+  for (const market of ['Goal Range 2-3', 'Odd/Even', 'Throw-ins Over 30.5', 'Fouls Over 20.5', 'Goal Kicks Over 12.5', 'Offsides Over 2.5']) {
+    assert.equal(ok(row({ legs: [leg({ market, outcome: market })] })), true, market);
+  }
+  const narrative = 'combined expected goals 2.85; expected goals source fotmob; historical repetition 62%; motivation Not publicly available';
+  assert.equal(ok(row({ legs: [leg({ narrative_summary: narrative })] })), true);
+  for (const kickoff of ['2027-01-01T20:00:00.123Z', '2027-01-01T20:00:00.123456+01:00']) {
+    assert.equal(ok(row({ legs: [leg({ kickoff })] })), true, kickoff);
+    assert.equal(ok(row({ kickoff })), true, kickoff);
+  }
+  for (const value of ['g1', '2027-01-01-early-222846-5e7e7bff', 'gen-20270101-0500']) {
+    assert.equal(ok(row({ generation_id: value })), true, value);
+  }
+  for (const field of ['fixture', 'home', 'market', 'league']) {
+    for (const value of ['Xyzabc-Home', 'Home-Xyzabc', 'Xyzabc Home']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: value })] })), false, field + ' ' + value);
+    }
+  }
+  for (const value of ['ABC-DEFG', 'ABC DEFG', 'ABC.DEFG', 'Xyzabc-Home']) {
+    assert.equal(ok(row({ generation_id: value })), false, value);
+    assert.equal(ok(row({ generationId: value })), false, value);
+  }
+});

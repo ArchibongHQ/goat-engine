@@ -1443,3 +1443,83 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("TEST09", render(row(legs=[
                     leg(narrative_summary=value)])))
+
+    def test_round32_honest_clubs_leagues_markets_generation(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for fixture in (
+                "Al-Ahli v Al-Nassr", "Al-Hilal v Al-Ittihad",
+                "Al-Sadd v Al-Duhail", "Al-Fayha v Al-Okhdood",
+                "Sint-Truiden v Genk", "Lausanne-Sport v Servette",
+                "Torpedo-BelAZ Zhodino v Dinamo Minsk",
+                "Araz-Naxcivan v Qarabag",
+                "Weston-super-Mare v Bath City",
+                "FC St Pauli v Hamburger SV", "Casa Pia v Rio Ave",
+                "Sao Paulo v Corinthians", "Boca Juniors v River Plate",
+                "Cork City v Derry City", "Remo Stars v Shooting Stars",
+                "Raja Casablanca v Wydad Casablanca", "LA Galaxy v LAFC",
+                "Chicago Fire v Columbus Crew",
+                "Perth Glory v Adelaide United",
+                "Mohun Bagan v East Bengal",
+                "The New Saints v Connah's Quay Nomads",
+                "HJK Helsinki v KuPS Kuopio", "FCSB v CFR Cluj"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(fixture=fixture)])))
+        for league in ("UEFA Champions League", "CAF Champions League",
+                       "AFC Champions League Elite", "Saudi Pro League",
+                       "Qatar Stars League", "UAE Pro League",
+                       "League One", "J1 League", "A-League Men",
+                       "UEFA Europa League", "Premier League"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(league=league)])))
+        for market in ("Goal Range 2-3", "Odd/Even",
+                       "Throw-ins Over 30.5", "Fouls Over 20.5",
+                       "Goal Kicks Over 12.5", "Offsides Over 2.5"):
+            with self.subTest(market=market):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(market=market, outcome=market)])))
+        narrative = ("combined expected goals 2.85; expected goals "
+                     "source fotmob; historical repetition 62%; "
+                     "motivation Not publicly available")
+        self.assertIn("TEST09", render(row(legs=[
+            leg(narrative_summary=narrative)])))
+        for kickoff in ("2027-01-01T20:00:00.123Z",
+                        "2027-01-01T20:00:00.123456+01:00"):
+            with self.subTest(kickoff=kickoff):
+                self.assertIn("TEST09", render(row(legs=[
+                    leg(kickoff=kickoff)])))
+                self.assertIn("TEST09", render(row(kickoff=kickoff)))
+        for value in ("g1", "2027-01-01-early-222846-5e7e7bff",
+                      "gen-20270101-0500"):
+            with self.subTest(value=value):
+                self.assertIn("TEST09", render(row(generation_id=value)))
+        for field in ("fixture", "home", "market", "league"):
+            for value in ("Xyzabc-Home", "Home-Xyzabc", "Xyzabc Home"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(row(legs=[
+                        leg(**{field: value})])))
+        for value in ("ABC-DEFG", "ABC DEFG", "ABC.DEFG", "Xyzabc-Home"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(
+                    generation_id=value)))
+                self.assertNotIn("TEST09", render(row(
+                    generationId=value)))
