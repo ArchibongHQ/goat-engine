@@ -654,6 +654,14 @@ def _identity_allowlisted(market, outcome, specifier, story):
         if "no bet" in m and o == "draw":
             return False
         return bool(o)
+    if ({"win", "to", "nil"} <= mtokens
+            or "lead" in mtokens) \
+            and (mtokens & {"home", "away"}
+                 or {"any", "team"} <= mtokens):
+        # The real SportyBet name already names the side,
+        # Home Team Win To Nil or Home Team to lead by
+        # 1 Goal, so its outcome is Yes or No only.
+        return o in ("yes", "no")
     if "result" in mtokens or {"win", "to", "nil"} <= mtokens \
             or "lead" in mtokens \
             or (mtokens & {"first", "last"}

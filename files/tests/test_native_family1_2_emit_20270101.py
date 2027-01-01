@@ -862,6 +862,67 @@ class StructuralIdentityTest(unittest.TestCase):
             self.assertEqual(self.state(row), "bookable",
                              row["book_as"])
 
+    def test_side_named_win_to_nil_and_lead_yes_no(self):
+        # Real SportyBet names carry the side in the market
+        # name, so the outcome is Yes or No, not a side.
+        # Catalogue counts: 2nd Half Away to Win to Nil
+        # Y/N on 116 fixtures, lead names on 92 fixtures.
+        lawful = [
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Win To Nil", outcome="Yes",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Win To Nil", outcome="No",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Away Team Win To Nil", outcome="Yes",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="HT Home to Win to Nil Yes/No",
+                outcome="Yes", specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="2nd Half Away to Win to Nil Y/N",
+                outcome="Yes", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team to lead by 1 Goal",
+                outcome="Yes", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team to lead by 1 Goal",
+                outcome="No", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Away Team to lead by 2 Goals",
+                outcome="Yes", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Any Team to lead by 3 Goals",
+                outcome="Yes", specifier=""),
+        ]
+        for row in lawful:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
+        cases = [
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Win To Nil", outcome="Yes",
+                specifier=""),
+            leg("e1", "HALVES", 1.80,
+                market="Lead At Half Time", outcome="Yes",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Win To Nil", outcome="GG",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team Win To Nil",
+                outcome="Arsenal", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team to lead by 1 Goal",
+                outcome="GG", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Home Team to lead by 1 Goal",
+                outcome="Draw", specifier=""),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
+
 
 if __name__ == "__main__":
     unittest.main()
