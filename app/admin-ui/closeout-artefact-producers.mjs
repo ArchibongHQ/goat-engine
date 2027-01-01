@@ -293,11 +293,10 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
   const allowed = new Set([...allowedCodes, category,
     'BOOKED', 'EMPTY', 'ALIAS', 'SHORT', 'SHORT_SHIPPED']);
   // Identity tokens the reload-bound leg tuple proves. A whole
-  // uppercase token in a descriptive field is identity text
-  // only when a leg fixture, market or outcome carries it, in
-  // whatever case that tuple spells it; otherwise it is an
-  // extra code claim, whatever the field is named and wherever
-  // it nests.
+  // value in a descriptive field is identity text only when a
+  // leg fixture, market or outcome carries it, in whatever case
+  // that tuple spells it; otherwise it is an extra code claim,
+  // whatever the field is named and wherever it nests.
   const identityTokens = new Set();
   for (const leg of Array.isArray(rawRow.legs) ? rawRow.legs : []) {
     if (!leg || typeof leg !== 'object') continue;
@@ -400,13 +399,6 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
           continue;
         }
       }
-      // A descriptive field naming one league or club in a
-      // single uppercase word is identity text only when the
-      // leg tuple proves that word. The token, cue, split and
-      // sharecode fences below still apply either way.
-      const descriptive = ['league', 'home', 'away', 'family',
-        'pick', 'selection'].includes(key)
-        && identityTokens.has(value.trim().toUpperCase());
       let decoded = value;
       for (let i = 0; i < 3; i += 1) {
         try { decoded = decodeURIComponent(decoded); } catch { break; }
@@ -418,7 +410,24 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
       const codeLikeKey = Boolean(key
         && /code|share|link|url|href/i.test(key));
       const whole = decoded.trim();
-      if (!descriptive && /^[A-Za-z0-9]{6}$/.test(whole)
+      // A whole value the leg tuple proves is identity text,
+      // whatever descriptive field carries it and whether or
+      // not it carries a digit. Field name is not identity, so
+      // team, country, label and venue serve like home and
+      // league. Identity keys and code-like keys are excluded:
+      // those fields must carry their own identity or the row
+      // code, never a club name. A sentence carrying the token
+      // is not a whole value and still faces the fences below.
+      const identityKey = ['category', 'row_id', 'source_key',
+        'key', 'section', 'status', 'primary_state', 'alias_of',
+        'name', 'generation_id', 'generationId', 'date',
+        'event_id', 'specifier', 'fixture', 'market',
+        'outcome'].includes(key);
+      if (!codeLikeKey && !identityKey
+          && identityTokens.has(whole.toUpperCase())) {
+        continue;
+      }
+      if (/^[A-Za-z0-9]{6}$/.test(whole)
           && !allowed.has(whole)
           && (codeLikeKey || /^[A-Z0-9]{6}$/.test(whole))) {
         return true;

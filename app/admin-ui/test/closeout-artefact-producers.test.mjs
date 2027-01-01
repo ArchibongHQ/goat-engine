@@ -783,3 +783,50 @@ test('round 39 descriptive identity binding ignores case', () => {
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
   }
 });
+
+test('round 40 bound identity token serves in any descriptive field', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // A whole value the reload-bound leg tuple proves is identity
+  // text whatever descriptive field carries it. Field name is
+  // not identity, so team, country, label and venue serve like
+  // home and league, and a bound digit token serves too.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.legs[0].team = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'France v Spain'; row.legs[0].country = 'FRANCE'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.label = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Munich v Dortmund'; row.legs[0].venue = 'MUNICH'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Test09 v Dortmund'; row.legs[0].home = 'TEST09'; } },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+  // An unbound token still refuses in those fields, and a bound
+  // token in a code-like field is still a code claim, because a
+  // code field must carry the row code, not a club name.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].team = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].country = 'BANANA'; },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.booking_code = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.note = 'use BAYERN today'; } },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
+  }
+});
