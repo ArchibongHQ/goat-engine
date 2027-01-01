@@ -82,7 +82,7 @@ def _identity_conflict(slip):
     if not isinstance(slip,dict): return True
     key=slip.get("key")
     if not isinstance(key,str) or key not in SLOT: return True
-    for f in ("source_key","sourceKey","row_id","rowId","category"):
+    for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source"):
         v=_canon_identity(slip.get(f))
         if v and v!=_canon_identity(key): return True
     section=_canon_identity(slip.get("section"))

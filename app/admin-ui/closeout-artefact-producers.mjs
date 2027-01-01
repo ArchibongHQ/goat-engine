@@ -245,16 +245,24 @@ function bookedPopulation(board) {
         || ['external_dispatch', 'named_exception', 'external_dispatch', 'whatsapp'].some(
           (w) => canon(r?.type).includes(w))
         || (canon(r?.name).includes('featured_slot_12')
-          && key !== 'slot12_pending_category');
+          && key !== 'slot12_pending_category')
+        || ['whatsapp', 'external_dispatch', 'named_exception'].some(
+          (w) => canon(r?.status).includes(w)
+            && !(key === 'slot12_pending_category'
+              && canon(r?.status) === 'named_exception'));
       const aliasCodes = new Set();
       for (const [f, v] of Object.entries(r || {})) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
         if (!/(code|link|url|href|share|promo|voucher|redirect|ticket)/.test(c)) continue;
-        const vals = Array.isArray(v) ? v : [v];
-        for (const x of vals) {
-          if (typeof x !== 'string') continue;
-          for (const m of x.matchAll(/[A-Z0-9]{6}/g)) aliasCodes.add(m[0]);
-        }
+        const walk = (x) => {
+          if (typeof x === 'string') {
+            for (const m of x.matchAll(/(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])/g)) {
+              aliasCodes.add(m[0].toUpperCase());
+            }
+          } else if (Array.isArray(x)) x.forEach(walk);
+          else if (x && typeof x === 'object') Object.values(x).forEach(walk);
+        };
+        walk(v);
       }
       const forged = identityConflict || aliasCodes.size > 1
         || (!nonEmpty(key) && hasAlias)
@@ -294,7 +302,7 @@ function bookedPopulation(board) {
         : 'booking_receipts_board_row_unbound';
     }
     if (codeless) {
-      if (category.startsWith('featured12:forged:')) {
+      if (category.includes('forged:')) {
         return 'booking_receipts_board_row_malformed';
       }
       const explicitEmpty = EXPLICIT_EMPTY_STATUSES.has(status);
@@ -304,7 +312,7 @@ function bookedPopulation(board) {
       }
       continue;
     }
-    if (category.startsWith('featured12:forged:')) {
+    if (category.includes('forged:')) {
       return 'booking_receipts_board_row_malformed';
     }
     if (typeof code !== 'string' || !BOOKING_CODE.test(code)) {
