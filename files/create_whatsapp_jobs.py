@@ -348,9 +348,12 @@ def slip_lines(run_dir, date_str):
                 if e.get("subentries"):
                     continue
                 m = re.search(r"(\d+)$", str(e.get("category") or ""))
-                flat.append({**e, "subentry_index": e.get("subentry_index")
-                             or e.get("subentryIndex")
-                             or (int(m.group(1)) if m else None)})
+                idx = e.get("subentry_index")
+                if idx is None:
+                    idx = e.get("subentryIndex")
+                if idx is None and m:
+                    idx = int(m.group(1))
+                flat.append({**e, "subentry_index": idx})
             if flat:
                 entries = [e for e in entries if e.get("subentries")] + [
                     {"category": name, "status": "BOOKED",
@@ -387,19 +390,30 @@ def slip_lines(run_dir, date_str):
                 if idx is not None:
                     indexes.append(idx)
             leg_keys = []
+            leg_invalid = False
             for e in nested:
-                legs = e.get("legs") or []
-                if legs:
-                    leg = legs[0]
-                    leg_keys.append((str(leg.get("event_id") or leg.get("eventId") or ""),
-                                     leg.get("market") or leg.get("market_name"),
-                                     str(leg.get("specifier") or ""),
-                                     str(leg.get("outcome") or leg.get("selection") or "")))
+                legs = e.get("legs")
+                if isinstance(legs, list) and legs:
+                    if len(legs) != 1:
+                        leg_invalid = True
+                    for leg in legs:
+                        if isinstance(leg, dict):
+                            leg_keys.append((str(leg.get("event_id") or leg.get("eventId") or ""),
+                                             str(leg.get("market") or leg.get("market_name") or ""),
+                                             str(leg.get("specifier") or ""),
+                                             str(leg.get("outcome") or leg.get("selection") or "")))
+                        elif isinstance(leg, (list, tuple)):
+                            leg_keys.append(tuple(str(x or "") for x in leg))
+                        else:
+                            leg_invalid = True
                 elif e.get("leg_identity"):
-                    leg_keys.append(tuple(e["leg_identity"]))
+                    leg_keys.append(tuple(str(x or "") for x in e["leg_identity"]))
+                elif e.get("code"):
+                    leg_invalid = True
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
                     or len(indexes) != len(set(indexes)) \
+                    or leg_invalid \
                     or len(leg_keys) != len(set(leg_keys)) \
                     or any(isinstance(i, bool) or not isinstance(i, int)
                            or i < 1 or i > 10 for i in indexes):
