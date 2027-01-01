@@ -366,7 +366,9 @@ def book_featured12_board(board, live_lookup, mint_code, now=None):
         return _refuse("featured12_unavailable_zero_codes")
     booked = featured12_builder.book_featured12(
         featured, live_lookup, mint_code, now=now,
-        link_builder=booking_links.load_url)
+        link_builder=booking_links.load_url,
+        reload_records=board.get("booking_reload_records")
+            or board.get("reload_records"))
     return {"status": "booked" if booked.get("booking_codes") else "empty",
             "codes": booked.get("booking_codes") or [],
             "minted": bool(booked.get("booking_codes")),

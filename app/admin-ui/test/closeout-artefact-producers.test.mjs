@@ -109,6 +109,7 @@ test('booking receipts cross-check board codes and generation', () => {
   assert.deepEqual(produced.artefact.receipts, [{
     category: 'steady_2', categories: ['steady_2'], code: 'RETNXD',
     generation_id: 'g1', booking_reload_exact: true,
+    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '', event_id: '' }],
   }]);
   for (const bad of [
     [],
@@ -222,11 +223,13 @@ test('alias codes and featured rows join the booked population', () => {
     {
       category: 'steady_2', categories: ['steady_2', 'steady_5'],
       code: 'RETNXD', generation_id: 'g1', booking_reload_exact: true,
+      legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '', event_id: '' }],
     },
     {
       category: 'featured12_value_six',
       categories: ['featured12_value_six'], code: 'ABC123',
       generation_id: 'g1', booking_reload_exact: true,
+      legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes', specifier: '', event_id: '' })),
     },
   ]);
 });

@@ -753,8 +753,9 @@ const isFeelingLuckyClaim = (value) => [
   'feeling lucky', 'feeling lucky whatsapp',
   'featured12 feeling lucky',
   'featured12 feeling lucky whatsapp',
-].some((form) => { const text = normaliseIdentityText(value);
-  return (' ' + text + ' ').includes(' ' + form + ' '); });
+].some((form) => typeof value === 'string'
+  && value.toLowerCase().replace(/[^a-z0-9]/g, '')
+    .includes(form.replace(/ /g, '')));
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket']);
 const featuredIdentity = (key, slot) => ({
@@ -1061,12 +1062,40 @@ export function cleanFeatured12(raw, reloadRecords) {
       }
     });
     if (bad) refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
+    else {
+      row.subentries = row.subentries.filter(
+        (entry) => entry.booking_reload_exact);
+      row.bookingCodes = [row.code,
+        ...row.subentries.slice(1).map((entry) => entry.code)]
+        .filter(Boolean);
+      if (row.subentries.length !== row.legs.length) {
+        row.subentries = [];
+        row.bookingCodes = [row.code];
+      }
+    }
   }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,
     generation_id: readField(doc0, 'generation_id')
       ?? readField(doc0, 'generationId'),
-    reload_records: Array.isArray(records) ? records : [],
+    reload_records: (Array.isArray(records) ? records : [])
+      .slice(0, 128).map((record) => ({
+        category: boundFeaturedText(readField(record, 'category'), 80),
+        code: validBookingCode(readField(record, 'code')),
+        generation_id: boundFeaturedText(
+          readField(record, 'generation_id'), 80),
+        booking_reload_exact:
+          readField(record, 'booking_reload_exact') === true,
+        legs: snapshotRows(readField(record, 'legs'), 50)
+          .map((leg) => ({ fixture: boundFeaturedText(
+              readField(leg, 'fixture')),
+            market: boundFeaturedText(readField(leg, 'market')),
+            outcome: boundFeaturedText(readField(leg, 'outcome')),
+            specifier: boundFeaturedText(
+              String(readField(leg, 'specifier') ?? ''), 32),
+            event_id: boundFeaturedText(
+              readField(leg, 'event_id'), 80) })),
+      })).filter((record) => record.category && record.code),
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
 }
 // Exact reload proof producer: the flag is set true only from a
@@ -1084,7 +1113,8 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
         && generationId != null && recordGeneration === generationId
         && (readField(record, 'booking_reload_exact') === true
           || readField(record, 'reload_exact') === true)) {
-      proof.set(category, { code, legs: readField(record, 'legs') });
+      if (proof.has(category)) proof.set(category, null);
+      else proof.set(category, { code, legs: readField(record, 'legs') });
     }
   }
   return snapshotRows(rows, 32).map((row) => {
@@ -1092,12 +1122,18 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
     const rowId = readField(r, 'row_id');
     const code = validBookingCode(
       readField(r, 'booking_code') ?? readField(r, 'code'));
-    const entry = proof.get(rowId);
+    let entry = proof.get(rowId);
+    if (!entry && readField(r, 'alias_of')) {
+      const target = proof.get(readField(r, 'alias_of'));
+      if (target && target.code === code) entry = target;
+    }
     const legs = readField(r, 'legs');
-    const legKey = (leg) => [readField(leg, 'fixture'),
+    const legKey = (leg) => JSON.stringify([readField(leg, 'fixture'),
       readField(leg, 'market'),
-      readField(leg, 'outcome') ?? readField(leg, 'selection')]
-      .map((v) => typeof v === 'string' ? v : '').join('|');
+      readField(leg, 'outcome') ?? readField(leg, 'selection'),
+      String(readField(leg, 'specifier') ?? ''),
+      readField(leg, 'event_id') ?? '']
+      .map((v) => typeof v === 'string' ? v : ''));
     const legsExact = Array.isArray(legs) && Array.isArray(entry?.legs)
       && JSON.stringify(legs.map(legKey).sort())
         === JSON.stringify(entry.legs.map(legKey).sort());
@@ -1106,12 +1142,14 @@ export function applyFeaturedReloadProof(rows, records, generationId) {
         const subEntry = proof.get(rowId + '#' + index);
         const subCode = validBookingCode(readField(sub, 'code'));
         const leg = Array.isArray(legs) ? legs[index] : null;
-        return { ...(sub && typeof sub === 'object' ? sub : {}),
-          booking_reload_exact: Boolean(subCode && subEntry
+        const proved = Boolean(subCode && subEntry
             && subEntry.code === subCode && leg
             && Array.isArray(subEntry.legs)
             && subEntry.legs.length === 1
-            && legKey(subEntry.legs[0]) === legKey(leg)) };
+            && legKey(subEntry.legs[0]) === legKey(leg));
+        return { ...(sub && typeof sub === 'object' ? sub : {}),
+          booking_reload_exact: proved,
+          reload_code: proved ? subCode : null };
       });
     return { ...r, subentries,
       booking_reload_exact: Boolean(code && entry
