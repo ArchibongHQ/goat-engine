@@ -374,3 +374,12 @@ test('client slipCards placeholder and 51 array legs refuse', () => {
     assert.equal(html.includes('shareCode=ABC123'), false);
   }
 });
+
+test('expired plain code never serves in dashboard51', () => {
+  const row = dashboard51Surface({ slips: [{ category: 'steady_5',
+    code: 'ABC123', legs: 1, codeExpired: true }] })
+    .find((r) => r.category === 'steady_5');
+  assert.equal(row.code, null);
+  assert.equal(row.loadUrl, null);
+  assert.equal(row.codeExpired, true);
+});

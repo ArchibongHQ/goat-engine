@@ -1525,6 +1525,10 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       // Lane 4859: surface legs route through the same guarded
       // capped helper as every other served row.
       const legs = actualLegCount(source);
+      if (readField(source, 'codeExpired') === true) {
+        return { ...base, status: 'empty', codeExpired: true,
+          label: 'This code has expired. Refresh to get current odds.' };
+      }
       if (legs >= 1 && validBookingCode(code)) {
         const loadUrl = sportyBetLoadUrl(code);
         const odds = readField(source, 'combinedOdds')
@@ -1700,6 +1704,7 @@ export function tierReadModel(board, tier, { now = new Date().toISOString(), fre
     // read model serves no code and no pick.
     const revealed = freeTrialSlip?.category === 'three_odds'
       && actualLegCount(freeTrialSlip) >= 1
+      && readField(freeTrialSlip, 'codeExpired') !== true
       && validBookingCode(freeTrialSlip?.code) ? freeTrialSlip : null;
     return { ...base, pick: null,
       pickLabel: revealed
