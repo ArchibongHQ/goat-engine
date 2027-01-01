@@ -94,7 +94,7 @@ def _identity_conflict(slip):
     slot=slip.get("slot")
     if slot is not None and slot!=SLOT[key]: return True
     name=_canon_identity(slip.get("name"))
-    if "featured_slot_12" in name and key!="slot12_pending_category":
+    if name and name!=_canon_identity(SPEC[key][1]):
         return True
     return False
 
