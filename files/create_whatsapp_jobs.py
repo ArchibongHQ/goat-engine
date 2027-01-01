@@ -303,8 +303,14 @@ def slip_lines(run_dir, date_str):
                 continue
             seen_basket = True
             entries = [e for cat, rows in by_category.items()
-                       if "singlesbasket" in re.sub(r"[^a-z0-9]", "", str(cat).lower())
-                       for e in rows]
+                       for e in rows
+                       if "singlesbasket" in re.sub(
+                           r"[^a-z0-9]", "", " ".join(
+                               str(e.get(f) or cat or "") for f in
+                               ("category", "key", "name", "display_name",
+                                "displayName", "slip_key", "slipKey",
+                                "row_id", "rowId", "subentry_id",
+                                "subentryId")).lower())]
             for e in entries:
                 m = re.search(r"(\d+)$", str(e.get("category") or ""))
                 if m and e.get("subentry_index") is None:

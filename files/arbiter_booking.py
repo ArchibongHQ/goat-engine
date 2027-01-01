@@ -459,6 +459,7 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                                    if r.get("state") == "named_exception"))
     except Exception as exc:
         result["basket_denominators"] = {"error": "basket_denominators_failed:%s" % exc}
+        result["status"] = "denominator_failed"
     dropped, dropped_hash = _dropped_record(result)
     journal[manifest_hash] = {
         "status": "booked",

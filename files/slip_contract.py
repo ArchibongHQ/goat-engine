@@ -900,7 +900,9 @@ def expand_singles_basket(slips):
             out.append(slip)
             continue
         inherited = [field for field in
-                     ("code", "booking_code", "sportybet_link", "loadUrl")
+                     ("code", "booking_code", "bookingCode", "sportybet_link",
+                      "sportybetLink", "loadUrl", "load_url", "shareCode",
+                      "aliasTarget", "alias_target")
                      if slip.get(field)]
         if inherited:
             raise ValueError(
@@ -948,6 +950,8 @@ def expand_singles_basket(slips):
                 raise ValueError("adopted basket duplicate leg identity")
             seen_legs.add(leg_key)
             one = dict(slip)
+            one["category"] = "singles_basket"
+            one["key"] = "singles_basket"
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)
             one["display_name"] = one["name"]

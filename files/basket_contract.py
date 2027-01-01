@@ -38,7 +38,14 @@ def subentries(row_id, legs, cap, state="bookable"):
             % (_cap_name(row_id), cap, len(legs), row_id))
     out = []
     for pos, leg in enumerate(legs, 1):
-        index = leg.get("subentry_index") or pos
+        index = leg.get("subentry_index")
+        if index is None:
+            index = leg.get("subentryIndex")
+        if index is None:
+            index = pos
+        if isinstance(index, bool) or not isinstance(index, int) \
+                or index < 1 or index > cap:
+            raise ValueError("basket subentry index invalid: %r" % (index,))
         out.append({
             "row_id": row_id,
             "subentry_id": "%s:%02d" % (row_id, index),

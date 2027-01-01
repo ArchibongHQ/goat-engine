@@ -525,7 +525,7 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
     'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
     .map((f) => String(readField(row, f) ?? '')).join(' ');
   const isBasketRow = category === 'singles_basket'
-    || /singles[ _-]?basket/i.test(basketLabel);
+    || /singles[^a-z0-9]*basket/i.test(basketLabel);
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   const linkStatus = linkStatusFor(rawCode, recordedLinks(row),
@@ -591,7 +591,7 @@ export function cleanFeelingLucky(row) {
   const basketLabel = ['category', 'key', 'slip_key', 'slipKey', 'row_id',
     'rowId', 'subentry_id', 'subentryId', 'name', 'display_name', 'displayName']
     .map((f) => String(readField(row, f) ?? '')).join(' ');
-  const isBasketRow = /singles[ _-]?basket/i.test(basketLabel);
+  const isBasketRow = /singles[^a-z0-9]*basket/i.test(basketLabel);
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {
