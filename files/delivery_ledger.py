@@ -536,7 +536,9 @@ def _require_bound_claim(artifact, content, channel=None):
     and are named by fingerprint completeness instead."""
     if _is_withheld_artifact(artifact) or (
             artifact_family(artifact)
-            and (channel is None or channel_kind(channel) == "dashboard")):
+            and (channel is None
+                 or channel_kind(channel) in ("dashboard",
+                                              "telegram"))):
         if not content or not content.get("content_sha256"):
             raise ValueError(
                 "board delivery claim for %s requires a content "
@@ -547,7 +549,13 @@ def _canonical_label(channel):
     """Channel label identity: case and separator spelling do
     not make a distinct surface."""
     text = _fold_identity(channel).strip().lower()
-    return re.sub(r"[^a-z0-9]+", ":", text).strip(":")
+    label = re.sub(r"[^a-z0-9]+", ":", text).strip(":")
+    for joined, kind in (("whats:app", "whatsapp"),
+                         ("dash:board", "dashboard"),
+                         ("tele:gram", "telegram")):
+        if label == joined or label.startswith(joined + ":"):
+            label = kind + label[len(joined):]
+    return label
 
 
 def _validate_channel_label(channel):
@@ -1118,11 +1126,13 @@ def classify_outcome(*, ok, message_id=None, http_code=None,
     the Bot API method runs, so nothing was sent. Everything else
     unknown is AMBIGUOUS.
     """
+    def usable(mid):
+        return type(mid) is int and mid > 0
     if message_ids is not None:
         ids = list(message_ids)
-        if ok is True and ids and all(mid is not None and mid != 0 for mid in ids):
+        if ok is True and ids and all(usable(mid) for mid in ids):
             return SENT
-    elif ok is True and message_id is not None and message_id != 0:
+    elif ok is True and usable(message_id):
         return SENT
     code = error_code if error_code is not None else http_code
     if code in (401, 403, 404):
@@ -1295,8 +1305,10 @@ def resolve_attempt(path, key, verdict, message_id=None, note=None,
                           "resolved" % (key, status))
     now = _now_iso()
     if verdict == "delivered":
-        if message_id is None:
-            raise ValueError("verdict='delivered' requires message_id")
+        if type(message_id) is not int or message_id <= 0:
+            raise ValueError(
+                "verdict='delivered' requires a positive integer "
+                "message_id")
         entry["status"] = SENT
         entry["message_id"] = message_id
         entry["message_ids"] = [message_id]
