@@ -28,7 +28,11 @@ class BoardGatesTest(unittest.TestCase):
                  "confidence_calibrated": 84.9, "ev_value": -3.2,
                  "lb_ev": -0.1325, "lb_chance": 0.761,
                  "odds_snapshot_id": "acquisition:x",
-                 "odds_check": {"checked_at": "2026-12-31T21:17:45Z"}}
+                 "odds_check": {"checked_at": "2026-12-31T21:17:45Z",
+                                "snapshot_id": "acquisition:x",
+                                "market": "Handicap",
+                                "outcome": "Home (+1.5)",
+                                "book_odds": 1.14}}
         leg = dict(final)
         out = ap._repository_leg_projection(leg, {"sr:match:1": final})
         for key in ("home", "away", "c_hat", "confidence_calibrated",

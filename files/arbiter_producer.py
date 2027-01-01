@@ -4084,9 +4084,15 @@ def _repository_leg_projection(leg, finals_by_id=None):
         "odds_check": copy.deepcopy(
             source.get("odds_check") if (
                 isinstance(source.get("odds_check"), dict)
-                and (not source["odds_check"].get("snapshot_id")
-                     or source["odds_check"].get("snapshot_id")
-                     == source.get("odds_snapshot_id")))
+                and source["odds_check"].get("snapshot_id")
+                and source["odds_check"].get("snapshot_id")
+                == source.get("odds_snapshot_id")
+                and source["odds_check"].get("market")
+                == leg.get("market")
+                and source["odds_check"].get("outcome")
+                == leg.get("outcome")
+                and source["odds_check"].get("book_odds")
+                == source.get("odds"))
                 else None),
         "thin_data": bool(leg.get("thin_data")),
         "confidence": (source.get("confidence")
@@ -4129,9 +4135,12 @@ def stamp_board_provenance(rows, now=None, early=False):
     for row in rows:
         if row.get("verdict") != "SELECTION":
             continue
-        raw = ((row.get("arbiter") or {}).get("final_pick") or {}
-               ).get("odds_retrieved_at") or row.get(
-                   "odds_retrieved_at")
+        _a = row.get("arbiter") if isinstance(
+            row.get("arbiter"), dict) else {}
+        _f = _a.get("final_pick") if isinstance(
+            _a.get("final_pick"), dict) else {}
+        raw = _f.get("odds_retrieved_at") or row.get(
+            "odds_retrieved_at")
         try:
             moment = datetime.fromisoformat(
                 str(raw).replace("Z", "+00:00"))
@@ -4140,12 +4149,13 @@ def stamp_board_provenance(rows, now=None, early=False):
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
         retrieved.append(moment)
-        if row.get("odds_age_hours") is None and now_dt is not None:
-            base = now_dt if now_dt.tzinfo else now_dt.replace(
-                tzinfo=timezone.utc)
-            if moment <= base:
-                row["odds_age_hours"] = round(
-                    (base - moment).total_seconds() / 3600.0, 2)
+        base = now_dt if now_dt.tzinfo else now_dt.replace(
+            tzinfo=timezone.utc)
+        if moment <= base:
+            row["odds_age_hours"] = round(
+                (base - moment).total_seconds() / 3600.0, 2)
+        else:
+            row.pop("odds_age_hours", None)
     selections = [r for r in rows if r.get("verdict") == "SELECTION"]
     _now_utc = None
     if now_dt is not None:
@@ -4173,6 +4183,13 @@ def stamp_board_provenance(rows, now=None, early=False):
                    _d(_arb.get("claimed_probability")).get(
                        "odds_snapshot_id"),
                    _d(_fin.get("claimed_probability")).get(
+                       "odds_snapshot_id"),
+                   _d(r.get("final_pick")).get(
+                       "odds_snapshot_id"),
+                   _d(r.get("arbiter_final_pick")).get(
+                       "odds_snapshot_id"),
+                   r.get("snapshot_id"),
+                   _d(r.get("odds_binding")).get(
                        "odds_snapshot_id")):
             if _v:
                 _existing.add(str(_v))
@@ -4210,29 +4227,40 @@ def stamp_board_provenance(rows, now=None, early=False):
             for _holder, _key in (
                     (row.get("dc_cover_stamp"), "snapshot_id"),
                     (row.get("arbiter_odds_refresh"),
-                     "snapshot_id"),
-                    (row.get("claimed_probability"),
-                     "odds_snapshot_id")):
+                     "snapshot_id")):
                 if isinstance(_holder, dict):
                     _holder[_key] = snapshot_id
             if isinstance(_arb, dict):
                 for _holder, _key in (
                         (_arb.get("arbiter_odds_refresh"),
-                         "snapshot_id"),
-                        (_arb.get("claimed_probability"),
-                         "odds_snapshot_id")):
+                         "snapshot_id")):
                     if isinstance(_holder, dict):
                         _holder[_key] = snapshot_id
-                _fin = _arb.get("final_pick")
-                if isinstance(_fin, dict) and isinstance(
-                        _fin.get("claimed_probability"), dict):
-                    _fin["claimed_probability"][
-                        "odds_snapshot_id"] = snapshot_id
-    elif len(_existing) > 1:
+    elif selections:
         for row in selections:
             row.pop("odds_snapshot_id", None)
-            if isinstance(row.get("odds_check"), dict):
-                row["odds_check"].pop("snapshot_id", None)
+            row.pop("snapshot_id", None)
+            for _h in (row.get("odds_check"),
+                       row.get("double_chance_cover"),
+                       row.get("dc_cover_stamp"),
+                       row.get("arbiter_odds_refresh")):
+                if isinstance(_h, dict):
+                    _h.pop("snapshot_id", None)
+            if isinstance(row.get("odds_binding"), dict):
+                row["odds_binding"].pop("odds_snapshot_id", None)
+            _arb = row.get("arbiter")
+            if isinstance(_arb, dict):
+                _arb.pop("odds_snapshot_id", None)
+                if isinstance(_arb.get("arbiter_odds_refresh"),
+                              dict):
+                    _arb["arbiter_odds_refresh"].pop(
+                        "snapshot_id", None)
+                if isinstance(_arb.get("final_pick"), dict):
+                    _arb["final_pick"].pop(
+                        "odds_snapshot_id", None)
+            for _k in ("final_pick", "arbiter_final_pick"):
+                if isinstance(row.get(_k), dict):
+                    row[_k].pop("odds_snapshot_id", None)
     try:
         import board_presentation as _bp
     except ImportError:
@@ -4248,10 +4276,12 @@ def stamp_board_provenance(rows, now=None, early=False):
                     if isinstance(row.get("event"), dict):
                         row["event"].pop(_k, None)
                 _bp.stamp_placeholder(row)
-                if isinstance(row.get("event"), dict) and row[
-                        "event"].get("eventId") and str(
-                        row["event"].get("eventId")) != str(
-                        row.get("eventId")):
+                _ids = [row["event"].get(k) for k in
+                        ("eventId", "event_id", "id")
+                        ] if isinstance(row.get("event"),
+                                        dict) else []
+                if any(v and str(v) != str(row.get("eventId"))
+                       for v in _ids):
                     row["placeholder_markets_bind"] = False
                     row["placeholder_bindable_markets"] = 0
                 elif isinstance(row.get("event"), dict) and (
