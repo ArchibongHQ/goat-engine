@@ -2435,3 +2435,36 @@ test('round38 specifier shapes and prose', () => {
       true, value);
   }
 });
+
+test('round39 generation pair filler', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const patch of [{ generation_id: 'xyz-123' },
+      { legs: [leg({ fixture: 'Abc v Home' })] },
+      { legs: [leg({ fixture: 'XYZ v Bodo' })] },
+      { legs: [leg({ fixture: 'Abc v Chelsea' })] },
+      { legs: [leg({ reason: 'Abc Home' })] },
+      { legs: [leg({ sharp_record: { outcomes: { 'Abc Home': 1.8 } } })] },
+      { legs: [leg({ sharp_record: {
+        declared_partition: ['Abc Home'] } })] }]) {
+    assert.equal(served(row(patch)), null, JSON.stringify(patch));
+    assert.equal(client(patch), false, JSON.stringify(patch));
+  }
+  for (const generation of ['g1',
+      '2027-01-01-early-222846-5e7e7bff',
+      '550E8400-E29B-41D4-A716-446655440000',
+      '01ARZ3NDEKTSV4RRFFQ69G5FAV']) {
+    assert.equal(served(row({ generation_id: generation })), 'TEST09',
+      generation);
+  }
+  assert.equal(served(row({ legs: [leg({
+    fixture: 'St Louis City SC v DC United' })] })), 'TEST09');
+  assert.equal(client({ legs: [leg({ outcome: 'GG Yes' })] }), true);
+});

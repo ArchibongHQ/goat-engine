@@ -173,7 +173,7 @@ _HONEST_LONG={"combined","expected","motivation","publicly","available",
  "after","stale","bookmaker","historical","repetition","relegation","battle",
  "champions","league","race","record","approved","recorded","example","invalid","empty","today","ships","against",
  "shown","eligible","fixture","ambiguous","found","nashville","philadelphia","colorado","earthquakes","portland","percent","stepped","championship","closing","implied","positive","january"}
-_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","not","race","title","sharp","event","after",
+_FRAGMENT_HONEST={"asian","handicap","bayer","leverkusen","dortmund","borussia","date","range","xg","goal","odd","even","throw","fouls","kicks","ins","men","one","season","form","wins","weak","dates","fair","sheets","against","del","copa","rey","pokal","cup","price","closing","line","value","break","implied","positive","money","strong","both","teams","score","often","january","jan","won","to","is","bratislava","zilina","sheet","rate","draw","loss","last","in","of","gg","not","race","title","sharp","event","after",
  "proof","bonus","terms","empty","today","shown","ships","code",
  "link","invalid","recorded","pool","at","and","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
@@ -319,7 +319,7 @@ _FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
  "signed","league","senior","other","or","active","weakly","result",
  "second","alert"}
 _CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
- "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
+ "ain","al","hb","cp","sl","gd","ud","cf","sk","gnk","hnk","nk","ff","bk","il","aek","paok","efl","dfb","msk","dc","vfl","rb","tsg","vfb","sc","ifk","aik","kaa","krc","fsv","tsv","rsc","psv","afc","pfc","fk","cska","if","la","uefa","caf","uae","fcsb","cfr","hjk","kups","lafc"}
 _HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
  "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
  "ahlino","alert1"}
@@ -493,6 +493,7 @@ def _pair_code(text):
         parts=[q for q in re.split(
             r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])",raw) if q]
         toks.extend(parts if all(len(q)>=3 for q in parts) else [raw])
+    toks=[t for t in toks if t.lower() not in ("v","vs","x")]
     def honest(q):
         return q.lower() in _FRAGMENT_WORDS \
             or q.lower() in _HONEST_LONG or q.lower() in _HONEST_SIX \
@@ -822,7 +823,7 @@ def _classify_code_refuse(slip):
             if ctx=="unknown":
                 unknown_toks.extend(_code_tokens(v))
             elif ctx=="freeArray":
-                free_texts.append((str(v),True,False,""))
+                free_texts.append((str(v),True,False,"reason"))
             return len(unknown_toks)>6000
         if not isinstance(v,(dict,list,tuple)): return False
         if id(v) in ancestors: return True
@@ -839,7 +840,13 @@ def _classify_code_refuse(slip):
                 if nodes[0]>3000: return True
                 k=str(k)
                 if k in ("generation_id","generationId") and (
-                        isinstance(x,bool) or (isinstance(x,str) and (
+                        isinstance(x,bool) or (isinstance(x,str)
+                        and not re.fullmatch(
+                            r"g1|\d{4}-\d{2}-\d{2}-(?:early|main|late)"
+                            r"-\d{6}-[0-9a-f]{8}"
+                            r"|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+                            r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                            r"|[0-9A-HJKMNP-TV-Z]{26}",x) and (
                         _hyphen_pair_code(x) or any(
                         len(tok)>=3 and tok.isalpha()
                         and any(c.isupper() for c in tok)
@@ -852,7 +859,14 @@ def _classify_code_refuse(slip):
                                and not re.fullmatch(
                                    r"[0-9a-f]{8}",tok)
                                and tok not in ("g1",)
-                               for tok in _code_tokens(x))))):
+                               for tok in _code_tokens(x))
+                        or any(a.isalpha() and len(a)>=2
+                               and a.lower() not in (
+                                   "gen","early","main","late",
+                                   "board","date")
+                               and b.isdigit() and len(b)>=2
+                               for a,b in zip(_code_tokens(x),
+                                              _code_tokens(x)[1:]))))):
                     return True
                 _known0=_KNOWN_BY_CTX.get(ctx)
                 _short_val=isinstance(x,bool) and (
@@ -956,7 +970,7 @@ def _classify_code_refuse(slip):
                     if walk(x,"unknown",depth+1): return True
                     continue
                 if ctx in ("outcomes","odds"):
-                    free_texts.append((k,True,False,""))
+                    free_texts.append((k,True,False,"reason"))
                     if walk(x,"structural",depth+1): return True
                     continue
                 if k in _CONTAINER_CTX and isinstance(
@@ -1013,7 +1027,7 @@ def _classify_code_refuse(slip):
         if _long_space_code(text,is_leg,field) or _hyphen_pair_code(text):
             return True
         if field in ("fixture","home","away","market","league",
-                "outcome","selection","target_outcome") \
+                "outcome","selection","target_outcome","reason") \
                 and _pair_code(text):
             return True
         toks=_code_tokens(text)

@@ -1863,3 +1863,47 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("TEST09", render(row(legs=[
                     leg(narrative_summary=value)])))
+
+    def test_round39_generation_pair_filler(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for patch in (
+                {"generation_id": "xyz-123"},
+                {"legs": [leg(fixture="Abc v Home")]},
+                {"legs": [leg(fixture="XYZ v Bodo")]},
+                {"legs": [leg(fixture="Abc v Chelsea")]},
+                {"legs": [leg(reason="Abc Home")]},
+                {"legs": [leg(sharp_record={
+                    "outcomes": {"Abc Home": 1.8}})]},
+                {"legs": [leg(sharp_record={
+                    "declared_partition": ["Abc Home"]})]}):
+            with self.subTest(patch=patch):
+                self.assertNotIn("TEST09", render(row(**patch)))
+        for generation in (
+                "g1", "2027-01-01-early-222846-5e7e7bff",
+                "550E8400-E29B-41D4-A716-446655440000",
+                "01ARZ3NDEKTSV4RRFFQ69G5FAV"):
+            with self.subTest(generation=generation):
+                self.assertIn("TEST09", render(row(
+                    generation_id=generation)))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(fixture="St Louis City SC v DC United")])))
+        self.assertIn("TEST09", render(row(legs=[
+            leg(outcome="GG Yes")])))

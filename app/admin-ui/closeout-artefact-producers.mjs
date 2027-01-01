@@ -113,7 +113,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'munich', 'over', 'under', 'draw', 'home', 'away', 'both', 'team',
   'half', 'first', 'second', 'clean', 'sheet', 'goals', 'score',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
-  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
+  'handicap', 'asian', 'bayer', 'leverkusen', 'dortmund', 'borussia', 'date', 'range', 'xg', 'goal', 'odd', 'even', 'throw', 'fouls', 'kicks', 'ins', 'men', 'one', 'season', 'form', 'wins', 'weak', 'dates', 'fair', 'sheets', 'against', 'del', 'copa', 'rey', 'pokal', 'cup', 'price', 'closing', 'line', 'value', 'break', 'implied', 'positive', 'money', 'strong', 'both', 'teams', 'score', 'often', 'january', 'jan', 'won', 'to', 'is', 'bratislava', 'zilina', 'sheet', 'rate', 'draw', 'loss', 'last', 'in', 'of', 'gg', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'albion',
   'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint', 'gent', 'koln', 'ajax', 'ahli', 'mainz', 'genk', 'sofia', 'ahly', 'lech', 'nassr', 'zenit', 'legia']);
 const fragmentPair = (text) => {
@@ -276,7 +276,7 @@ const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert', 'and']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
-  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc']);
+  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al', 'hb', 'cp', 'sl', 'gd', 'ud', 'cf', 'sk', 'gnk', 'hnk', 'nk', 'ff', 'bk', 'il', 'aek', 'paok', 'efl', 'dfb', 'msk', 'dc', 'vfl', 'rb', 'tsg', 'vfb', 'sc', 'ifk', 'aik', 'kaa', 'krc', 'fsv', 'tsv', 'rsc', 'psv', 'afc', 'pfc', 'fk', 'cska', 'if', 'la', 'uefa', 'caf', 'uae', 'fcsb', 'cfr', 'hjk', 'kups', 'lafc']);
 const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
   'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
   'ognice', 'aldraw', 'ahlino', 'alert1']);
@@ -412,6 +412,8 @@ const pairCode = (text) => {
       .filter(Boolean);
     toks.push(...(parts.every((q) => q.length >= 3) ? parts : [raw]));
   }
+  const pairToks = toks.filter(
+    (t) => !['v', 'vs', 'x'].includes(t.toLowerCase()));
   const honest = (q) => FRAGMENT_WORDS.has(q.toLowerCase())
     || HONEST_LONG.has(q.toLowerCase()) || HONEST_SIX.has(q.toLowerCase())
     || CLUB_ABBREV.has(q.toLowerCase())
@@ -426,9 +428,9 @@ const pairCode = (text) => {
     && !(/^[A-Za-z]+$/.test(q) && hasVowel(q) && !sequenceWord(q)
       && ((q.length >= 2 && isTitleWord(q)) || q.length >= 4))
     && (/^[A-Za-z]+$/.test(q) || /^\d{3}$/.test(q));
-  return toks.some((a, i) => i + 1 < toks.length
-    && ((honest(a) && short(toks[i + 1]))
-      || (short(a) && honest(toks[i + 1]))));
+  return pairToks.some((a, i) => i + 1 < pairToks.length
+    && ((honest(a) && short(pairToks[i + 1]))
+      || (short(a) && honest(pairToks[i + 1]))));
 };
 const builderShortfall = (text) => /^(pool exhausted at \d{1,3} lawful legs, never padded|live rebind left \d{1,3} lawful legs below target \d{1,2}|Featured slot 12 category not named yet.*)$/
   .test(String(text));
@@ -740,7 +742,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     if (typeof v === 'string' || typeof v === 'number') {
       if (ctx === 'unknown') unknownToks.push(...codeTokens(v));
       else if (ctx === 'freeArray') {
-        freeTexts.push({ text: String(v), leg: true, field: '' });
+        freeTexts.push({ text: String(v), leg: true, field: 'reason' });
       }
       return unknownToks.length > 6000;
     }
@@ -760,6 +762,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
         const x = v[k];
         if ((k === 'generation_id' || k === 'generationId')
             && (typeof x === 'boolean' || (typeof x === 'string'
+              && !/^(g1|\d{4}-\d{2}-\d{2}-(?:early|main|late)-\d{6}-[0-9a-f]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})$/.test(x)
               && (hyphenPairCode(x)
               || codeTokens(x).some((tok) => tok.length >= 3
                 && /^[A-Za-z]+$/.test(tok) && /[A-Z]/.test(tok))
@@ -767,7 +770,12 @@ const classifyCodeRefuse = (slip, rowCode) => {
                 && /\d/.test(tok) && /[A-Z]/.test(tok))
               || codeTokens(x).some((tok) => /[A-Za-z]/.test(tok)
                 && /\d/.test(tok) && !/^[0-9a-f]{8}$/.test(tok)
-                && tok !== 'g1'))))) return true;
+                && tok !== 'g1')
+              || codeTokens(x).some((tok, i, toks) => i + 1 < toks.length
+                && /^[A-Za-z]{2,}$/.test(tok)
+                && !['gen', 'early', 'main', 'late', 'board', 'date']
+                  .includes(tok.toLowerCase())
+                && /^\d{2,}$/.test(toks[i + 1])))))) return true;
         const known0 = KNOWN_BY_CTX[ctx];
         if (['bookingCode', 'booking_code_alias', 'alias_code'].includes(k)
             && x !== null && x !== undefined && x !== ''
@@ -838,7 +846,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
           continue;
         }
         if (ctx === 'outcomes' || ctx === 'odds') {
-          freeTexts.push({ text: k, leg: true, field: '' });
+          freeTexts.push({ text: k, leg: true, field: 'reason' });
           if (walk(x, 'structural', depth + 1)) return true;
           continue;
         }
@@ -892,7 +900,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     if (longSpaceCode(entry.text, entry.leg, entry.field)
         || hyphenPairCode(entry.text)) return true;
     if (['fixture', 'home', 'away', 'market', 'league', 'outcome',
-        'selection', 'target_outcome'].includes(entry.field)
+        'selection', 'target_outcome', 'reason'].includes(entry.field)
         && pairCode(entry.text)) return true;
     const toks = codeTokens(entry.text);
     if (toks.length > 200) return true;
