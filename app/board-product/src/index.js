@@ -756,6 +756,32 @@ const isFeelingLuckyClaim = (value) => [
 ].some((form) => typeof value === 'string'
   && value.toLowerCase().replace(/[^a-z0-9]/g, '')
     .includes(form.replace(/ /g, '')));
+const slipHasFeelingLuckyClaim = (slip) => {
+  const seen = new WeakSet();
+  const stack = [slip];
+  let nodes = 0;
+  while (stack.length) {
+    const value = stack.pop();
+    nodes += 1;
+    if (nodes > 100000) return true;
+    if (typeof value === 'string') {
+      if (isFeelingLuckyClaim(value)) return true;
+    } else if (Array.isArray(value)) {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      for (const item of value) stack.push(item);
+    } else if (value && typeof value === 'object') {
+      if (seen.has(value)) continue;
+      seen.add(value);
+      try {
+        for (const [key, item] of Object.entries(value)) {
+          stack.push(key, item);
+        }
+      } catch { return true; }
+    }
+  }
+  return false;
+};
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket']);
 const featuredIdentity = (key, slot) => ({
@@ -773,13 +799,16 @@ function cleanFeaturedLeg(leg) {
     readField(leg, 'outcome') ?? readField(leg, 'selection'));
   const odds = boundNum(readField(leg, 'bookie_odds')
     ?? readField(leg, 'odds'));
-  if (!fixture || !market || !outcome || !(odds > 1)) return null;
+  const eventId = boundFeaturedText(readField(leg, 'event_id'), 80);
+  if (!fixture || !market || !outcome || !(odds > 1) || !eventId) {
+    return null;
+  }
   const specifier = readField(leg, 'specifier');
   return { fixture, market, outcome,
     specifier: boundFeaturedText(
       typeof specifier === 'string' ? specifier
         : typeof specifier === 'number' ? String(specifier) : null, 32),
-    odds, event_id: boundFeaturedText(readField(leg, 'event_id'), 80) };
+    odds, event_id: eventId };
 }
 export function cleanFeatured12(raw, reloadRecords) {
   const doc0 = raw && typeof raw === 'object' && !Array.isArray(raw)
@@ -804,7 +833,7 @@ export function cleanFeatured12(raw, reloadRecords) {
       section: readField(slip, 'section'),
       slot: readField(slip, 'slot'),
     };
-    if (Object.values(fields).some(isFeelingLuckyClaim)) {
+    if (slipHasFeelingLuckyClaim(slip)) {
       feelingClaimed = true;
       continue;
     }
@@ -1085,9 +1114,11 @@ export function cleanFeatured12(raw, reloadRecords) {
         category: boundFeaturedText(readField(record, 'category'), 80),
         code: validBookingCode(readField(record, 'code')),
         generation_id: boundFeaturedText(
-          readField(record, 'generation_id'), 80),
+          readField(record, 'generation_id')
+            ?? readField(record, 'generationId'), 80),
         booking_reload_exact:
-          readField(record, 'booking_reload_exact') === true,
+          readField(record, 'booking_reload_exact') === true
+            || readField(record, 'reload_exact') === true,
         legs: snapshotRows(readField(record, 'legs'), 50)
           .map((leg) => ({ fixture: boundFeaturedText(
               readField(leg, 'fixture')),

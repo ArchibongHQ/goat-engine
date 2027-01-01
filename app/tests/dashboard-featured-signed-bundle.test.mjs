@@ -25,13 +25,13 @@ const DATE = '2026-12-24';
 const NOW = new Date('2026-12-24T05:00:00Z');
 
 const featuredRaw = {
-  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5' }] }],
+  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1' }] }],
   slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
       presentation_html: '<script>x</script>', combined_odds: 1.9,
       legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
-        specifier: '1.5', bookie_odds: 1.9 }] },
+        specifier: '1.5', bookie_odds: 1.9, event_id: 'sr:match:1' }] },
     { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'EMPTY', combined_odds: 1.8,
       shortfall_reason: 'No strict value today',
       legs: [{ fixture: 'C v D', market: 'BTTS', bookie_odds: 1.8 }] },
@@ -175,11 +175,11 @@ test('tier read model carries featured paid, empty named free', () => {
     (x) => x.code === null && x.legs.length === 0));
 });
 
-const featuredWithCode = (code) => ({ generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code, generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5' }] }], slips: [
+const featuredWithCode = (code) => ({ generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code, generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1' }] }], slips: [
   { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: code, booking_reload_exact: true, primary_state: 'bookable',
     combined_odds: 1.9,
     legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
-      specifier: '1.5', bookie_odds: 1.9 }] },
+      specifier: '1.5', bookie_odds: 1.9, event_id: 'sr:match:1' }] },
 ] });
 
 test('conflicting featured copies resolve to one canonical code', () => {
@@ -268,7 +268,7 @@ test('dashboard unknown entitlement tier serves empty featured by name', () => {
       featured12: { slips: [
         { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
           sportybet_link: 'https://evil.example/ABC123',
-          legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }] },
+          legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:1' }] },
       ] } };
     // Unknown, empty and non-string tiers never throw and never
     // unlock: free summary, featured empty named unknown_tier at

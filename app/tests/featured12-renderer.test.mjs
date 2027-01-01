@@ -17,13 +17,13 @@ import { parseFeaturedRenderer } from
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const raw = {
-  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5' }] }],
+  generation_id: 'g1', reload_records: [{ category: 'featured12_single_pick', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', specifier: '1.5', event_id: 'sr:match:1' }] }],
   slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
       sportybet_link: 'https://evil.example/ABC123',
       combined_odds: 1.9, presentation_html: '<script>x</script>',
       legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes',
-        specifier: '1.5', bookie_odds: 1.9 }] },
+        specifier: '1.5', bookie_odds: 1.9, event_id: 'sr:match:1' }] },
     { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
       legs: [{ fixture: 'C v D', market: 'BTTS', outcome: 'Yes',
         bookie_odds: 1.8 }] },
@@ -94,7 +94,7 @@ test('subscriber files render featured before adopted 51', () => {
 test('empty, unavailable and invalid-code rows serve no legs', () => {
   const leg = { fixture: 'A v B', market: 'Over', outcome: 'Yes',
     bookie_odds: 1.9 };
-  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) }], slips: [
+  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', event_id: 'sr:match:' + i })) }], slips: [
     { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY', combined_odds: 1.9,
       shortfall_reason: 'No strict value today', legs: [leg] },
     { key: 'double_pick', row_id: 'featured12_double_pick', section: 'featured12', slot: 4, source_key: 'double_pick', status: 'BOOKED', booking_code: 'bad!',
@@ -104,7 +104,7 @@ test('empty, unavailable and invalid-code rows serve no legs', () => {
     { key: 'consensus_8', row_id: 'featured12_consensus_8', section: 'featured12', slot: 6, source_key: 'consensus_8', name: 'Consensus 8', status: 'SHORT_SHIPPED',
       booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
       shortfall_reason: 'Only 5 strict legs', legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
-        market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
+        market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:' + i })) },
   ] });
   const byKey = Object.fromEntries(
     featured.slips.map((x) => [x.key, x]));
@@ -129,14 +129,14 @@ test('shortfall reason survives the paid boardForTier re-clean', () => {
   const board = { status: 'published', date: '2026-12-29',
     source: 'test', slips: [], fixtures: [],
     counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
-    featured12: cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) }], slips: [
+    featured12: cleanFeatured12({ generation_id: 'g1', reload_records: [{ category: 'featured12_consensus_8', code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', event_id: 'sr:match:' + i })) }], slips: [
       { key: 'single_pick', row_id: 'featured12_single_pick', section: 'featured12', slot: 1, source_key: 'single_pick', status: 'EMPTY',
         shortfall_reason: 'No strict value today', legs: [] },
       { key: 'consensus_8', row_id: 'featured12_consensus_8', section: 'featured12', slot: 6, source_key: 'consensus_8', name: 'Consensus 8', status: 'SHORT_SHIPPED',
         booking_code: 'ABC123', booking_reload_exact: true, combined_odds: 2.4,
         shortfall_reason: 'Only 5 strict legs',
         legs: [0,1,2,3,4].map((i) => ({ fixture: 'A' + i + ' v B' + i,
-        market: 'Over', outcome: 'Yes', bookie_odds: 1.9 })) },
+        market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:' + i })) },
     ] }) };
   const paid = boardForTier(board, 'jjc');
   const byKey = Object.fromEntries(
@@ -508,8 +508,8 @@ test('paren field, comment terminator, keyword name leak nothing',
 
 test('primary state and alias survive the served allowlist', () => {
   const legs = [0, 1, 2, 3].map((i) => ({
-    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }));
-  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
+    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:' + i }));
+  const featured = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', event_id: 'sr:match:' + i })) })), slips: [
     { key: 'steady_5', row_id: 'featured12_steady_5',
       section: 'featured12', slot: 5, source_key: 'steady_5',
       name: 'Steady 5', status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
@@ -531,7 +531,7 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
     section: 'featured12', slot: 1, source_key: 'single_pick',
     name: 'Single Pick (Anchor)', status: 'BOOKED',
     booking_code: 'ABC123', booking_reload_exact: true,
-    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }] };
+    legs: [{ fixture: 'A v B', market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:1' }] };
   const dup = cleanFeatured12({ slips: [claim,
     { ...claim, status: 'EMPTY', booking_code: null, legs: [] }] });
   assert.equal(dup.slips[0].status, 'NAMED_EXCEPTION');
@@ -554,12 +554,12 @@ test('duplicate, wrong slot and mismatched identity refuse by name', () => {
 
 test('alias pointer must name earlier row with same code', () => {
   const legsFor = (n) => [0, 1, 2, 3].slice(0, n).map((i) => ({
-    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9 }));
+    fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', bookie_odds: 1.9, event_id: 'sr:match:' + i }));
   const claim = (key, slot, name, n, extra = {}) => ({
     key, row_id: 'featured12_' + key, section: 'featured12', slot,
     source_key: key, name, status: 'BOOKED', booking_code: 'ABC123', booking_reload_exact: true,
     legs: legsFor(n), ...extra });
-  const mutual = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
+  const mutual = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', event_id: 'sr:match:' + i })) })), slips: [
     claim('steady_5', 5, 'Steady 5', 4,
       { alias_of: 'featured12_goal_rush' }),
     claim('goal_rush', 8, 'Goal Rush', 4,
@@ -569,7 +569,7 @@ test('alias pointer must name earlier row with same code', () => {
   assert.equal(mutual.slips[4].shortfallReason,
     'ALIAS_TARGET_REFUSED');
   assert.equal(mutual.slips[7].primary_state, 'named_exception');
-  const lawful = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes' })) })), slips: [
+  const lawful = cleanFeatured12({ generation_id: 'g1', reload_records: ['featured12_steady_5','featured12_goal_rush','featured12_single_pick'].map((category) => ({ category, code: 'ABC123', generation_id: 'g1', booking_reload_exact: true, legs: [0,1,2,3].map((i) => ({ fixture: 'A' + i + ' v B' + i, market: 'Over', outcome: 'Yes', event_id: 'sr:match:' + i })) })), slips: [
     claim('steady_5', 5, 'Steady 5', 4),
     claim('goal_rush', 8, 'Goal Rush', 4,
       { alias_of: 'featured12_steady_5' }),
@@ -589,4 +589,30 @@ test('alias pointer must name earlier row with same code', () => {
   const dup = cleanFeatured12({ slips: [circular,
     claim('single_pick', 1, 'Single Pick (Anchor)', 1)] });
   assert.equal(dup.slips[0].primary_state, 'named_exception');
+});
+
+test('round 14 cleaner refuses feeling lucky leg and incomplete leg', () => {
+  const claim = (fixture, eventId) => cleanFeatured12({
+    generation_id: 'g1',
+    reload_records: [{
+      category: 'featured12_single_pick', code: 'ABC123',
+      generationId: 'g1', reload_exact: true,
+      legs: [{ fixture, market: 'Over', outcome: 'Yes',
+        specifier: '1.5', event_id: eventId }],
+    }],
+    slips: [{
+      key: 'single_pick', row_id: 'featured12_single_pick',
+      section: 'featured12', slot: 1, source_key: 'single_pick',
+      name: 'Single Pick (Anchor)', status: 'BOOKED',
+      booking_code: 'ABC123', booking_reload_exact: true,
+      legs: [{ fixture, market: 'Over', outcome: 'Yes',
+        specifier: '1.5', bookie_odds: 1.9, event_id: eventId }],
+    }],
+  });
+  assert.equal(claim('Feeling Lucky v B', 'sr:match:1').slips[0].code, null);
+  assert.equal(claim('A v B', '').slips[0].code, null);
+  const lawful = claim('A v B', 'sr:match:1');
+  assert.equal(lawful.slips[0].code, 'ABC123');
+  assert.equal(lawful.reload_records[0].generation_id, 'g1');
+  assert.equal(lawful.reload_records[0].booking_reload_exact, true);
 });

@@ -213,7 +213,13 @@ const isFeelingLuckyClaim = (row) => {
     const value = stack.pop();
     nodes += 1;
     if (nodes > 100000) return true;
-    if (typeof value === 'string') {
+    if (typeof value === 'number') {
+      const token = String(value);
+      if (key && /code|share|link|url|href/i.test(key)
+          && /^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
+        return true;
+      }
+    } else if (typeof value === 'string') {
       const text = value.toLowerCase().normalize('NFKD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0456\u0458]/g,
@@ -239,8 +245,7 @@ const isFeelingLuckyClaim = (row) => {
 const SAFE_TEXT_KEYS = new Set(['category', 'row_id', 'source_key',
   'key', 'section', 'name', 'status', 'primary_state', 'alias_of',
   'generation_id', 'generationId', 'fixture', 'market', 'outcome',
-  'selection', 'event_id', 'league', 'home', 'away',
-  'shortfall_reason', 'shortfallReason', 'reason', 'note']);
+  'selection', 'event_id', 'league', 'home', 'away']);
 const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
   if (!rawRow || typeof rawRow !== 'object') return false;
   const allowed = new Set([...allowedCodes, category,
@@ -253,15 +258,16 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
     nodes += 1;
     if (nodes > 100000) return true;
     if (typeof value === 'string') {
-      for (const match of value.matchAll(/shareCode=([A-Za-z0-9]{6})/g)) {
+      for (const match of value.matchAll(/sharecode(?:=|%3d)([A-Za-z0-9]{6})/gi)) {
         if (!allowed.has(match[1])) return true;
       }
       const token = value.trim();
       if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
         const codeLikeKey = key && /code|share|link|url|href/i.test(key);
-        const bareToken = /[A-Za-z]/.test(token) && /[0-9]/.test(token)
-          && !SAFE_TEXT_KEYS.has(key);
-        if (codeLikeKey || bareToken) return true;
+        const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
+        if (codeLikeKey || letterDigit || !SAFE_TEXT_KEYS.has(key)) {
+          return true;
+        }
       }
     } else if (Array.isArray(value)) {
       if (seen.has(value)) continue;

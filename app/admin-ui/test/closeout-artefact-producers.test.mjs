@@ -481,3 +481,25 @@ test('round 13 extra code claims and deep feeling lucky refuse', () => {
   });
   assert.equal(produceBookingReceipts(reversedAlias, reload).ok, false);
 });
+
+test('round 14 extra code shapes in safe named fields refuse', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const cases = [
+    (row) => { if (row.category === 'steady_2') row.note = 'XYZ789'; },
+    (row) => { if (row.category === 'steady_5') row.reason = 'XYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].fixture = 'XYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?sharecode=XYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.share = 'https://example.invalid/?shareCode%3DXYZ789'; },
+    (row) => { if (row.category === 'steady_2') row.shareCode = 123456; },
+  ];
+  for (const mutate of cases) {
+    assert.equal(produceBookingReceipts(mirror(mutate), reload).ok, false);
+  }
+});

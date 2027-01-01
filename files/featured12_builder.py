@@ -1063,12 +1063,19 @@ def apply_reload_proof(board,records):
 
 def attach_reload_records(board,receipts):
     """Attach receipts as reload records onto a board for emit."""
-    records=[{"category":category,"code":r.get("code"),
-              "generation_id":r.get("generation_id"),
-              "booking_reload_exact":r.get("booking_reload_exact") is True,
-              "legs":r.get("legs")}
-             for r in receipts or [] if isinstance(r,dict)
-             for category in (r.get("categories") or [r.get("category")])]
+    records=[]
+    for r in receipts or []:
+        if not isinstance(r,dict): continue
+        categories=r.get("categories")
+        if isinstance(categories,str): categories=[categories]
+        elif not isinstance(categories,(list,tuple)):
+            categories=[r.get("category")]
+        for category in categories:
+            records.append({"category":category,"code":r.get("code"),
+              "generation_id":r.get("generation_id") or r.get("generationId"),
+              "booking_reload_exact":r.get("booking_reload_exact") is True
+                  or r.get("reload_exact") is True,
+              "legs":r.get("legs")})
     board=dict(board or {})
     board["booking_reload_records"]=records
     board["reload_records"]=records
