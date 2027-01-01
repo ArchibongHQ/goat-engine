@@ -743,9 +743,14 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
             'rushes', 'exceed', 'demand', 'supply'].includes(w))
       : /^[a-z0-9]{6}$/.test(t)
         || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
+    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{6}(?![a-z0-9])/g) || [])
+      .some((w) => !['lawful', 'strict', 'padded', 'target', 'rebind',
+        'source', 'within', 'before', 'market', 'single', 'double',
+        'chance', 'steady', 'basket', 'united', 'madrid', 'arsenal',
+        'chelsea', 'liverpool', 'tottenham', 'newcastle'].includes(w))
     || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
     || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
-    || /[a-z]{3}-[a-z]{3}/.test(t)
+    || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
     || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t);
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };

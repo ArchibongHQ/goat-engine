@@ -128,6 +128,12 @@ def _code_shaped_text(v):
         for tok in re.findall(r"[A-Za-z0-9]{6}",t):
             if any(c.isdigit() for c in tok): return True
         if re.search(r"\b(code|link|share)\b",t,re.I): return True
+    for tok in re.findall(r"(?<![A-Za-z0-9])[a-z0-9]{6}(?![A-Za-z0-9])",t):
+        if tok not in ("lawful","strict","padded","target","rebind",
+                       "source","within","before","market","single",
+                       "double","chance","steady","basket","united","script",
+                       "madrid"):
+            return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9] ){5}[A-Za-z0-9](?![A-Za-z0-9])",t):
         return True
     if re.search(r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{2} ){2}[A-Za-z0-9]{2}(?![A-Za-z0-9])",t):
@@ -671,7 +677,8 @@ def render_featured12_html(board):
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
-              _esc(leg.get("fixture")),_esc(leg.get("market")),
+              _esc(leg.get("fixture") if not _code_shaped_text(str(leg.get("fixture") or "")) else ""),
+              _esc(leg.get("market") if not _code_shaped_text(str(leg.get("market") or "")) else ""),
               _esc(leg.get("bookie_odds")),_esc(leg.get("devig_prob")),
               _esc(leg.get("model_prob")),_esc(leg.get("calibrated_ev")),_esc(leg.get("sharp_source")),_esc(leg.get("sharp_captured_at"))))
         out.append('</tbody></table></article>')
