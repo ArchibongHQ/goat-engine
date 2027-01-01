@@ -559,7 +559,8 @@ def _scoreless_concept(compact):
         + r"|(?:both|each|mutual|double)(?:teams?|sides?)?"
         r"(?:cleansheets?|shutouts?|" + empty + r"|none|"
         + zero_word + r")"
-        + r"|(?:teams?|sides?)(?:" + empty + r"|none)"
+        + r"|(?<!one)(?<!single)(?<!home)(?<!away)"
+        r"(?:teams?|sides?)(?:" + empty + r"|none)"
         r"|shutoutdraw"
         + r"|(?:goals?|scores?|draw)none"
         + r"|(?:" + zero + r"|" + empty + r")(?:each|apiece)"
@@ -577,7 +578,43 @@ def _scoreless_concept(compact):
         + r"|(?:aint|isnt|arent|wasnt|werent)"
         r"(?:scores?|scored|scoring|goals?)"
         r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless"
-        r"|cannot|cant)(?:to|of)?(?:net|netting)",
+        r"|cannot|cant)(?:to|of)?(?:net|netting)"
+        # Low totals and scarce or shy goals name the same
+        # under direction; low fouls or minimal cards do not.
+        + r"|(?:low|small|tiny|minimal|scarce|sparse"
+        r"|fewest|least|lowest)(?:total)?"
+        r"(?:goals?|scores?|scoring)"
+        + r"|goals?(?:scarce|sparse|shy)|netshy"
+        # Twin or kept clean sheets on both sides name 0-0;
+        # one side blank is one clean sheet and stays lawful.
+        + r"|(?:both|each)(?:teams?|sides?)?keeps?"
+        r"(?:cleansheets?|shutouts?)"
+        + r"|(?:twin|pairof)(?:cleansheets?|shutouts?)"
+        + r"|" + empty + r"(?:stalemate|deadlock)"
+        + r"|" + empty + r"(?:home|away)" + empty
+        + r"|(?:home|away)" + empty + r"(?:home|away)"
+        + empty
+        + r"|none(?:none|each|apiece)"
+        # Negated future scoring and no chance of scoring.
+        + r"|noplayer(?:scores?|scored|scoring|goals?)"
+        r"|(?:wont|willnot|not|never)(?:be|goingto)"
+        r"(?:scores?|scored|scoring|goals?)"
+        + r"|(?:no|" + zero_word + r")chance(?:of)?"
+        r"(?:scores?|scoring|goals?)"
+        + r"|(?:btts|gg|bothteams)(?:negative|false)"
+        # Caps spelled as a limit or ceiling on goals.
+        + r"|maximumof" + number + r"(?:goals?|scores?)"
+        + r"|(?:goals?|scores?)(?:limit|ceiling)" + number
+        + r"|(?:limit|ceiling)(?:of)?" + number
+        + r"(?:goals?|scores?)"
+        + r"|" + number + r"(?:goals?|scores?)"
+        r"(?:limit|ceiling)"
+        + r"|capped(?:goals?|scores?)" + number
+        + r"|(?:goals?|scores?)capped" + number
+        # Negated or unable netting, hit the net included.
+        + r"|(?:fail(?:s|ed|ing)?|unable|incapable|powerless"
+        r"|cannot|cant)(?:to|of)?hit(?:the)?net"
+        r"|(?:never|wont|willnot|not|no)(?:nets?|netting)",
         compact))
 
 
