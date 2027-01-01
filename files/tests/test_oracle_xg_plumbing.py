@@ -338,6 +338,22 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(counts["matched"], 0)
         for ev in events:
             self.assertNotIn("oracle_football_data", ev)
+        # Refused rows name real fixtures only, no phantom rows
+        # from missing-spelling feature keys, counts reconcile.
+        self.assertNotIn("None v None", [r["fixture"] for r in
+                                         counts["refused_fixtures"]])
+        rec = counts["reconciliation"]
+        self.assertEqual(rec["matched"] + rec["refused_covered"]
+                         + rec["gap_count"], rec["covered"])
+        if not rec["reconciles"]:
+            self.assertTrue(rec["gap_reason"])
+        # Malformed identity types refuse, never stamp.
+        for bad in (["sr:1"], True, 1.0, {"a": 1}):
+            evs = [{"eventId": bad, "home": "Alpha", "away": "Beta"}]
+            c = o.apply_football_data(evs, {"covered": 1, "features": {
+                str(bad): block}})
+            self.assertEqual(c["matched"], 0, bad)
+            self.assertNotIn("oracle_football_data", evs[0])
         reasons = {r["reason"] for r in counts["refused_fixtures"]}
         self.assertIn("event_identity_missing", reasons)
         self.assertIn("duplicate_conflicting_fixture", reasons)
@@ -360,6 +376,22 @@ class FootballDataTests(unittest.TestCase):
         self.assertEqual(counts["matched"], 0)
         for ev in events:
             self.assertNotIn("oracle_football_data", ev)
+        # Refused rows name real fixtures only, no phantom rows
+        # from missing-spelling feature keys, counts reconcile.
+        self.assertNotIn("None v None", [r["fixture"] for r in
+                                         counts["refused_fixtures"]])
+        rec = counts["reconciliation"]
+        self.assertEqual(rec["matched"] + rec["refused_covered"]
+                         + rec["gap_count"], rec["covered"])
+        if not rec["reconciles"]:
+            self.assertTrue(rec["gap_reason"])
+        # Malformed identity types refuse, never stamp.
+        for bad in (["sr:1"], True, 1.0, {"a": 1}):
+            evs = [{"eventId": bad, "home": "Alpha", "away": "Beta"}]
+            c = o.apply_football_data(evs, {"covered": 1, "features": {
+                str(bad): block}})
+            self.assertEqual(c["matched"], 0, bad)
+            self.assertNotIn("oracle_football_data", evs[0])
 
     def test_apply_counts_reconcile_by_fixture_name(self):
         events = [

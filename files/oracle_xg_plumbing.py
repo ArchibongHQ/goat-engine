@@ -1072,10 +1072,13 @@ def apply_football_data(events, payload):
     feats = payload.get("features") if isinstance(payload, dict) else None
     if not isinstance(feats, dict):
         feats = {}
-    counts = {"fixtures": len(events or []), "matched": 0, "by_src": {},
+    if not isinstance(events, (list, tuple)):
+        events = []
+    counts = {"fixtures": len(events), "matched": 0, "by_src": {},
               "malformed": 0, "matched_fixtures": [],
               "refused_fixtures": [], "partial_fixtures": []}
     matched_keys = set()
+    refused_keys = set()
     # One shared identity rule for scan, refusal and lookup.
     # Both identity fields normalise the same way, missing
     # value spellings are missing in any case, and a conflicting
@@ -1086,6 +1089,9 @@ def apply_football_data(events, payload):
         for field in ("eventId", "id"):
             raw = ev.get(field)
             if raw is None:
+                continue
+            if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+                missing = True
                 continue
             key = str(raw).strip()
             if key.lower() in _missing_spellings:
@@ -1115,6 +1121,7 @@ def apply_football_data(events, payload):
                 or not ev.get("home").strip() \
                 or not ev.get("away").strip():
             counts["malformed"] += 1
+            refused_keys.update(_keys)
             counts["refused_fixtures"].append({
                 "fixture": _fixture_name(ev),
                 "eventId": _keys[0] if _keys else None,
@@ -1122,6 +1129,7 @@ def apply_football_data(events, payload):
             continue
         if _missing or not _keys:
             counts["malformed"] += 1
+            refused_keys.update(_keys)
             counts["refused_fixtures"].append({
                 "fixture": _fixture_name(ev),
                 "eventId": None,
@@ -1129,6 +1137,7 @@ def apply_football_data(events, payload):
             continue
         if any(k in _conflict_keys for k in _keys):
             counts["malformed"] += 1
+            refused_keys.update(_keys)
             counts["refused_fixtures"].append({
                 "fixture": _fixture_name(ev),
                 "eventId": _keys[0],
@@ -1199,23 +1208,36 @@ def apply_football_data(events, payload):
     by_id = {}
     for ev in events or []:
         if isinstance(ev, dict):
-            by_id[str(ev.get("eventId"))] = ev
-            by_id[str(ev.get("id"))] = ev
+            for _k in _identity(ev)[0]:
+                by_id.setdefault(_k, ev)
     matched_ids = matched_keys
     if isinstance(refused, dict):
         for eid in sorted(refused, key=str):
-            ev = by_id.get(str(eid)) or {}
+            _ek = str(eid).strip() if isinstance(
+                eid, (str, int)) and not isinstance(eid, bool) else None
+            if _ek is None or _ek.lower() in _missing_spellings \
+                    or _ek in matched_keys or _ek in refused_keys:
+                continue
+            ev = by_id.get(_ek) or {}
+            if ev:
+                refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
             counts["refused_fixtures"].append({
                 "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
                 "eventId": eid, "reason": refused[eid]})
     # A fixture the Oracle matched but whose values failed
     # validation is named here, never a silent count gap.
-    refused_ids = {r["eventId"] for r in counts["refused_fixtures"]}
     for eid in sorted(feats, key=str):
-        if eid in (None, "None"):
+        _ek = str(eid).strip() if isinstance(
+            eid, (str, int)) and not isinstance(eid, bool) else None
+        if _ek is None or _ek.lower() in _missing_spellings:
             continue
-        if eid not in matched_ids and eid not in refused_ids:
-            ev = by_id.get(str(eid)) or {}
+        if _ek not in matched_ids and _ek not in refused_keys:
+            ev = by_id.get(_ek)
+            if not ev:
+                continue
+            refused_keys.update(_identity(ev)[0])
+            refused_keys.add(_ek)
             counts["refused_fixtures"].append({
                 "fixture": "%s v %s" % (ev.get("home"), ev.get("away")),
                 "eventId": eid,
