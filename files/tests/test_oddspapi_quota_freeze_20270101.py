@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""OddsPapi quota freeze flag tests (1 January 2027).
+
+Peter January decision: no quota calls until after board proof and a
+lawful sharp producer exists, preserve the full 250, closing line
+value labelled SportyBet-close only until then. Every test here uses
+a temporary budget file and a fake counter. No network, no key, no
+quota spent.
+"""
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import call_counter as cc
+import sharp_record as sr
+
+FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def budget(**freeze_kw):
+    freeze = {
+        "provider": "oddspapi",
+        "month": "2027-01",
+        "frozen": True,
+        "reason": "Peter January decision 1 January 2027: no quota "
+                  "calls until after board proof and a lawful sharp "
+                  "producer exists, preserve the full 250.",
+        "release_conditions": {
+            "board_proof": {"evidence_pointer": ""},
+            "lawful_sharp_producer": {"evidence_pointer": ""},
+        },
+        "governing_daily_allowance": None,
+        "released_by": "",
+        "released_at": "",
+    }
+    freeze.update(freeze_kw)
+    return {"provider": "oddspapi", "month": "2027-01",
+            "monthly_quota": 250, "discovery_budget": 50,
+            "closing_reserve": 200, "quota_freeze": freeze,
+            "rules": ["Until a sharp close returns, CLV is labelled "
+                      "SportyBet-close only."]}
+
+
+def released_budget(**freeze_kw):
+    doc = budget(frozen=False,
+                 release_conditions={
+                     "board_proof": {"evidence_pointer": "board-proof:x"},
+                     "lawful_sharp_producer": {
+                         "evidence_pointer": "producer:y"}},
+                 governing_daily_allowance=6,
+                 released_by="coordinator",
+                 released_at="2027-01-20T09:00:00+01:00")
+    doc["quota_freeze"].update(freeze_kw)
+    return doc
+
+
+class FreezeCase(unittest.TestCase):
+    def counter(self, doc, run_date="2027-01-01", month_to_date=0):
+        fd, path = tempfile.mkstemp(suffix=".json")
+        with os.fdopen(fd, "w") as fh:
+            json.dump(doc, fh)
+        self.addCleanup(os.unlink, path)
+        return cc.CallCounter(run_date, month_to_date=month_to_date,
+                              quota_budget_path=path)
+
+    def refusal_name(self, counter, endpoint, **kw):
+        with self.assertRaises(cc.QuotaFrozenError) as ctx:
+            counter.check_before_quota_call("oddspapi", endpoint, **kw)
+        return ctx.exception.error.subtype, str(ctx.exception)
+
+
+class TestFrozenRefuses(FreezeCase):
+    def test_frozen_refuses_discovery_live_unknown_history(self):
+        for endpoint in ("/v4/fixtures", "/v4/odds", "/v4/whatever",
+                         "/v4/historical-odds", "/v4/bookmakers"):
+            counter = self.counter(budget())
+            name, message = self.refusal_name(counter, endpoint)
+            self.assertEqual(name, "oddspapi_quota_frozen", endpoint)
+            self.assertIn("Peter January decision", message)
+            self.assertEqual(counter.records, [])
+            self.assertEqual(counter.quota_consumed_this_run(), 0)
+
+    def test_account_refused_frozen_and_released(self):
+        for doc in (budget(), released_budget()):
+            counter = self.counter(doc)
+            with self.assertRaises(cc.RefusedEndpointError):
+                counter.check_before_quota_call("oddspapi", "/v4/account")
+
+    def test_missing_freeze_record_refuses(self):
+        doc = budget()
+        del doc["quota_freeze"]
+        name, _ = self.refusal_name(self.counter(doc), "/v4/fixtures")
+        self.assertEqual(name, "oddspapi_quota_freeze_record_missing")
+
+    def test_malformed_frozen_value_refuses(self):
+        for bad in ("true", 1, 0, None, [], {}):
+            name, _ = self.refusal_name(
+                self.counter(budget(frozen=bad)), "/v4/fixtures")
+            self.assertEqual(name, "oddspapi_quota_freeze_malformed", bad)
+        doc = budget()
+        del doc["quota_freeze"]["frozen"]
+        name, _ = self.refusal_name(self.counter(doc), "/v4/fixtures")
+        self.assertEqual(name, "oddspapi_quota_freeze_malformed")
+
+    def test_month_mismatch_refuses(self):
+        name, _ = self.refusal_name(
+            self.counter(budget(month="2026-12")), "/v4/fixtures")
+        self.assertEqual(name, "oddspapi_quota_freeze_month_mismatch")
+
+    def test_february_not_inferred_from_january(self):
+        # January budget file, February run: position unrecorded.
+        counter = self.counter(budget(), run_date="2027-02-01")
+        name, _ = self.refusal_name(counter, "/v4/fixtures")
+        self.assertEqual(name, "oddspapi_quota_freeze_month_unrecorded")
+        # February budget file with no freeze record refuses too.
+        doc = budget()
+        doc["month"] = "2027-02"
+        del doc["quota_freeze"]
+        counter = self.counter(doc, run_date="2027-02-01")
+        name, _ = self.refusal_name(counter, "/v4/fixtures")
+        self.assertEqual(name, "oddspapi_quota_freeze_record_missing")
+
+    def test_before_freeze_month_not_refused_by_freeze(self):
+        counter = self.counter(budget(), run_date="2026-12-01")
+        self.assertEqual(
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures"),
+            249)
+
+
+class TestReleaseGates(FreezeCase):
+    def test_release_evidence_pointer_empty_refuses(self):
+        for key in ("board_proof", "lawful_sharp_producer"):
+            doc = released_budget()
+            doc["quota_freeze"]["release_conditions"][key][
+                "evidence_pointer"] = ""
+            name, _ = self.refusal_name(self.counter(doc), "/v4/fixtures")
+            self.assertEqual(
+                name, "oddspapi_quota_release_evidence_missing", key)
+
+    def test_release_without_allowance_refuses(self):
+        for bad in (None, 0, -1, "6", True, 6.5):
+            doc = released_budget(governing_daily_allowance=bad)
+            name, _ = self.refusal_name(self.counter(doc), "/v4/fixtures")
+            self.assertEqual(
+                name, "oddspapi_quota_release_allowance_missing", bad)
+
+    def test_release_without_releaser_or_time_refuses(self):
+        for kw in ({"released_by": ""}, {"released_at": ""},
+                   {"released_at": "soon"}):
+            doc = released_budget(**kw)
+            name, _ = self.refusal_name(self.counter(doc), "/v4/fixtures")
+            self.assertEqual(
+                name, "oddspapi_quota_release_actor_missing", kw)
+
+    def test_complete_release_passes_then_baseline_and_cap_apply(self):
+        counter = self.counter(released_budget())
+        self.assertEqual(
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures"),
+            249)
+        # Baseline unknown still refuses after the freeze check passes.
+        fd, path = tempfile.mkstemp(suffix=".json")
+        with os.fdopen(fd, "w") as fh:
+            json.dump(released_budget(), fh)
+        self.addCleanup(os.unlink, path)
+        counter = cc.CallCounter(
+            "2027-01-01", quota_budget_path=path,
+            root_ledger_path="/nonexistent/cost_ledger.json")
+        with self.assertRaises(cc.QuotaBaselineUnknownError):
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures")
+        # Monthly cap still refuses after the freeze check passes.
+        counter = self.counter(released_budget(), month_to_date=250)
+        with self.assertRaises(cc.QuotaExceededError):
+            counter.check_before_quota_call("oddspapi", "/v4/fixtures")
+
+
+class TestUnknownSpend(FreezeCase):
+    def test_unknown_spend_stays_charged(self):
+        counter = self.counter(released_budget())
+        counter.record("oddspapi", "/v4/odds", status="timeout",
+                       event_id="sr:match:1")
+        counter.record("oddspapi", "/v4/odds", status="ambiguous",
+                       event_id="sr:match:2")
+        self.assertEqual(counter.unknown_spend_this_run(), 2)
+        self.assertEqual(counter.quota_consumed_this_run(), 2)
+        self.assertEqual(counter.remaining(), 248)
+
+    def test_replacement_without_acceptance_refuses(self):
+        counter = self.counter(released_budget())
+        counter.record("oddspapi", "/v4/odds", status="timeout",
+                       event_id="sr:match:1")
+        with self.assertRaises(cc.UnknownSpendReplacementError) as ctx:
+            counter.check_before_quota_call(
+                "oddspapi", "/v4/odds", event_id="sr:match:1")
+        self.assertEqual(ctx.exception.error.subtype,
+                         "oddspapi_quota_unknown_spend_replacement")
+        # A different fixture is not a replacement and passes.
+        self.assertEqual(counter.check_before_quota_call(
+            "oddspapi", "/v4/odds", event_id="sr:match:9"), 248)
+        # Written acceptance recorded before the call lets it proceed,
+        # and the unknown charge still stands.
+        self.assertEqual(counter.check_before_quota_call(
+            "oddspapi", "/v4/odds", event_id="sr:match:1",
+            double_spend_acceptance="coordinator accepted double spend "
+                                    "for sr:match:1 on 2027-01-01"), 248)
+        self.assertEqual(counter.unknown_spend_this_run(), 1)
+
+
+class TestRealBudgetFile(unittest.TestCase):
+    def test_real_budget_lands_frozen_with_label(self):
+        with open(os.path.join(FILES, "oddspapi_quota_budget.json")) as fh:
+            doc = json.load(fh)
+        self.assertEqual(doc["month"], "2027-01")
+        self.assertEqual(doc["monthly_quota"], 250)
+        freeze = doc["quota_freeze"]
+        self.assertIs(freeze["frozen"], True)
+        self.assertEqual(freeze["month"], "2027-01")
+        self.assertIn("Peter", freeze["reason"])
+        for entry in freeze["release_conditions"].values():
+            self.assertEqual(entry["evidence_pointer"], "")
+        self.assertIsNone(freeze["governing_daily_allowance"])
+        self.assertEqual(freeze["released_by"], "")
+        self.assertEqual(freeze["released_at"], "")
+        self.assertTrue(any("SportyBet-close only" in rule
+                            for rule in doc["rules"]))
+        for surface in ("morning_scoring.py", "build_scorecard.py"):
+            with open(os.path.join(FILES, surface)) as fh:
+                self.assertIn("SportyBet-close only", fh.read(), surface)
+
+
+KO = "2027-01-01T20:00:00+01:00"
+CAP = "2027-01-01T19:45:00+01:00"
+
+
+def sharp_record(**kw):
+    doc = {"event_id": "sr:match:1", "provider": "oddspapi",
+           "bookmaker": "pinnacle", "captured_at": CAP, "kickoff": KO,
+           "market": "1X2", "specifier": "", "active": True,
+           "outcomes": {"Home": 1.45, "Draw": 4.20, "Away": 6.50},
+           "target_outcome": "Home"}
+    doc.update(kw)
+    return doc
+
+
+def sharp_leg(**kw):
+    doc = {"event_id": "sr:match:1", "market": "1X2", "specifier": "",
+           "outcome": "Home", "kickoff_iso": KO}
+    doc.update(kw)
+    return doc
+
+
+class TestSelfDeclaredPartitionRetired(unittest.TestCase):
+    def test_unknown_market_declaration_never_admits(self):
+        leg = sharp_leg(market="Match Winner")
+        base = sharp_record(market="Match Winner",
+                            outcomes={"Home": 1.45, "Away": 2.80})
+        for declared in (None, ["Home", "Away"], ["Away", "Home"],
+                         ["Home", "Other"], "Home,Away", ["Home"]):
+            rec = copy.deepcopy(base)
+            if declared is not None:
+                rec["declared_partition"] = declared
+            ok, reason, _ = sr.validate_sharp_record(rec, leg)
+            self.assertFalse(ok, declared)
+            self.assertEqual(reason, "SHARP_PARTITION_UNPROVEN", declared)
+
+    def test_known_market_declaration_is_evidence_only(self):
+        ok, reason, _ = sr.validate_sharp_record(sharp_record(), sharp_leg())
+        self.assertTrue(ok, reason)
+        ok, reason, _ = sr.validate_sharp_record(
+            sharp_record(declared_partition=["Home", "Draw", "Away"]),
+            sharp_leg())
+        self.assertTrue(ok, reason)
+        for bad in ("Home,Draw,Away", ["Home"], ["Home", "home"],
+                    ["Home", "Draw", ""]):
+            ok, reason, _ = sr.validate_sharp_record(
+                sharp_record(declared_partition=bad), sharp_leg())
+            self.assertFalse(ok, bad)
+            self.assertEqual(
+                reason, "SHARP_DECLARED_PARTITION_MALFORMED", bad)
+        ok, reason, _ = sr.validate_sharp_record(
+            sharp_record(declared_partition=["Home", "Away"]), sharp_leg())
+        self.assertFalse(ok)
+        self.assertEqual(reason, "SHARP_DECLARED_PARTITION_MISMATCH")
+
+
+if __name__ == "__main__":
+    unittest.main()

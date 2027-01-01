@@ -102,7 +102,9 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle_clv as oclv
-from call_counter import QuotaBaselineUnknownError, QuotaExceededError
+from call_counter import (QuotaBaselineUnknownError, QuotaExceededError,
+                          QuotaFrozenError,
+                          UnknownSpendReplacementError)
 from call_counter import _is_account_endpoint  # canonical spelling rules
 from closing_odds import family_for_pick
 
@@ -264,8 +266,12 @@ def fetch_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
               % helper, file=sys.stderr)
         return None
     try:
-        counter.check_before_quota_call("oddspapi", endpoint)
-    except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+        counter.check_before_quota_call(
+            "oddspapi", endpoint,
+            event_id=_recordable_event_id(event_id),
+            fixture_id=_recordable_fixture_id(fixture_id))
+    except (QuotaExceededError, QuotaBaselineUnknownError,
+            QuotaFrozenError, UnknownSpendReplacementError) as exc:
         print("sharp_closing: fetch_via_helper: quota refuses %s "
               "(%s: %s)" % (endpoint, type(exc).__name__, exc),
               file=sys.stderr)
@@ -344,8 +350,12 @@ def open_stream_via_helper(url, helper=ODDSPAPI_HELPER, counter=None,
               % helper, file=sys.stderr)
         return None
     try:
-        counter.check_before_quota_call("oddspapi", endpoint)
-    except (QuotaExceededError, QuotaBaselineUnknownError) as exc:
+        counter.check_before_quota_call(
+            "oddspapi", endpoint,
+            event_id=_recordable_event_id(event_id),
+            fixture_id=_recordable_fixture_id(fixture_id))
+    except (QuotaExceededError, QuotaBaselineUnknownError,
+            QuotaFrozenError, UnknownSpendReplacementError) as exc:
         print("sharp_closing: open_stream_via_helper: quota refuses %s "
               "(%s: %s)" % (endpoint, type(exc).__name__, exc),
               file=sys.stderr)
