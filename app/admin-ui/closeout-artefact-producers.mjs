@@ -217,7 +217,11 @@ function bookedPopulation(board) {
         'loadURL', 'link', 'href', 'url', 'sportybet_link',
         'sportybetLink', 'sportyBetLink', 'booking_link', 'shareCode',
         'share_code', 'share_url', 'booking_url'];
-      const hasAlias = aliasFields.some((f) => {
+      const hasAlias = Object.keys(r || {}).some((f) => {
+        const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+          .toLowerCase();
+        if (!aliasFields.includes(f)
+          && !/(code|link|url|href|share)/.test(c)) return false;
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
           && !(Array.isArray(v) && v.length === 0);

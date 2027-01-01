@@ -234,8 +234,8 @@ function codeShaped(v) {
   const tokens = v.split(/[^A-Za-z0-9]+/).filter(Boolean);
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
-    const letters = (t.match(/[A-Za-z]/g) ?? []).length;
-    const digits = (t.match(/\d/g) ?? []).length;
+    const letters = ((t || '').match(/[A-Za-z]/g) ?? []).length;
+    const digits = ((t || '').match(/\d/g) ?? []).length;
     // Short mixed tokens are codes too, A123 and AB12, not only
     // length five and up. Honest short forms carry one digit,
     // xG 10 resolves in the contract, U21 stays a name.
@@ -735,15 +735,18 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
   // Free text must not smuggle a code or link past the allowlist,
   // lowercase codes and bare domains included.
   const lowerCode = (reason
-      ? /\b(code|link|sharecode|url|http|www)\b/.test(t)
-        || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]*(?:$|[^a-z0-9])/.test(t)
-          && /(?:^|[^a-z0-9])[a-z0-9]{6}(?:$|[^a-z0-9])/.test(t)
+      ? /\b(code|link|sharecode|url|http|www)\b/i.test(t)
+        || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{6}(?![a-z0-9])/g) || [])
+          .some((w) => !['lawful', 'strict', 'padded', 'target',
+            'rebind', 'source', 'within', 'before', 'market',
+            'single', 'double', 'chance', 'steady', 'basket',
+            'rushes', 'exceed', 'demand', 'supply'].includes(w))
       : /^[a-z0-9]{6}$/.test(t)
         || /(?:^|[^a-z0-9])[a-z0-9]*[0-9][a-z0-9]{5}(?:$|[^a-z0-9])/.test(t))
     || /(?:^|[^a-z0-9])[a-z0-9](?: [a-z0-9]){5}(?:$|[^a-z0-9])/.test(t)
     || /(?:^|[^a-z0-9])[a-z0-9]{2}(?: [a-z0-9]{2}){2}(?:$|[^a-z0-9])/.test(t)
     || /[a-z]{3}-[a-z]{3}/.test(t)
-    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/.test(t);
+    || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t);
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
@@ -822,7 +825,7 @@ export function cleanFeatured12(raw) {
       ? INVALID_CODE_LABEL
       : boundFeaturedText(readField(slip, 'shortfall_reason')
         ?? readField(slip, 'shortfall')
-        ?? readField(slip, 'shortfallReason'), 240);
+        ?? readField(slip, 'shortfallReason'), 240, true);
     return { key, name, ...identity, status, code,
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
