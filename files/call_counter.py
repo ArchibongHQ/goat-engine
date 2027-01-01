@@ -1322,9 +1322,21 @@ class CallCounter:
                 or rec.get("status") not in RECORD_STATUSES \
                 or type(rec.get("quota_cost")) is not int \
                 or rec.get("quota_cost") < 0 \
+                or not isinstance(rec.get("endpoint"), str) \
+                or not rec.get("endpoint").strip() \
                 or not re.fullmatch(
                     r"\d{4}-\d{2}-\d{2}",
                     str(rec.get("run_date") or "")):
+            return False
+        try:
+            _validate_event_id(rec.get("event_id"))
+            _validate_fixture_id(rec.get("fixture_id"))
+            if rec.get("provider") == "oddspapi" \
+                    and rec.get("status") != "refused":
+                _kind, floor = _classify_oddspapi(rec["endpoint"])
+                if rec["quota_cost"] < floor:
+                    return False
+        except ValueError:
             return False
         for field in ("timestamp_wat", "timestamp_utc"):
             try:
