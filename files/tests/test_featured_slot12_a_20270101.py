@@ -2416,3 +2416,74 @@ class ReviewRound12(unittest.TestCase):
                               market="Shots on Target")]}):
             with self.subTest(patch=patch):
                 self.assertIn("TEST09", render(row(**patch)))
+
+    def test_round48_league_joins_and_honest_names(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for league in (
+                "NWFL", "NWFL Premiership", "NWFL Championship",
+                "NWFL Nationwide League", "SWPL", "SWPL 2", "SWPL1",
+                "FA WNL", "WNL Premier Division", "Liga BPI",
+                "MLS NEXT", "JD Cymru Premier", "JD Cymru North",
+                "JD Cymru South", "JD Welsh Cup", "PKO BP Ekstraklasa",
+                "OTP Bank Liga", "Ligue 2 BKT", "Serie BKT",
+                "ABC Motsepe League", "SuperSport HNL", "VBET UPL",
+                "FNB Premiership", "Nathaniel MG Cup", "FAW Welsh Cup",
+                "Taça da Liga", "ÖFB-Cup", "ÖFB Cup",
+                "ÖFB Jugendliga", "FNL", "Liga II", "Liga III",
+                "League1 Ontario", "League1 BC", "League1 Alberta",
+                "NPL NSW", "NM Cup", "NM Cupen",
+                "Première ligue de soccer du Québec",
+                "Primera División de El Salvador",
+                "ENG Premier League 2026/27",
+                "FRA Ligue 1 McDonald's", "WAL JD Cymru Premier",
+                "ENG Premier League", "NGA NPFL", "USA MLS",
+                "FA WSL", "UEFA UCL", "MTN FA Cup", "LaLiga EA Sports"):
+            with self.subTest(league=league):
+                self.assertIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        for league in (
+                "eng esp ger League", "Eng Esp Ger League",
+                "ENG esp GER League", "mls epl npfl League",
+                "ng gh ke League", "ENG ESP League", "mls epl League",
+                "SKY EA League", "MLS1 EPL2",
+                "MLS1 EPL2 NPFL3 League", "WSL2 MTN8 NB1 League",
+                "SKY1 EA2 WC3 League", "sky ea wc League",
+                "obos sse sky League", "FA EPL", "UEFA MLS",
+                "CAF WSL", "FIFA NPFL", "NGA EPL", "ENG MLS",
+                "USA EPL", "Share Code League", "Sporty Bet League",
+                "T1 E2 S3 T4 League", "WhatsApp League", "WhatsApp",
+                "FeelingLucky League", "MLS EPL Cup",
+                "ENG ESP Premier League"):
+            with self.subTest(league=league):
+                self.assertNotIn("TEST09", render(row(
+                    legs=[leg(league=league)])))
+        # Cross-row abbreviation join refuses both codes.
+        other = row(key="double_pick", name="Double Pick",
+                    row_id="featured12_double_pick", slot=4,
+                    source_key="double_pick", type="accumulator",
+                    booking_code="TEST66",
+                    legs=[leg(league="GER FRA League")])
+        html = f.render_featured12_html({"slips": [
+            row(legs=[leg(league="ENG ESP League")]), other]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)

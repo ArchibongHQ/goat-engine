@@ -2802,3 +2802,25 @@ test('round47 many piece splits and de names', () => {
     assert.equal(client(patch), true, JSON.stringify(patch));
   }
 });
+
+test('round48 league joins and honest names', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]).includes('TEST09');
+  for (const league of ['NWFL', 'NWFL Premiership', 'NWFL Championship', 'NWFL Nationwide League', 'SWPL', 'SWPL 2', 'SWPL1', 'FA WNL', 'WNL Premier Division', 'Liga BPI', 'MLS NEXT', 'JD Cymru Premier', 'JD Cymru North', 'JD Cymru South', 'JD Welsh Cup', 'PKO BP Ekstraklasa', 'OTP Bank Liga', 'Ligue 2 BKT', 'Serie BKT', 'ABC Motsepe League', 'SuperSport HNL', 'VBET UPL', 'FNB Premiership', 'Nathaniel MG Cup', 'FAW Welsh Cup', 'Taça da Liga', 'ÖFB-Cup', 'ÖFB Cup', 'ÖFB Jugendliga', 'FNL', 'Liga II', 'Liga III', 'League1 Ontario', 'League1 BC', 'League1 Alberta', 'NPL NSW', 'NM Cup', 'NM Cupen', 'Première ligue de soccer du Québec', 'Primera División de El Salvador', 'ENG Premier League 2026/27', "FRA Ligue 1 McDonald's", 'WAL JD Cymru Premier', 'ENG Premier League', 'NGA NPFL', 'USA MLS', 'FA WSL', 'UEFA UCL', 'MTN FA Cup', 'LaLiga EA Sports']) {
+    const patch = { legs: [leg({ league })] };
+    assert.equal(served(row(patch)), 'TEST09', league);
+    assert.equal(client(patch), true, league);
+  }
+  for (const league of ['eng esp ger League', 'Eng Esp Ger League', 'ENG esp GER League', 'mls epl npfl League', 'ng gh ke League', 'ENG ESP League', 'mls epl League', 'SKY EA League', 'MLS1 EPL2', 'MLS1 EPL2 NPFL3 League', 'WSL2 MTN8 NB1 League', 'SKY1 EA2 ' + 'WC3 League', 'sky ea wc League', 'obos sse sky League', 'FA EPL', 'UEFA MLS', 'CAF WSL', 'FIFA NPFL', 'NGA EPL', 'ENG MLS', 'USA EPL', 'Share Code League', 'Sporty Bet League', 'T1 E2 S3 T4 League', 'WhatsApp League', 'WhatsApp', 'FeelingLucky League', 'MLS EPL Cup', 'ENG ESP Premier League']) {
+    const patch = { legs: [leg({ league })] };
+    assert.equal(served(row(patch)), null, league);
+    assert.equal(client(patch), false, league);
+  }
+});

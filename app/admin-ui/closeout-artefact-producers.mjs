@@ -304,77 +304,186 @@ const codeTokens = (text) => foldConfusables(String(text)).split(/[^A-Za-z0-9]+/
 // split alias code cannot hide in the league field. Identity
 // fragments are still refused by the identity scan, which
 // collects every string in the row.
-const LEAGUE_ABBREV = new Set(['mls', 'nwsl', 'usl', 'uslc', 'epl', 'npfl', 'spl', 'spfl', 'wsl', 'wpl', 'nnl', 'nlo', 'gpl', 'psl', 'isl', 'csl', 'cpl', 'afcon', 'wafcon', 'chan', 'ucl', 'uel', 'uecl', 'uyl', 'uwcl', 'fa', 'usa', 'mx', 'loi', 'fifa', 'ofc', 'euro', 'kpl', 'tpl', 'zpl', 'bpl', 'mfl', 'vpl', 'npl', 'qsl', 'msl', 'pfl', 'nifl', 'cosafa', 'cecafa', 'aff', 'safc', 'waff', 'asean', 'ligamx', 'knvb', 'concacaf', 'conmebol', 'aleague', 'kleague', 'jleague', 'sleague', 'ileague', 'bri', 'dstv', 'mtn', 'azam', 'crdb', 'fufa', 'lpf', 'nbc', 'betway', 'uefa', 'caf', 'afc', 'efl', 'dfb', 'uae', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu', 'hnl', 'rpl', 'upl', 'zpsl', 'fkf', 'nb', 'ea', 'sky', 'do', 'dr', 'obos', 'sse', 'laliga', 'dfl', 'lfp', 'lnfp', 'fpf', 'apf', 'auf', 'nzf', 'kfa', 'jfa', 'cfa', 'vff', 'pff', 'bff', 'gfa', 'nff', 'tff', 'eff', 'fmf', 'fvf', 'sfv', 'pzpn', 'frf', 'hns', 'nfs', 'fff', 'rfef', 'rbfa', 'eaff', 'saff', 'caffa', 'wc']);
-// FIFA three-letter country codes and two-letter codes, as
-// feed league names carry them: ENG Premier League, NGA NPFL.
-const LEAGUE_COUNTRY_CODES = new Set(['afg', 'alb', 'dza', 'asa', 'and', 'ang', 'aia', 'atg', 'arg', 'arm', 'aru', 'aus', 'aut', 'aze', 'bah', 'bhr', 'ban', 'brb', 'blr', 'bel', 'blz', 'ben', 'ber', 'bhu', 'bol', 'bih', 'bot', 'bra', 'ivb', 'bru', 'bul', 'bfa', 'bdi', 'cpv', 'khm', 'cmr', 'can', 'cay', 'cta', 'cha', 'chi', 'chn', 'tpe', 'col', 'com', 'cgo', 'cod', 'cok', 'crc', 'civ', 'cro', 'cub', 'cuw', 'cyp', 'cze', 'den', 'dji', 'dma', 'dom', 'ecu', 'egy', 'slv', 'eng', 'eqg', 'eri', 'est', 'eth', 'fro', 'fij', 'fin', 'fra', 'gab', 'gam', 'geo', 'ger', 'gha', 'gib', 'gre', 'grn', 'gua', 'gum', 'gui', 'gnb', 'guy', 'hai', 'hon', 'hkg', 'hun', 'isl', 'ind', 'idn', 'irq', 'irl', 'isr', 'ita', 'jam', 'jpn', 'jor', 'kaz', 'ken', 'prk', 'kor', 'kos', 'kuw', 'kgz', 'lao', 'lva', 'lbn', 'les', 'lbr', 'lby', 'lie', 'ltu', 'lux', 'mad', 'maw', 'mas', 'mdv', 'mli', 'mlt', 'mtn', 'mri', 'mex', 'fsm', 'mda', 'mco', 'mng', 'mne', 'msr', 'mar', 'moz', 'mya', 'nam', 'nep', 'ned', 'ncl', 'nzl', 'nca', 'nig', 'nir', 'nga', 'mkd', 'nor', 'oma', 'pak', 'ple', 'pan', 'png', 'par', 'per', 'phi', 'pol', 'por', 'pur', 'qat', 'rou', 'rus', 'rwa', 'skn', 'lca', 'vin', 'sam', 'smr', 'stp', 'ksa', 'sco', 'sen', 'srb', 'sey', 'sle', 'sin', 'sxm', 'svk', 'svn', 'sol', 'som', 'rsa', 'ssd', 'esp', 'sri', 'sdn', 'sur', 'swz', 'swe', 'sui', 'syr', 'tah', 'tjk', 'tan', 'tha', 'tls', 'tog', 'tga', 'tri', 'tun', 'tur', 'tkm', 'tca', 'uga', 'ukr', 'uae', 'usa', 'uru', 'uzb', 'van', 'ven', 'vie', 'vir', 'wal', 'yem', 'zam', 'zim', 'sa', 'ng', 'gh', 'ke', 'tz', 'za', 'eg', 'ma', 'dz', 'tn', 'cm', 'sn', 'ao', 'mz', 'zm', 'zw', 'bw', 'na', 'ug', 'rw', 'et', 'ly', 'iq', 'ir', 'qa', 'ae', 'kw', 'om', 'bh', 'jo', 'lb', 'uz', 'kz', 'az', 'ge', 'am', 'by', 'ua', 'rs', 'hr', 'ba', 'me', 'mk', 'al', 'bg', 'ro', 'hu', 'sk', 'cz', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'be', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'is', 'ie', 'gb', 'uk', 'us', 'ca', 'br', 'ar', 'cl', 'co', 'pe', 'uy', 'py', 'ec', 've', 'bo', 'au', 'nz', 'jp', 'kr', 'cn', 'id', 'th', 'vn', 'my', 'sg', 'ph', 'bd', 'lk', 'np', 'pk', 'gr', 'tr', 'ru', 'il', 'cy', 'mt', 'lu', 'mx']);
-// Association first tokens that may precede a competition
-// abbreviation with no title word: FA WSL, UEFA UCL.
-const LEAGUE_ASSOCIATION_FIRST = new Set(['fa', 'uefa', 'caf', 'afc', 'fifa', 'ofc', 'concacaf', 'conmebol']);
-const LEAGUE_DIGIT_TOKENS = new Set(['laliga1', 'laliga2', 'ligue1', 'ligue2', 'seriea', 'serieb', 'bundesliga2', 'liga1', 'liga2', 'liga3']);
-const honestLeague = (text) => {
-  if (typeof text !== 'string' || !text.trim() || text.length > 80) {
-    return false;
+const LEAGUE_ABBREV = new Set(["3f", "abff", "acl", "act", "ae", "afa", "afc", "afcon", "aff", "affa", "aiff", "al", "aleague", "am", "anfp", "ao", "apf", "ar", "asean", "at", "au", "auf", "az", "azam", "ba", "bc", "bd", "be", "betway", "bff", "bfu", "bg", "bgl", "bh", "bkt", "bo", "bov", "bp", "bpi", "bpl", "br", "bri", "bw", "by", "ca", "caf", "caffa", "cbf", "cecafa", "cfa", "cfl", "ch", "chan", "cl", "cm", "cn", "co", "concacaf", "conmebol", "cosafa", "cpl", "crdb", "csl", "cy", "cz", "dbu", "de", "dfb", "dfl", "dk", "do", "dr", "dstv", "dz", "ea", "eaff", "ec", "efa", "eff", "efl", "eg", "ejl", "epl", "es", "et", "euro", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fi", "fif", "fifa", "figc", "fkf", "fmf", "fnb", "fnl", "fpf", "fr", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gb", "ge", "gfa", "gff", "gh", "gpl", "gr", "hff", "hkfa", "hkpl", "hnl", "hns", "hr", "hu", "id", "ie", "ifa", "ifc", "ii", "iii", "il", "ileague", "iq", "ir", "is", "isl", "it", "iv", "jd", "jfa", "jff", "jleague", "jo", "jp", "ke", "kfa", "kff", "kleague", "knvb", "kpl", "kr", "ksi", "kw", "kz", "laliga", "lb", "lfa", "lff", "lfp", "ligamx", "lk", "lnfp", "loi", "lpf", "lu", "ly", "ma", "me", "mfl", "mg", "mk", "mls", "mlsz", "msl", "mt", "mtn", "mx", "my", "mz", "na", "nb", "nbc", "next", "nff", "nfs", "ng", "nifl", "nl", "nlo", "nm", "nnl", "no", "np", "npfl", "npl", "nsw", "nt", "nwfl", "nwsl", "nz", "nzf", "obos", "ofa", "ofb", "ofc", "olimpbet", "om", "otp", "pe", "pff", "pfl", "ph", "pk", "pko", "pl", "psl", "pssi", "pt", "py", "pzpn", "qa", "qfa", "qld", "qsl", "rbfa", "rfef", "rfs", "ro", "rpl", "rs", "ru", "rw", "sa", "safa", "safc", "saff", "se", "sfa", "sfv", "sfz", "sg", "sk", "sky", "sleague", "sn", "spfl", "spl", "sse", "supersport", "svff", "swpl", "tas", "tff", "th", "tim", "tn", "tpl", "tr", "ttfa", "tz", "ua", "uae", "uaefa", "uaf", "ucl", "uecl", "uefa", "uel", "ufa", "ug", "uk", "upl", "us", "usa", "usl", "uslc", "uwcl", "uy", "uyl", "uz", "vbet", "ve", "vff", "vic", "vn", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "za", "zifa", "zm", "zpl", "zpsl", "zw", "wwin", "topsport", "epremier", "proleague", "superleague", "premierleague", "championsleague", "europaleague", "conferenceleague", "footballleague"]);
+const LEAGUE_COUNTRY_CODES = new Set(["ae", "afg", "aia", "al", "alb", "am", "and", "ang", "ao", "ar", "arg", "arm", "aru", "asa", "at", "atg", "au", "aus", "aut", "az", "aze", "ba", "bah", "ban", "bd", "bdi", "be", "bel", "ben", "ber", "bfa", "bg", "bh", "bhr", "bhu", "bih", "blr", "blz", "bo", "bol", "bot", "br", "bra", "brb", "bru", "bul", "bw", "by", "ca", "can", "cay", "cgo", "ch", "cha", "chi", "chn", "civ", "cl", "cm", "cmr", "cn", "co", "cod", "cok", "col", "com", "cpv", "crc", "cro", "cta", "cub", "cuw", "cy", "cyp", "cz", "cze", "de", "den", "dji", "dk", "dma", "dom", "dz", "dza", "ec", "ecu", "eg", "egy", "eng", "eqg", "eri", "es", "esp", "est", "et", "eth", "fi", "fij", "fin", "fr", "fra", "fro", "fsm", "gab", "gam", "gb", "ge", "geo", "ger", "gh", "gha", "gib", "gnb", "gr", "gre", "grn", "gua", "gui", "gum", "guy", "hai", "hkg", "hon", "hr", "hu", "hun", "id", "idn", "ie", "il", "ind", "iq", "ir", "irl", "irq", "is", "isl", "isr", "it", "ita", "ivb", "jam", "jo", "jor", "jp", "jpn", "kaz", "ke", "ken", "kgz", "khm", "kor", "kos", "kr", "ksa", "kuw", "kw", "kz", "lao", "lb", "lbn", "lbr", "lby", "lca", "les", "lie", "lk", "ltu", "lu", "lux", "lva", "ly", "ma", "mad", "mar", "mas", "maw", "mco", "mda", "mdv", "me", "mex", "mk", "mkd", "mli", "mlt", "mne", "mng", "moz", "mri", "msr", "mt", "mtn", "mx", "my", "mya", "mz", "na", "nam", "nca", "ncl", "ned", "nep", "ng", "nga", "nig", "nir", "nl", "no", "nor", "np", "nz", "nzl", "om", "oma", "pak", "pan", "par", "pe", "per", "ph", "phi", "pk", "pl", "ple", "png", "pol", "por", "prk", "pt", "pur", "py", "qa", "qat", "ro", "rou", "rs", "rsa", "ru", "rus", "rw", "rwa", "sa", "sam", "sco", "sdn", "se", "sen", "sey", "sg", "sin", "sk", "skn", "sle", "slv", "smr", "sn", "sol", "som", "srb", "sri", "ssd", "stp", "sui", "sur", "svk", "svn", "swe", "swz", "sxm", "syr", "tah", "tan", "tca", "tga", "th", "tha", "tjk", "tkm", "tls", "tn", "tog", "tpe", "tr", "tri", "tun", "tur", "tz", "ua", "uae", "ug", "uga", "uk", "ukr", "uru", "us", "usa", "uy", "uz", "uzb", "van", "ve", "ven", "vie", "vin", "vir", "vn", "wal", "yem", "za", "zam", "zim", "zm", "zw"]);
+const LEAGUE_ASSOCIATION_FIRST = new Set(["afc", "caf", "concacaf", "conmebol", "fa", "fifa", "ofc", "uefa"]);
+const LEAGUE_DIGIT_TOKENS = new Set(["bundesliga2", "laliga1", "laliga2", "league1", "liga1", "liga2", "liga3", "ligue1", "ligue2", "seriea", "serieb"]);
+const LEAGUE_SPONSORS = new Set(["3f",  "azam", "betway", "bgl", "bkt", "bov", "bp", "bri", "crdb", "dstv", "ea", "fnb", "jd", "mg", "mtn", "nbc", "obos", "olimpbet", "otp", "pko", "sky", "sse", "supersport", "tim", "vbet"]);
+const LEAGUE_ASSOCIATIONS = new Set(["abff", "afa", "afc", "affa", "aiff", "anfp", "apf", "auf", "bff", "bfu", "caf", "caffa", "cbf", "cfa", "concacaf", "conmebol", "dbu", "dfb", "dfl", "eaff", "efa", "eff", "ejl", "fa", "facr", "faf", "fai", "fam", "fas", "fat", "faw", "faz", "fbf", "fcf", "fecafoot", "fecofa", "fecofoot", "fef", "femafoot", "ffa", "fff", "ffm", "fgf", "fhf", "fif", "fifa", "figc", "fkf", "fmf", "fpf", "frf", "frmf", "fscg", "fsf", "fshf", "fss", "ftf", "fufa", "fvf", "gfa", "gff", "hff", "hkfa", "hns", "ifa", "jfa", "jff", "kfa", "kff", "knvb", "ksi", "lfa", "lff", "lfp", "lnfp", "mlsz", "nff", "nfs", "nzf", "ofa", "ofb", "ofc", "pff", "pssi", "pzpn", "qfa", "rbfa", "rfef", "rfs", "safa", "saff", "sfa", "sfv", "sfz", "svff", "tff", "ttfa", "uaefa", "uaf", "uefa", "ufa", "vff", "zifa"]);
+const LEAGUE_COMPETITIONS = new Set(["acl", "afcon", "aff", "aleague", "asean", "bpi", "bpl", "bundesliga2", "cecafa", "cfl", "chan", "cosafa", "cpl", "csl", "epl", "euro", "fnl", "gpl", "hkpl", "hnl", "ileague", "isl", "jleague", "kleague", "kpl", "laliga", "laliga1", "laliga2", "league1", "liga1", "liga2", "liga3", "ligamx", "ligue1", "ligue2", "loi", "mfl", "mls", "msl", "mx", "nb", "nifl", "nlo", "nm", "nnl", "npfl", "npl", "nwfl", "nwsl", "pfl", "psl", "qsl", "rpl", "safc", "seriea", "serieb", "sleague", "spfl", "spl", "swpl", "tpl", "ucl", "uecl", "uel", "upl", "usl", "uslc", "uwcl", "uyl", "vpl", "wafcon", "waff", "wc", "wnl", "wpl", "wsl", "zpl", "zpsl"]);
+const LEAGUE_COUNTRY_LEAGUES = {"ae": ["uae", "uaefa"], "al": ["fshf"], "alb": ["fshf"], "am": ["ffa"], "ar": ["afa"], "arg": ["afa"], "arm": ["ffa"], "at": ["ofb"], "au": ["aleague", "fa"], "aus": ["aleague", "fa"], "aut": ["ofb"], "az": ["affa"], "aze": ["affa"], "ba": ["nfs"], "bd": ["bpl"], "be": ["rbfa"], "bel": ["rbfa"], "bg": ["bfu"], "bh": ["bfa"], "bhr": ["bfa"], "bih": ["nfs"], "blr": ["abff"], "bo": ["fbf"], "bol": ["fbf"], "br": ["cbf", "seriea", "serieb"], "bra": ["cbf", "seriea", "serieb"], "bul": ["bfu"], "bw": ["bpl"], "by": ["abff"], "ca": ["cpl"], "can": ["cpl"], "cgo": ["ligue1"], "chi": ["anfp"], "chn": ["cfa", "csl"], "civ": ["ligue1"], "cl": ["anfp"], "cn": ["cfa", "csl"], "co": ["fcf"], "cod": ["ligue1"], "col": ["fcf"], "cro": ["hnl", "hns", "supersport"], "cy": ["cfa"], "cyp": ["cfa"], "cz": ["facr", "fnl"], "cze": ["facr", "fnl"], "de": ["bundesliga2", "dfb", "dfl"], "den": ["3f", "dbu"], "dk": ["3f", "dbu"], "dz": ["ligue1"], "dza": ["ligue1"], "ec": ["fef"], "ecu": ["fef"], "ee": ["ejl"], "eg": ["epl"], "egy": ["epl"], "eng": ["efl", "epl", "fa", "wnl", "wsl"], "es": ["laliga", "laliga2", "rfef"], "esp": ["laliga", "laliga2", "rfef"], "est": ["ejl"], "et": ["epl"], "fi": ["sfv"], "fin": ["sfv"], "fr": ["fff", "ligue1", "ligue2"], "fra": ["fff", "ligue1", "ligue2"], "gb": ["efl", "epl", "wnl", "wsl"], "ge": ["gff"], "geo": ["gff"], "ger": ["bundesliga2", "dfb", "dfl"], "gh": ["gpl"], "gha": ["gpl"], "gr": ["hff"], "gre": ["hff"], "hai": ["fhf"], "hkg": ["hkfa", "hkpl"], "hr": ["hnl", "hns", "supersport"], "hu": ["mlsz", "nb", "nb1", "otp"], "hun": ["mlsz", "nb", "nb1", "otp"], "id": ["bri", "liga1", "pssi"], "idn": ["bri", "liga1", "pssi"], "ie": ["fai", "loi"], "il": ["ifa"], "ind": ["aiff", "isl"], "iq": ["ifa"], "ir": ["ffa"], "irl": ["fai", "loi"], "irn": ["ffa"], "irq": ["ifa"], "is": ["isl", "ksi"], "isl": ["isl", "ksi"], "isr": ["ifa"], "it": ["figc", "seriea", "serieb", "tim"], "ita": ["figc", "seriea", "serieb", "tim"], "jam": ["jff"], "jo": ["jfa"], "jor": ["jfa"], "jp": ["jfa", "jleague"], "jpn": ["jfa", "jleague"], "kaz": ["kff", "kpl", "olimpbet"], "ke": ["fkf", "kpl"], "ken": ["fkf", "kpl"], "kor": ["kfa", "kleague"], "kr": ["kfa", "kleague"], "ksa": ["saff", "spl"], "kw": ["kfa"], "kwt": ["kfa"], "kz": ["kff", "kpl", "olimpbet"], "lb": ["lfa"], "lbn": ["lfa"], "lk": ["slc"], "lt": ["lff"], "ltu": ["lff"], "lu": ["bgl"], "lux": ["bgl"], "lv": ["lff"], "lva": ["lff"], "me": ["cfl", "fscg"], "mex": ["ligamx", "mx"], "mk": ["ffm"], "mkd": ["ffm"], "mlt": ["bov"], "mne": ["cfl", "fscg"], "mt": ["bov"], "mx": ["ligamx", "mx"], "my": ["fam", "msl"], "mys": ["fam", "msl"], "na": ["npl"], "ned": ["knvb"], "ng": ["nlo", "nnl", "npfl", "nwfl"], "nga": ["nlo", "nnl", "npfl", "nwfl"], "nir": ["ifa", "nifl"], "nl": ["knvb"], "no": ["nff", "obos"], "nor": ["nff", "obos"], "np": ["npl"], "nz": ["nzf"], "nzl": ["nzf"], "om": ["ofa"], "oma": ["ofa"], "par": ["apf"], "pe": ["fpf", "liga1"], "per": ["fpf", "liga1"], "ph": ["pfl"], "phi": ["pfl"], "pk": ["ppl"], "pl": ["pko", "pzpn"], "ple": ["pfa"], "pol": ["pko", "pzpn"], "por": ["bpi", "fpf"], "pt": ["bpi", "fpf"], "py": ["apf"], "qa": ["qfa", "qsl"], "qat": ["qfa", "qsl"], "ro": ["frf", "liga1"], "rou": ["frf", "liga1"], "rs": ["fss"], "rsa": ["psl"], "ru": ["rfs", "rpl"], "rus": ["rfs", "rpl"], "rw": ["rpl"], "sa": ["npl", "psl", "saff", "spl"], "sco": ["sfa", "spfl", "spl", "swpl"], "se": ["svff"], "sen": ["ligue1"], "sg": ["fas", "spl"], "sgp": ["fas", "spl"], "sk": ["sfz"], "sn": ["ligue1"], "srb": ["fss"], "svk": ["sfz"], "swe": ["svff"], "syr": ["sfa"], "th": ["fat", "tpl"], "tha": ["fat", "tpl"], "tn": ["ligue1"], "tr": ["tff"], "tri": ["ttfa"], "tun": ["ligue1"], "tur": ["tff"], "ua": ["uaf", "upl", "vbet"], "uae": ["uae", "uaefa"], "ug": ["upl"], "uga": ["upl"], "uk": ["efl", "epl", "wnl", "wsl"], "ukr": ["uaf", "upl", "vbet"], "uru": ["auf"], "us": ["mls", "nwsl", "usl", "uslc"], "usa": ["mls", "nwsl", "usl", "uslc"], "uy": ["auf"], "uz": ["ufa"], "uzb": ["ufa"], "ve": ["fvf"], "ven": ["fvf"], "vie": ["vff", "vpl"], "vn": ["vff", "vpl"], "wal": ["faw", "jd"], "za": ["psl"], "zam": ["zpl"], "zim": ["psl"], "zm": ["zpl"], "zw": ["psl"]};
+const LEAGUE_ASSOCIATION_COMPETITIONS = {"afc": ["acl"], "caf": ["afcon", "chan", "wafcon"], "concacaf": [], "conmebol": [], "dfb": [], "fa": ["wnl", "wsl"], "faw": [], "fifa": ["wc"], "fkf": [], "knvb": [], "ofb": [], "ofc": ["acl"], "uefa": ["euro", "ucl", "uecl", "uel", "uwcl", "uyl"]};
+const LEAGUE_NAMED_PAIRS = new Set(["betway psl", "bri liga1", "cro supersport", "den 3f", "dstv psl", "eng sky", "hun otp", "irl sse", "ita tim", "kaz olimpbet", "laliga ea", "league1 bc", "ligue2 bkt", "lux bgl", "mlt bov", "mtn fa", "nor obos", "npl act", "npl nsw", "npl nt", "npl qld", "npl tas", "npl vic", "pko bp", "pol pko", "supersport hnl", "ukr vbet", "vbet upl", "wal jd"]);
+const LEAGUE_GENERIC_WORDS = new Set(["bank", "bet", "bowl", "challenge", "champions", "championship", "county", "cup", "district", "division", "elite", "first", "five", "football", "four", "friendly", "grand", "group", "international", "league", "level", "liga", "ligue", "men", "national", "nationwide", "next", "one", "open", "plate", "premier", "premiership", "pro", "regional", "round", "season", "second", "serie", "series", "shield", "soccer", "sport", "sports", "state", "super", "third", "three", "tier", "trophy", "two", "women", "youth"]);
+const LEAGUE_PARTICLES = new Set(["and", "bin", "da", "das", "de", "den", "der", "des", "di", "do", "dos", "du", "el", "het", "ibn", "la", "las", "le", "les", "los", "next", "of", "ten", "ter", "the", "van", "von"]);
+// Coded fragment token in a league name, any case.
+// Abbreviations, country codes, digit-suffix forms such
+// as MLS1 and letter-digit divisions such as T1 count in
+// any case, so case, a title filler or a digit suffix
+// cannot turn a fragment join into a league name. Youth
+// divisions and name particles do not count.
+const leagueCodedToken = (tok) => {
+  const low = tok.toLowerCase();
+  if (LEAGUE_PARTICLES.has(low)) return false;
+  if (/^[Uu](1[3-9]|2[0-4])$/.test(tok)) return false;
+  if (LEAGUE_ABBREV.has(low) || LEAGUE_COUNTRY_CODES.has(low)
+      || LEAGUE_DIGIT_TOKENS.has(low)) return true;
+  const digitSuffix = /^([A-Za-z]{2,6})\d$/.exec(tok);
+  if (digitSuffix
+      && LEAGUE_ABBREV.has(digitSuffix[1].toLowerCase())) {
+    return true;
   }
-  const toks = codeTokens(text);
+  return /^[A-Za-z]\d{1,3}$/.test(tok);
+};
+// Two coded tokens that belong together in one name:
+// country and its league, association and its
+// competition, or a named sponsor pair.
+const leaguePairLawful = (a, b) =>
+  LEAGUE_NAMED_PAIRS.has(a + ' ' + b)
+  || (LEAGUE_COUNTRY_LEAGUES[a] || []).includes(b)
+  || (LEAGUE_ASSOCIATION_COMPETITIONS[a] || []).includes(b);
+// Forbidden identity or code phrase in a league name.
+const leaguePhraseRefuse = (text) => {
+  const toks = codeTokens(text).map((t) => t.toLowerCase());
+  if (toks.some((t) => ['whatsapp', 'feelinglucky', 'sharecode',
+      'sportybet', 'slot12', 'slottwelve', 'namedexception',
+      'externaldispatch'].includes(t))) return true;
+  return toks.some((a, i) => i + 1 < toks.length
+    && [['share', 'code'], ['sporty', 'bet'], ['whats', 'app'],
+      ['feeling', 'lucky'], ['slot', 'twelve'],
+      ['named', 'exception'], ['external', 'dispatch']]
+      .some(([x, y]) => a === x && toks[i + 1] === y));
+};
+// Honest league or competition name, abbreviations
+// included. Coded tokens count in any case: at most two
+// may join in one name, and two only as a named pair
+// that belongs together. Three coded tokens, case
+// joins, title-filler joins, digit-suffix joins and
+// association or country beside another competition
+// are fragment joins, never league names, and refuse.
+const honestLeague = (text) => {
+  if (typeof text !== 'string' || !text.trim()
+      || text.length > 80) return false;
+  if (leaguePhraseRefuse(text)) return false;
+  let toks = codeTokens(text);
+  if (toks.length >= 3 && /^\d+$/.test(toks[toks.length - 1])
+      && /^\d+$/.test(toks[toks.length - 2])
+      && toks[toks.length - 1].length === 2
+      && toks[toks.length - 2].length <= 2
+      && Number(toks[toks.length - 2]) < 24
+      && Number(toks[toks.length - 1]) < 60
+      && text.includes(':')) {
+    toks = toks.slice(0, -2);
+  }
   if (!toks.length || toks.length > 8
       || !toks.some((t) => /[A-Za-z]/.test(t))) return false;
+  const vowelWord = (w) => /[aeiouy]/i.test(w);
   if (!toks.every((tok, i) => {
     const low = tok.toLowerCase();
     if (LEAGUE_ABBREV.has(low) || CLUB_ABBREV.has(low)
         || LEAGUE_COUNTRY_CODES.has(low)
         || FRAGMENT_WORDS.has(low) || HONEST_LONG.has(low)
-        || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)) {
-      return true;
-    }
+        || HONEST_SIX.has(low) || LEAGUE_DIGIT_TOKENS.has(low)
+        || LEAGUE_PARTICLES.has(low)) return true;
     const digitSuffix = /^([A-Za-z]{2,6})\d$/.exec(tok);
     if (digitSuffix
         && LEAGUE_ABBREV.has(digitSuffix[1].toLowerCase())) {
       return true;
     }
+    if (low === 'abc' && i + 1 < toks.length
+        && toks[i + 1].toLowerCase() === 'motsepe') return true;
     if (tok.length === 1 && /^[A-Za-z]$/.test(tok)) return true;
-    if (tok.length >= 3 && isTitleWord(tok) && hasVowel(tok)
+    if (tok.length >= 3 && isTitleWord(tok) && vowelWord(tok)
         && !sequenceWord(tok)) return true;
-    if (/^[a-z]+$/.test(tok) && tok.length >= 5 && hasVowel(tok)
-        && !sequenceWord(tok)) return true;
+    if (/^(?:Mc[A-Z][a-z]+|Super[A-Z][a-z]+|[A-Z][a-z]+Liga|HaAl)$/.test(tok)
+        && vowelWord(tok) && !sequenceWord(tok)) return true;
+    if (/^[A-Z]+$/.test(tok) && tok.length >= 4
+        && vowelWord(tok) && !sequenceWord(tok)) return true;
+    if (/^[a-z]+$/.test(tok) && tok.length >= 4
+        && vowelWord(tok) && !sequenceWord(tok)) return true;
     if (/^([Uu](1[3-9]|2[0-4])|\d+(st|nd|rd|th)|[A-Za-z]\d{1,3})$/
         .test(tok)) return true;
-    if (/^\d+$/.test(tok) && (/^(18|19|20)\d{2}$/.test(tok)
-        || tok.length === 1 || (tok.length <= 3 && i > 0
-          && ['under', 'league', 'division', 'group', 'round',
-            'tier', 'level'].includes(toks[i - 1].toLowerCase())))) {
-      return true;
+    if (/^\d+$/.test(tok)) {
+      const prev = i > 0 ? toks[i - 1].toLowerCase() : '';
+      if (/^(18|19|20)\d{2}$/.test(tok)) return true;
+      if (tok.length === 2 && i > 0
+          && /^(18|19|20)\d{2}$/.test(toks[i - 1])
+          && Number(tok) === (Number(toks[i - 1]) + 1) % 100) {
+        return true;
+      }
+      if (tok.length === 1) return true;
+      if (tok.length <= 3 && ['under', 'league', 'division',
+          'group', 'round', 'tier', 'level', 'liga', 'ligue',
+          'serie', 'grupo', 'laliga', 'premier'].includes(prev)) {
+        return true;
+      }
     }
     return false;
   })) return false;
-  // One single letter at most, beside other tokens: Serie A,
-  // K League, NB I. A run of single letters or digits spells
-  // a split identity or alias code, never a league name.
-  if (toks.filter((t) => t.length === 1
-      && /^[A-Za-z]$/.test(t)).length > 1) return false;
+  const singles = toks.map((t, i) => [t, i])
+    .filter(([t]) => t.length === 1 && /^[A-Za-z]$/.test(t))
+    .map(([, i]) => i);
+  if (singles.length > 2) return false;
+  if (singles.length === 2 && (singles[1] - singles[0] < 2
+      || !toks.some((t) => t.length >= 3 && isTitleWord(t)))) {
+    return false;
+  }
   if (toks.length === 1 && toks[0].length === 1) return false;
-  // At least one substantive token beyond country codes,
-  // single letters, digits and youth divisions: ENG alone and
-  // NG GH KE are country codes with no league named.
   if (!toks.some((t) => t.length >= 2 && !/^\d+$/.test(t)
       && (!LEAGUE_COUNTRY_CODES.has(t.toLowerCase())
         || ['isl', 'mtn', 'usa', 'uae'].includes(t.toLowerCase()))
       && !/^[Uu](1[3-9]|2[0-4])$/.test(t))) return false;
-  // Abbreviation joins: at most two all-uppercase abbreviation
-  // tokens, and two with no title word need a country code or
-  // association first, USA MLS, FA WSL, UEFA UCL. MLS EPL and
-  // NG GH KE join to a code shape and name no league.
-  const abbrevToks = toks.filter((t) => t.length >= 2
-    && t === t.toUpperCase() && /[A-Z]/.test(t)
-    && (LEAGUE_ABBREV.has(t.toLowerCase())
-      || LEAGUE_COUNTRY_CODES.has(t.toLowerCase())));
-  if (abbrevToks.length >= 3) return false;
-  if (abbrevToks.length === 2
-      && !toks.some((t) => t.length >= 3 && isTitleWord(t))
-      && !LEAGUE_COUNTRY_CODES.has(abbrevToks[0].toLowerCase())
-      && !LEAGUE_ASSOCIATION_FIRST.has(
-        abbrevToks[0].toLowerCase())) return false;
+  let coded = toks.filter((t, i) => leagueCodedToken(t)
+      || (t.toLowerCase() === 'abc' && i + 1 < toks.length
+        && toks[i + 1].toLowerCase() === 'motsepe'))
+    .map((t) => t.toLowerCase());
+  const specific = toks.filter((t) => t.length >= 3
+    && /^[A-Za-z]+$/.test(t)
+    && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+    && !LEAGUE_PARTICLES.has(t.toLowerCase())
+    && !leagueCodedToken(t));
+  if (!specific.length) {
+    coded = toks.filter((t) => leagueCodedToken(t)
+      || ['do', 'dr', 'de', 'la', 'el', 'le']
+        .includes(t.toLowerCase()))
+      .map((t) => t.toLowerCase());
+  }
+  if (coded.length >= 3) {
+    if (coded.length === 3 && (
+        ((LEAGUE_COUNTRY_LEAGUES[coded[0]] || [])
+          .includes(coded[1])
+          && (LEAGUE_ASSOCIATION_COMPETITIONS[coded[1]] || [])
+            .includes(coded[2]))
+        || [['esp', 'laliga', 'ea'],
+          ['cro', 'supersport', 'hnl']]
+          .some((x) => x.every((v, i) => v === coded[i])))) {
+      return true;
+    }
+    return false;
+  }
+  if (coded.length === 2
+      && !leaguePairLawful(coded[0], coded[1])) return false;
   return true;
+};
+// League value carrying a coded fragment join or
+// phrase. A dishonest league name with two or more
+// coded tokens refuses the row outright, so scrubbing
+// alone cannot let it mint, link, render or receipt.
+const leagueRefuse = (text) => {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  if (leaguePhraseRefuse(text)) return true;
+  if (honestLeague(text)) return false;
+  const toks = codeTokens(text);
+  if (toks.filter(leagueCodedToken).length >= 2) return true;
+  const specific = toks.filter((t) => t.length >= 3
+    && /^[A-Za-z]+$/.test(t)
+    && !LEAGUE_GENERIC_WORDS.has(t.toLowerCase())
+    && !LEAGUE_PARTICLES.has(t.toLowerCase())
+    && !leagueCodedToken(t));
+  return !specific.length && toks.filter((t) =>
+    leagueCodedToken(t)
+    || ['do', 'dr', 'de', 'la', 'el', 'le']
+      .includes(t.toLowerCase())).length >= 2;
 };
 const shortFragment = (tok) => tok.length >= 1 && tok.length <= 5
   && !/^(v|vs)$/i.test(tok)
@@ -1518,18 +1627,18 @@ const forbiddenIdentity = (row) => {
     if (Array.isArray(row.legs) && row.legs.length > 50) return true;
     const legText = Array.isArray(row.legs)
       ? row.legs.map((l) => l && typeof l === 'object'
-        ? [l.fixture, l.market, l.outcome, l.specifier, l.selection]
+        ? [l.fixture, l.home, l.away, l.league, l.market, l.outcome, l.specifier, l.selection]
           .filter((x) => typeof x === 'string').join(' ')
         : '').join(' ')
       : '';
     if (legText.length > 5000) return true;
     if (Array.isArray(row.legs) && row.legs.some((l) => l
-      && typeof l === 'object' && ['fixture', 'market', 'outcome',
+      && typeof l === 'object' && ['fixture', 'home', 'away', 'league', 'market', 'outcome',
         'specifier', 'selection'].some((f) => typeof l[f] === 'string'
         && l[f].length > 240))) return true;
     if (Array.isArray(row.legs) && row.legs.some((l) => l
         && typeof l === 'object' && forbiddenText(
-          [l.fixture, l.market, l.outcome, l.specifier, l.selection]
+          [l.fixture, l.home, l.away, l.league, l.market, l.outcome, l.specifier, l.selection]
             .filter((x) => typeof x === 'string').join(' ')))) {
       return true;
     }
@@ -1624,6 +1733,22 @@ const forbiddenIdentity = (row) => {
       }
       if (forbiddenText(joined) || forbiddenText(joinedKeys)
           || forbiddenText(sequence.join(' '))) return true;
+    }
+    if (Array.isArray(row.legs)) {
+      const leagueToks = [];
+      for (const leg of row.legs) {
+        if (leg && typeof leg === 'object'
+            && typeof leg.league === 'string') {
+          if (leagueRefuse(leg.league)) return true;
+          leagueToks.push(...codeTokens(leg.league)
+            .map((t) => t.toLowerCase()));
+        }
+      }
+      if (leagueToks.some((a, i) => i + 1 < leagueToks.length
+          && ((a === 'share' && leagueToks[i + 1] === 'code')
+            || (a === 'sporty' && leagueToks[i + 1] === 'bet')))) {
+        return true;
+      }
     }
     if (bookingCodesRefuse(row, rowCode)
       || classifyCodeRefuse(row, rowCode)) {
