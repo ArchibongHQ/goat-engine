@@ -316,7 +316,9 @@ def slip_lines(run_dir, date_str):
                                "combined_odds": sub.get("combined_odds")})
         if name == "singles_basket":
             queue = nested if nested else [
-                e for e in entries if not e.get("subentries")]
+                e for e in entries if not e.get("subentries")
+                and e.get("status") not in ("EMPTY", "UNAVAILABLE", "empty")
+                and e.get("state") not in ("named_exception", "lawful_empty")]
             if not queue:
                 queue = [{"category": name, "state": "named_exception",
                           "empty_reason": "Singles Basket subentries gated or over cap. No code."}]

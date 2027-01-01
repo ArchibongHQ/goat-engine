@@ -86,7 +86,9 @@ class BasketContractTest(unittest.TestCase):
         codes = iter(["AAA111", None, "CCC333"])
         out = fb.book_featured12(
             board, lambda l: {"odds": 1.8}, lambda chunk: next(codes),
-            link_builder=lambda c: "https://www.sportybet.com/ng/?shareCode=" + c)
+            link_builder=lambda c: "https://www.sportybet.com/ng/?shareCode=" + c,
+            reload_code=lambda c: [("e1", "Over/Under", "total=2.5", "Over")]
+            if c == "AAA111" else [("e3", "Over/Under", "total=2.5", "Over")])
         got = out["slips"][0]
         self.assertEqual(len(got["subentries"]), 3)
         self.assertEqual([s["state"] for s in got["subentries"]],

@@ -616,6 +616,8 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
     after exact reload when reload seam is supplied. Inputs board,
     live lookup, mint seam. Output copied board with subentries.
     """
+    if reload_code is None:
+        raise ValueError("featured reload seam required: zero codes minted")
     result=deepcopy(board or {}); minted={}; codes=[]
     if sum(len(s.get("legs") or []) for s in result.get("slips") or []
            if s.get("key")=="singles_basket" and s.get("booking_eligible"))>_basket.FEATURED_CAP:
