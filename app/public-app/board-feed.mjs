@@ -27,12 +27,14 @@ function issuedStamp(slip, code, mapCode = null,
   const issuedMs = bound && typeof stamp === 'string'
     ? parseStrictTimestampMs(stamp) : NaN;
   if (Number.isNaN(issuedMs) || issuedMs > Date.now() + 5 * 60e3) {
-    return { booked_at_utc: null, codeIssuedAt: null, codeExpired: false };
+    return { booked_at_utc: null, codeIssuedAt: null,
+      codeExpired: field(slip, 'codeExpired') === true };
   }
   return {
     booked_at_utc: stamp,
     codeIssuedAt: new Date(issuedMs).toISOString(),
-    codeExpired: codeFreshness(issuedMs, Date.now()).expired,
+    codeExpired: field(slip, 'codeExpired') === true
+      || codeFreshness(issuedMs, Date.now()).expired,
   };
 }
 import { slipTrimmer } from './slip-tools.mjs';
