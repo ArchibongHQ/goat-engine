@@ -513,12 +513,32 @@ def _banned_text(text):
             or "gg/ng" in low or "gg / ng" in low) and (
             " no " in low or " ng " in low):
         return True
-    compact = "".join(low.split()).replace("-", "")
-    if "correctscore" in compact:
-        compact = "".join(low.split())
-        if any(t in compact for t in (
-                "0:0", "0-0", "00:00", "0/0",
-                "nil-nil", "nilnil")):
+    # Judge by alphanumeric tokens so spacing or punctuation
+    # inside a market name or around a score separator cannot
+    # change the verdict, and a lawful score such as 10-0 is
+    # never read as 0-0 by substring.
+    tokens = re.findall(r"[a-z0-9]+", low)
+    token_set = set(tokens)
+    if ({"both", "teams", "score"} <= token_set
+            or "btts" in token_set
+            or {"gg", "ng"} <= token_set) \
+            and token_set & {"no", "ng"}:
+        return True
+    pairs = list(zip(tokens, tokens[1:]))
+    if ("either", "half") in pairs and "no" in token_set:
+        return True
+    name_at = None
+    for index, pair in enumerate(pairs):
+        if pair == ("correct", "score"):
+            name_at = index + 2
+            break
+    if name_at is None and "correctscore" in token_set:
+        name_at = tokens.index("correctscore") + 1
+    if name_at is not None:
+        zero = {"0", "00", "nil", "zero"}
+        rest = tokens[name_at:]
+        if any(a in zero and b in zero
+               for a, b in zip(rest, rest[1:])):
             return True
     return False
 

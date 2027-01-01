@@ -428,5 +428,28 @@ class ReviewRepairSevenTest(unittest.TestCase):
                                 "bookable", text)
 
 
+class ReviewRepairEightTest(unittest.TestCase):
+    def test_correct_score_punctuation_and_nil_refused(self):
+        for text in ("Correct.Score 0-0", "Correct_Score 0-0",
+                     "Correct/Score 0-0", "Correct:Score 0-0",
+                     "Correct Score 0.0", "Correct Score nil:nil",
+                     "Correct Score nil/nil", "Correct Score 0-nil",
+                     "Correct Score nil-0", "Win.Either.Half No"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_correct_score_ships(self):
+        for text in ("Correct Score 2:1", "Correct Score 10-0",
+                     "Correct Score 0-10", "Correct Score 1:0"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()
