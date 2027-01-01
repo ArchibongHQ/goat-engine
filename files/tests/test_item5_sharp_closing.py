@@ -51,6 +51,8 @@ _FREEZE_FIXTURE_PATH = None
 
 def setUpModule():
     global _FREEZE_FIXTURE_OLD, _FREEZE_FIXTURE_PATH
+    if _FREEZE_FIXTURE_PATH:
+        return
     month = datetime.now(timezone.utc).astimezone(
         _cc_freeze_fixture.WAT).strftime("%Y-%m")
     doc = {"provider": "oddspapi", "month": month,
@@ -76,9 +78,13 @@ def setUpModule():
 
 
 def tearDownModule():
+    global _FREEZE_FIXTURE_OLD, _FREEZE_FIXTURE_PATH
+    if not _FREEZE_FIXTURE_PATH:
+        return
     _cc_freeze_fixture.DEFAULT_QUOTA_BUDGET_PATH = _FREEZE_FIXTURE_OLD
-    if _FREEZE_FIXTURE_PATH:
-        os.unlink(_FREEZE_FIXTURE_PATH)
+    os.unlink(_FREEZE_FIXTURE_PATH)
+    _FREEZE_FIXTURE_OLD = None
+    _FREEZE_FIXTURE_PATH = None
 
 
 

@@ -136,9 +136,13 @@ class TestFrozenRefuses(FreezeCase):
             budget(), "2026-12", current_month="2027-01")
         self.assertFalse(allowed)
         self.assertEqual(name, "oddspapi_quota_frozen")
+        # A future budget month never infers the current position:
+        # December judged in December against a January budget file
+        # refuses as unrecorded rather than allowing.
         allowed, name, _ = cc.validate_quota_freeze(
             budget(), "2026-12", current_month="2026-12")
-        self.assertTrue(allowed, name)
+        self.assertFalse(allowed)
+        self.assertEqual(name, "oddspapi_quota_freeze_month_unrecorded")
         counter = self.counter(budget(), run_date="2026-12-01")
         with self.assertRaises(cc.QuotaFrozenError):
             counter.check_before_quota_call("oddspapi", "/v4/fixtures")
@@ -244,6 +248,89 @@ class TestUnknownSpend(FreezeCase):
                                     event_id="sr:match:3")
         self.assertEqual(
             name, "oddspapi_quota_daily_allowance_exceeded")
+
+    def test_daily_allowance_judges_real_day_not_run_date(self):
+        # Rotating the claimed run date must not reset the allowance:
+        # spend recorded today in Nigerian time counts today whatever
+        # run date the counter claims, and a fresh counter under
+        # another run date in the same run folder sees it.
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = self.counter(
+                released_budget(governing_daily_allowance=2))
+            first.run_dir = run_dir
+            first.record("oddspapi", "/v4/odds", status="ok",
+                         event_id="sr:match:1")
+            first.record("oddspapi", "/v4/odds", status="ok",
+                         event_id="sr:match:2")
+            first.write_call_log(run_dir)
+            for run_date in ("2026-12-31", "2027-01-02"):
+                rotated = self.counter(
+                    released_budget(governing_daily_allowance=2),
+                    run_date=run_date)
+                rotated.run_dir = run_dir
+                name, _ = self.refusal_name(
+                    rotated, "/v4/odds", event_id="sr:match:3")
+                self.assertEqual(
+                    name, "oddspapi_quota_daily_allowance_exceeded",
+                    run_date)
+
+    def test_unreadable_prior_log_refuses_before_spend(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            with open(os.path.join(
+                    run_dir, "call_log_2027-01-01.json"), "w") as fh:
+                fh.write("{corrupt")
+            counter = self.counter(released_budget())
+            counter.run_dir = run_dir
+            name, _ = self.refusal_name(counter, "/v4/fixtures")
+            self.assertEqual(
+                name, "oddspapi_quota_prior_log_unreadable")
+
+    def test_unknown_spend_survives_run_date_rotation(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = self.counter(released_budget())
+            first.run_dir = run_dir
+            first.record("oddspapi", "/v4/odds", status="timeout",
+                         event_id="sr:match:1")
+            first.write_call_log(run_dir)
+            rotated = self.counter(released_budget(),
+                                   run_date="2027-01-02")
+            rotated.run_dir = run_dir
+            with self.assertRaises(
+                    cc.UnknownSpendReplacementError):
+                rotated.check_before_quota_call(
+                    "oddspapi", "/v4/odds", event_id="sr:match:1")
+
+    def test_partial_identity_cannot_disprove_replacement(self):
+        counter = self.counter(released_budget())
+        counter.record("oddspapi", "/v4/odds", status="timeout",
+                       fixture_id="fixture-1")
+        with self.assertRaises(cc.UnknownSpendReplacementError):
+            counter.check_before_quota_call(
+                "oddspapi", "/v4/odds", event_id="sr:match:1")
+
+    def test_acceptance_survives_second_writer_merge(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            first = self.counter(released_budget())
+            first.run_dir = run_dir
+            first.record("oddspapi", "/v4/odds", status="timeout",
+                         event_id="sr:match:1")
+            first.check_before_quota_call(
+                "oddspapi", "/v4/odds", event_id="sr:match:1",
+                double_spend_acceptance="coordinator accepted")
+            path = first.write_call_log(run_dir)
+            with open(path) as fh:
+                self.assertEqual(
+                    len(json.load(fh)["double_spend_acceptances"]), 1)
+            second = self.counter(released_budget())
+            second.run_dir = run_dir
+            second.record("oddspapi", "/v4/odds", status="ok",
+                          event_id="sr:match:2")
+            second.write_call_log(run_dir)
+            with open(path) as fh:
+                doc = json.load(fh)
+            self.assertEqual(len(doc["double_spend_acceptances"]), 1)
+            loaded = cc.CallCounter.from_call_log(path, run_dir=run_dir)
+            self.assertEqual(len(loaded.double_spend_acceptances), 1)
 
 
 class TestRealBudgetFile(unittest.TestCase):

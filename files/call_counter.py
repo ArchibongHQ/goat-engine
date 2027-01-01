@@ -138,6 +138,7 @@ Exit codes: 0 ok; 1 quota refused / baseline unknown / over cap at
 summary time; 2 usage / unreadable input.
 """
 
+import glob
 import json
 import os
 import posixpath
@@ -410,6 +411,7 @@ FREEZE_REFUSAL_NAMES = (
     "oddspapi_quota_release_actor_missing",
     "oddspapi_quota_unknown_spend_replacement",
     "oddspapi_quota_daily_allowance_exceeded",
+    "oddspapi_quota_prior_log_unreadable",
 )
 
 DEFAULT_QUOTA_BUDGET_PATH = os.path.join(
@@ -428,8 +430,10 @@ def validate_quota_freeze(budget, run_month, current_month=None):
     of the run month and the real current month, so a backdated run
     executed inside the frozen month still refuses, and a run dated
     in a released month executed later spends nothing under the old
-    release. A month after the budget month refuses as unrecorded,
-    because one month position is never inferred from another.
+    release. A judged month other than the budget month, before or
+    after it, refuses as unrecorded, because one month position is
+    never inferred from another and a future budget file must not
+    lift the current month position early.
     """
     if not isinstance(budget, dict) \
             or budget.get("provider") != "oddspapi" \
@@ -442,13 +446,12 @@ def validate_quota_freeze(budget, run_month, current_month=None):
         current_month = datetime.now(timezone.utc).astimezone(
             WAT).strftime("%Y-%m")
     judged_month = max(run_month, current_month)
-    if judged_month < budget_month:
-        return (True, None, "")
-    if judged_month > budget_month:
+    if judged_month != budget_month:
         return (False, "oddspapi_quota_freeze_month_unrecorded",
                 "OddsPapi quota position for %s is unrecorded; the %s "
-                "budget position is never inferred forward. Refusing "
-                "the call until a named owner records the %s position."
+                "budget position is never inferred to another month. "
+                "Refusing the call until a named owner records the "
+                "%s position."
                 % (judged_month, budget_month, judged_month))
     freeze = budget.get("quota_freeze")
     if not isinstance(freeze, dict):
@@ -1301,24 +1304,91 @@ class CallCounter:
         return None
 
     def _prior_call_records(self):
-        """Records already in this run date call log, read only.
+        """Records already in nearby call logs, read only.
 
         An unknown spend from an earlier process must still block a
-        replacement in this one, so the guard judges against the
-        prior log beside this counter records. An unreadable prior
-        log returns no records here; write_call_log refuses to merge
-        into it loudly later."""
+        replacement in this one, and rotating the claimed run date
+        or run folder must not hide it, so the guard reads every
+        call log in this run folder and in sibling run folders.
+        An existing log that cannot be read or parsed refuses the
+        call by name before any spend; only a genuinely absent log
+        means no prior records."""
         if not self.run_dir:
             return []
-        path = os.path.join(self.run_dir, self.call_log_filename())
-        try:
-            with open(path, encoding="utf-8") as fh:
-                doc = json.load(fh)
-        except (OSError, ValueError):
-            return []
-        records = doc.get("records") if isinstance(doc, dict) else None
-        return [r for r in records if isinstance(r, dict)] \
-            if isinstance(records, list) else []
+        run_dir = os.path.abspath(self.run_dir)
+        candidates = set(glob.glob(os.path.join(
+            run_dir, "call_log_*.json")))
+        candidates.update(glob.glob(os.path.join(
+            os.path.dirname(run_dir), "*", "call_log_*.json")))
+        records = []
+        for path in sorted(candidates):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_prior_log_unreadable",
+                    "Refusing the OddsPapi call: the prior call log "
+                    "%s exists but cannot be read, so earlier spend "
+                    "cannot be proven. No call was made."
+                    % os.path.basename(path),
+                    context={"provider": "oddspapi",
+                             "month": self.month,
+                             "prior_log": os.path.basename(path)},
+                    retryable="no"))
+            prior = doc.get("records") if isinstance(doc, dict) \
+                else None
+            if not isinstance(prior, list) or not all(
+                    isinstance(r, dict) for r in prior):
+                raise QuotaFrozenError(_typed_error(
+                    "oddspapi_quota_prior_log_unreadable",
+                    "Refusing the OddsPapi call: the prior call log "
+                    "%s carries no readable records, so earlier "
+                    "spend cannot be proven. No call was made."
+                    % os.path.basename(path),
+                    context={"provider": "oddspapi",
+                             "month": self.month,
+                             "prior_log": os.path.basename(path)},
+                    retryable="no"))
+            records.extend(prior)
+        return records
+
+    @staticmethod
+    def _spent_on_real_day(records, real_day):
+        """Quota cost in records spent on one real Nigerian day.
+
+        Judged by record timestamp in Nigerian time, never by the
+        claimed run date, so rotating the run date cannot reset a
+        daily allowance. Identical records seen twice, once in this
+        counter and once in its prior log, count once."""
+        seen = set()
+        total = 0
+        for rec in records:
+            if rec.get("provider") != "oddspapi":
+                continue
+            key = json.dumps(rec, sort_keys=True, default=str)
+            if key in seen:
+                continue
+            seen.add(key)
+            spent_day = None
+            for field in ("timestamp_wat", "timestamp_utc"):
+                try:
+                    stamp = datetime.fromisoformat(
+                        str(rec.get(field) or "").replace(
+                            "Z", "+00:00"))
+                except ValueError:
+                    continue
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=WAT)
+                spent_day = stamp.astimezone(WAT).strftime(
+                    "%Y-%m-%d")
+                break
+            if spent_day is None:
+                spent_day = rec.get("run_date")
+            if spent_day == real_day:
+                cost = rec.get("quota_cost")
+                total += cost if type(cost) is int and cost > 0 else 0
+        return total
 
     def _check_unknown_spend_replacement(
             self, endpoint, event_id, fixture_id,
@@ -1326,9 +1396,10 @@ class CallCounter:
         """Refuse a same-purpose replacement after unknown spend.
 
         Purpose identity is field by field: same endpoint path and
-        the same event or fixture identity. Where either call
-        carries no identity, sameness cannot be disproven, so any
-        unknown spend on that endpoint blocks the call. A written
+        the same event or fixture identity. Where the two calls
+        carry no comparable identity field, sameness cannot be
+        disproven, so any unknown spend on that endpoint blocks
+        the call. A written
         acceptance, scrubbed like a note and bound to the
         predecessor it authorises, recorded before the call lets it
         proceed; the unknown charge stands either way."""
@@ -1345,10 +1416,11 @@ class CallCounter:
                 and rec.get("event_id") == event_id
             same_fixture = fixture_id is not None \
                 and rec.get("fixture_id") == fixture_id
-            identity_absent = (event_id is None and fixture_id is None) \
-                or (rec.get("event_id") is None
-                    and rec.get("fixture_id") is None)
-            if same_event or same_fixture or identity_absent:
+            comparable = (event_id is not None
+                          and rec.get("event_id") is not None) \
+                or (fixture_id is not None
+                    and rec.get("fixture_id") is not None)
+            if same_event or same_fixture or not comparable:
                 predecessor = rec
                 break
         if predecessor is None:
@@ -1436,11 +1508,11 @@ class CallCounter:
             is_history = False
         if provider == "oddspapi" and daily_allowance is not None \
                 and cost > 0:
-            spent_today = sum(
-                r.get("quota_cost") or 0
-                for r in list(self.records) + self._prior_call_records()
-                if r.get("provider") == "oddspapi"
-                and r.get("run_date") == self.run_date)
+            real_day = datetime.now(timezone.utc).astimezone(
+                WAT).strftime("%Y-%m-%d")
+            spent_today = self._spent_on_real_day(
+                list(self.records) + self._prior_call_records(),
+                real_day)
             if spent_today + cost > daily_allowance:
                 raise QuotaFrozenError(_typed_error(
                     "oddspapi_quota_daily_allowance_exceeded",
@@ -1760,6 +1832,13 @@ class CallCounter:
                 [dict(r) for r in self.records])
             writer = copy.copy(self)
             writer.records = merged_records
+            merged_acceptances = []
+            for acceptance in list(
+                    existing_doc.get("double_spend_acceptances")
+                    or []) + list(self.double_spend_acceptances):
+                if acceptance not in merged_acceptances:
+                    merged_acceptances.append(dict(acceptance))
+            writer.double_spend_acceptances = merged_acceptances
         doc = writer.build_call_log()
         problems = validate_call_log(doc)
         if problems:
@@ -1793,6 +1872,9 @@ class CallCounter:
                              % (path, "; ".join(problems)))
         counter = cls(doc["run_date"], run_dir=run_dir, **kwargs)
         counter.records = list(doc.get("records") or [])
+        counter.double_spend_acceptances = [
+            dict(a) for a in
+            doc.get("double_spend_acceptances") or []]
         return counter
 
 
@@ -1948,6 +2030,28 @@ def validate_call_log(doc):
                     f"share code after orders/share")
     if seqs != list(range(1, len(records) + 1)):
         problems.append("record seq values are not 1..N in order")
+    acceptances = doc.get("double_spend_acceptances")
+    if acceptances is not None:
+        if not isinstance(acceptances, list):
+            problems.append("double_spend_acceptances is not a list")
+        else:
+            for i, acceptance in enumerate(acceptances):
+                if not isinstance(acceptance, dict):
+                    problems.append(
+                        f"double_spend_acceptances[{i}] is not "
+                        f"an object")
+                    continue
+                for key in ("endpoint", "predecessor_seq",
+                            "acceptance", "recorded_at_wat"):
+                    if key not in acceptance:
+                        problems.append(
+                            f"double_spend_acceptances[{i}] is "
+                            f"missing {key!r}")
+                text = acceptance.get("acceptance")
+                if not isinstance(text, str) or not text.strip():
+                    problems.append(
+                        f"double_spend_acceptances[{i}] acceptance "
+                        f"is empty")
     summary = doc.get("summary")
     if not isinstance(summary, dict):
         problems.append("summary is not an object")
