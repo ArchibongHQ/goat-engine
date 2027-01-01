@@ -423,7 +423,15 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(frozen_notes)
         self.assertIn("854 import closure", frozen_notes[-1])
         self.assertIn("918 unique names", frozen_notes[-1])
-        self.assertEqual(manifest["notes"][-1], frozen_notes[-1])
+        # Test-change-reason: board owner freeze call note is
+        # the latest manifest note from 1 Jan 2027 PR 1323.
+        freeze_notes = [note for note in manifest["notes"]
+                        if note.startswith(
+                            "Board owner freeze call")]
+        self.assertTrue(freeze_notes)
+        self.assertIn("854 import closure", freeze_notes[-1])
+        self.assertIn("918 unique names", freeze_notes[-1])
+        self.assertEqual(manifest["notes"][-1], freeze_notes[-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",

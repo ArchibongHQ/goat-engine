@@ -96,8 +96,8 @@ def _rows(run_dir, generation_id):
     if not all(isinstance(row, dict) for row in rows):
         _refuse("codes emit row malformed; freeze refused")
     keys = [row.get("source_key") for row in rows]
-    if len(set(keys)) != 63 or not all(
-            isinstance(k, str) for k in keys):
+    if not all(isinstance(k, str) for k in keys) \
+            or len(set(keys)) != 63:
         _refuse("codes emit row identity duplicated; "
                 "freeze refused")
     folded = re.sub(r"[^a-z]", "", unicodedata.normalize(
@@ -264,18 +264,24 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
     if booked_rows is not None:
         if not isinstance(booked_rows, (list, tuple)):
             _refuse("booked rows malformed; freeze refused")
-        emit = Counter(
-            (row.get("source_key"), row.get("state"),
-             row.get("code"), len(row.get("legs") or []))
-            for row in rows
-            if row.get("state") in ("booked", "alias"))
+        emit = Counter()
+        for row in rows:
+            if row.get("state") in ("booked", "alias"):
+                if not isinstance(row.get("code"), str) \
+                        or not isinstance(row.get("legs"), list):
+                    _refuse("codes emit row malformed; "
+                            "freeze refused")
+                emit[(row.get("source_key"), row.get("state"),
+                      row.get("code"), len(row["legs"]))] += 1
         booked = Counter()
         for row in booked_rows:
             if not isinstance(row, dict):
                 _refuse("booked row malformed; freeze refused")
             if row.get("decision") in ("booked", "alias") \
                     and row.get("reload_verified") is True:
-                if not isinstance(row.get("legs"), int) \
+                if not isinstance(row.get("category"), str) \
+                        or not isinstance(row.get("code"), str) \
+                        or not isinstance(row.get("legs"), int) \
                         or isinstance(row.get("legs"), bool):
                     _refuse("booked row malformed; freeze refused")
                 booked[(row.get("category"),
