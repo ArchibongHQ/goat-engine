@@ -93,13 +93,21 @@ class ManifestCallerNamingTest(unittest.TestCase):
         # The recount pin follows the latest named addition: lane 6085
         # added aimode_fixture_bundle.py after the enrichment restack
         # note was written, so the current recount lives in that
-        # addition note. Exactly one note carries the current recount.
+        # addition note.
+        # Test-change-reason: the 1 Jan 2027 print-only correction
+        # note appended after the score matrix note repeats the same
+        # recount because membership is unchanged, so two notes now
+        # carry the current recount and the latest note is the
+        # correction note.
         recount = (
             f"{len(modules)} core plus {len(closure)} import closure "
             f"equals {len(unique)} unique names"
         )
         self.assertEqual(
-            sum(1 for n in manifest["notes"] if recount in n), 1)
+            sum(1 for n in manifest["notes"] if recount in n), 2)
+        self.assertTrue(manifest["notes"][-1].startswith(
+            "Oracle native booking resolver correction"))
+        self.assertIn(recount, manifest["notes"][-1])
 
 
 if __name__ == "__main__":
