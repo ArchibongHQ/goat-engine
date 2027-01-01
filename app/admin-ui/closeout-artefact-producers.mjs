@@ -274,7 +274,11 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
         const upperToken = /^[A-Z0-9]{6}$/.test(token);
         if (key === 'event_id') continue;
-        if (letterDigit || (upperToken && !textField)) return true;
+        const sequenceToken = upperToken && [...token].every((ch, i) =>
+          i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1);
+        if (letterDigit || (upperToken && (!textField || sequenceToken))) {
+          return true;
+        }
       }
       const token = value.trim();
       if (/^[A-Za-z0-9]{6}$/.test(token) && !allowed.has(token)) {
