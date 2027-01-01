@@ -121,13 +121,19 @@ class TestFrozenRefuses(FreezeCase):
         counter = self.counter(budget(), run_date="2027-02-01")
         name, _ = self.refusal_name(counter, "/v4/fixtures")
         self.assertEqual(name, "oddspapi_quota_freeze_month_unrecorded")
-        # February budget file with no freeze record refuses too.
+        # February budget file with no freeze record refuses too,
+        # judged in February. Judged in January the future run
+        # refuses as unrecorded first.
         doc = budget()
         doc["month"] = "2027-02"
         del doc["quota_freeze"]
+        allowed, name, _ = cc.validate_quota_freeze(
+            doc, "2027-02", current_month="2027-02")
+        self.assertFalse(allowed)
+        self.assertEqual(name, "oddspapi_quota_freeze_record_missing")
         counter = self.counter(doc, run_date="2027-02-01")
         name, _ = self.refusal_name(counter, "/v4/fixtures")
-        self.assertEqual(name, "oddspapi_quota_freeze_record_missing")
+        self.assertEqual(name, "oddspapi_quota_freeze_month_unrecorded")
 
     def test_backdated_run_inside_frozen_month_refuses(self):
         # A December-dated run executed in January spends January
