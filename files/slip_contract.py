@@ -888,6 +888,7 @@ def expand_singles_basket(slips):
     keeps category singles_basket for gate and target rules, with
     its own within-day slip id and P7 label."""
     out = []
+    aggregate = 0
     for slip in slips or []:
         if not isinstance(slip, dict) or \
                 slip.get("category") != "singles_basket":
@@ -900,9 +901,16 @@ def expand_singles_basket(slips):
             raise ValueError(
                 "adopted basket inherited code or link refused: %s"
                 % ",".join(inherited))
+        singles = slip.get("singles") or []
         legs = slip.get("legs") or [
-            s["legs"][0] for s in slip.get("singles") or []
-            if s.get("legs")]
+            {**s["legs"][0],
+             "subentry_index": s.get("subentry_index") or s["legs"][0].get("subentry_index")}
+            for s in singles if s.get("legs")]
+        aggregate += len(legs)
+        if aggregate > 10:
+            raise ValueError(
+                "adopted basket aggregate cap 10 exceeded: %d subentries"
+                % aggregate)
         if len(legs) > 10:
             raise ValueError(
                 "adopted basket cap 10 exceeded: %d subentries"
@@ -912,10 +920,14 @@ def expand_singles_basket(slips):
             empty["legs"] = []
             empty["slip_id"] = stable_slip_id("singles_basket")
             empty["p_category"] = "P7"
+            empty.pop("singles", None)
+            empty.pop("subentries", None)
             out.append(empty)
             continue
         for pos, leg in enumerate(legs, 1):
             i = leg.get("subentry_index") or pos
+            if not isinstance(i, int) or i < 1 or i > 10:
+                raise ValueError("adopted basket subentry index invalid: %r" % (i,))
             one = dict(slip)
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)

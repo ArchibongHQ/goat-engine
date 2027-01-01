@@ -393,7 +393,10 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
     for code in result["codes"]:
         if not code.get("code"):
             continue
-        reloaded = [tuple(leg) for leg in reload_code(code["code"])]
+        try:
+            reloaded = [tuple(leg) for leg in reload_code(code["code"])]
+        except Exception:
+            reloaded = []
         booked = [tuple(leg) for leg in code["legs"]]
         code["reload_verified"] = sorted(reloaded) == sorted(booked)
         if not code["reload_verified"] and failed is None:
@@ -437,15 +440,21 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
         import basket_contract as _basket
         adopted = [r for r in result["codes"] + result.get("slip_records", [])
                    if "singles_basket" in str(r.get("slip_key") or r.get("key") or "")]
+        featured = []
+        for slip in (board.get("featured12") or {}).get("slips") or []:
+            if slip.get("key") == "singles_basket":
+                featured.extend(slip.get("subentries") or [])
         result["basket_denominators"] = _basket.denominators(
-            0, len(adopted),
-            booked_claims=sum(1 for r in adopted if r.get("state") == "bookable"),
-            verified_aliases=sum(1 for r in adopted if r.get("state") == "alias"),
+            len(featured), len(adopted),
+            booked_claims=sum(1 for r in adopted + featured if r.get("state") == "bookable"),
+            verified_aliases=sum(1 for r in adopted + featured if r.get("state") == "alias"),
+            featured_aliases=sum(1 for r in featured if r.get("state") == "alias"),
+            featured_exceptions=sum(1 for r in featured if r.get("state") == "named_exception"),
             adopted_aliases=sum(1 for r in adopted if r.get("state") == "alias"),
             adopted_exceptions=sum(1 for r in adopted
                                    if r.get("state") == "named_exception"))
-    except Exception:
-        result["basket_denominators"] = None
+    except Exception as exc:
+        result["basket_denominators"] = {"error": "basket_denominators_failed:%s" % exc}
     dropped, dropped_hash = _dropped_record(result)
     journal[manifest_hash] = {
         "status": "booked",

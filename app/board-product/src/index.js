@@ -573,7 +573,9 @@ export function cleanServedRow(row, { category = null, name = null } = {}) {
 export function cleanFeelingLucky(row) {
   if (!row || typeof row !== 'object') return null;
   const rawCode = readField(row, 'code');
-  const isBasketRow = safeCategory(readField(row, 'category')) === 'singles_basket';
+  const basketLabel = String(readField(row, 'category')
+    ?? readField(row, 'key') ?? '');
+  const isBasketRow = /singles_basket/.test(basketLabel);
   const code = isBasketRow ? null : validBookingCode(rawCode);
   const loadUrl = sportyBetLoadUrl(code);
   return {
@@ -800,7 +802,7 @@ export function cleanFeatured12(raw) {
       const subentries = rawSubs.map((sub, i) => {
         const rawSubCode = readField(sub, 'code');
         const subState = readField(sub, 'state');
-        const subCode = !subState || ['bookable', 'alias'].includes(subState)
+        const subCode = ['bookable', 'alias'].includes(subState)
           ? validBookingCode(rawSubCode) : null;
         const aliasTarget = boundText(readField(sub, 'alias_target'), 120);
         const state = subCode
@@ -1318,7 +1320,7 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
       const subentries = rows.map((row, i) => {
         const rawCode = readField(row, 'code');
         const state = readField(row, 'state');
-        const code = !state || ['bookable', 'alias'].includes(state)
+        const code = ['bookable', 'alias'].includes(state)
           ? validBookingCode(rawCode) : null;
         const aliasTarget = boundText(readField(row, 'alias_target')
           ?? readField(row, 'aliasTarget'), 120);
