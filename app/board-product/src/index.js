@@ -730,7 +730,7 @@ export const FEATURED12_DEFS = Object.freeze([
 const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
 const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D36 effect=gate
-  if (value === 'Over 1.5') return value;
+  if (['Over 1.5','Over 2.5','Under 3.5'].includes(value)) return value;
   const t = typeof value === 'string'
     ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-') : null;
   // Free text must not smuggle a code or link past the allowlist,
@@ -769,7 +769,7 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;
 };
 const canonFeaturedIdentity = (v) => typeof v === 'string'
-  ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+  ? v.normalize('NFKC').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
     .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
     .replace(/^featured12_/, '') : '';

@@ -236,7 +236,7 @@ function bookedPopulation(board) {
           && !(Array.isArray(v) && v.length === 0);
       });
       const canon = (v) => typeof v === 'string'
-        ? v.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        ? v.normalize('NFKC').trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
           .toLowerCase().replace('feelinglucky', 'feeling_lucky').replace('slot12', 'slot_12').replace('whats_app', 'whatsapp')
           .replace(/^featured12_/, '') : '';

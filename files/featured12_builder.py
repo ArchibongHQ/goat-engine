@@ -60,7 +60,7 @@ def row_identity(key):
 def _canon_identity(v):
     """Fold an identity spelling to snake_case, namespace stripped."""
     if not isinstance(v,str): return ""
-    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",v.strip())
+    t=re.sub(r"(?<=[a-z0-9])(?=[A-Z])","_",unicodedata.normalize("NFKC",v.strip()))
     t=re.sub(r"[^a-zA-Z0-9]+","_",t).strip("_").lower()
     t=t.replace("feelinglucky","feeling_lucky").replace("slot12","slot_12").replace("whats_app","whatsapp")
     if t.startswith("featured12_"): t=t[len("featured12_"):]
@@ -128,7 +128,7 @@ def _strip_code_link(slip):
 
 def _code_shaped_text(v):
     if isinstance(v,str) and v.strip() in (
-        "Over 1.5","Featured slot 12 category not named yet; named exception row, never padded"):
+        "Over 1.5","Over 2.5","Under 3.5","Featured slot 12 category not named yet; named exception row, never padded"):
         return False
     """True when free text carries a code, link or split code."""
     if not isinstance(v,str): return False
