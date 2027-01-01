@@ -830,6 +830,10 @@ const coverageLabelShape = (value) => typeof value === 'string'
   && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
+  && !/^[A-Za-z0-9]{6}$/.test(value)
+  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6}$/.test(seg)
+    && (/[0-9]/.test(seg) || seg === seg.toUpperCase()
+      || (/[A-Z]/.test(seg) && /[a-z]/.test(seg))))
   && !scriptScheme(value) ? value : null;
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
@@ -925,8 +929,13 @@ function cleanFreeTrialClaim(claim) {
 // slip this fence serves no code at all, so a repeated read, a chat
 // prompt, or an anonymous read can never show the code a second time.
 // Paid tiers see slips and all fixtures. Entitlement decides, never client.
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using|now|your)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}(?:\s+(?:is|was|as)\b|[^A-Za-z0-9]{1,3})(?:\s*(?:the|your|booking)\b|[^A-Za-z0-9]{1,3}|\s+){0,4}?codes?\b/i.test(t));
+const codePhrasing = (t) => {
+  if (typeof t !== 'string') return false;
+  const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words.some((w, i) => ['code', 'codes', 'booking'].includes(w)
+    && words.some((x, j) => j !== i && Math.abs(j - i) <= 4
+      && /^[a-z0-9]{6}$/.test(x)));
+};
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)
   && !t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>

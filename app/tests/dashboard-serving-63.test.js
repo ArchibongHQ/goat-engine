@@ -886,3 +886,35 @@ test('58 leg event id code shaped refuses', () => {
   const clean = sanitizeBoardPayload({ date: '2027-01-01', codes: doc });
   assert.ok(!JSON.stringify(clean.codes.slips).includes('TESTON'));
 });
+
+test('59 code window phrasing scrubbed', () => {
+  for (const text of ['teston is a code', 'teston is my code',
+    'teston is the daily code', 'teston as a booking code',
+    'teston, a code', "teston is today's code", 'teston now is the code',
+    'code here teston', 'code below teston', 'your code here teston',
+    'code for you teston', 'booking reference teston', 'booking id teston',
+    'the code is here: teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+    const view = boardForTier({ status: 'published', date: '2027-01-01',
+      note: text, slips: [], fixtures: [], counts: {} }, 'jjc');
+    assert.ok(!/teston/i.test(JSON.stringify(view.note)), text);
+  }
+});
+
+test('60 id fields refuse code shaped segments', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'TESTON', home: 'A', away: 'B' }],
+    counts: {} }, 'jjc');
+  assert.ok(!JSON.stringify(view.fixtures).includes('TESTON'));
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'teston', id: 'teston', home: 'A', away: 'B',
+      market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }],
+    verdicts: { date: '2027-01-01', verdicts: [{ eventId: 'teston' }] },
+    codes: { date: '2027-01-01', codes: {}, slips: [
+      { category: 'steady_5', status: 'booked', code: 'ABC123', legs: [
+        { eventId: 'sr:TESTON', market: 'Over', outcome: 'Over' }] }] } });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+});

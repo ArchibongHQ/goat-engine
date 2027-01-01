@@ -441,8 +441,13 @@ export const snapshotRows = (value, max = 2000) => {
   } catch { return out; }
   return out;
 };
-const codePhrasing = (t) => typeof t === 'string' && (/\b(codes?|booking)\b(?:\s+(?:code|codes|is|are|was|for|today|the|a|an|of|to|use|using|now|your)\b|[^A-Za-z0-9]{1,3}|\s+){0,8}?[A-Za-z0-9]{6}\b/i.test(t)
-    || /\b[A-Za-z0-9]{6}(?:\s+(?:is|was|as)\b|[^A-Za-z0-9]{1,3})(?:\s*(?:the|your|booking)\b|[^A-Za-z0-9]{1,3}|\s+){0,4}?codes?\b/i.test(t));
+const codePhrasing = (t) => {
+  if (typeof t !== 'string') return false;
+  const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return words.some((w, i) => ['code', 'codes', 'booking'].includes(w)
+    && words.some((x, j) => j !== i && Math.abs(j - i) <= 4
+      && /^[a-z0-9]{6}$/.test(x)));
+};
 const mixedCodeToken = (t) => typeof t === 'string'
   && t.split(/[^A-Za-z0-9]+/).filter(Boolean).some((tok) =>
     /^[A-Za-z]{6}$/.test(tok) && /[A-Z]/.test(tok) && /[a-z]/.test(tok)
@@ -780,6 +785,9 @@ export const boundTimestamp = (value) => {
 export const boundId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !/^[A-Za-z0-9]{6}$/.test(value)
+  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6}$/.test(seg)
+    && (/[0-9]/.test(seg) || seg === seg.toUpperCase()
+      || (/[A-Z]/.test(seg) && /[a-z]/.test(seg))))
   && !scriptScheme(value) ? value : null;
 const boundNum = (value) => Number.isFinite(value) ? value : null;
 const boundStrings = (value, max = 20) => Array.isArray(value)
@@ -968,8 +976,8 @@ export function cleanSelection(selection) {
   const put = (field, value) => {
     if (hasField(selection, field)) out[field] = value;
   };
-  put('fixtureId', scrubbedText(readField(selection, 'fixtureId'), 128));
-  put('id', scrubbedText(readField(selection, 'id'), 128));
+  put('fixtureId', boundId(readField(selection, 'fixtureId')));
+  put('id', boundId(readField(selection, 'id')));
   for (const f of ['home', 'away', 'fixture', 'market', 'pick']) {
     put(f, scrubbedText(readField(selection, f), 160));
   }
@@ -1153,7 +1161,7 @@ function cleanCodesDoc(doc) {
 function cleanVerdictsDoc(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
   const verdicts = snapshotRows(readField(doc, 'verdicts'), 2000).map((v) => ({
-    eventId: scrubbedText(readField(v, 'eventId') ?? readField(v, 'event_id'), 128),
+    eventId: boundId(readField(v, 'eventId') ?? readField(v, 'event_id')),
     home: scrubbedText(readField(v, 'home'), 120),
     away: scrubbedText(readField(v, 'away'), 120),
     league: scrubbedText(readField(v, 'league'), 120),
