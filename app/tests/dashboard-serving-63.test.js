@@ -1400,3 +1400,39 @@ test('93 board split cue fields early trial payload', () => {
       label: 'teston' } }, 'odogwu');
   assert.ok(!/teston/i.test(JSON.stringify(view)));
 });
+
+test('94 serial identifier split and whole board cue', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty', label: 'ser',
+      shortfall: 'ial' }], selections: [{ pick: 'teston' }] });
+  assert.ok(!/teston/i.test(JSON.stringify(clean)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'identifier',
+      away: 'teston' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }] },
+  'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});
+
+test('95 split payload long and multiword carrier', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'empty',
+      label: 'voucher' }],
+    selections: [{ pick: 'tes aa', story: 'tonnn bb' }] });
+  const text = JSON.stringify(clean);
+  assert.ok(!text.includes('tes aa') && !text.includes('tonnn'));
+});
+
+test('96 board split cue featured rationale unknown early', () => {
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    counts: {}, fixtures: [{ eventId: 'sr:match:1', home: 'Arsenal',
+      away: 'Chelsea', league: 'teston', rationale: 'vouc',
+      runnerUp: 'her' }],
+    slips: [{ category: 'steady_5', status: 'empty', label: 'plain' }],
+    unknownRows: [{ category: 'vouc', name: 'Her' }],
+    earlyOvernight: { category: 'overnight', status: 'empty',
+      label: 'teston', shortfall: 'vouc' },
+    freeTrialSlip: { category: 'three_odds', status: 'empty',
+      label: 'plain', shortfall: 'her' } }, 'odogwu');
+  assert.ok(!/teston/i.test(JSON.stringify(view)));
+});

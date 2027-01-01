@@ -868,7 +868,7 @@ const cleanAliasTarget = (value) => {
     'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token', 'key',
     'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
-    'credential', 'passkey', 'promo'];
+    'credential', 'passkey', 'promo', 'serial', 'identifier'];
   return target.toLowerCase().split(/[^a-z0-9]+/)
     .some((seg) => stems.includes(seg)) ? null : target;
 };
@@ -1546,7 +1546,7 @@ export function sanitizeBoardPayload(payload) {
     if (typeof value === 'string') {
       if ((!protectedKeys.has(key)
           || (key === 'category'
-            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)$/i.test(value)
+            && (/^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier)$/i.test(value)
               || /(^|[^a-z])(code|book)([^a-z]|$)/i.test(value)))
           || (['name', 'display_name'].includes(key)
             && /^[a-z]{6,}$/i.test(value)))
@@ -1575,7 +1575,7 @@ export function sanitizeBoardPayload(payload) {
     'ticket', 'redeem', 'enter', 'paste', 'load', 'ref', 'token', 'key',
     'pin', 'use', 'apply', 'unlock', 'claim', 'password', 'secret',
     'access', 'entry', 'login', 'passphrase', 'share', 'otp', 'auth',
-    'credential', 'passkey', 'promo'];
+    'credential', 'passkey', 'promo', 'serial', 'identifier'];
   const wordsOf = (value) => value.toLowerCase()
     .split(/[^a-z0-9]+/).filter(Boolean);
   const isCue = (value) => wordsOf(value)
@@ -1596,7 +1596,7 @@ export function sanitizeBoardPayload(payload) {
       let acc = '';
       for (let j = i; j < Math.min(i + 8, shortWords.length); j += 1) {
         acc += shortWords[j];
-        if (acc.length >= 6 && acc.length <= 7 && j > i) splitPayload = true;
+        if (acc.length >= 6 && j > i) splitPayload = true;
         if (j > i && stems.some((stem) => acc === stem)) splitCue = true;
       }
     }
@@ -1611,8 +1611,11 @@ export function sanitizeBoardPayload(payload) {
   if (wholeJoin) {
     const scrubPaths = new Set([...cueEntries, ...payloadEntries,
       ...((splitCue || splitPayload)
-        ? entries.filter((e) => /^[a-z]{1,5}$/i.test(e.value.trim())
-          || e.path.includes('labels')) : [])]
+        ? entries.filter((e) => { const w = wordsOf(e.value);
+          return /^[a-z]{1,5}$/i.test(e.value.trim())
+            || e.path.includes('labels')
+            || (w.length === 2 && w[0].length <= 5 && w[1].length <= 2); })
+        : [])]
       .map((e) => e.path.join('.')));
     const scrub = (value, key = '', parent = null, path = []) => {
       if (typeof value === 'string') {

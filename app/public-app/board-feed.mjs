@@ -993,7 +993,7 @@ const codePhrasing = (t) => {
     'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref',
     'token', 'key', 'pin', 'use', 'apply', 'unlock', 'claim',
     'password', 'secret', 'access', 'entry', 'login', 'passphrase', 'share',
-    'otp', 'auth', 'credential', 'passkey', 'promo'];
+    'otp', 'auth', 'credential', 'passkey', 'promo', 'serial', 'identifier'];
   const isTrigger = (w) => w.includes('code')
     || stems.some((stem) => w.startsWith(stem));
   if (words.some((w) => w.length >= 9
@@ -1135,10 +1135,15 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
   const suppliedNote = view.note
     === 'Clean slips ship short or empty, never padded.' ? null : view.note;
   const splitTexts = [...boardFixtures.flatMap((f) => [f.home, f.away,
-      f.league, f.pick, ...(f.labels ?? [])]),
+      f.league, f.pick, f.rationale, f.runnerUp, ...(f.labels ?? [])]),
     ...boardSlips.flatMap((s) => [s.label, s.shortfall]),
+    ...view.unknownRows.flatMap((r) => [r.category, r.name]),
+    ...(view.featured12?.slips ?? []).flatMap((s) => [s.shortfallReason,
+      ...(s.legs ?? []).flatMap((l) => [l.fixture, l.market, l.outcome])]),
     field(field(safe, 'earlyOvernight'), 'label'),
-    field(field(safe, 'freeTrialSlip'), 'label')];
+    field(field(safe, 'earlyOvernight'), 'shortfall'),
+    field(field(safe, 'freeTrialSlip'), 'label'),
+    field(field(safe, 'freeTrialSlip'), 'shortfall')];
   const splitPieces = splitTexts
     .filter((t) => typeof t === 'string' && /^[a-z]{1,5}$/i.test(t));
   let boardSplitCue = false;
@@ -1146,7 +1151,7 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     let acc = '';
     for (let j = i; j < Math.min(i + 4, splitPieces.length); j += 1) {
       acc += splitPieces[j].toLowerCase();
-      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo)$/.test(acc)) boardSplitCue = true;
+      if (j > i && /^(code|book|reference|voucher|coupon|slip|ticket|redeem|enter|paste|load|ref|token|key|pin|use|apply|unlock|claim|password|secret|access|entry|login|passphrase|share|otp|auth|credential|passkey|promo|serial|identifier)$/.test(acc)) boardSplitCue = true;
     }
   }
   if ((boardSplitCue && splitTexts.some((t) => typeof t === 'string'
@@ -1157,6 +1162,9 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     ...snapshotRows(field(field(safe, 'coverage'), 'missingEventIds'), 100),
     ...snapshotRows(field(field(safe, 'coverage'), 'extraEventIds'), 100),
     ...snapshotRows(field(field(safe, 'coverage'), 'duplicateEventIds'), 100),
+    ...snapshotRows(field(safe, 'fixtures'), 2000)
+      .flatMap((fixture) => [field(fixture, 'home'), field(fixture, 'away'),
+        field(fixture, 'league'), field(fixture, 'rationale')]),
     ...boardFixtures.flatMap((fixture) => [fixture.home, fixture.away,
       fixture.league, fixture.pick, fixture.rationale, fixture.runnerUp,
       fixture.kickoffWat, ...(fixture.labels ?? []),
