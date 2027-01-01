@@ -278,6 +278,59 @@ class FreshBlockerTest(unittest.TestCase):
         emit.validate_emit(out)
 
 
+class SecurityResidualTest(unittest.TestCase):
+    def test_validate_recomputes_legs(self):
+        import copy
+        legs = [leg(1)]
+        out = emit.emit_board(
+            featured_slips=[{"key": "single_pick", "legs": legs}],
+            adopted_slips=adopted_with("single_pick", legs),
+            booking={"featured12_single_pick": {
+                "code": "ABC123",
+                "link": "https://example.test/ABC123",
+                "reload_exact": True, "legs": legs}})
+        for mutate in (
+                lambda o: o["rows"][48].update(legs=[leg(7)]),
+                lambda o: o["rows"][48].update(
+                    leg_identity_set=[["x", "y", "", "z"]]),
+                lambda o: o["rows"][0].update(legs=[leg(7)]),
+                lambda o: o["rows"][0].update(leg_count=99)):
+            broken = copy.deepcopy(out)
+            mutate(broken)
+            with self.assertRaises(ValueError):
+                emit.validate_emit(broken)
+
+    def test_hostile_types_and_link_charset_fail_closed(self):
+        adopted = {"three_odds": {"legs": [leg(1)],
+                                  "singles": {"a": 1}}}
+        out = emit.emit_board(adopted_slips=adopted,
+                              booking=["not", "a", "dict"])
+        row = out["rows"][37]
+        self.assertEqual(row["state"], "claim")
+        self.assertIsNone(row["code"])
+        booking = {"three_odds": {
+            "code": "ABC123",
+            "link": 'https://x.test/"><script>alert(1)</script>',
+            "reload_exact": True, "legs": [leg(1)]}}
+        out = emit.emit_board(
+            adopted_slips=adopted_with("three_odds", [leg(1)]),
+            booking=booking)
+        self.assertIsNone(out["rows"][37]["code"])
+        self.assertEqual(out["rows"][37]["booking_outcome"],
+                         "reload_failed")
+
+    def test_non_basket_singles_spawn_no_subentry_codes(self):
+        adopted = {"three_odds": {"legs": [leg(1)],
+                                  "singles": [{"legs": [leg(1)]}]}}
+        booking = {"three_odds#0": {
+            "code": "SPAWN1", "link": "https://example.test/S",
+            "reload_exact": True, "legs": [leg(1)]}}
+        out = emit.emit_board(adopted_slips=adopted, booking=booking)
+        row = out["rows"][37]
+        self.assertEqual(row["subentries"], [])
+        self.assertNotIn("SPAWN1", str(out["codes"]))
+
+
 class WiringTest(unittest.TestCase):
     def test_slip_builder_helper_emits_63(self):
         import slip_builder

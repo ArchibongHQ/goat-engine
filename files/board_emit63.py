@@ -183,6 +183,8 @@ def _is_exception_slip(slip):
 def _subentries(reg, slip, booking, claims):
     raw = (slip or {}).get("singles") or (slip or {}).get(
         "subentries") or []
+    if not isinstance(raw, list):
+        raw = []
     out = []
     for index, sub in enumerate(raw[:16]):
         if not isinstance(sub, dict):
@@ -259,8 +261,9 @@ def _apply_booking(entry, entry_id, booking, identities=()):
     if (record.get("reload_exact") is not True
             or bound_set != {tuple(item) for item in identities}
             or not _CODE_RE.match(str(record["code"]))
-            or (link is not None
-                and not str(link).startswith("https://"))):
+            or (link is not None and not re.match(
+                r"^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+$",
+                str(link)))):
         entry["booking_outcome"] = "reload_failed"
         return
     entry["code"] = record["code"]
@@ -329,7 +332,8 @@ def emit_board(featured_slips=None, native_slips=None,
             slip = dict(slip, singles=[{"legs": [leg]}
                                        for leg in legs])
         row["subentries"] = _subentries(reg, slip, booking, claims) \
-            if legs else []
+            if legs and reg["source_key"] == "singles_basket" \
+            else []
         if not legs:
             row["state"] = "lawful_empty"
             row["reason"] = _reason(
@@ -488,6 +492,13 @@ def validate_emit(out):
                         "emit63_identical_set_two_claims:%s"
                         % sub.get("subentry_id"))
                 seen_claims[sub_key] = sub["subentry_id"]
+            sub_key_all = tuple(sorted(
+                leg_identity(leg) for leg in sub.get("legs") or []))
+            if (None in sub_key_all
+                    or sub.get("leg_count") != len(
+                        sub.get("legs") or [])):
+                raise ValueError("emit63_subentry_legs_disagree:%s"
+                                 % sub.get("subentry_id"))
             if sub.get("state") == "alias":
                 target = entries.get(sub.get("alias_of"))
                 if target is None or sub.get("code") != target.get(
@@ -525,6 +536,13 @@ def validate_emit(out):
                              % row["row_id"])
         key = tuple(tuple(x) for x in
                     row.get("leg_identity_set") or [])
+        recomputed = tuple(sorted(
+            leg_identity(leg) for leg in row.get("legs") or []))
+        if (None in recomputed or recomputed != key
+                or row.get("leg_count") != len(row.get("legs")
+                                               or [])):
+            raise ValueError("emit63_legs_disagree:%s"
+                             % row["row_id"])
         if state == "claim":
             if not key:
                 raise ValueError("emit63_claim_without_legs:%s"
@@ -545,6 +563,11 @@ def validate_emit(out):
             if row.get("code") != target.get("code") or row.get(
                     "link") != target.get("link"):
                 raise ValueError("emit63_alias_code_disagree:%s"
+                                 % row["row_id"])
+            target_key = [k for k, v in seen_claims.items()
+                          if v == row.get("alias_of")]
+            if not target_key or target_key[0] != key:
+                raise ValueError("emit63_alias_legs_disagree:%s"
                                  % row["row_id"])
         entries[row["row_id"]] = row
     if sum(counts.values()) != 63:
