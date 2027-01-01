@@ -505,6 +505,27 @@ class TestCursorAssignment(unittest.TestCase):
         self.assertNotEqual(printed, "marker")  # tamper would mismatch
 
 
+class TestReviewBlockers(ProbeCase):
+    def test_71_setup_prefixed_expected_label(self):
+        r = mh.classify(PASS, out("probe_assert", "setup_exp"), "setup_exp")
+        self.assertEqual(r["state"], "killed")
+        errs = mh.validate_catalogue(
+            [("x", "f.py", "a", "b", "check('setup_exp', True)",
+              "setup_exp")])
+        self.assertEqual(len(errs), 1)
+
+    def test_72_deep_mutant_path_mirrored_not_written_through(self):
+        with self.assertRaises(ValueError):
+            mh._mutant_tree("../escape.py", "x")
+        tree = mh._mutant_tree("engine/goal_verifier.py", "x = 1\n")
+        try:
+            self.assertFalse(os.path.islink(
+                os.path.join(tree, "engine")))
+        finally:
+            import shutil
+            shutil.rmtree(tree, ignore_errors=True)
+
+
 class TestIntegration(unittest.TestCase):
     def test_68_syntax_breaking_replacement_is_error(self):
         muts = [("syntax_break", "news_ablation.py",

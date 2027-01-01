@@ -171,10 +171,19 @@ def main():
     private = os.dup(3)
     os.set_inheritable(private, False)
     os.close(3)
+    for entry in os.listdir("/proc/self/fd"):
+        fd = int(entry)
+        if fd > 2 and fd != private:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     outcome, label, exception = "pass", None, None
+    probe_src = payload.pop("probe")
     try:
-        code = compile(payload["probe"],
+        code = compile(probe_src,
                        "<probe:%s>" % payload["mutant"], "exec")
+        del probe_src
         exec(code, {"check": check, "__name__": "__probe__"})
     except ProbeAssert as exc:
         outcome, label = "probe_assert", exc.label
@@ -337,11 +346,11 @@ def classify(original, mutant, expected_label):
         return {"state": "survived", "tail": tail}
     if outcome == "probe_assert":
         label = mutant.get("label")
+        if label == expected_label:
+            return {"state": "killed", "assertion": label, "tail": tail}
         if label and label.startswith("setup_"):
             return {"state": "harness_error", "cause": "setup_assertion",
                     "assertion": label, "tail": tail}
-        if label == expected_label:
-            return {"state": "killed", "assertion": label, "tail": tail}
         return {"state": "harness_error", "cause": "unexpected_assertion",
                 "assertion": label, "tail": tail}
     cause = mutant.get("cause") or outcome or "marker_invalid"
@@ -356,6 +365,9 @@ def validate_catalogue(mutations):
         name, probe, expected = entry[0], entry[4], entry[5]
         if not expected or not isinstance(expected, str):
             errors.append("%s: missing expected label" % name)
+            continue
+        if expected.startswith("setup_"):
+            errors.append("%s: expected label uses setup prefix" % name)
             continue
         try:
             tree = ast.parse(probe)
@@ -379,20 +391,24 @@ def validate_catalogue(mutations):
 
 def _mutant_tree(mut_rel, mutated_src):
     """Temp dir mirroring files/ via symlinks, one file replaced."""
+    if (os.path.isabs(mut_rel) or ".." in mut_rel.split(os.sep)
+            or not mut_rel):
+        raise ValueError("unsafe mutant path: %r" % (mut_rel,))
     root = tempfile.mkdtemp(prefix="goat-mutant-")
-    for entry in os.listdir(HERE):
-        if entry == "__pycache__":
-            continue
-        src = os.path.join(HERE, entry)
-        dst = os.path.join(root, entry)
-        if os.path.isdir(src) and not os.path.islink(src):
-            os.makedirs(dst)
-            for sub in os.listdir(src):
-                if sub == "__pycache__":
-                    continue
-                os.symlink(os.path.join(src, sub), os.path.join(dst, sub))
-        else:
-            os.symlink(src, dst)
+
+    def mirror(src_dir, dst_dir):
+        os.makedirs(dst_dir, exist_ok=True)
+        for entry in os.listdir(src_dir):
+            if entry == "__pycache__":
+                continue
+            src = os.path.join(src_dir, entry)
+            dst = os.path.join(dst_dir, entry)
+            if os.path.isdir(src) and not os.path.islink(src):
+                mirror(src, dst)
+            else:
+                os.symlink(src, dst)
+
+    mirror(HERE, root)
     target = os.path.join(root, mut_rel)
     if os.path.islink(target) or os.path.exists(target):
         os.remove(target)
@@ -533,6 +549,9 @@ def _run_probe(tree, mutant, phase, probe, timeout=120.0):
                                         min(CHUNK, quota - got))
                     except BlockingIOError:
                         would_block[name] += 1
+                        if would_block[name] > WOULD_BLOCK_LIMIT:
+                            read_errors[name] = "would_block_limit"
+                            open_streams.discard(name)
                         break
                     except InterruptedError:
                         continue
@@ -558,7 +577,8 @@ def _run_probe(tree, mutant, phase, probe, timeout=120.0):
                     else:
                         tails[name].add(chunk)
             if serviced:
-                cursor = assign_cursor(serviced[-1], set(open_streams))
+                cursor = CursorAssignment().take(
+                    serviced[-1], set(open_streams))
                 if cursor in ("empty", "no_assignment"):
                     cursor = "marker"
     finally:
