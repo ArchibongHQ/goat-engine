@@ -122,10 +122,11 @@ function plainName(name) {
 function sameValue(a, b) {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keysA = Reflect.ownKeys(a);
+  const keysB = Reflect.ownKeys(b);
   return keysA.length === keysB.length
-    && keysA.every((key) => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
+    && keysA.every((key) => keysB.includes(key) && sameValue(a[key], b[key]));
 }
 
 // Judge normalised surfaces against a registry. Returns one mismatch per
@@ -143,7 +144,7 @@ export function comparePricingSurfaces(registry, surfaces) {
     if (!sameValue(expected, found)) mismatches.push({ cell, surface, expected, found });
   };
   const keySet = (cell, surface, expectedKeys, obj) => {
-    check(cell, surface, [...expectedKeys].sort(), Object.keys(obj ?? {}).sort());
+    check(cell, surface, [...expectedKeys].sort(), Reflect.ownKeys(obj ?? {}).map(String).sort());
   };
 
   keySet('tierRows', 'chat-tiers', Object.keys(registry.tiers), surfaces.chat);
@@ -161,6 +162,8 @@ export function comparePricingSurfaces(registry, surfaces) {
       mismatches.push({ cell: `${tier.id}.row`, surface: 'chat-tiers', expected: 'present', found: 'missing' });
       continue;
     }
+    keySet(`${tier.id}.keys`, 'chat-tiers',
+      ['id', 'displayName', 'chatEnabled', 'delayMs', 'capabilities', 'quotas', 'support', 'benefits'], chat);
     check(`${tier.id}.id`, 'chat-tiers', tier.id, chat.id);
     check(`${tier.id}.displayName`, 'chat-tiers', tier.displayName, plainName(chat.displayName));
     check(`${tier.id}.chatEnabled`, 'chat-tiers', tier.chatEnabled, chat.chatEnabled);
@@ -185,12 +188,16 @@ export function comparePricingSurfaces(registry, surfaces) {
     // side, every other tier price, and a paid free trial refused with
     // the price mismatch reason. Fresh probe per call, so the comparator
     // is idempotent.
-    if (typeof surfaces.billingProbe === 'function') {
+    if (typeof surfaces.billingProbe !== 'function') {
+      mismatches.push({ cell: `${tier.id}.billing.probe`, surface: 'billing', expected: 'function', found: typeof surfaces.billingProbe });
+    } else {
       const allPrices = Object.values(registry.tiers)
         .flatMap((t) => t.plans.filter((pl) => pl.priceNgn > 0).map((pl) => pl.priceNgn));
       for (const plan of paidPlans) {
         check(`${tier.id}.billing.${plan.days}d.accept`, 'billing', true,
           surfaces.billingProbe(paymentKey, plan.priceNgn).ok);
+        check(`${tier.id}.billing.${plan.days}d.refuse.0`, 'billing', false,
+          surfaces.billingProbe(paymentKey, 0).ok);
         for (const wrong of new Set([plan.priceNgn + 1, plan.priceNgn - 1,
           ...allPrices.filter((price) => !paidPlans.some((pl) => pl.priceNgn === price))])) {
           const probe = surfaces.billingProbe(paymentKey, wrong);
@@ -199,8 +206,10 @@ export function comparePricingSurfaces(registry, surfaces) {
         }
       }
       if (paidPlans.length === 0) {
-        const probe = surfaces.billingProbe(paymentKey, 200);
-        check(`${tier.id}.billing.paid.refuse`, 'billing', false, probe.ok);
+        for (const price of allPrices) {
+          check(`${tier.id}.billing.paid.refuse.${price}`, 'billing', false,
+            surfaces.billingProbe(paymentKey, price).ok);
+        }
       }
     }
   }

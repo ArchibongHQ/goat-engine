@@ -13,7 +13,15 @@ import { TIERS as AUTH_TIERS } from '../platform/src/auth.js';
 // one naira either side must be refused.
 function liveSurfaces() {
   const chat = {};
+  const expectKeys = (obj, keys, where) => {
+    const found = Reflect.ownKeys(obj).map(String).sort();
+    if (JSON.stringify(found) !== JSON.stringify([...keys].sort())) {
+      throw new Error(`unexpected keys on ${where}: ${found.join(',')}`);
+    }
+  };
   for (const [id, policy] of Object.entries(CHAT_TIERS)) {
+    expectKeys(policy, ['id', 'displayName', 'chat', 'capabilities', 'support', 'quotas', 'benefits'], `chat policy ${id}`);
+    expectKeys(policy.chat, ['enabled', 'delayMs'], `chat policy ${id}.chat`);
     chat[id] = {
       id: policy.id,
       displayName: policy.displayName,
@@ -27,6 +35,7 @@ function liveSurfaces() {
   }
   const payments = {};
   for (const [planId, plan] of Object.entries(PAYMENT_PLANS)) {
+    expectKeys(plan, ['tier', 'days', 'amountNGN'], `payment plan ${planId}`);
     payments[planId] = { tier: plan.tier, days: plan.days, priceNgn: plan.amountNGN };
   }
   // Fresh stub per probe so repeated comparisons stay idempotent.
@@ -118,4 +127,23 @@ test('surface mutant killed: NaN delay and flipped chat enabled', () => {
   surfaces.chat['free-trial'].delayMs = NaN;
   surfaces.chat.jjc.chatEnabled = false;
   assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length >= 2);
+});
+
+test('surface mutant killed: billing probe omitted', () => {
+  const surfaces = liveSurfaces();
+  delete surfaces.billingProbe;
+  assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length > 0);
+});
+
+test('surface mutant killed: extra chat tier cell and symbol key', () => {
+  const surfaces = liveSurfaces();
+  surfaces.chat.jjc.unlimited = true;
+  surfaces.chat.odogwu.quotas = { ...surfaces.chat.odogwu.quotas, [Symbol('extra')]: 1 };
+  assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length >= 2);
+});
+
+test('surface mutant killed: auth tiers as plain object', () => {
+  const surfaces = liveSurfaces();
+  surfaces.authTiers = { 0: 'free_trial', 1: 'jjc', 2: 'obong_owo', 3: 'odogwu' };
+  assert.ok(comparePricingSurfaces(PRICING_REGISTRY, surfaces).length > 0);
 });
