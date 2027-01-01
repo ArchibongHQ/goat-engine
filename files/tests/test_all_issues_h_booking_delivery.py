@@ -86,7 +86,7 @@ class DuplicateBookingGuardTests(unittest.TestCase):
 
         def mint(chunk):
             calls.append(chunk)
-            return "CODE%d" % len(calls)
+            return "CODE%02d" % len(calls)
         result = booking.book_final_slips(
             slips, board(), lookup_for([shared]), mint, now=NOW)
         self.assertEqual(len(calls), 1)

@@ -768,19 +768,25 @@ export function cleanFeatured12(raw) {
         shortfallReason: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
     }
     if (key === 'singles_basket') {
-      const rawSubs = snapshotRows(readField(slip, 'subentries'), 8);
+      const parentStatus = readField(slip, 'status');
+      const eligible = parentStatus === 'BOOKED'
+        || parentStatus === 'SHORT_SHIPPED';
+      const allSubs = snapshotRows(readField(slip, 'subentries'), 32);
+      const capBreach = allSubs.length > 8;
+      const rawSubs = eligible && !capBreach ? allSubs : [];
       const subentries = rawSubs.map((sub, i) => {
         const rawSubCode = readField(sub, 'code');
         const subCode = validBookingCode(rawSubCode);
+        const aliasTarget = boundText(readField(sub, 'alias_target'), 120);
         const state = subCode
-          ? (readField(sub, 'alias_target') ? 'alias' : 'bookable')
+          ? (aliasTarget ? 'alias' : 'bookable')
           : 'named_exception';
         return { subentryId: `featured12_singles_basket:${String(i + 1).padStart(2, '0')}`,
           subentryIndex: i + 1, state, code: subCode,
           loadUrl: sportyBetLoadUrl(subCode),
           linkStatus: linkStatusFor(rawSubCode,
             [readField(sub, 'sportybet_link'), readField(sub, 'loadUrl')]),
-          aliasTarget: subCode ? boundText(readField(sub, 'alias_target'), 120) : null,
+          aliasTarget: subCode ? aliasTarget : null,
           reason: subCode ? null : boundFeaturedText(readField(sub, 'reason'), 240),
           legs: subCode ? snapshotRows(readField(sub, 'legs'), 1)
             .map(cleanFeaturedLeg).filter(Boolean) : [] };
@@ -791,8 +797,9 @@ export function cleanFeatured12(raw) {
         legs: subentries.flatMap((x) => x.legs),
         legsCount: subentries.filter((x) => x.code).length,
         combinedOdds: null,
-        shortfallReason: anyCode ? null : boundFeaturedText(
-          readField(slip, 'shortfall_reason'), 240) };
+        shortfallReason: anyCode ? null : capBreach
+          ? 'Featured Singles Basket cap 8 exceeded. No subentry code is served.'
+          : boundFeaturedText(readField(slip, 'shortfall_reason'), 240) };
     }
     const statusRaw = readField(slip, 'status');
     const claimed = FEATURED_STATUSES.has(statusRaw) ? statusRaw : 'EMPTY';
@@ -822,7 +829,8 @@ export function cleanFeatured12(raw) {
         ?? readField(slip, 'combinedOdds')) : null,
       shortfallReason };
   });
-  const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter
+  const booked = slips.filter((x) => x.code
+    || (x.subentries || []).some((sub) => sub.code)).length; // rule-map: D36 effect=filter
   return { status: booked ? 'published' : 'empty', slips,
     note: 'Featured 12 is a strict positive-value view. Empty stays empty, never padded. Chance is judgement until calibration proof.' };
 }
@@ -836,7 +844,8 @@ export function cleanFeatured12(raw) {
 export function canonicalFeatured12(...raws) {
   const cleaned = raws.filter((r) => r !== undefined) // rule-map: D36 effect=filter
     .map((r) => cleanFeatured12(r));
-  return cleaned.find((x) => x.slips.some((s) => s.code))
+  return cleaned.find((x) => x.slips.some((s) => s.code
+    || (s.subentries || []).some((sub) => sub.code)))
     ?? cleaned[0] ?? cleanFeatured12(null);
 }
 export const emptyFeatured12 = (reason) => ({
@@ -1261,6 +1270,33 @@ export function dashboard51Surface(board, { tier = 'jjc', freeTrialSlip = null }
     if (SHADOW_IDS.has(def.category)) {
       return { ...base, status: 'shadow-stripped',
         label: 'Shadow category: stripped before signing, reported here, never counted or shown with a code.' };
+    }
+    if (def.category === 'singles_basket') {
+      const numbered = [...live.entries()]
+        .filter(([cat]) => /^singles_basket_\d+$/.test(cat))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, row]) => row);
+      const sourceRow = live.get('singles_basket');
+      const rawSubs = snapshotRows(readField(sourceRow, 'subentries'), 10);
+      const rows = rawSubs.length ? rawSubs : numbered;
+      const subentries = rows.slice(0, 10).map((row, i) => {
+        const rawCode = readField(row, 'code');
+        const code = validBookingCode(rawCode);
+        const aliasTarget = boundText(readField(row, 'alias_target')
+          ?? readField(row, 'aliasTarget'), 120);
+        return { subentryId: `singles_basket:${String(i + 1).padStart(2, '0')}`,
+          subentryIndex: i + 1,
+          state: code ? (aliasTarget ? 'alias' : 'bookable') : 'named_exception',
+          code, loadUrl: sportyBetLoadUrl(code),
+          linkStatus: linkStatusFor(rawCode, recordedLinks(row)),
+          aliasTarget: code ? aliasTarget : null,
+          reason: code ? null : boundLabel(readField(row, 'reason'), 'No code. Empty today, never padded.') };
+      });
+      const anyCode = subentries.some((x) => x.code);
+      return { ...base, status: anyCode ? 'booked' : 'empty',
+        code: null, loadUrl: null, subentries,
+        legs: subentries.filter((x) => x.code).length,
+        label: anyCode ? 'Booked.' : 'Empty today: no clean legs qualified. Ships empty, never padded.' };
     }
     const source = def.category === 'three_odds'
       ? (tier === 'free-trial' ? freeTrialSlip : trialRow)

@@ -92,6 +92,9 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
 
     bookable = [s for s in slips if s.get("bookable") and s["legs"]]
     for slip in bookable:
+        if slip.get("key") == "singles_basket" and len(slip["legs"]) > 10:
+            return _refuse("adopted_basket_cap_10_exceeded_zero_codes")
+    for slip in bookable:
         for leg in slip["legs"]:
             if not _leg_bookable(slip, leg):
                 return _refuse("engine_pick_not_bookable_zero_codes")
@@ -150,8 +153,6 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 "legs": [], "bound_odds": [],
                 "ships_short": True, "load_only_no_stake": True})
             continue
-        if slip["key"] == "singles_basket" and len(bound) > 10:
-            return _refuse("adopted_basket_cap_10_exceeded_zero_codes")
         chunks = [[leg] for leg in bound] \
             if slip["key"] == "singles_basket" \
             else split_for_booking(bound, cfg)
@@ -177,6 +178,10 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                     "load_only_no_stake": True})
                 continue
             code = mint_code(chunk)
+            try:
+                code = booking_links.validate_share_code(code)
+            except ValueError:
+                code = None
             # A minted code is already live; a link build
             # failure must never crash and lose its record.
             # The failure is named on the record by shape.
@@ -189,7 +194,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
                 "slip_key": slip["slip_key"],
                 "display": slip["display"],
                 "state": "bookable" if code else "named_exception",
-                "reason": None if code else "mint_returned_no_code",
+                "reason": None if code else "mint_returned_no_valid_code",
                 "subentry_index": chunk_index
                 if slip["key"] == "singles_basket" else None,
                 "subentry_id": "singles_basket:%02d" % chunk_index
@@ -367,6 +372,8 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
         result["manifest"] = record
         return result
     for code in result["codes"]:
+        if not code.get("code"):
+            continue
         reloaded = [tuple(leg) for leg in reload_code(code["code"])]
         booked = [tuple(leg) for leg in code["legs"]]
         if sorted(reloaded) != sorted(booked):
@@ -385,6 +392,7 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
                 "codes": safe_codes,
                 "failed_code": code["code"],
                 "dropped": dropped, "dropped_hash": dropped_hash,
+                "slip_records": result.get("slip_records") or [],
             }
             return {"status": "reload_failed", "codes": safe_codes,
                     "minted": True, "failed_code": code["code"],
@@ -396,6 +404,7 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
         "signing_record_hash": record["signing_record_hash"],
         "codes": result["codes"],
         "dropped": dropped, "dropped_hash": dropped_hash,
+        "slip_records": result.get("slip_records") or [],
     }
     result["dropped"] = dropped
     result["dropped_hash"] = dropped_hash

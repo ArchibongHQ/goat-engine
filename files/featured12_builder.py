@@ -583,18 +583,16 @@ def render_featured12_html(board):
         subentries=slip.get("subentries") or []
         if subentries:
             for sub in subentries:
-                if sub.get("code"):
+                if sub.get("code") and re.fullmatch(r"[A-Z0-9]{6}",str(sub["code"])):
                     out.append('<p>%s Code %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["code"])))
-                    link=str(sub.get("sportybet_link") or "")
-                    if link.lower().startswith(("http://","https://")):
-                        out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+                    link="https://www.sportybet.com/ng/?shareCode="+str(sub["code"])
+                    out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
                 elif sub.get("reason"):
                     out.append('<p>%s %s</p>'%(_esc(sub.get("subentry_id")),_esc(sub["reason"])))
-        elif slip.get("booking_code"):
+        elif slip.get("booking_code") and re.fullmatch(r"[A-Z0-9]{6}",str(slip["booking_code"])):
             out.append('<p>Code %s</p>'%_esc(slip["booking_code"]))
-            link=str(slip.get("sportybet_link") or "")
-            if link.lower().startswith(("http://","https://")):
-                out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+            link="https://www.sportybet.com/ng/?shareCode="+str(slip["booking_code"])
+            out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         for leg in slip.get("legs") or []:
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
@@ -617,13 +615,15 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
     """
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
+        if slip.get("key")=="singles_basket" and slip.get("booking_eligible") \
+                and len(slip.get("legs") or [])>_basket.FEATURED_CAP:
+            raise ValueError("featured basket cap 8 exceeded: %d subentries"%len(slip["legs"]))
+    for slip in result.get("slips") or []:
         slip["sportybet_link"]=None
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]
             if slip.get("key")=="singles_basket": slip["subentries"]=[]
             continue
-        if slip.get("key")=="singles_basket" and len(slip.get("legs") or [])>_basket.FEATURED_CAP:
-            raise ValueError("featured basket cap 8 exceeded: %d subentries"%len(slip["legs"]))
         rebound=rebind_featured(slip,{_basket.leg_identity(l):(live_lookup(l) or {}) for l in slip.get("legs") or []},now=now)
         slip.update(rebound); slip["sportybet_link"]=None
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
@@ -635,22 +635,24 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
         slip_codes=[]; subentries=[]
         for index,chunk in enumerate(chunks,1):
             identity=tuple(sorted(_basket.leg_identity(l) for l in chunk))
-            prior=minted.get(identity); code=None; state="bookable"; alias_target=None; reason=None
+            prior=minted.get(identity); code=None; state="bookable"; alias_target=None; reason=None; failed_code=None
             if prior:
                 code,alias_target=prior; state="alias"
             else:
                 code=mint_code(deepcopy(chunk))
+                if not isinstance(code,str) or not re.fullmatch(r"[A-Z0-9]{6}",code):
+                    code=None
                 if code:
                     if reload_code is not None:
                         reloaded=[tuple(x) for x in reload_code(code)]
                         if sorted(reloaded)!=sorted(identity):
-                            state="named_exception"; reason="exact_reload_mismatch"; code=None
+                            state="named_exception"; reason="exact_reload_mismatch"; failed_code=code; code=None
                     if code:
                         target=("%s:%02d"%(_basket.FEATURED_BASKET_ROW,index)
                                 if is_basket else slip["key"])
                         minted[identity]=(code,target); codes.append(code)
                 else:
-                    state="named_exception"; reason="mint_returned_no_code"
+                    state="named_exception"; reason="mint_returned_no_valid_code"
             slip_codes.append(code)
             link=None
             if code and link_builder:
@@ -662,7 +664,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None,reloa
                     "subentry_index":index,"state":state,"legs":deepcopy(chunk),
                     "leg_identity":list(identity[0]),"code":code,
                     "sportybet_link":link,"alias_target":alias_target,
-                    "reason":reason})
+                    "failed_code":failed_code,"reason":reason})
             elif code:
                 slip["sportybet_link"]=link
         slip["booking_codes"]=slip_codes

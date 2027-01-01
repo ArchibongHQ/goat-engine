@@ -132,7 +132,7 @@ class Wiring(unittest.TestCase):
    legs.append(x)
   r=f.build_featured12(legs,NOW)
   self.assertIn("Featured 12",r["presentation_html"]); self.assertNotIn("<script>",r["presentation_html"])
-  booked=f.book_featured12(r,lambda l:{"odds":l["bookie_odds"]},lambda chunk:"CODE%d"%len(chunk),now=NOW,link_builder=lambda c:"https://sportybet.example/"+c)
+  booked=f.book_featured12(r,lambda l:{"odds":l["bookie_odds"]},lambda chunk:"CODE%02d"%len(chunk),now=NOW,link_builder=lambda c:"https://sportybet.example/"+c)
   self.assertTrue(booked["booking_codes"])
   self.assertTrue(any(s.get("sportybet_link") for s in booked["slips"]))
  def test_hardening(self):

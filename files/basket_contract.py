@@ -66,6 +66,10 @@ def denominators(featured_count, adopted_count, booked_claims=0,
     if min(featured_count, adopted_count, booked_claims,
            verified_aliases, featured_aliases, adopted_aliases) < 0:
         raise ValueError("basket denominator count below zero")
+    if featured_aliases > featured_count or adopted_aliases > adopted_count:
+        raise ValueError("basket alias count above subentry count")
+    if booked_claims + verified_aliases > featured_count + adopted_count:
+        raise ValueError("basket link eligible above subentry count")
     return {
         "row_denominator": ROW_DENOMINATOR,
         "expanded_denominator": 61 + max(1, featured_count)
@@ -84,7 +88,9 @@ def scoring_denominator(entries):
     for entry in entries or []:
         if not isinstance(entry, dict):
             continue
-        if entry.get("state") == "alias" or entry.get("alias_target"):
+        if entry.get("state") in ("alias", "named_exception",
+                                  "lawful_empty", "reload_failed") \
+                or entry.get("alias_target"):
             continue
         code = entry.get("code") or entry.get("booking_code")
         if code:

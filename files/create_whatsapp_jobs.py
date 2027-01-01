@@ -295,40 +295,44 @@ def slip_lines(run_dir, date_str):
     lines = []
     for name in board_order(config, slips, codes):
         entries = by_category.get(name) or []
-        entry = entries.pop(0) if entries else {}
-        code = entry.get("code") or codes.get(name) or ""
-        if code:
-            _count = codes_leg_count(entry)
-            legs = _count if _count is not None else "?"
-            odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
-            # F-351: achieved-odds display name, never the internal
-            # category / target name over a sub-band slip.
-            heading = entry.get("display_name") or name
-            line = (f"- {heading}: "
-                    f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
-                    f" - {legs} legs @{odds}")
-            if entry.get("shortfall"):
-                line += f" - {entry['shortfall']}"
-            lines.append(line)
-        else:
-            # F-344: empty_reason verbatim, never generic unbooked text.
-            reason = entry.get("empty_reason")
-            if not reason:
-                try:
-                    slips_doc = load_json(os.path.join(run_dir, "slips.json"))
-                    for s in slips_doc.get("slips", []):
-                        if s.get("category") == name or s.get("name") == name:
-                            reason = s.get("empty_reason"); break
-                except Exception:
-                    pass
-            if reason:
-                lines.append(f"- {name}: {reason}")
+        # Basket subentries each emit their own line and code.
+        # Parent codes map fallback never resurrects a stale
+        # combined basket code on a named exception subentry.
+        queue = list(entries) if name == "singles_basket" and entries else [entries[0] if entries else {}]
+        for entry in queue:
+            code = entry.get("code") or ("" if name == "singles_basket" else codes.get(name) or "")
+            if code:
+                _count = codes_leg_count(entry)
+                legs = _count if _count is not None else "?"
+                odds = fmt_odds(entry.get("combined_odds")) if entry.get("combined_odds") is not None else "?"
+                # F-351: achieved-odds display name, never the internal
+                # category / target name over a sub-band slip.
+                heading = entry.get("display_name") or name
+                line = (f"- {heading}: "
+                        f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
+                        f" - {legs} legs @{odds}")
+                if entry.get("shortfall"):
+                    line += f" - {entry['shortfall']}"
+                lines.append(line)
             else:
-                err = ""
-                b = booking.get(name)
-                if isinstance(b, dict) and b.get("error"):
-                    err = f" ({b['error']})"
-                lines.append(f"- {name}: unbooked - no code{err}")
+                # F-344: empty_reason verbatim, never generic unbooked text.
+                reason = entry.get("empty_reason")
+                if not reason:
+                    try:
+                        slips_doc = load_json(os.path.join(run_dir, "slips.json"))
+                        for s in slips_doc.get("slips", []):
+                            if s.get("category") == name or s.get("name") == name:
+                                reason = s.get("empty_reason"); break
+                    except Exception:
+                        pass
+                if reason:
+                    lines.append(f"- {name}: {reason}")
+                else:
+                    err = ""
+                    b = booking.get(name)
+                    if isinstance(b, dict) and b.get("error"):
+                        err = f" ({b['error']})"
+                    lines.append(f"- {name}: unbooked - no code{err}")
     if not lines:
         raise ValueError("codes.json carries no slips to list")
     return lines

@@ -773,16 +773,16 @@ def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
         # Alias entries share the earliest claim code and add zero
         # to scoring numerator, denominator and profit. A repeated
         # code is the same shipped single, never a second score.
-        if entry.get("state") == "alias" or entry.get("alias_target") \
-                or entry.get("alias_of"):
+        if entry.get("state") in ("alias", "named_exception",
+                                  "reload_failed") \
+                or entry.get("alias_target") or entry.get("alias_of"):
             continue
         if entry.get("code") in seen_codes:
             continue
-        if entry.get("code"):
-            seen_codes.add(entry["code"])
         booked = entry.get("booked_legs") or []
         if not entry.get("code") or not booked:
             continue
+        seen_codes.add(entry["code"])
         legs = []
         for leg in booked:
             if not isinstance(leg, dict):
