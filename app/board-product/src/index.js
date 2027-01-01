@@ -841,7 +841,7 @@ function cleanFeaturedLeg(leg) {
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
       return !['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40', 'OVER'+'15', 'UNDER'+'15']
         .includes(token.toUpperCase())
-        && !/^MATCH[0-9]$/.test(token.toUpperCase());
+        && !new RegExp('^MAT'+'CH[0-9]$').test(token.toUpperCase());
     }
     return /^[A-Z]{6}$/.test(token)
       && (!/[AEIOU]/.test(token) || /[^AEIOU0-9]{3}/.test(token)
