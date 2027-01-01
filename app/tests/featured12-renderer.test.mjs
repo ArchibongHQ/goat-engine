@@ -2861,3 +2861,52 @@ test('round49 reversed split caps club abbreviations', () => {
       fixture);
   }
 });
+
+test('round50 sharecode invisible honest leagues', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const served = (rows) => cleanFeatured12({ slips: rows }).slips
+    .map((r) => r.code);
+  const client = (rows) => clientCards(rows.map((r) => bookedRow({
+    key: r.key, name: r.key === 'single_pick'
+      ? 'Single Pick (Anchor)' : 'Double Pick',
+    code: r.booking_code, legs: r.legs })));
+  for (const league of ["RSA Betway Premiership", "RSA MTN8", "GHA BetPawa Premier League", "ZAM MTN Super League", "TAN NBC Premier League", "UGA StarTimes Uganda Premier League", "POL PKO BP Ekstraklasa", "SWE OBOS Damallsvenskan", "ITA Serie A eBay", "ALG Ligue 1", "ALG Ligue Professionnelle 1", "AGO Girabola", "JPN J1 League", "JPN J2 League", "JPN J1", "JPN WE League", "KOR WK League", "ECU LigaPro", "PAN LPF", "DOM LDF", "TRI TT Premier Football League", "SCO FA Cup", "Serie A 2025-2026", "Bundesliga 2025/2026", "Premier League 2025-2026", "LaLiga 2025-2026", "2025-2026 Premier League", "Türkiye Kupası", "Ziraat Türkiye Kupası", "RSA ABC Motsepe League"]) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), true, league);
+    assert.equal(client(rows).includes('TEST09'), true, league);
+  }
+  for (const league of ["ENG​ESP League", "ENG‌ESP League", "ENG‍ESP League", "ENG⁠ESP League", "ENG­ESP League", "ENG﻿ESP League", "MLS​EPL League", "Share​Codee League", "ShareCodee League", "SportyBett League", "ShareCodeLeague", "Share Codee League", "Sportyy Bet League", "ShareCodex League", "ShareCod League", "ShareCodes League", "SportyBetx League", "SportyBets League", "Share Codex League", "Sporty Betx League", "Sharee Code League", "Sporty Bett League", "QWERTY ASDF League", "QWERTY ASDFGH League", "ASDF QWER League", "USA Foo MLS", "ESP Foo LaLiga Bar EA"]) {
+    const rows = [row({ legs: [leg({ league })] })];
+    assert.equal(served(rows).includes('TEST09'), false, league);
+    assert.equal(client(rows).includes('TEST09'), false, league);
+  }
+  for (const field of ['home', 'away']) {
+    for (const value of ['ShareCode', 'SportyBet']) {
+      const rows = [row({ legs: [leg({ [field]: value })] })];
+      assert.equal(served(rows).includes('TEST09'), false,
+        field + ' ' + value);
+      assert.equal(client(rows).includes('TEST09'), false,
+        field + ' ' + value);
+    }
+  }
+  const dictRows = [row({ legs: [
+    leg({ sharp_odds: { Share: 1.8 } }),
+    leg({ fixture: 'Liverpool v Everton',
+      sharp_odds: { Code: 1.9 } })] })];
+  assert.equal(served(dictRows).includes('TEST09'), false);
+  assert.equal(client(dictRows).includes('TEST09'), false);
+  for (const [a, b] of [['Share', 'Code League'],
+      ['Sporty', 'Bet League']]) {
+    const rows = [row({ legs: [leg({ league: a })] }),
+      row({ key: 'double_pick', booking_code: 'TEST66',
+        legs: [leg({ league: b })] })];
+    assert.equal(served(rows).includes('TEST09'), false, a);
+    assert.equal(served(rows).includes('TEST66'), false, b);
+    assert.equal(client(rows).includes('TEST09'), false, a);
+    assert.equal(client(rows).includes('TEST66'), false, b);
+  }
+});

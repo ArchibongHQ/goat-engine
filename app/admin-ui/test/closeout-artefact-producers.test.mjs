@@ -1953,3 +1953,46 @@ test('round49 reversed split caps club abbreviations receipts', () => {
       true, fixture);
   }
 });
+
+test('round50 sharecode invisible honest leagues receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const league of ["RSA Betway Premiership", "RSA MTN8", "GHA BetPawa Premier League", "ZAM MTN Super League", "TAN NBC Premier League", "UGA StarTimes Uganda Premier League", "POL PKO BP Ekstraklasa", "SWE OBOS Damallsvenskan", "ITA Serie A eBay", "ALG Ligue 1", "ALG Ligue Professionnelle 1", "AGO Girabola", "JPN J1 League", "JPN J2 League", "JPN J1", "JPN WE League", "KOR WK League", "ECU LigaPro", "PAN LPF", "DOM LDF", "TRI TT Premier Football League", "SCO FA Cup", "Serie A 2025-2026", "Bundesliga 2025/2026", "Premier League 2025-2026", "LaLiga 2025-2026", "2025-2026 Premier League", "Türkiye Kupası", "Ziraat Türkiye Kupası", "RSA ABC Motsepe League"]) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true,
+      league);
+  }
+  for (const league of ["ENG​ESP League", "ENG‌ESP League", "ENG‍ESP League", "ENG⁠ESP League", "ENG­ESP League", "ENG﻿ESP League", "MLS​EPL League", "Share​Codee League", "ShareCodee League", "SportyBett League", "ShareCodeLeague", "Share Codee League", "Sportyy Bet League", "ShareCodex League", "ShareCod League", "ShareCodes League", "SportyBetx League", "SportyBets League", "Share Codex League", "Sporty Betx League", "Sharee Code League", "Sporty Bett League", "QWERTY ASDF League", "QWERTY ASDFGH League", "ASDF QWER League", "USA Foo MLS", "ESP Foo LaLiga Bar EA"]) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false,
+      league);
+  }
+  for (const field of ['home', 'away']) {
+    for (const value of ['ShareCode', 'SportyBet']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: value })] })),
+        false, field + ' ' + value);
+    }
+  }
+  assert.equal(ok(row({ legs: [
+    leg({ sharp_odds: { Share: 1.8 } }),
+    leg({ fixture: 'Liverpool v Everton',
+      sharp_odds: { Code: 1.9 } })] })), false);
+  for (const [a, b] of [['Share', 'Code League'],
+      ['Sporty', 'Bet League']]) {
+    const out = produceBookingReceipts(mk([
+      row({ legs: [leg({ league: a })] }),
+      row({ key: 'double_pick', code: 'TEST66',
+        legs: [leg({ league: b })] })]), [
+      ...reloadRow,
+      { category: 'featured12:double_pick', code: 'TEST66',
+        generation_id: 'g1', booking_reload_exact: true }]);
+    assert.equal(out.ok, false, a + ' ' + b);
+  }
+});

@@ -2542,3 +2542,60 @@ class ReviewRound12(unittest.TestCase):
                 html = f.render_featured12_html({"slips": [row(
                     legs=[leg(fixture=fixture, league=league)])]})
                 self.assertIn("TEST09", html)
+
+    def test_round50_sharecode_invisible_honest_leagues(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+
+        def row(key="single_pick", name="Single Pick (Anchor)",
+                slot=1, code="TEST09", **over):
+            base = {"key": key, "name": name,
+                    "row_id": "featured12_" + key,
+                    "section": "featured12", "slot": slot,
+                    "source_key": key,
+                    "type": "single" if key == "single_pick"
+                    else "accumulator",
+                    "status": "BOOKED", "booking_code": code,
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        for league in ['RSA Betway Premiership', 'RSA MTN8', 'GHA BetPawa Premier League', 'ZAM MTN Super League', 'TAN NBC Premier League', 'UGA StarTimes Uganda Premier League', 'POL PKO BP Ekstraklasa', 'SWE OBOS Damallsvenskan', 'ITA Serie A eBay', 'ALG Ligue 1', 'ALG Ligue Professionnelle 1', 'AGO Girabola', 'JPN J1 League', 'JPN J2 League', 'JPN J1', 'JPN WE League', 'KOR WK League', 'ECU LigaPro', 'PAN LPF', 'DOM LDF', 'TRI TT Premier Football League', 'SCO FA Cup', 'Serie A 2025-2026', 'Bundesliga 2025/2026', 'Premier League 2025-2026', 'LaLiga 2025-2026', '2025-2026 Premier League', 'Türkiye Kupası', 'Ziraat Türkiye Kupası', 'RSA ABC Motsepe League']:
+            with self.subTest(honest=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(league=league)])]})
+                self.assertIn("TEST09", html)
+        for league in ['ENG\u200bESP League', 'ENG\u200cESP League', 'ENG\u200dESP League', 'ENG\u2060ESP League', 'ENG\xadESP League', 'ENG\ufeffESP League', 'MLS\u200bEPL League', 'Share\u200bCodee League', 'ShareCodee League', 'SportyBett League', 'ShareCodeLeague', 'Share Codee League', 'Sportyy Bet League', 'ShareCodex League', 'ShareCod League', 'ShareCodes League', 'SportyBetx League', 'SportyBets League', 'Share Codex League', 'Sporty Betx League', 'Sharee Code League', 'Sporty Bett League', 'QWERTY ASDF League', 'QWERTY ASDFGH League', 'ASDF QWER League', 'USA Foo MLS', 'ESP Foo LaLiga Bar EA']:
+            with self.subTest(forged=league):
+                html = f.render_featured12_html({"slips": [row(
+                    legs=[leg(league=league)])]})
+                self.assertNotIn("TEST09", html)
+        for field in ("home", "away"):
+            for value in ("ShareCode", "SportyBet"):
+                with self.subTest(field=field, value=value):
+                    html = f.render_featured12_html({"slips": [row(
+                        legs=[leg(**{field: value})])]})
+                    self.assertNotIn("TEST09", html)
+        # Dictionary keys split Share and Code across legs.
+        html = f.render_featured12_html({"slips": [row(legs=[
+            leg(sharp_odds={"Share": 1.8}),
+            leg(fixture="Liverpool v Everton",
+                sharp_odds={"Code": 1.9})])]})
+        self.assertNotIn("TEST09", html)
+        # Cross-row Share beside Code League refuses both.
+        html = f.render_featured12_html({"slips": [
+            row(legs=[leg(league="Share")]),
+            row("double_pick", "Double Pick", 4, "TEST66",
+                legs=[leg(league="Code League")])]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)
+        html = f.render_featured12_html({"slips": [
+            row(legs=[leg(league="Sporty")]),
+            row("double_pick", "Double Pick", 4, "TEST66",
+                legs=[leg(league="Bet League")])]})
+        self.assertNotIn("TEST09", html)
+        self.assertNotIn("TEST66", html)
