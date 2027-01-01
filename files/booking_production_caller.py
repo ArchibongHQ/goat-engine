@@ -750,8 +750,7 @@ def run_production_booking(run_dir, *, board_date, generation_id,
                         run_dir, board_date=board_date,
                         generation_id=generation_id,
                         owner_claim=(delivery or {}).get(
-                            "owner_claim")
-                        or "board-owner-%s" % board_date)
+                            "owner_claim"))
             except frozen_booking_receipt.ReceiptRefused as exc:
                 gate = gate + [str(exc)]
         gate = gate + frozen_booking_receipt.\

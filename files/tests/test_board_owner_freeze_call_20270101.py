@@ -131,5 +131,61 @@ class BoardOwnerFreezeCallTest(unittest.TestCase):
         self.assertIn("board_owner_freeze", source)
 
 
+    def test_07_early_carried_real_shape(self):
+        with open(os.path.join(self.dir, "early_codes.json"),
+                  "w") as fh:
+            json.dump({"generation_id": "early-gen-1", "slips": [
+                {"category": "overnight", "code": "XYZ789",
+                 "status": "booked",
+                 "generation_id": "early-gen-1"}]}, fh)
+        with open(os.path.join(self.dir, "early_booking.json"),
+                  "w") as fh:
+            json.dump({"slips": {"overnight": {
+                "code": "XYZ789", "verified": True}}}, fh)
+        inputs = freeze_call.assemble_freeze_inputs(
+            self.dir, board_date=DATE, generation_id=GEN,
+            owner_claim="board-owner-2027-01-01")
+        self.assertEqual(len(inputs["early_carried"]), 1)
+        self.assertEqual(
+            inputs["early_carried"][0]["source_generation"],
+            "early-gen-1")
+
+    def test_08_supersedes_malformed_refuses(self):
+        with open(os.path.join(
+                self.dir, "withheld_%s.json" % DATE), "w") as fh:
+            json.dump({"status": "withheld"}, fh)
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_09_crash_shapes_refuse_by_name(self):
+        path = os.path.join(self.dir, "arbiter_record.json")
+        doc = json.load(open(path))
+        doc["judge_gate"] = "forged"
+        json.dump(doc, open(path, "w"))
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_10_census_generation_missing_refuses(self):
+        path = os.path.join(self.dir, "arbiter_record.json")
+        doc = json.load(open(path))
+        del doc["arbiter_fresh_census"]["generation_id"]
+        json.dump(doc, open(path, "w"))
+        with self.assertRaises(receipt_mod.ReceiptRefused):
+            freeze_call.assemble_freeze_inputs(
+                self.dir, board_date=DATE, generation_id=GEN,
+                owner_claim="board-owner-2027-01-01")
+
+    def test_11_caller_never_invents_owner_claim(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "booking_production_caller.py")
+        with open(path) as fh:
+            source = fh.read()
+        self.assertNotIn("board-owner-%s", source)
+
+
 if __name__ == "__main__":
     unittest.main()

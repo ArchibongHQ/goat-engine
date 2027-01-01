@@ -62,8 +62,10 @@ def _rows(run_dir, generation_id):
 def _arbiter_and_coverage(run_dir, generation_id):
     doc = _load(run_dir, "arbiter_record.json", "Arbiter record")
     _generation(doc, generation_id, "Arbiter record")
-    gate = doc.get("judge_gate") or {}
-    summary = doc.get("summary") or {}
+    gate = doc.get("judge_gate")
+    summary = doc.get("summary")
+    if not isinstance(gate, dict) or not isinstance(summary, dict):
+        _refuse("Arbiter authority record malformed; freeze refused")
     arbiter = {
         "degraded": gate.get("degraded"),
         "decided": gate.get("distinct_decided_fixtures"),
@@ -72,12 +74,17 @@ def _arbiter_and_coverage(run_dir, generation_id):
         "judge_claim_allowed": gate.get("judge_claim_allowed"),
         "label": gate.get("degraded_label") or gate.get("label"),
     }
-    census = doc.get("arbiter_fresh_census") or {}
-    if census.get("generation_id") not in (None, generation_id):
+    census = doc.get("arbiter_fresh_census")
+    if not isinstance(census, dict):
+        _refuse("signed final census absent; freeze refused")
+    if census.get("generation_id") != generation_id:
         _refuse("signed final census generation mismatch; "
                 "freeze refused")
-    counts = census.get("counts") or {}
-    if counts.get("synthetic_only") not in (0, None):
+    counts = census.get("counts")
+    if not isinstance(counts, dict) \
+            or not isinstance(census.get("recount"), dict):
+        _refuse("signed final census malformed; freeze refused")
+    if counts.get("synthetic_only") != 0:
         _refuse("signed final census synthetic_only above zero; "
                 "freeze refused")
     coverage = {
@@ -99,17 +106,42 @@ def _enrichment(run_dir, generation_id):
         "pending", "unavailable")}
 
 
-def _early_carried(run_dir):
+def _early_carried(run_dir, generation_id):
     path = os.path.join(str(run_dir), "early_codes.json")
     if not os.path.lexists(path):
         return []
     doc = _load(run_dir, "early_codes.json", "early carried")
-    entries = doc.get("early_carried")
-    if entries is None:
-        return []
-    if not isinstance(entries, list):
+    if isinstance(doc.get("early_carried"), list):
+        return doc["early_carried"]
+    slips = doc.get("slips")
+    if not isinstance(slips, list):
         _refuse("early carried record malformed; freeze refused")
-    return entries
+    booked = [s for s in slips if isinstance(s, dict)
+              and s.get("code") and s.get("status") == "booked"]
+    if not booked:
+        return []
+    booking = _load(run_dir, "early_booking.json",
+                    "early booking record")
+    entries = booking.get("slips")
+    if not isinstance(entries, dict):
+        _refuse("early booking record malformed; freeze refused")
+    carried = []
+    for slip in booked:
+        source_gen = slip.get("generation_id") \
+            or doc.get("generation_id")
+        proof = entries.get(slip.get("category")) or {}
+        if not isinstance(source_gen, str) \
+                or source_gen == generation_id \
+                or proof.get("code") != slip.get("code") \
+                or proof.get("verified") is not True:
+            _refuse("early carried provenance broken; "
+                    "freeze refused")
+        carried.append({
+            "code": slip["code"],
+            "source_generation": source_gen,
+            "reason": "early pass code carried into main board",
+            "reload_verified": True})
+    return carried
 
 
 def _supersedes(run_dir, board_date, generation_id):
@@ -119,8 +151,10 @@ def _supersedes(run_dir, board_date, generation_id):
     doc = _load(run_dir, filename, "withheld notice")
     withheld_gen = doc.get("generation_id")
     if not isinstance(withheld_gen, str) \
+            or not withheld_gen.strip() \
             or withheld_gen == generation_id:
-        return None
+        _refuse("withheld notice generation malformed; "
+                "freeze refused")
     supersedes = {"generation_id": withheld_gen}
     page_hash = doc.get("page_sha256")
     if isinstance(page_hash, str) and len(page_hash) == 64:
@@ -151,7 +185,7 @@ def assemble_freeze_inputs(run_dir, *, board_date, generation_id,
         "signed_final_coverage": coverage,
         "arbiter": arbiter,
         "enrichment": _enrichment(run_dir, generation_id),
-        "early_carried": _early_carried(run_dir),
+        "early_carried": _early_carried(run_dir, generation_id),
         "supersedes": _supersedes(
             run_dir, board_date, generation_id),
     }
