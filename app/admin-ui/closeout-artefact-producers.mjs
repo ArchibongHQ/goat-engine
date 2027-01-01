@@ -261,18 +261,36 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
       const identityKeys = ['category', 'row_id', 'source_key', 'key',
         'section', 'status', 'primary_state', 'alias_of', 'name',
         'generation_id', 'generationId', 'date'];
-      const knownIdentity = ADOPTED_51.has(value)
-        || FEATURED_REGISTRY.has(value)
-        || [...FEATURED_REGISTRY.keys()].some((k) =>
-          value === 'featured12_' + k)
-        || [...FEATURED_REGISTRY.values()].some((v) => value === v[0])
-        || ['featured12', 'BOOKED', 'EMPTY', 'ALIAS', 'SHORT',
-          'SHORT_SHIPPED', 'bookable', 'alias', 'lawful_empty',
-          'named_exception', 'empty', 'booked', 'Steady 5',
-          'Double Pick', 'Goal Rush', 'Lottery Ticket',
-          'Single Pick', 'Singles Basket'].includes(value);
-      if (identityKeys.includes(key) && knownIdentity) continue;
-      if (['generation_id', 'generationId', 'date'].includes(key)) continue;
+      const featuredKeys = [...FEATURED_REGISTRY.keys()];
+      const knownByKey = {
+        category: ADOPTED_51.has(value) || featuredKeys.includes(value)
+          || featuredKeys.some((k) => value === 'featured12_' + k),
+        row_id: featuredKeys.some((k) => value === 'featured12_' + k),
+        source_key: featuredKeys.includes(value),
+        key: ADOPTED_51.has(value) || featuredKeys.includes(value),
+        section: value === 'featured12',
+        status: ['BOOKED', 'EMPTY', 'ALIAS', 'SHORT', 'SHORT_SHIPPED',
+          'empty', 'booked', 'alias', 'lawful_empty',
+          'named_exception'].includes(value),
+        primary_state: ['bookable', 'alias', 'lawful_empty',
+          'named_exception'].includes(value),
+        alias_of: ADOPTED_51.has(value)
+          || featuredKeys.some((k) => value === 'featured12_' + k),
+        name: [...FEATURED_REGISTRY.values()].some((v) => value === v[0])
+          || ['Steady 5', 'Double Pick', 'Goal Rush', 'Lottery Ticket',
+            'Single Pick', 'Singles Basket'].includes(value),
+      };
+      if (identityKeys.includes(key) && knownByKey[key]) continue;
+      if (['generation_id', 'generationId'].includes(key)) {
+        if (/^[A-Za-z0-9]{6}$/.test(value.trim())
+            && /[A-Za-z]/.test(value) && /[0-9]/.test(value)
+            && !allowed.has(value.trim())) return true;
+        continue;
+      }
+      if (key === 'date') {
+        if (!/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return true;
+        continue;
+      }
       if (key === 'event_id'
           && !/^(sr:match:[0-9]+|[0-9]+)$/.test(value.trim())) return true;
       let decoded = value;
@@ -290,29 +308,30 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
         const letterDigit = /[A-Za-z]/.test(token) && /[0-9]/.test(token);
         const upperToken = /^[A-Z0-9]{6}$/.test(token);
         if (key === 'event_id' && /^[0-9]{6}$/.test(token)) return false;
-        const knownWord = ['FULHAM', 'WOLVES', 'CELTIC', 'UNITED',
-          'LALIGA', 'GETAFE', 'GIRONA', 'NAPOLI', 'TORINO', 'ZWOLLE',
-          'VIPERS', 'EXETER', 'BURTON', 'LONDON', 'MADRID', 'BERLIN',
-          'HEARTS', 'DUNDEE', 'SPARTA', 'SLAVIA', 'DINAMO'].includes(token);
-        if (knownWord && textField) return false;
+        const knownWord = true;
         const sequenceToken = upperToken && ([...token].every((ch, i) =>
             i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
           || [...token].every((ch, i) =>
             i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
           || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
+          || 'POIUYTREWQLKJHGFDSAMNBVCXZ'.includes(token)
           || !/[AEIOU]/.test(token)
           || /[BCDFGHJKLMNPQRSTVWXYZ]{3}/.test(token)
-          || /[AEIOU]{3}/.test(token));
-        return letterDigit || (upperToken && !knownWord);
+          );
+        const repeated = token[0] === token[2] && token[1] === token[3]
+          && token[2] === token[4] && token[3] === token[5];
+        return letterDigit || (upperToken && textField
+          && (sequenceToken || repeated))
+          || (upperToken && !textField);
       };
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
       }
       const groups = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
-        .map((match) => match[0]);
+        .map((match) => match[0])
+        .filter((group) => !['v', 'vs'].includes(group.toLowerCase()));
       const lawfulWindow = (slice, token) => {
         const upper = token.toUpperCase();
-        if (upper.slice(0, 5) === 'MAT' + 'CH' && /[0-9]/.test(upper[5])) return true;
         if (['note', 'reason', 'name'].includes(key)
             && ['FINAL'+'4', 'TEMPO'+'6', 'BEST'+'40'].includes(upper)) {
           return true;
@@ -336,7 +355,6 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           const lineWindow = ['market', 'outcome', 'selection'].includes(key)
             && /^(over|under)[0-9]+$/i.test(token);
           if ((j > i || groups[i].length === 6) && token.length === 6
-              && !slice.some((g) => ['v', 'vs'].includes(g.toLowerCase()))
               && !lineWindow
               && !lawfulWindow(slice, token)
               && tokenRefuses(token)) {

@@ -743,10 +743,18 @@ def _leg_text_clean(leg):
     by field: parsed lines pass in market and outcome, event
     identity must match the Sportradar grammar, known club words
     pass, longer all-letter words pass."""
-    known={"FULHAM","WOLVES","CELTIC","UNITED","LALIGA","GETAFE",
-           "GIRONA","NAPOLI","TORINO","ZWOLLE","VIPERS","EXETER",
-           "BURTON","LONDON","MADRID","BERLIN","HEARTS","DUNDEE",
-           "SPARTA","SLAVIA","DINAMO"}
+    def known_word(token):
+        sequence=all(ord(token[i])==ord(token[i-1])+1
+                     for i in range(1,6)) \
+            or all(ord(token[i])==ord(token[i-1])-1
+                   for i in range(1,6)) \
+            or token in "QWERTYUIOPASDFGHJKLZXCVBNM" \
+            or token in "POIUYTREWQLKJHGFDSAMNBVCXZ" \
+            or not any(c in "AEIOU" for c in token) \
+            or re.search(r"[BCDFGHJKLMNPQRSTVWXYZ]{3}",token) \
+            or (token[0]==token[2] and token[1]==token[3]
+                and token[2]==token[4] and token[3]==token[5])
+        return not sequence
     def bad(token,field):
         if token.isdigit():
             return False
@@ -757,18 +765,17 @@ def _leg_text_clean(leg):
                 return False
             return True
         return token.isupper() and token.isalpha() \
-            and token not in known
+            and not known_word(token)
     def field_bad(text,field):
-        groups=re.findall(r"[A-Za-z0-9]+",str(text or ""))
+        groups=[g for g in re.findall(r"[A-Za-z0-9]+",str(text or ""))
+                if g.lower() not in ("v","vs")]
         for i in range(len(groups)):
             token=""
             for j in range(i,len(groups)):
                 token+=groups[j]
                 if len(token)>6:
                     break
-                if len(token)==6 and not any(
-                        g.lower() in ("v","vs")
-                        for g in groups[i:j+1]) and bad(token,field):
+                if len(token)==6 and bad(token,field):
                     return True
         for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",str(text or "")):
             if not any(c.isdigit() for c in word):

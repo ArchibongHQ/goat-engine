@@ -835,10 +835,19 @@ function cleanFeaturedLeg(leg) {
   const hasSpecifier = /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(specifierText)
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
-  const knownWord = (token) => ['FULHAM', 'WOLVES', 'CELTIC', 'UNITED',
-    'LALIGA', 'GETAFE', 'GIRONA', 'NAPOLI', 'TORINO', 'ZWOLLE', 'VIPERS',
-    'EXETER', 'BURTON', 'LONDON', 'MADRID', 'BERLIN', 'HEARTS', 'DUNDEE',
-    'SPARTA', 'SLAVIA', 'DINAMO'].includes(token);
+  const knownWord = (token) => {
+    const sequence = [...token].every((ch, i) =>
+        i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) + 1)
+      || [...token].every((ch, i) =>
+        i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
+      || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
+      || 'POIUYTREWQLKJHGFDSAMNBVCXZ'.includes(token)
+      || !/[AEIOU]/.test(token)
+      || /[BCDFGHJKLMNPQRSTVWXYZ]{3}/.test(token)
+      || (token[0] === token[2] && token[1] === token[3]
+        && token[2] === token[4] && token[3] === token[5]);
+    return !sequence;
+  };
   const tokenBad = (token, field) => {
     if (/^[0-9]{6}$/.test(token)) return false;
     if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
@@ -850,14 +859,14 @@ function cleanFeaturedLeg(leg) {
   };
   const fieldBad = (text, field) => {
     const groups = [...String(text || '').matchAll(/[A-Za-z0-9]+/g)]
-      .map((match) => match[0]);
+      .map((match) => match[0])
+      .filter((group) => !['v', 'vs'].includes(group.toLowerCase()));
     for (let i = 0; i < groups.length; i += 1) {
       let token = '';
       for (let j = i; j < groups.length && token.length < 6; j += 1) {
         token += groups[j];
         const slice = groups.slice(i, j + 1);
         if (token.length === 6
-            && !slice.some((g) => ['v', 'vs'].includes(g.toLowerCase()))
             && tokenBad(token, field)) return true;
       }
     }
