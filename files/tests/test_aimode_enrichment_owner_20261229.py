@@ -421,31 +421,29 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(basket_notes)
         self.assertIn("853 import closure", basket_notes[-1])
         self.assertIn("917 unique names", basket_notes[-1])
-        self.assertEqual(manifest["notes"][-1], basket_notes[-1])
-        # Test-change-reason: frozen booking receipt note is the
-        # latest manifest note from 1 Jan 2027 PR 1309.
+        # Test-change-reason: frozen booking receipt note from
+        # 1 Jan 2027 PR 1309, historical recount kept.
         frozen_notes = [note for note in manifest["notes"]
                         if note.startswith("Frozen booking receipt")]
         self.assertTrue(frozen_notes)
         self.assertIn("854 import closure", frozen_notes[-1])
         self.assertIn("918 unique names", frozen_notes[-1])
-        # Test-change-reason: board owner freeze call note is
-        # the latest manifest note from 1 Jan 2027 PR 1323.
+        # Test-change-reason: board owner freeze call note from
+        # 1 Jan 2027 PR 1323, historical recount kept.
         freeze_notes = [note for note in manifest["notes"]
                         if note.startswith(
                             "Board owner freeze call")]
         self.assertTrue(freeze_notes)
         self.assertIn("854 import closure", freeze_notes[-1])
         self.assertIn("918 unique names", freeze_notes[-1])
-        # Test-change-reason: board emit delivery caller note is
-        # the latest manifest note from 1 Jan 2027 PR 1325.
+        # Test-change-reason: board emit delivery caller note from
+        # 1 Jan 2027 PR 1325, historical recount kept.
         emit_notes = [note for note in manifest["notes"]
                       if note.startswith(
                           "Board emit delivery caller")]
         self.assertTrue(emit_notes)
         self.assertIn("856 import closure", emit_notes[-1])
         self.assertIn("920 unique names", emit_notes[-1])
-        self.assertEqual(manifest["notes"][-1], emit_notes[-1])
         # Test-change-reason: emit freeze restack recount note is
         # the latest manifest note from 1 Jan 2027 PR 1325.
         restack_notes = [note for note in manifest["notes"]
