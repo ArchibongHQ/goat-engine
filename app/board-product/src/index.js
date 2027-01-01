@@ -731,7 +731,7 @@ const FEATURED_STATUSES = new Set(
   ['BOOKED', 'SHORT_SHIPPED', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION']);
 const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D36 effect=gate
   const t = typeof value === 'string'
-    ? value.trim().replace(/[\u2014\u2013]/g, '-') : null;
+    ? value.normalize('NFKC').trim().replace(/[\u2014\u2013]/g, '-') : null;
   // Free text must not smuggle a code or link past the allowlist,
   // lowercase codes and bare domains included.
   const lowerCode = (reason
@@ -759,11 +759,10 @@ const boundFeaturedText = (value, max = 160, reason = false) => { // rule-map: D
     || ((t || '').match(/(?<![a-z0-9])[a-z0-9]{1,5}-[a-z0-9]{1,5}(?![a-z0-9])/gi) || []).some((w) => w.replace('-', '').length === 6)
     || /\b[a-z0-9-]+\.[a-z]{2,}(?:\/\S*)?/i.test(t)
     || (() => { const toks = (t || '').split(/[^a-z0-9]+/i).filter(Boolean);
-        for (let i = 0; i < toks.length; i++) { let total = 0;
+        for (let i = 0; i < toks.length; i++) { let total = 0; let joined = '';
           for (let j = i; j < toks.length; j++) {
-            if (toks[j].length > 3) break;
-            total += toks[j].length;
-            if (total === 6 && j > i) return true;
+            total += toks[j].length; joined += toks[j];
+            if (total === 6 && j > i && /[0-9]/.test(joined)) return true;
             if (total > 6) break; } }
         return false; })();
   return t && !codeShaped(t) && !lowerCode ? boundText(t, max) : null;

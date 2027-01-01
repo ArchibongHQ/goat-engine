@@ -9,6 +9,7 @@ import html
 import itertools
 import math
 import re
+import unicodedata
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 try:
@@ -112,7 +113,7 @@ def _strip_code_link(slip):
         slip[field]=[] if field=="booking_codes" else None
     for field in list(slip):
         c=_canon_identity(field)
-        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slipid","booking_ref","bet_id","load","qr")) \
+        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slipid","booking_ref","bet_id","load","qr","meta","details","extra","booking")) \
                 and field not in CODE_LINK_FIELDS:
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
@@ -122,7 +123,7 @@ def _strip_code_link(slip):
 def _code_shaped_text(v):
     """True when free text carries a code, link or split code."""
     if not isinstance(v,str): return False
-    t=v.strip()
+    t=unicodedata.normalize("NFKC",v.strip())
     if re.search(r"https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}(?:/\S*)?",t,re.I):
         return True
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])",t):
@@ -155,11 +156,10 @@ def _code_shaped_text(v):
         return True
     toks=[x for x in re.split(r"[^A-Za-z0-9]+",t) if x]
     for i in range(len(toks)):
-        total=0
+        total=0; joined=""
         for j in range(i,len(toks)):
-            if len(toks[j])>3: break
-            total+=len(toks[j])
-            if total==6 and j>i: return True
+            total+=len(toks[j]); joined+=toks[j]
+            if total==6 and j>i and any(c.isdigit() for c in joined): return True
             if total>6: break
     return False
 
