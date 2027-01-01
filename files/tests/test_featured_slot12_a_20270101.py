@@ -1227,3 +1227,53 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertIn("TEST09", render(row(
                     status="SHORT_SHIPPED", shortfall_reason=reason)))
+
+    def test_round28_title_suffix_long_suffix_honest_clubs(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for field in ("fixture", "home", "market", "league"):
+            for value in ("Abc-Home", "Abc-Away", "Abc-Draw",
+                          "Abc-Over", "Abc-Under", "Abc-Clean",
+                          "Abc-Goals", "Home-Abcd", "ABC-Code",
+                          "ABC-Empty", "ABC-Today", "ABC-Proof",
+                          "ABC-Race", "ABC-Title", "ABC-Sharp",
+                          "Code-Abcd", "ABC-West", "ABC-Abcdefg",
+                          "abc-defghij"):
+                with self.subTest(field=field, value=value):
+                    self.assertNotIn("TEST09", render(
+                        row(legs=[leg(**{field: value})])))
+        self.assertNotIn("TEST09", render(
+            row(legs=[leg(kickoff="ABC-DEFG")])))
+        for fixture in ("Bodo Glimt v Molde", "Young Boys v Basel",
+                        "Rapid Wien v Salzburg", "Celta Vigo v Girona",
+                        "Celta Vigo v Real Betis", "Brest v Reims",
+                        "PAOK v Aris", "Molde v Brann",
+                        "Paris FC v Laval", "Jong PSV v Ajax",
+                        "Man United v Man City"):
+            with self.subTest(fixture=fixture):
+                self.assertIn("TEST09", render(
+                    row(legs=[leg(fixture=fixture)])))
+        self.assertIn("TEST09", render(
+            row(legs=[leg(market="Shots On Target")])))
+        self.assertIn("TEST09", render(
+            row(legs=[leg(league="Super Lig")])))
+        self.assertIn("TEST09", render(row(generation_id="g1")))
+        self.assertIn("TEST09", render(
+            row(kickoff="2027-01-01T20:00:00+01:00")))

@@ -188,7 +188,7 @@ _FRAGMENT_HONEST={"not","race","title","sharp","event","after",
  "bury","elche","eibar","inter","milan","aston","villa","leeds",
  "barca","betis","porto","lecce","genoa","parma","como","pisa","bari",
  "lazio","monza","hull","luton","stoke","derby","ross","dundee","st",
- "mirren","county","albion","teams","to","time","full","nil","win","miami","new","red","bulls","san","jose","timbers","salt","lake","rapids","union"}
+ "mirren","county","albion","bodo","glimt","molde","young","boys","basel","rapid","wien","salzburg","celta","vigo","girona","brest","reims","paok","aris","brann","paris","laval","jong","man","shots","on","super","lig","hove","saint","teams","to","time","full","nil","win","miami","new","red","bulls","san","jose","timbers","salt","lake","rapids","union"}
 def _fragment_pair(text):
     toks=[w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
     frags=[w for w in toks if 2<=len(w)<=5
@@ -368,6 +368,22 @@ def _long_space_code(text):
                     and _short_fragment(short_tok):
                 return True
     return False
+def _hyphen_pair_code(text):
+    """Hyphen pair with one honest or long part, one short fragment."""
+    for m in re.finditer(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+",
+            _fold_confusables(str(text))):
+        parts=re.split(r"[-_]",m.group(0))
+        if any(2<=len(q)<=5 and q.lower() not in _FRAGMENT_WORDS
+                and q.lower() not in _HONEST_LONG
+                and q.lower() not in _HONEST_SIX
+                and q.lower() not in _CLUB_ABBREV for q in parts) and any(
+                q.lower() in _FRAGMENT_WORDS
+                or q.lower() in _HONEST_LONG
+                or q.lower() in _HONEST_SIX
+                or q.lower() in _CLUB_ABBREV
+                or (len(q)>=6 and q.isalpha()) for q in parts):
+            return True
+    return False
 def _builder_shortfall(text):
     return bool(re.fullmatch(
         r"pool exhausted at \d+ lawful legs, never padded"
@@ -452,7 +468,8 @@ _TOP_KNOWN={"key","category","name","status","type","section",
  "evidence_verdict","provider","bookmaker","xg_source","sharp_source",
  "level","arbiter_winner","arbiter_reason","narrative_summary",
  "probability_label","motivation_signal","devig_method",
- "literal_tier","sharp_reason","date","board_date","home","away"}
+ "literal_tier","sharp_reason","date","board_date","home","away",
+ "kickoff","kickoff_iso","kickoff_wat","generation_id","generationId"}
 _LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
  "kickoff_iso","kickoff_wat","kickoff","level","family","channel",
  "provider","bookmaker","date","board_date","presentation_html",
@@ -511,7 +528,7 @@ _STRICT_FREE={"family","source","channel","audit_status","audit_verdict",
  "probability_label","motivation_signal","devig_method",
  "literal_tier","sharp_reason","shortfall_reason",
  "shortfallReason","date","board_date","home","away",
- "shortfall"}
+ "shortfall","kickoff","kickoff_iso","kickoff_wat"}
 def _classify_code_refuse(slip):
     """Schema-aware alias scan: unknown and free text only."""
     unknown_toks=[]; free_texts=[]; nodes=[0]; ancestors=set()
@@ -600,12 +617,12 @@ def _classify_code_refuse(slip):
     for text,is_leg,is_reason in free_texts:
         if is_reason and _builder_shortfall(text):
             continue
-        if _long_space_code(text): return True
         if is_reason and len(text)>500: return True
         if not is_leg and re.fullmatch(
                 r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",
                 text):
             continue
+        if _long_space_code(text) or _hyphen_pair_code(text): return True
         toks=_code_tokens(text)
         if len(toks)>200: return True
         if _whole_code_in(toks,False,is_leg) \
@@ -618,7 +635,7 @@ def _classify_code_refuse(slip):
             and t.lower() not in _HONEST_SIX)
     if _split_code_in(strict_toks,False,False,False,True):
         return True
-    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
+    return _split_code_in([t for t in unknown_toks+leg_toks+[t for text,is_leg,is_reason in free_texts if not is_leg and not (is_reason and _builder_shortfall(text)) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?",text) for t in _code_tokens(text)] if not (len(t)==1 and t.isdigit()) and t.lower() not in ("v","vs")],False,True)
 def _leg_text_valid(v):
     """A served leg text: non-blank, bounded, no link or code shape."""
     if not isinstance(v,str) or not v.strip() or len(v)>240:

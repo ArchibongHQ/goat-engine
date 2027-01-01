@@ -1314,3 +1314,38 @@ test('round27 admin long honest space fragment honest markets', () => {
       shortfall_reason: reason })), true, reason);
   }
 });
+
+test('round28 admin title suffix long suffix honest clubs', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  const ok = (r) => produceBookingReceipts(mk([r]), reloadRow).ok;
+  for (const field of ['fixture', 'home', 'market', 'league']) {
+    for (const value of ['Abc-Home', 'Abc-Away', 'Abc-Draw', 'Abc-Over',
+        'Abc-Under', 'Abc-Clean', 'Abc-Goals', 'Home-Abcd', 'ABC-Code',
+        'ABC-Empty', 'ABC-Today', 'ABC-Proof', 'ABC-Race', 'ABC-Title',
+        'ABC-Sharp', 'Code-Abcd', 'ABC-West', 'ABC-Abcdefg',
+        'abc-defghij']) {
+      assert.equal(ok(row({ legs: [leg({ [field]: value })] })), false,
+        field + ' ' + value);
+    }
+  }
+  assert.equal(ok(row({ legs: [leg({ kickoff: 'ABC-DEFG' })] })), false);
+  for (const fixture of ['Bodo Glimt v Molde', 'Young Boys v Basel',
+      'Rapid Wien v Salzburg', 'Celta Vigo v Girona',
+      'Celta Vigo v Real Betis', 'Brest v Reims', 'PAOK v Aris',
+      'Molde v Brann', 'Paris FC v Laval', 'Jong PSV v Ajax',
+      'Man United v Man City']) {
+    assert.equal(ok(row({ legs: [leg({ fixture })] })), true, fixture);
+  }
+  assert.equal(ok(row({ legs: [leg({
+    market: 'Shots On Target' })] })), true);
+  assert.equal(ok(row({ legs: [leg({ league: 'Super Lig' })] })), true);
+  assert.equal(ok(row({ generation_id: 'g1' })), true);
+  assert.equal(ok(row({ kickoff: '2027-01-01T20:00:00+01:00' })), true);
+});

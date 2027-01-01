@@ -1906,3 +1906,49 @@ test('round27 long honest space fragment honest markets', () => {
       shortfall_reason: reason }).includes('TEST09'), true, reason);
   }
 });
+
+test('round28 title suffix long suffix honest clubs', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  const served = (r) => cleanFeatured12({ slips: [r] }).slips[0].code;
+  for (const field of ['fixture', 'home', 'market', 'league']) {
+    for (const value of ['Abc-Home', 'Abc-Away', 'Abc-Draw', 'Abc-Over',
+        'Abc-Under', 'Abc-Clean', 'Abc-Goals', 'Home-Abcd', 'ABC-Code',
+        'ABC-Empty', 'ABC-Today', 'ABC-Proof', 'ABC-Race', 'ABC-Title',
+        'ABC-Sharp', 'Code-Abcd', 'ABC-West', 'ABC-Abcdefg',
+        'abc-defghij']) {
+      assert.equal(served(row({ legs: [leg({ [field]: value })] })),
+        null, field + ' ' + value);
+      assert.equal(client({ legs: [leg({ [field]: value })] })
+        .includes('TEST09'), false, field + ' ' + value);
+    }
+  }
+  assert.equal(served(row({ legs: [leg({ kickoff: 'ABC-DEFG' })] })),
+    null);
+  for (const fixture of ['Bodo Glimt v Molde', 'Young Boys v Basel',
+      'Rapid Wien v Salzburg', 'Celta Vigo v Girona',
+      'Celta Vigo v Real Betis', 'Brest v Reims', 'PAOK v Aris',
+      'Molde v Brann', 'Paris FC v Laval', 'Jong PSV v Ajax',
+      'Man United v Man City']) {
+    assert.equal(served(row({ legs: [leg({ fixture })] })), 'TEST09',
+      fixture);
+    assert.equal(client({ legs: [leg({ fixture })] })
+      .includes('TEST09'), true, fixture);
+  }
+  assert.equal(served(row({ legs: [leg({
+    market: 'Shots On Target' })] })), 'TEST09');
+  assert.equal(served(row({ legs: [leg({ league: 'Super Lig' })] })),
+    'TEST09');
+  assert.equal(served(row({ generation_id: 'g1' })), 'TEST09');
+  assert.equal(client({ generation_id: 'g1' }).includes('TEST09'), true);
+  assert.equal(served(row({ kickoff: '2027-01-01T20:00:00+01:00' })),
+    'TEST09');
+  assert.equal(client({ kickoff: '2027-01-01T20:00:00+01:00' })
+    .includes('TEST09'), true);
+});

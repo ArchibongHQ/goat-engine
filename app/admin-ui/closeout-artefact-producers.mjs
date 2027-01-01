@@ -98,7 +98,7 @@ const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'match', 'winner', 'totals', 'halves', 'result', 'cards', 'corners',
   'handicap', 'versus', 'with', 'from', 'into', 'this', 'that', 'will',
   'as', 'roma', 'rc', 'lens', 'og', 'nice', 'ain', 'fc', 'ac', 'sv', 'cd', 'us', 'az', 'real', 'west', 'ham', 'vale', 'york', 'city', 'town', 'bury', 'elche', 'eibar', 'inter', 'milan', 'aston', 'villa', 'leeds', 'barca', 'betis', 'porto', 'lecce', 'genoa', 'parma', 'como', 'pisa', 'bari', 'lazio', 'monza', 'hull', 'luton', 'stoke', 'derby', 'ross', 'dundee', 'st', 'mirren', 'county', 'albion',
-  'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win']);
+  'been', 'have', 'more', 'than', 'then', 'when', 'what', 'your', 'miami', 'new', 'red', 'bulls', 'san', 'jose', 'timbers', 'salt', 'lake', 'rapids', 'union', 'teams', 'to', 'time', 'full', 'nil', 'win', 'bodo', 'glimt', 'molde', 'young', 'boys', 'basel', 'rapid', 'wien', 'salzburg', 'celta', 'vigo', 'girona', 'brest', 'reims', 'paok', 'aris', 'brann', 'paris', 'laval', 'jong', 'man', 'shots', 'on', 'super', 'lig', 'hove', 'saint']);
 const fragmentPair = (text) => {
   const toks = String(text).split(/[^A-Za-z0-9]+/).filter(Boolean);
   const frags = toks.filter((w) => w.length >= 2 && w.length <= 5
@@ -296,6 +296,23 @@ const longSpaceCode = (text) => {
   }
   return false;
 };
+const hyphenPairCode = (text) => {
+  for (const m of foldConfusables(String(text))
+      .match(/[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+/g) || []) {
+    const parts = m.split(/[-_]/);
+    if (parts.some((q) => q.length >= 2 && q.length <= 5
+        && !FRAGMENT_WORDS.has(q.toLowerCase())
+        && !HONEST_LONG.has(q.toLowerCase())
+        && !HONEST_SIX.has(q.toLowerCase())
+        && !CLUB_ABBREV.has(q.toLowerCase()))
+      && parts.some((q) => FRAGMENT_WORDS.has(q.toLowerCase())
+        || HONEST_LONG.has(q.toLowerCase())
+        || HONEST_SIX.has(q.toLowerCase())
+        || CLUB_ABBREV.has(q.toLowerCase())
+        || (q.length >= 6 && /^[A-Za-z]+$/.test(q)))) return true;
+  }
+  return false;
+};
 const builderShortfall = (text) => /^(pool exhausted at \d+ lawful legs, never padded|live rebind left \d+ lawful legs below target \d+|Featured slot 12 category not named yet.*)$/
   .test(String(text));
 const longSuffixCode = (text, underscore = false) => {
@@ -402,7 +419,7 @@ const TOP_KNOWN = new Set(['key', 'category', 'name', 'status',
   'evidence_verdict', 'provider', 'bookmaker', 'xg_source',
   'sharp_source', 'level', 'arbiter_winner', 'arbiter_reason',
   'narrative_summary', 'probability_label', 'motivation_signal',
-  'devig_method', 'literal_tier', 'sharp_reason', 'date', 'board_date', 'home', 'away']);
+  'devig_method', 'literal_tier', 'sharp_reason', 'date', 'board_date', 'home', 'away', 'kickoff', 'kickoff_iso', 'kickoff_wat', 'generation_id', 'generationId']);
 const LEG_KNOWN = new Set(['event_id', 'eventId', 'fixture', 'home',
   'away', 'league', 'kickoff_iso', 'kickoff_wat', 'kickoff', 'level',
   'family', 'channel', 'provider', 'bookmaker', 'date', 'board_date',
@@ -463,7 +480,7 @@ const STRICT_FREE = new Set(['family', 'source', 'channel', 'audit_status',
   'narrative_summary', 'probability_label', 'motivation_signal',
   'devig_method', 'literal_tier', 'sharp_reason',
   'shortfall_reason', 'date', 'board_date', 'home', 'away',
-  'shortfallReason', 'shortfall']);
+  'shortfallReason', 'shortfall', 'kickoff', 'kickoff_iso', 'kickoff_wat']);
 const classifyCodeRefuse = (slip, rowCode) => {
   const unknownToks = [];
   const freeTexts = [];
@@ -551,9 +568,9 @@ const classifyCodeRefuse = (slip, rowCode) => {
   const strictToks = [];
   for (const entry of freeTexts) {
     if (entry.reason && builderShortfall(entry.text)) continue;
-    if (longSpaceCode(entry.text)) return true;
     if (entry.reason && entry.text.length > 500) return true;
     if (!entry.leg && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(entry.text)) continue;
+    if (longSpaceCode(entry.text) || hyphenPairCode(entry.text)) return true;
     const toks = codeTokens(entry.text);
     if (toks.length > 200) return true;
     if (wholeCodeIn(toks, rowCode, false, entry.leg)
@@ -569,7 +586,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
     return true;
   }
   return splitCodeIn([...unknownToks, ...legToks,
-    ...freeTexts.filter((e) => !e.leg && !(e.reason && builderShortfall(e.text)))
+    ...freeTexts.filter((e) => !e.leg && !(e.reason && builderShortfall(e.text)) && !/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)?)?$/.test(e.text))
       .flatMap((e) => codeTokens(e.text))]
     .filter((t) => !/^\d$/.test(t) && !/^(v|vs)$/i.test(t)), rowCode, false, true);
 };
