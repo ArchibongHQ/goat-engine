@@ -2151,6 +2151,61 @@ def is_early_board(verdicts_path):
                 and os.path.basename(verdicts_path).startswith("early_"))
 
 
+def checklist_name_for(early, prebooking):
+    """Checklist filename one pass writes and readers must use.
+
+    Inputs are the early-pass and pre-booking booleans. The final
+    pass always writes checklist.json, early board included, so the
+    withheld emitter reads that name for a judged board. Only the
+    pre-booking pass writes its own early or main variant name, so
+    it can never overwrite the final proof.
+    """
+    if prebooking:
+        return ("early_checklist_prebooking.json" if early
+                else "checklist_prebooking.json")
+    return "checklist.json"
+
+
+SLIPS_STATES = ("present", "empty", "absent", "corrupt")
+
+
+def slips_state_for(path, sdata=None, slips_error=None):
+    """Explicit slips state: present, empty, absent or corrupt.
+
+    Purpose: a null slips hash alone cannot tell an absent file
+    from an honestly empty one, and missing must never read as
+    empty. Inputs are the slips path, the parsed slips document
+    when the caller already loaded it, and the load error when the
+    caller recorded one. Output is one state word. A file that
+    exists but does not parse, or parses to a shape that is not a
+    slips document, is corrupt by name, never absent. A parsed
+    document with no legs and no singles is empty. Any leg or
+    single makes it present.
+    """
+    if not path or not os.path.exists(path):
+        return "absent"
+    if slips_error:
+        return "corrupt"
+    if sdata is None:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                sdata = json.load(handle)
+        except (OSError, ValueError):
+            return "corrupt"
+    if not isinstance(sdata, (dict, list)):
+        return "corrupt"
+    if isinstance(sdata, dict) and "slips" in sdata \
+            and not isinstance(sdata.get("slips"), list):
+        return "corrupt"
+    legs = sum(len(v) for v in slip_legs_by_name(sdata).values())
+    slips = sdata.get("slips") if isinstance(sdata, dict) else sdata
+    if isinstance(slips, list):
+        legs += sum(len(s["singles"]) for s in slips
+                    if isinstance(s, dict)
+                    and isinstance(s.get("singles"), list))
+    return "present" if legs else "empty"
+
+
 def discover_verifier_file(run, verdicts_path):
     """Verifier result file already written in the run folder.
 
@@ -2233,14 +2288,16 @@ def load_validator_result(run, date_label=None, generation_id=None):
 
 def write_validator_result(run, *, generation_id, val_exit, complete,
                            by_rule, verdicts_path=None, slips_path=None,
-                           date_label=None):
+                           date_label=None, slips_state=None):
     """Write the dated validator result in the checklist atomic pass.
 
     Purpose: give watch lanes and consumers a dated validator proof
     beside checklist.json carrying generation, verdicts and slips
-    hashes, exit, complete flag and findings by rule. A timeout or
-    missing RESULT line records complete false and exit 2. Returns
-    the written document.
+    hashes, exit, complete flag and findings by rule. The slips
+    state word sits beside the slips hash, so an absent file, an
+    honestly empty file and a corrupt file never blend behind one
+    null hash. A timeout or missing RESULT line records complete
+    false and exit 2. Returns the written document.
     """
     def _sha(path):
         try:
@@ -2254,6 +2311,10 @@ def write_validator_result(run, *, generation_id, val_exit, complete,
         "date": date_label or validator_result_date(run),
         "generation_id": generation_id,
         "verdicts_sha256": _sha(verdicts_path),
+        "slips_file": (os.path.basename(slips_path)
+                       if slips_path else None),
+        "slips_state": (slips_state if slips_state in SLIPS_STATES
+                        else slips_state_for(slips_path)),
         "slips_sha256": _sha(slips_path),
         "validator_exit": effective_exit,
         "reported_exit": val_exit,
@@ -5790,12 +5851,29 @@ def main():
     n_na = sum(1 for x in out_items if x["status"] == "N/A")
     n_pend = sum(1 for x in out_items if x["status"] == "PENDING")
     fp = {}
-    for key, path in (("verdicts", p(opt["verdicts"])), ("slips", p(opt["slips"]))):
-        if path and os.path.exists(path):
-            try:
-                fp[key] = {"file": os.path.basename(path), "sha256": file_sha256(path)}
-            except OSError:
-                pass
+    _verdicts_path = p(opt["verdicts"])
+    if _verdicts_path and os.path.exists(_verdicts_path):
+        try:
+            fp["verdicts"] = {"file": os.path.basename(_verdicts_path),
+                              "sha256": file_sha256(_verdicts_path)}
+        except OSError:
+            pass
+    # The slips fingerprint always records its state word beside
+    # the hash. Absent carries a null hash and the absent word, so
+    # no reader has to guess whether missing meant empty.
+    _slips_path = p(opt["slips"])
+    _slips_state = slips_state_for(_slips_path, sdata, s_err)
+    _slips_sha = None
+    if _slips_path and os.path.exists(_slips_path):
+        try:
+            _slips_sha = file_sha256(_slips_path)
+        except OSError:
+            _slips_state = "corrupt"
+    fp["slips"] = {"file": (os.path.basename(_slips_path)
+                            if _slips_path else "slips.json"),
+                   "sha256": _slips_sha,
+                   "slips_state": _slips_state}
+    fp["slips_state"] = _slips_state
     # Lawful degraded disclosure, wired automatically from
     # the governing census. An explicit operator reason
     # stands as written. With no explicit reason, the
@@ -5846,8 +5924,14 @@ def main():
         # refuse the conflicted checklist as final proof.
         if final:
             blocked_bad = True
+    if final and _slips_state in ("absent", "corrupt"):
+        # No slips file, or a corrupt one, can never pass a final
+        # gate, whatever the item rows say. The state word in the
+        # fingerprint and gate record names which one it was.
+        blocked_bad = True
     gate_record = {
         "final": final,
+        "slips_state": _slips_state,
         "pass": ("pre-booking" if prebooking else
                  "closeout" if closeout else
                  "final" if final else "interim"),
@@ -5873,6 +5957,7 @@ def main():
               "final_gate": gate_record,
               "summary": {"PASS": n_pass, "FAIL": n_fail, "WARN": n_warn, "N/A": n_na, "PENDING": n_pend},
               "board_fingerprint": fp,
+              "slips_state": _slips_state,
               "badge_colours": BADGE,
               "items": out_items}
     result["checklist_pass"] = gate_record["pass"]
@@ -5891,10 +5976,7 @@ def main():
     # post-booking final checklist can never overwrite the
     # proof that judged the board before booking, and the
     # early and main passes never overwrite each other.
-    _checklist_name = (
-        ("early_checklist_prebooking.json" if _early_board
-         else "checklist_prebooking.json")
-        if prebooking else "checklist.json")
+    _checklist_name = checklist_name_for(_early_board, prebooking)
     # D1 dated validator result beside checklist.json in the same
     # atomic pass; a pre-existing stale generation file is refused
     # by name and overwritten with the current run result only.
@@ -5904,12 +5986,24 @@ def main():
     if _stale_vr_reason and os.path.exists(os.path.join(
             run, validator_result_name(run, _vr_date))):
         result["stale_validator_result_refused"] = _stale_vr_reason
-    write_validator_result(
-        run, generation_id=generation_id, val_exit=val_exit,
-        complete=val_complete, by_rule=by_rule,
-        verdicts_path=p(opt["verdicts"]) if opt.get("verdicts") else None,
-        slips_path=(p(opt["slips"]) if opt.get("slips") and sdata
-                    else None), date_label=_vr_date)
+    # A validator result write failure must not destroy the judged
+    # checklist. The failure is recorded inside the checklist by
+    # name, the final gate blocks, and the checklist still lands.
+    _validator_write_failed = False
+    try:
+        write_validator_result(
+            run, generation_id=generation_id, val_exit=val_exit,
+            complete=val_complete, by_rule=by_rule,
+            verdicts_path=(p(opt["verdicts"])
+                           if opt.get("verdicts") else None),
+            slips_path=p(opt["slips"]) if opt.get("slips") else None,
+            date_label=_vr_date, slips_state=_slips_state)
+    except Exception as _vr_exc:  # noqa: BLE001 - named in checklist
+        _validator_write_failed = True
+        result["validator_result_write_failure"] = str(_vr_exc)
+        result["final_gate"]["blocked"] = True
+        print("run_checklist: validator result write failed: %s"
+              % _vr_exc)
     atomic_write_json(os.path.join(run, _checklist_name), result)
     # Clear a refresh transition marker only when checklist and
     # report are rebuilt on the same generation (D4). A marker with
@@ -6000,7 +6094,8 @@ def main():
             note = ""
         print("  NON-BLOCKING FAIL(S): " + ", ".join(nonblocking_fails)
               + note)
-    return 1 if blocked_bad or _stamp_failed else 0
+    return 1 if blocked_bad or _stamp_failed \
+        or _validator_write_failed else 0
 
 
 if __name__ == "__main__":

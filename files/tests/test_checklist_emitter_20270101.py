@@ -221,6 +221,16 @@ class EmitterAbsentStateTests(unittest.TestCase):
             tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
         self.assertIn("checklist-fingerprint",
                       [c["id"] for c in event["failing_checks"]])
+        # Disagreeing state words refuse, never pick a winner.
+        tmp = self._run_dir([_item("an-dnb", "FAIL")])
+        path = os.path.join(tmp, "checklist.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc["slips_state"] = "present"
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        self.assertEqual(self._emit(tmp), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(tmp, "withheld.html")))
 
     def test_07_clean_checklist_claiming_absent_refuses(self):
         tmp = self._run_dir([_item("acq-count", "PASS")])

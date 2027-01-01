@@ -189,18 +189,92 @@ def _today_wat():
     return datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
 
 
+# Checklist names the emitter may read, in order. The final pass
+# writes checklist.json for main and early boards alike, and
+# early_checklist.json is the legacy early final name. The
+# pre-booking variants are gate evidence only when they carry a
+# real blocking failure beside the six lawful pre-booking pending
+# items, and they can never resolve a withheld event.
+_FINAL_CHECKLIST_NAMES = ("checklist.json", "early_checklist.json")
+_PREBOOKING_CHECKLIST_NAMES = (
+    "early_checklist_prebooking.json", "checklist_prebooking.json")
+_PREBOOKING_PENDING_IDS = frozenset({
+    "book-live", "book-buffer", "book-verify",
+    "postbook-quality", "rep-deliver", "wa-deliver"})
+_SLIPS_STATES = ("present", "empty", "absent", "corrupt")
+
+
+def _load_checklist_named(run_dir, names):
+    """First readable checklist among names, with its filename.
+
+    Raises FileNotFoundError when none of the names exists, and
+    ValueError when the first existing one is corrupt or has no
+    items list, so a corrupt final checklist never falls through
+    to a stale variant.
+    """
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, UnicodeDecodeError, OSError) as exc:
+            raise ValueError(
+                "checklist %s is unreadable: %s" % (path, exc))
+        if isinstance(data, dict) \
+                and isinstance(data.get("items"), list):
+            return data, name
+        raise ValueError("checklist %s has no 'items' list" % path)
+    raise FileNotFoundError(
+        "no checklist among %s in %s" % (", ".join(names), run_dir))
+
+
 def _load_checklist(run_dir):
-    path = os.path.join(run_dir, "checklist.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        raise
-    except (ValueError, UnicodeDecodeError, OSError) as exc:
-        raise ValueError("checklist %s is unreadable: %s" % (path, exc))
-    if isinstance(data, dict) and isinstance(data.get("items"), list):
-        return data
-    raise ValueError("checklist %s has no 'items' list" % path)
+    """Final checklist document, early final name included."""
+    return _load_checklist_named(
+        run_dir, _FINAL_CHECKLIST_NAMES)[0]
+
+
+def _checklist_slips_states(checklist):
+    """Every recorded slips state word, fingerprint first."""
+    fp = checklist.get("board_fingerprint") or {}
+    slips_fp = fp.get("slips") if isinstance(fp, dict) else None
+    return [source["slips_state"]
+            for source in (slips_fp, fp, checklist)
+            if isinstance(source, dict) and source.get("slips_state")]
+
+
+def _checklist_slips_state(checklist):
+    """Recorded slips state word, or None for a legacy checklist.
+
+    Disagreeing words return the first, and the fingerprint and
+    absent-refusal checks refuse the disagreement by name, so no
+    reader silently picks a winner.
+    """
+    states = _checklist_slips_states(checklist)
+    return states[0] if states else None
+
+
+def _slips_leg_count(doc):
+    """Legs plus singles across the slips document shapes."""
+    slips = doc.get("slips") if isinstance(doc, dict) else doc
+    total = 0
+    if isinstance(slips, list):
+        for slip in slips:
+            if isinstance(slip, dict):
+                if isinstance(slip.get("legs"), list):
+                    total += len(slip["legs"])
+                if isinstance(slip.get("singles"), list):
+                    total += len(slip["singles"])
+    elif isinstance(doc, dict):
+        for entry in doc.values():
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                total += len(entry["legs"])
+            elif isinstance(entry, list):
+                total += len(entry)
+    return total
 
 
 def _atomic_write_json(path, obj):
@@ -252,20 +326,45 @@ def _fingerprint_failure(run_dir, checklist):
     """Slice 7: a checklist that cannot prove it describes the
     current verdicts/slips is itself a blocking gate failure.
     Missing fingerprint was vacuous ok: a stale all-PASS checklist
-    read as no gate failure for a board it never checked."""
+    read as no gate failure for a board it never checked.
+
+    Slips state is judged beside the hash. Absent is truthful only
+    with a null hash and no slips file on disk. Present, empty and
+    corrupt each need the hash to match and the file content to
+    agree with the word, so no state can borrow another state's
+    proof. A legacy checklist with no state word keeps the old
+    hash-only rule."""
     fp = checklist.get("board_fingerprint") or {}
+    state = _checklist_slips_state(checklist)
     for key, default in (("verdicts", "verdicts.json"),
                          ("slips", "slips.json")):
         # Early checklists fingerprint early_verdicts.json /
         # early_slips.json; honour the recorded filename (basename
         # only, fail closed on any path) instead of assuming the
         # main-board names (16 Dec 2026 early withheld false FAIL).
-        fname = (fp.get(key) or {}).get("file") or default
-        if fname != os.path.basename(fname):
+        entry = fp.get(key) if isinstance(fp, dict) else None
+        if not isinstance(entry, dict):
+            entry = {}
+        fname = entry.get("file") or default
+        if not isinstance(fname, str) \
+                or fname != os.path.basename(fname):
             return "%s fingerprint file %r is not a plain filename" \
                 % (key, fname)
-        want = ((fp.get(key) or {}).get("sha256"))
+        want = entry.get("sha256")
         path = os.path.join(run_dir, fname)
+        if key == "slips":
+            if len(set(_checklist_slips_states(checklist))) > 1:
+                return "slips_state records disagree in checklist"
+            if state is not None and state not in _SLIPS_STATES:
+                return "unknown slips_state %r in checklist" % (state,)
+            if state == "absent":
+                if want:
+                    return ("absent slips state carries a hash in "
+                            "board_fingerprint")
+                if os.path.exists(path):
+                    return ("absent slips state claimed while %s "
+                            "exists" % fname)
+                continue
         if not want:
             return "no %s hash in board_fingerprint" % key
         if not os.path.isfile(path):
@@ -275,6 +374,95 @@ def _fingerprint_failure(run_dir, checklist):
         if got != want:
             return ("%s hash %s does not match checklist "
                     "fingerprint %s" % (fname, got[:12], want[:12]))
+        if key == "slips" and state is not None:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                shape_ok = isinstance(doc, (dict, list)) and not (
+                    isinstance(doc, dict) and "slips" in doc
+                    and not isinstance(doc.get("slips"), list))
+            except (OSError, ValueError):
+                doc, shape_ok = None, False
+            if state == "corrupt":
+                if shape_ok:
+                    return ("corrupt slips state claimed but %s "
+                            "parses as a slips document" % fname)
+            elif not shape_ok:
+                return ("%s slips state claimed but %s is not a "
+                        "readable slips document" % (state, fname))
+            elif state == "empty" and _slips_leg_count(doc):
+                return ("empty slips state claimed but %s carries "
+                        "legs" % fname)
+            elif state == "present" and not _slips_leg_count(doc):
+                return ("present slips state claimed but %s carries "
+                        "no legs" % fname)
+    return None
+
+
+def _record_present(run_dir, names):
+    """True when any named record exists with real content.
+
+    An empty object, empty list or empty slips list is no record.
+    An unreadable file counts as present, because its content
+    cannot be proven empty.
+    """
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            return True
+        if doc not in ({}, [], {"slips": []}, None):
+            return True
+    return False
+
+
+def _absent_state_refusal(run_dir, checklist, failing):
+    """Reason absent slips state must refuse emission, or None.
+
+    Absent is accepted only beside blocking failures with codes
+    absent and booking absent. Beside codes, a booking receipt, a
+    clean checklist, a slips file on disk or a hash, the absent
+    claim contradicts the run folder and emission refuses by
+    name. Missing never means empty.
+    """
+    states = _checklist_slips_states(checklist)
+    if "absent" not in states:
+        return None
+    if len(set(states)) > 1:
+        return "slips_state records disagree in checklist"
+    fp = checklist.get("board_fingerprint") or {}
+    slips_fp = fp.get("slips") if isinstance(fp, dict) else None
+    if not isinstance(slips_fp, dict):
+        slips_fp = {}
+    fname = slips_fp.get("file") or "slips.json"
+    if slips_fp.get("sha256"):
+        return "absent slips state carries a hash"
+    if isinstance(fname, str) and fname == os.path.basename(fname) \
+            and os.path.exists(os.path.join(run_dir, fname)):
+        return "absent slips state claimed while %s exists" % fname
+    if _record_present(run_dir, ("codes.json", "early_codes.json")):
+        return "absent slips state beside codes present"
+    try:
+        booking_names = [
+            name for name in os.listdir(run_dir)
+            if name == "booking.json"
+            or re.fullmatch(r"booking_\d{4}-\d{2}-\d{2}\.json", name)
+            or name.startswith("booking_receipt")]
+    except OSError:
+        booking_names = []
+    if _record_present(run_dir, booking_names):
+        return "absent slips state beside a booking receipt present"
+    core = [it for it in failing
+            if it.get("id") != "checklist-fingerprint"
+            and not _is_booking_pending(it)
+            and it.get("id") not in _PREBOOKING_PENDING_IDS]
+    if not core:
+        return ("absent slips state beside a clean checklist "
+                "with no blocking failure")
     return None
 
 
@@ -889,6 +1077,7 @@ def _generation_state(run_dir, run_date, verdict_file=None):
     names = (
         prefix + "verdicts.json", prefix + "slips.json",
         prefix + "arbiter_record.json", "checklist.json",
+        verdict_file or "checklist.json",
         "release_gate.json", "suite_result.json",
         prefix + "engine_selfcheck_result_%s.json" % run_date,
         prefix + "verifier_result_%s.json" % run_date)
@@ -899,13 +1088,40 @@ def _generation_state(run_dir, run_date, verdict_file=None):
         return None, str(exc)
 
 
+def _load_gate_checklist(run_dir):
+    """Checklist the emitter may judge, with its filename.
+
+    The final checklist wins whenever it exists. A pre-booking
+    variant is used only when no final checklist exists and it
+    carries a real blocking failure beside the six lawful
+    pre-booking pending items. A clean pre-booking record is not
+    gate evidence for emission, so FileNotFoundError sends the
+    caller to its verifier and preflight paths instead.
+    """
+    try:
+        return _load_checklist_named(run_dir, _FINAL_CHECKLIST_NAMES)
+    except FileNotFoundError:
+        checklist, name = _load_checklist_named(
+            run_dir, _PREBOOKING_CHECKLIST_NAMES)
+        failing = gate_failure_items(checklist.get("items", []),
+                                     checklist=checklist)
+        core = [it for it in failing
+                if it.get("id") not in _PREBOOKING_PENDING_IDS
+                and not _is_booking_pending(it)]
+        if not core:
+            raise FileNotFoundError(
+                "pre-booking checklist %s carries no blocking "
+                "failure beside its lawful pending items" % name)
+        return checklist, name
+
+
 def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                    ledger_path=None, chat_id="chat"):
     verdict_file = "checklist.json"
     checklist_summary = None
     verifier = None
     try:
-        checklist = _load_checklist(run_dir)
+        checklist, verdict_file = _load_gate_checklist(run_dir)
     except FileNotFoundError:
         # No checklist yet: the verifier/withheld record is the
         # gate evidence. A withheld record emits the page naming
@@ -988,6 +1204,17 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         checklist_summary = checklist.get("summary")
         failing = gate_failure_items(checklist.get("items", []),
                                      checklist=checklist)
+        if verdict_file in _PREBOOKING_CHECKLIST_NAMES:
+            # The six lawful pre-booking pending items are never
+            # named as the cause. Only the real failure emits.
+            failing = [it for it in failing
+                       if it.get("id")
+                       not in _PREBOOKING_PENDING_IDS]
+        refusal = _absent_state_refusal(run_dir, checklist, failing)
+        if refusal:
+            print("ERROR: emission refused, %s" % refusal,
+                  file=sys.stderr)
+            return 1
         fp_problem = _fingerprint_failure(run_dir, checklist)
         if fp_problem:
             failing = [{"id": "checklist-fingerprint",
@@ -996,7 +1223,7 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                                 "checklist withholds, never passes",
                         "blocking": True, "status": "FAIL",
                         "evidence": fp_problem}] + failing
-    if verdict_file == "checklist.json":
+    if verdict_file in _FINAL_CHECKLIST_NAMES:
         design = _design_checker_failure_items(run_dir)
         if design is not None:
             failing = failing + design[0]
@@ -1489,6 +1716,12 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     failing = gate_failure_items(checklist.get("items", []),
                                  checklist=checklist)
     fp_problem = _fingerprint_failure(run_dir, checklist)
+    if _checklist_slips_state(checklist) in ("absent", "corrupt"):
+        # A checklist with no slips file, or a corrupt one, is not
+        # proof a corrected board shipped, however clean its rows.
+        print("ERROR: resolve refused, slips state is %s"
+              % _checklist_slips_state(checklist), file=sys.stderr)
+        return 1
     if failing or fp_problem:
         print("ERROR: resolve refused, gate still failing: %s%s"
               % (", ".join(str(i.get("id")) for i in failing),
