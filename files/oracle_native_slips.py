@@ -627,15 +627,19 @@ def _identity_allowlisted(market, outcome, specifier, story):
         return o in ("odd", "even")
     if "handicap" in mtokens:
         # A handicap identity names a side and its line,
-        # Home -1 or a team name with a line. A score pair
-        # or a banned word with a number is not that shape.
+        # Home -1 or a team name with a line. A score pair,
+        # a second number, or a Yes, GG, Even or Over word
+        # with a number is not that shape.
         otokens = o.split()
         return len(otokens) >= 2 \
             and bool(re.fullmatch(r"\d+(?:\.\d+)?",
                                   otokens[-1])) \
-            and not otokens[0].isdigit() \
+            and not any(token[0].isdigit()
+                        for token in otokens[:-1]) \
             and not set(otokens) & {"no", "ng", "under",
-                                    "none", "neither"}
+                                    "none", "neither", "yes",
+                                    "gg", "even", "odd",
+                                    "over"}
     if "1x2" in mtokens or {"draw", "no", "bet"} <= mtokens \
             or "no bet" in m:
         # Outcome is a team name or Draw on SportyBet; a
@@ -650,15 +654,42 @@ def _identity_allowlisted(market, outcome, specifier, story):
         if "no bet" in m and o == "draw":
             return False
         return bool(o)
+    if {"highest", "scoring", "half"} <= mtokens:
+        # A scoring-half identity names a half or the draw
+        # between halves. A Yes or GG outcome is not a half.
+        return o in ("1st half", "2nd half", "first half",
+                     "second half", "1st", "2nd", "draw")
+    if "sending" in mtokens:
+        return o in ("yes", "no")
+    if {"team", "to", "win"} <= mtokens:
+        # A winning-side identity names a side, as a result
+        # identity does. A Yes, GG, Even or score outcome
+        # is not a side.
+        return bool(o) and not set(o.split()) & {
+            "no", "ng", "under", "none", "neither"} \
+            and o not in ("yes", "gg", "even", "odd") \
+            and not o.startswith("over") \
+            and not re.fullmatch(r"\d+ \d+", o)
     if "which" in mtokens or {"team", "to", "score"} <= mtokens:
+        # First and last team to score name one side. Which
+        # team to score may name both. A plain team to score
+        # identity may also carry its Yes.
+        if mtokens & {"first", "last"}:
+            return o in ("home", "away")
+        if "which" in mtokens:
+            return o in ("home", "away", "both")
         return o in ("home", "away", "both", "yes")
     if "scorer" in mtokens or "goalscorer" in mtokens:
         # A scorer identity names a player. A no-scorer
-        # outcome, however spelled, and a score pair are
-        # not a player.
+        # outcome, however spelled, a Yes, GG, Even or Over
+        # outcome, a side name and any number are not a
+        # player.
         return bool(o) and not set(o.split()) & {
-            "no", "ng", "none", "neither", "under"} \
-            and not re.fullmatch(r"\d+ \d+", o)
+            "no", "ng", "none", "neither", "under", "yes",
+            "gg", "even", "odd", "over", "home", "away",
+            "draw", "both"} \
+            and not any(token[0].isdigit()
+                        for token in o.split())
     if mtokens & {"exact", "bounds", "multigoals", "range"}:
         bounds = [int(x) for x in re.findall(r"\d+", o)]
         # A bound topping out at one goal from zero is
