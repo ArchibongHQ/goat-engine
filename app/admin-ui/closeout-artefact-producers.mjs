@@ -387,7 +387,7 @@ function bookedPopulation(board) {
       if (depth > 6 || extraCodes.length > 8) return;
       if (typeof value === 'string'
           && /^[A-Z0-9]{6}$/.test(value) && value !== code
-          && value !== category) extraCodes.push(value);
+          && value !== category && !['BOOKED','EMPTY','ALIAS','SHORT'].includes(value)) extraCodes.push(value);
       else if (Array.isArray(value)) value.slice(0, 64)
         .forEach((v) => scanCodes(v, depth + 1));
       else if (value && typeof value === 'object') {
@@ -480,7 +480,7 @@ function bookedPopulation(board) {
           && ![...byCategory].some(([cat, c]) => c === code
             && cat === category)) {
         const group = rows.filter((row) => !row[7] && row[1] === code);
-        const order = [...ADOPTED_51];
+        const order = [...ADOPTED_51].sort((a,b)=>(a==='steady_2'?26:[...ADOPTED_51].indexOf(a))-(b==='steady_2'?26:[...ADOPTED_51].indexOf(b)));
         const earliest = group.map((row) => row[0])
           .sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
         if (category !== earliest) {
@@ -544,7 +544,7 @@ function bookedPopulation(board) {
   }
   for (const group of adoptedCodeGroups.values()) {
     if (group.length > 1) {
-      const order = [...ADOPTED_51];
+      const order = [...ADOPTED_51].sort((a,b)=>(a==='steady_2'?26:[...ADOPTED_51].indexOf(a))-(b==='steady_2'?26:[...ADOPTED_51].indexOf(b)));
       const sorted = [...group].sort((a, b) =>
         order.indexOf(a[0]) - order.indexOf(b[0]));
       const primaries = group.filter((row) =>
