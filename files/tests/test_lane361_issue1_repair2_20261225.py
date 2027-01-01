@@ -31,7 +31,7 @@ def verdict(i, **kw):
          "market_id": "11", "odds": 1.50,
          "confidence_calibrated": 72.0,
          "kickoff_wat": "2026-12-25 %02d:%02d" % (13 + i // 4, (i % 4) * 15),
-         "thin_data": False, "played_min": 10, "data_tier": 1,
+         "thin_data": False, "lower_bound_ev": 0.0, "played_min": 10, "data_tier": 1,
          "story_strength": 0.7,
          "bookAs": {"market_name": "Total Goals",
                     "specifier": "total=1.5",
@@ -95,7 +95,9 @@ class PrintPopulationTest(unittest.TestCase):
         self.assertEqual(len(by["STATS_BEST"]["legs"]), 8)
         self.assertEqual(len(by["STATS_BEST_TOP5"]["legs"]), 5)
         for kind in ("STATS_BEST_TOP10", "STATS_TOP20"):
-            self.assertEqual(by[kind]["legs"], [], kind)
+            # Alias rows keep legs for print and share one code.
+            self.assertEqual(len(by[kind]["legs"]), 8, kind)
+            self.assertEqual(by[kind]["primary_state"], "alias", kind)
             self.assertIn("identical leg set",
                           by[kind]["empty_reason"], kind)
         self.assertEqual(len(by["NONSENIOR"]["legs"]), 1)
@@ -105,11 +107,11 @@ class PrintPopulationTest(unittest.TestCase):
         # name for the Top 20 leg set on a thin pool. The entry
         # still carries target and achieved fields, achieved
         # none, with the imported reason printed.
-        self.assertEqual(by["STATS_ODDS100"]["legs"], [])
-        self.assertIn("same 8 legs as STATS_TOP20",
-                      by["STATS_ODDS100"]["empty_reason"])
+        self.assertEqual(len(by["STATS_ODDS100"]["legs"]), 8)
+        self.assertEqual(by["STATS_ODDS100"]["alias_of"],
+                         "STATS_BEST")
         self.assertEqual(by["STATS_ODDS100"]["target_odds"], 100)
-        self.assertIsNone(by["STATS_ODDS100"]["achieved_odds"])
+        self.assertIsNotNone(by["STATS_ODDS100"]["achieved_odds"])
         self.assertFalse(any(e["booked_surface"]
                              for e in held["categories"]))
 
