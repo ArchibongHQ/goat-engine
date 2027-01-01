@@ -530,7 +530,7 @@ def _league_phrase_refuse(text,league=False):
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
                          "testing","tbd","unknown","anonymous","mock","stub",
-                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2")
+                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -816,6 +816,11 @@ def _league_refuse(text):
     if _league_phrase_refuse(text,True):
         return True
     toks=_code_tokens(text)
+    if any(t.lower()=="bot" for t in toks) and not (
+            toks and toks[0]=="BOT" and len(toks)>1
+            and toks[1].lower() in ("premier","first","premiership",
+                                    "league","division")):
+        return True
     if len(toks)>1 and len(toks[0])==1 and toks[0].isalpha() and not (
             toks[0] in ("A","K","J","I","S","V")
             and toks[1].lower() in ("league","liga","lyga")):
@@ -3294,7 +3299,7 @@ def _cross_row_fragment_indexes(slips):
                             r"off ?board|offsite|never booked|not booked|"
                             r"unbook\w*|non ?bookable|no booking|"
                             r"without( a)? code|code ?free|codeless\w*|"
-                            r"chat only|message only|messaging only|"
+                            r"chat( only)?|message only|messaging only|"
                             r"dm only|text only|telegram only|"
                             r"sms only|email only|channel only|"
                             r"broadcast only|share only|send only|"

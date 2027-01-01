@@ -2650,3 +2650,36 @@ test('round65 slot12 any field receipts', () => {
   }
   assert.equal(ok([row(), slot12]), true);
 });
+
+test('round66 team numbers bot chat group receipts', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    league: 'ENG Premier League', ...over });
+  const row = (over = {}) => ({ key: 'single_pick',
+    name: 'Single Pick (Anchor)', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick',
+    code: 'TEST09', generation_id: 'g1',
+    booking_reload_exact: true }];
+  const ok = (slips) => produceBookingReceipts(
+    mk(Array.isArray(slips) ? slips : [slips]), reloadRow).ok;
+  const slot12 = { key: 'slot12_pending_category',
+    name: 'Featured Slot 12',
+    row_id: 'featured12_slot12_pending_category',
+    section: 'featured12', slot: 12,
+    source_key: 'slot12_pending_category',
+    type: 'named_exception', status: 'NAMED_EXCEPTION',
+    booking_eligible: false, legs: [], legs_count: 0 };
+  assert.equal(ok(row({ legs: [leg(
+    { fixture: 'Team Eleven v Team Twelve' })] })), false);
+  for (const league of ['Bot League', 'Bundesliga BOT']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), false, league);
+  }
+  assert.equal(ok([row(),
+    { ...slot12, shortfall_reason: 'chat' }]), false);
+  for (const league of ['Group A', 'BOT Premier League']) {
+    assert.equal(ok(row({ legs: [leg({ league })] })), true, league);
+  }
+});
