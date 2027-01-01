@@ -184,10 +184,10 @@ class StructuralConvergence(unittest.TestCase):
                    fixture="BAN v ANA", market="Feeling Lucky Market")
         self.assertTrue(self._shown([self._row(legs=[leg])]))
         forged_link = self._row(sportybet_link=
-            "https://www.sportybet.com/ng/?shareCode=ZZZ999")
+            "https://www.sportybet.com/ng/?shareCode=TEST99")
         html = f.render_featured12_html({"slips": [forged_link]})
         self.assertIn("TEST09", html)
-        self.assertNotIn("ZZZ999", html)
+        self.assertNotIn("TEST99", html)
     def test_real_identity_code_link_refuse(self):
         for over in ({"key": "feeling_lucky"},
                      {"key": "feeling-lucky-whatsapp"},
@@ -196,12 +196,12 @@ class StructuralConvergence(unittest.TestCase):
                      {"name": "Feeling Lucky"},
                      {"slot": 12},
                      {"section": "whatsapp"},
-                     {"shareCode": "ZZZ999"},
-                     {"nested": {"booking_code": "ZZZ999"}}):
+                     {"shareCode": "TEST99"},
+                     {"nested": {"booking_code": "TEST99"}}):
             with self.subTest(over=list(over)):
                 row = self._row(**over)
                 html = f.render_featured12_html({"slips": [row]})
-                self.assertNotIn("ZZZ999", html)
+                self.assertNotIn("TEST99", html)
                 if "nested" not in over:
                     self.assertNotIn("TEST09", html)
         slot12 = self._row(key="slot12_pending_category",

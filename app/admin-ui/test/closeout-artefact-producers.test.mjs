@@ -516,15 +516,15 @@ test('structural convergence receipts free text identity code link', () => {
   assert.equal(produceBookingReceipts(
     withFeatured(featuredRow()), records).ok, true);
   assert.equal(produceBookingReceipts(withFeatured(featuredRow({
-    nested: { booking_code: 'ZZZ999' } })), records).ok, true);
+    nested: { booking_code: 'TEST99' } })), records).ok, true);
   assert.equal(produceBookingReceipts(withFeatured(featuredRow({
     sportybet_link:
-      'https://www.sportybet.com/ng/?shareCode=ZZZ999' })),
+      'https://www.sportybet.com/ng/?shareCode=TEST99' })),
     records).ok, true);
   for (const over of [{ key: 'feeling_lucky' },
     { source_key: 'feeling_lucky' }, { name: 'Feeling Lucky' },
     { slot: 12 }, { section: 'whatsapp' },
-    { shareCode: 'ZZZ999' }]) {
+    { shareCode: 'TEST99' }]) {
     assert.equal(produceBookingReceipts(
       withFeatured(featuredRow(over)), records).ok, false,
       JSON.stringify(over));

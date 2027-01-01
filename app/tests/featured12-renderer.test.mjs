@@ -614,19 +614,19 @@ test('structural convergence free text serves identity code link refuse', () => 
     { row_id: 'featured12_feeling_lucky' },
     { name: 'Feeling Lucky' }, { slot: 12 },
     { section: 'whatsapp' },
-    { shareCode: 'ZZZ999' }]) {
+    { shareCode: 'TEST99' }]) {
     const out = served(row(over));
     assert.equal(out.code, null, JSON.stringify(over));
-    assert.equal(JSON.stringify(out).includes('ZZZ999'), false);
+    assert.equal(JSON.stringify(out).includes('TEST99'), false);
   }
   const forgedLink = served(row({ sportybet_link:
-    'https://www.sportybet.com/ng/?shareCode=ZZZ999' }));
+    'https://www.sportybet.com/ng/?shareCode=TEST99' }));
   assert.equal(forgedLink.code, 'TEST09');
   assert.match(forgedLink.loadUrl, /shareCode=TEST09/);
-  assert.equal(JSON.stringify(forgedLink).includes('ZZZ999'), false);
-  const nested = served(row({ nested: { booking_code: 'ZZZ999' } }));
+  assert.equal(JSON.stringify(forgedLink).includes('TEST99'), false);
+  const nested = served(row({ nested: { booking_code: 'TEST99' } }));
   assert.equal(nested.code, 'TEST09');
-  assert.equal(JSON.stringify(nested).includes('ZZZ999'), false);
+  assert.equal(JSON.stringify(nested).includes('TEST99'), false);
   // Client surface, same structural contract.
   const clientRow = (over = {}) => ({ key: 'single_pick',
     name: 'Single Pick (Anchor)', row_id: 'featured12_single_pick',
@@ -639,9 +639,9 @@ test('structural convergence free text serves identity code link refuse', () => 
   assert.doesNotMatch(clientCards([clientRow({
     name: 'Feeling Lucky' })]), /TEST09/);
   assert.doesNotMatch(clientCards([clientRow({
-    shareCode: 'ZZZ999' })]), /TEST09|ZZZ999/);
+    shareCode: 'TEST99' })]), /TEST09|TEST99/);
   const clientLink = clientCards([clientRow({ sportybet_link:
-    'https://www.sportybet.com/ng/?shareCode=ZZZ999' })]);
+    'https://www.sportybet.com/ng/?shareCode=TEST99' })]);
   assert.match(clientLink, /TEST09/);
-  assert.doesNotMatch(clientLink, /ZZZ999/);
+  assert.doesNotMatch(clientLink, /TEST99/);
 });
