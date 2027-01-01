@@ -898,11 +898,11 @@ export function cleanFeatured12(raw) {
     if (key === 'singles_basket') {
       const parentStatus = readField(slip, 'status');
       const parentState = readField(slip, 'state');
+      const allSubs = snapshotRows(readField(slip, 'subentries'), 32);
       const eligible = (parentStatus === 'BOOKED'
         || parentStatus === 'SHORT_SHIPPED')
         && !parentTokenInvalid(slip, allSubs)
         && (parentState === null || parentState === undefined || parentState === 'bookable');
-      const allSubs = snapshotRows(readField(slip, 'subentries'), 32);
       const capBreach = allSubs.length > 8;
       const rawSubs = eligible && !capBreach ? allSubs : [];
       const subentries = rawSubs.map((sub, i) => {
