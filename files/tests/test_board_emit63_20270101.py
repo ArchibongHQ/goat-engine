@@ -379,6 +379,39 @@ class BasketCoverageTest(unittest.TestCase):
         self.assertIsNone(row["code"])
 
 
+class GroupedBasketTest(unittest.TestCase):
+    def test_grouped_single_never_mints_aggregate_code(self):
+        featured = [{"key": "singles_basket",
+                     "legs": [leg(1), leg(2)],
+                     "singles": [{"legs": [leg(1), leg(2)]}]}]
+        booking = {"featured12_singles_basket#0": {
+            "code": "AGGCODE", "link": "https://example.test/AGG",
+            "reload_exact": True, "legs": [leg(1), leg(2)]}}
+        out = emit.emit_board(featured_slips=featured,
+                              booking=booking)
+        row = out["rows"][1]
+        self.assertEqual(len(row["subentries"]), 2)
+        self.assertTrue(all(s["leg_count"] == 1
+                            for s in row["subentries"]))
+        self.assertNotIn("AGGCODE", str(out["codes"]))
+        self.assertEqual(out["census"]["planned_booking_calls"], 2)
+
+    def test_validate_refuses_stripped_basket_subentries(self):
+        import copy
+        out = emit.emit_board(
+            adopted_slips={"singles_basket": {
+                "legs": [leg(1), leg(2)],
+                "singles": [{"legs": [leg(1)]},
+                            {"legs": [leg(2)]}]}})
+        broken = copy.deepcopy(out)
+        broken["rows"][49]["subentries"] = []
+        broken["codes"][49]["subentries"] = []
+        broken["rows"][49]["code"] = "AGGCODE"
+        broken["codes"][49]["code"] = "AGGCODE"
+        with self.assertRaises(ValueError):
+            emit.validate_emit(broken)
+
+
 class WiringTest(unittest.TestCase):
     def test_slip_builder_helper_emits_63(self):
         import slip_builder

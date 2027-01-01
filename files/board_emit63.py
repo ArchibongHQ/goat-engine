@@ -250,9 +250,9 @@ def _apply_booking(entry, entry_id, booking, identities=()):
     link = record.get("link")
     if (record.get("reload_exact") is not True
             or bound_set != {tuple(item) for item in identities}
-            or not _CODE_RE.match(str(record["code"]))
-            or (link is not None and not re.match(
-                r"^https://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+$",
+            or not _CODE_RE.fullmatch(str(record["code"]))
+            or (link is not None and not re.fullmatch(
+                r"https://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+",
                 str(link)))):
         entry["booking_outcome"] = "reload_failed"
         return
@@ -319,13 +319,19 @@ def emit_board(featured_slips=None, native_slips=None,
             supplied = slip.get("singles") or slip.get(
                 "subentries")
             covered = []
+            per_leg = isinstance(supplied, list) and len(
+                supplied) == len(legs)
             if isinstance(supplied, list):
                 for sub in supplied:
-                    if isinstance(sub, dict):
-                        covered.extend(
-                            leg_identity(leg) for leg in
-                            sub.get("legs") or [])
-            if sorted(covered) != sorted(identities):
+                    sub_legs = sub.get("legs") if isinstance(
+                        sub, dict) else None
+                    if not isinstance(sub_legs, list) or len(
+                            sub_legs) != 1:
+                        per_leg = False
+                        continue
+                    covered.append(leg_identity(sub_legs[0]))
+            if not per_leg or None in covered or sorted(
+                    covered) != sorted(identities):
                 # Hostile, partial or absent singles never mint
                 # one aggregate basket code and never drop a
                 # leg silently. Each leg is its own sub-entry,
@@ -469,7 +475,11 @@ def validate_emit(out):
             if (sub.get("state") not in STATES
                     or sub_code.get("state") != sub.get("state")
                     or sub_code.get("code") != sub.get("code")
-                    or sub_code.get("link") != sub.get("link")):
+                    or sub_code.get("link") != sub.get("link")
+                    or sub_code.get("alias_of") != sub.get(
+                        "alias_of")
+                    or sub_code.get("reason") != sub.get(
+                        "reason")):
                 raise ValueError(
                     "emit63_subentry_disagree:%s"
                     % sub.get("subentry_id"))
@@ -529,6 +539,19 @@ def validate_emit(out):
                     "emit63_subentry_outside_row:%s"
                     % sub.get("subentry_id"))
             entries[sub["subentry_id"]] = sub
+        if row.get("source_key") == "singles_basket" and row.get(
+                "legs"):
+            if not row.get("subentries") or any(
+                    sub.get("leg_count") != 1 for sub in
+                    row["subentries"]):
+                raise ValueError(
+                    "emit63_basket_subentries_disagree:%s"
+                    % row["row_id"])
+            if state == "claim" and (row.get("code")
+                                     or row.get("link")):
+                raise ValueError(
+                    "emit63_basket_row_carries_code:%s"
+                    % row["row_id"])
         if row.get("subentries"):
             covered = sorted(
                 leg_identity(leg) for sub in row["subentries"]
