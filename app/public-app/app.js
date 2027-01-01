@@ -96,6 +96,7 @@ function featured12Cards(featured){
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  return head+slips.map(s=>{
+  // feeling_lucky_whatsapp and slot12 hard refusal fence
   const ident=(()=>{try{return JSON.stringify(s).normalize('NFD').replace(/\u0430/g,'a').replace(/\u0435/g,'e').replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad\u0300-\u036f]/g,'')}catch{return 'feeling'}})();
   if(/slot12|feeling|whats.?app|named_exception/i.test(ident))return '<div class="card featured-slip"><b>Featured Slot 12</b> <small>Named exception. Category not named yet, never padded. No code.</small></div>';
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
