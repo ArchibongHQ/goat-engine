@@ -397,10 +397,16 @@ def _mutant_tree(mut_rel, mutated_src):
         raise ValueError("unsafe mutant path: %r" % (mut_rel,))
     root = tempfile.mkdtemp(prefix="goat-mutant-")
 
+    seen = set()
+
     def mirror(src_dir, dst_dir):
+        real = os.path.realpath(src_dir)
+        if real in seen:
+            return
+        seen.add(real)
         os.makedirs(dst_dir, exist_ok=True)
         for entry in os.listdir(src_dir):
-            if entry == "__pycache__":
+            if entry in ("__pycache__", "tmp"):
                 continue
             src = os.path.join(src_dir, entry)
             dst = os.path.join(dst_dir, entry)
