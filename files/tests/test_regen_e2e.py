@@ -209,7 +209,14 @@ class TestRegenEndToEnd(unittest.TestCase):
                      # Test-change-reason: build_report hard
                      # gate imports aimode_enrichment_owner
                      # beside itself since 29 Dec 2026.
-                     "aimode_enrichment_owner.py"):
+                     "aimode_enrichment_owner.py",
+                     # Test-change-reason: build_report imports
+                     # xg_label in fixture_card and lazily imports
+                     # score_matrix_pricing for DF-1 record-only
+                     # rows; stage both (already in the gate
+                     # module manifest) or the staged report dies
+                     # on ModuleNotFoundError (1 Jan 2027).
+                     "xg_label.py", "score_matrix_pricing.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)
@@ -454,7 +461,11 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      # three_odds_optimizer beside itself; this
                      # layout omitted it and the slips step died
                      # on ModuleNotFoundError (31 Dec 2026).
-                     "three_odds_optimizer.py"):
+                     "three_odds_optimizer.py",
+                     # Test-change-reason: same xg_label and
+                     # score_matrix_pricing staging closure as
+                     # the end to end test above (1 Jan 2027).
+                     "xg_label.py", "score_matrix_pricing.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         _stage_chain_files(run_dir)

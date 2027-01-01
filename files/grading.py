@@ -189,6 +189,12 @@ def _name_family(market):
         return "winning_method"
     if market in ("Home No Bet", "Away No Bet"):
         return "double_chance"
+    if low in ("1st half - double chance",
+               "2nd half - double chance"):
+        # Market identity wins over a wrong catalogue stamp:
+        # 1st Half Double Chance stamped goal_bounds graded
+        # Draw or Away as a goal range on 1 Jan 2027.
+        return "halves"
     if re.match(r"(home|away)( team)? or "
                 r"(gg/ng|over|under)\b", low) \
             or re.match(r"draw or (over|under)\b", low):

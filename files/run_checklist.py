@@ -2246,7 +2246,7 @@ def write_validator_result(run, *, generation_id, val_exit, complete,
         try:
             with open(path, "rb") as handle:
                 return hashlib.sha256(handle.read()).hexdigest()
-        except OSError:
+        except (OSError, TypeError):
             return None
     name = validator_result_name(run, date_label)
     effective_exit = val_exit if complete else 2

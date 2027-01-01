@@ -209,11 +209,17 @@ class WrapperTests(unittest.TestCase):
         self.head = subprocess.run(
             ["git", "-C", str(self.checkout), "rev-parse", "HEAD"],
             check=True, capture_output=True, text=True).stdout.strip()
+        # Test-change-reason: this test proves the default runner
+        # path, not the load source. Keep the injected low load
+        # file every other wrapper test uses; reading the real
+        # machine load made the test fail whenever the canonical
+        # suite itself pushed load past the ceiling (1 Jan 2027).
+        # Load ceiling enforcement is pinned by its own tests.
         env = self.wrapper_env()
-        env.pop("GOAT_WRAPPER_LOAD_FILE", None)
         env.pop("GOAT_WRAPPER_HEARTBEAT_SECONDS", None)
         proc = subprocess.run(
-            self.default_wrapper_args(load_ceiling="16"),
+            self.default_wrapper_args(load_ceiling="8")
+            + ["--test-mode"],
             capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue((self.checkout / "default_ran.txt").exists())
@@ -222,6 +228,10 @@ class WrapperTests(unittest.TestCase):
         fields = self.read_status()
         self.assertEqual(fields["runner_exit"], "0")
         self.assertEqual(fields["wrapper_exit"], "0")
+        # The injected load is test-only and the status says so;
+        # a production canonical run records test_mode 0.
+        self.assertEqual(fields["test_mode"], "1")
+        self.assertEqual(fields["runner_kind"], "default")
 
     def test_nigerian_times_ignore_non_nigerian_host_timezone(self):
         runner = self.fake_runner("echo ok")
