@@ -1015,3 +1015,96 @@ test('filler split, alias shapes, reason and honest rows', () => {
       guidance: Array(200000).fill(null), legs: [] }] });
   assert.equal(wide.slips.find((x) => x.key === 'steady_5').code, null);
 });
+
+test('review round 9 alias shapes, honest builder, duplicates', () => {
+  for (const patch of [
+    { guidance: { a: 12, b: 34, c: 56 } },
+    { guidance: { XYZ: '789' } },
+    { guidance: { XYZ789: 'x' } },
+    { guidance: { channel: 'feel today ing lucky' } },
+    { guidance: { channel: 'whats value app only' } },
+    { guidance: { channel: 'slot today 12' } },
+    { guidance: { channel: 'flng luky' } },
+    { guidance: { note: 'XYZ today 789' } },
+    { shortfall_reason: 'AB CD EF' },
+    { shortfall_reason: '12 34 56' },
+    { shortfall_reason: 'XYZ 789' },
+    { shortfall_reason: 'XYZ-789' },
+    { shortfall_reason: 'X Y Z 7 8 9' },
+    { shortfall_reason: 'abc wonderful def' },
+    { x: 'AB', y: 'CD', z: 'EF' },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [], ...patch }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, JSON.stringify(patch));
+    assert.equal(clientCards([bookedRow(patch)]).includes('ABC123'),
+      false, JSON.stringify(patch));
+  }
+  for (const leg of [
+    { fixture: 'XYZ789 v Bolton', market: 'Over 1.5', odds: 1.9 },
+    { fixture: 'XyzAbc v Bolton', market: 'Over 1.5', odds: 1.9 },
+    { fixture: '123456 v Bolton', market: 'Over 1.5', odds: 1.9 },
+    { fixture: 'XYZ 789 v Chelsea', market: 'Over 1.5', odds: 1.9 },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    assert.equal(featured.slips.find((x) => x.key === 'steady_5').code,
+      null, leg.fixture);
+    assert.equal(clientCards([bookedRow({ legs: [leg] })])
+      .includes('ABC123'), false, leg.fixture);
+  }
+  for (const leg of [
+    { fixture: 'Crystal Palace v Brighton', market: 'Draw No Bet',
+      outcome: 'Draw No Bet', odds: 1.9 },
+    { fixture: 'Al Ahli v Al Nassr', market: 'Draw No Bet',
+      outcome: 'Draw No Bet', odds: 1.9 },
+    { fixture: 'AS Roma v Lazio', market: 'Over 1.5',
+      outcome: 'Over 1.5', odds: 1.9 },
+    { fixture: 'RC Lens v OG Nice', market: 'Over 1.5',
+      outcome: 'Over 1.5', odds: 1.9 },
+    { fixture: 'Torino v Napoli', market: 'Over 1.5',
+      outcome: 'Over 1.5', odds: 1.9 },
+    { fixture: 'Bolton v Oxford', market: 'Over 1.5',
+      outcome: 'Over 1.5', odds: 1.9,
+      oracle_pick: { market: 'Over 1.5', outcome: 'Over 1.5',
+        prob: 0.7 } },
+  ]) {
+    const featured = cleanFeatured12({ slips: [
+      { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+        legs: [{ ...leg, bookie_odds: 1.9 }] }] });
+    const steady = featured.slips.find((x) => x.key === 'steady_5');
+    assert.equal(steady.code, 'ABC123', leg.fixture);
+    assert.equal(steady.legs.length, 1, leg.fixture);
+    const html = clientCards([bookedRow({ legs: [leg] })]);
+    assert.ok(html.includes('ABC123'), leg.fixture);
+    assert.ok(html.includes(leg.fixture), leg.fixture);
+  }
+  const dup = cleanFeatured12({ slips: [
+    { key: 'steady_5', status: 'EMPTY', legs: [] },
+    { key: 'steady_5', status: 'BOOKED', booking_code: 'ABC123',
+      legs: [] }] });
+  assert.equal(dup.slips.find((x) => x.key === 'steady_5').code, null);
+  const dupClient = clientCards([
+    bookedRow({ status: 'EMPTY', code: null, legs: [] }),
+    bookedRow({})]);
+  assert.equal(dupClient.includes('ABC123'), false);
+  const basket = cleanFeatured12({ slips: [
+    { key: 'singles_basket', status: 'BOOKED', booking_code: 'ABC123',
+      booking_codes: ['ABC123', 'DEF456', 'GHI789'],
+      legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
+        bookie_odds: 1.9 }] }] });
+  const basketRow = basket.slips.find((x) => x.key === 'singles_basket');
+  assert.deepEqual(basketRow.bookingCodes,
+    ['ABC123', 'DEF456', 'GHI789']);
+  const basketHtml = clientCards([{
+    key: 'singles_basket', name: 'Singles Basket', status: 'BOOKED',
+    code: 'ABC123', booking_codes: ['ABC123', 'DEF456', 'GHI789'],
+    legs: [{ fixture: 'Bolton v Oxford', market: 'Over 1.5',
+      odds: 1.9 }] }]);
+  for (const code of ['ABC123', 'DEF456', 'GHI789']) {
+    assert.ok(basketHtml.includes(code), code);
+  }
+});

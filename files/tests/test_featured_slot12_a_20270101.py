@@ -359,3 +359,75 @@ class FillerAliasReason(unittest.TestCase):
         html = f.render_featured12_html({"slips": [slip]})
         self.assertIn("AS Roma v Lazio", html)
         self.assertIn("ABC123", html)
+
+class ReviewRound9(unittest.TestCase):
+    LEG = ForgedRows.LEG
+    def _slip(self, patch):
+        slip = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                "status": "BOOKED", "booking_eligible": True,
+                "legs": [self.LEG], "legs_count": 1, "target_legs": 1,
+                "combined_odds": 1.7, "joint_hit_prob": .7,
+                "slip_ev": .19, "booking_code": "ABC123"}
+        slip.update(patch)
+        return slip
+    def test_numeric_keyname_filler_reason_leg_alias_refuse(self):
+        leg = {**self.LEG, "fixture": "XYZ789 v Bolton"}
+        leg2 = {**self.LEG, "x": "AB CD EF"}
+        leg3 = {**self.LEG, "sharp_record": {"a": "XYZ", "b": "789"}}
+        for patch in ({"guidance": {"a": 12, "b": 34, "c": 56}},
+                      {"guidance": {"XYZ": "789"}},
+                      {"guidance": {"XYZ789": "x"}},
+                      {"guidance": {"channel": "feel today ing lucky"}},
+                      {"guidance": {"channel": "whats value app only"}},
+                      {"guidance": {"channel": "slot today 12"}},
+                      {"guidance": {"channel": "flng luky"}},
+                      {"guidance": {"note": "XYZ today 789"}},
+                      {"shortfall_reason": "AB CD EF"},
+                      {"shortfall_reason": "12 34 56"},
+                      {"shortfall_reason": "XYZ 789"},
+                      {"shortfall_reason": "X Y Z 7 8 9"},
+                      {"shortfall_reason": "abc wonderful def"},
+                      {"shortfall_reason": "feel today ing lucky"},
+                      {"x": "AB", "y": "CD", "z": "EF"},
+                      {"legs": [leg]}, {"legs": [leg2]},
+                      {"legs": [leg3]},
+                      {"guidance": {"a": "feel", "b": "today",
+                                    "c": "ing"}}):
+            html = f.render_featured12_html(
+                {"slips": [self._slip(patch)]})
+            self.assertNotIn("ABC123", html, str(patch)[:70])
+    def test_honest_builder_and_short_clubs_keep_code(self):
+        for fixture in ("Crystal Palace v Fulham",
+                        "Al Ahli v Al Nassr", "AS Roma v Lazio",
+                        "RC Lens v OG Nice", "Torino v Napoli"):
+            slip = self._slip({})
+            slip["legs"] = [{**self.LEG, "fixture": fixture,
+                             "market": "Draw No Bet",
+                             "outcome": "Draw No Bet"}]
+            html = f.render_featured12_html({"slips": [slip]})
+            self.assertIn("ABC123", html, fixture)
+            self.assertIn(fixture, html, fixture)
+        slip = self._slip({})
+        slip["legs"] = [{**self.LEG,
+                         "oracle_pick": {"market": "Over 1.5",
+                                         "outcome": "Over 1.5",
+                                         "prob": .7},
+                         "goat_pick": {"market": "Over 1.5",
+                                       "outcome": "Over 1.5",
+                                       "prob": .69}}]
+        self.assertIn("ABC123",
+                      f.render_featured12_html({"slips": [slip]}))
+    def test_duplicate_rows_refuse_both_and_basket_codes_render(self):
+        booked = self._slip({})
+        empty = self._slip({"status": "EMPTY", "booking_code": None,
+                            "legs": []})
+        for slips in ([booked, empty], [empty, booked]):
+            html = f.render_featured12_html({"slips": slips})
+            self.assertNotIn("ABC123", html)
+        basket = self._slip({"key": "singles_basket",
+                             "name": "Singles Basket",
+                             "booking_codes": ["ABC123", "DEF456",
+                                               "GHI789"]})
+        html = f.render_featured12_html({"slips": [basket]})
+        for code in ("ABC123", "DEF456", "GHI789"):
+            self.assertIn(code, html)

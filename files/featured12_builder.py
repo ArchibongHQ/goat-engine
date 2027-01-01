@@ -11,6 +11,7 @@ import math
 import re
 import unicodedata
 from copy import deepcopy
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 try:
  import sharp_record as _sharp
@@ -89,7 +90,10 @@ def _identity_region_strings(v,depth=0,top=True,in_leg=False,
     A shared budget caps entries and characters during the
     walk, so breadth is refused before it is scanned.
     """
-    if budget is None: budget=[80000]
+    if budget is None: budget=[80000,0]
+    if len(budget)<2: budget.append(0)
+    budget[1]+=1
+    if budget[1]>3000: return ["feeling"]
     if keys is None: keys=[]
     if sequence is None: sequence=[]
     if budget[0]<0: return ["feeling"]
@@ -132,6 +136,7 @@ def _identity_region_strings(v,depth=0,top=True,in_leg=False,
     return []
 _IDENTITY_TARGETS=(("feeling",1),("whatsapp",2),("slottwelve",2),
  ("twelfthslot",2),("externaldispatch",2),("namedexception",2))
+@lru_cache(maxsize=32768)
 def _edit_within(a,b,limit):
     if abs(len(a)-len(b))>limit: return False
     prev=list(range(len(b)+1)); prev2=None
@@ -147,49 +152,6 @@ def _edit_within(a,b,limit):
         if row_min>limit: return False
         prev2,prev=prev,cur
     return prev[len(b)]<=limit
-def _forbidden_text(text):
-    """Identity claim within edit distance of a forbidden name."""
-    if not isinstance(text,str): return False
-    folded=re.sub(r"\b(fans|market|and|the|legs|leg|slip|slips|pool|channel|note|only)\b",
-                  " ",_fold_confusables(text).lower())
-    leet={"0":"o","1":"l","3":"e","4":"a","5":"s","6":"g","7":"t",
-          "9":"g","@":"a","$":"s","!":"i","+":"t","z":"s"}
-    words=[]
-    for w in re.split(r"[^a-z0-9@$!+]+",folded):
-        if not w: continue
-        w=w.replace("ph","f").replace("vv","w")
-        w="".join(leet.get(c,c) for c in w)
-        w=re.sub(r"[^a-z]","",w)
-        if w: words.append(w)
-    slot_words=[w.replace("l","1").replace("z","2").replace("o","0")
-                .replace("s","5")
-                for w in re.split(r"[^a-z0-9]+",folded) if w]
-    for i in range(len(words)):
-        joined=""
-        for k in range(6):
-            if i+k>=len(words): break
-            joined+=words[i+k]
-            for target,limit in _IDENTITY_TARGETS:
-                if target in joined: return True
-                if abs(len(joined)-len(target))<=limit+1 \
-                        and _edit_within(joined,target,limit):
-                    return True
-        slot_joined=""
-        for k in range(6):
-            if i+k>=len(slot_words): break
-            slot_joined+=slot_words[i+k]
-            if "slot12" in slot_joined or "510t12" in slot_joined:
-                return True
-            if abs(len(slot_joined)-6)<=2 and (
-                    _edit_within(slot_joined,"slot12",1)
-                    or _edit_within(slot_joined,"510t12",1)):
-                return True
-    for i,w in enumerate(words):
-        if _edit_within(w,"feeling",2) and (
-                (i+1<len(words) and _edit_within(words[i+1],"lucky",1))
-                or (i>0 and _edit_within(words[i-1],"lucky",1))):
-            return True
-    return False
 _FRAGMENT_HONEST={"pool","at","live","left","legs","only","three",
  "today","never","below","joint","floor","odds","value","strict",
  "lawful","padded","target","rebind","source","within","before",
@@ -220,6 +182,300 @@ def _fragment_pair(text):
                     "drawno","homeor","ordraw","alahli","ahlial"):
                 return True
     return False
+_FORBIDDEN_CACHE={}
+def _forbidden_text(text):
+    if isinstance(text,str) and text in _FORBIDDEN_CACHE:
+        return _FORBIDDEN_CACHE[text]
+    result=_forbidden_text_inner(text)
+    if isinstance(text,str) and len(text)<=20000:
+        if len(_FORBIDDEN_CACHE)>4096: _FORBIDDEN_CACHE.clear()
+        _FORBIDDEN_CACHE[text]=result
+    return result
+def _forbidden_text_inner(text):
+    """Identity claim within edit distance of a forbidden name.
+
+    Subsequence joins mean an ordinary word between fragments
+    does not break the claim: feel today ing lucky refuses.
+    """
+    if not isinstance(text,str): return False
+    if len(text)>20000: return True
+    folded=_fold_confusables(text).lower()
+    leet={"0":"o","1":"l","3":"e","4":"a","5":"s","6":"g","7":"t",
+          "9":"g","@":"a","$":"s","!":"i","+":"t","z":"s"}
+    words=[]
+    for w in re.split(r"[^a-z0-9@$!+]+",folded):
+        if not w: continue
+        w=w.replace("ph","f").replace("vv","w")
+        w="".join(leet.get(c,c) for c in w)
+        w=re.sub(r"[^a-z]","",w)
+        if w: words.append(w)
+    if len(words)>4000: return True
+    slot_words=[w.replace("l","1").replace("z","2").replace("o","0")
+                .replace("s","5")
+                for w in re.split(r"[^a-z0-9]+",folded) if w]
+    def hit(joined):
+        return any(target in joined or (
+            abs(len(joined)-len(target))<=limit+1
+            and (joined[0]==target[0] or joined[-1]==target[-1])
+            and _edit_within(joined,target,limit))
+            for target,limit in _IDENTITY_TARGETS)
+    def prefix_close(joined):
+        limit=3 if len(joined)>=6 else 2
+        return any(joined in target or _edit_within(
+            joined,target[:len(joined)],limit)
+            for target,_ in _IDENTITY_TARGETS)
+    for i,word in enumerate(words):
+        if len(word)>10: continue
+        if word[0] not in "fwsten" and not any(
+                _edit_within(word,target,limit+1)
+                or _edit_within(word,target[:len(word)],2)
+                or _edit_within(word,target[:len(word)+1],2)
+                for target,limit in _IDENTITY_TARGETS) \
+                and not _edit_within(word,"slot",1) \
+                and not _edit_within(word,"twelve",2):
+            continue
+        stack=[(i,"")]
+        while stack:
+            j,joined=stack.pop()
+            if j>=len(words) or j>i+7: continue
+            nxt=joined+words[j]
+            if len(nxt)>18: continue
+            if hit(nxt): return True
+            stack.append((j+1,joined))
+            if prefix_close(nxt): stack.append((j+1,nxt))
+        stack=[(i,"")]
+        while stack:
+            j,joined=stack.pop()
+            if j>=len(slot_words) or j>i+7: continue
+            nxt=joined+slot_words[j]
+            if len(nxt)>8: continue
+            if "slot12" in nxt or "510t12" in nxt or (
+                    abs(len(nxt)-6)<=2 and (
+                    _edit_within(nxt,"slot12",1)
+                    or _edit_within(nxt,"510t12",1))):
+                return True
+            stack.append((j+1,joined))
+            if nxt in "slot12" or nxt in "510t12" or _edit_within(
+                    nxt,"slot12"[:len(nxt)],2):
+                stack.append((j+1,nxt))
+    def subsequence(small,big):
+        k=0
+        for c in big:
+            if k<len(small) and c==small[k]: k+=1
+        return k>=len(small)
+    for i,word in enumerate(words):
+        if not (_edit_within(word,"feeling",2) or (
+                len(word)>=4 and subsequence(word,"feeling"))):
+            continue
+        for j in range(max(0,i-3),min(len(words),i+4)):
+            if j!=i and _edit_within(words[j],"lucky",1):
+                return True
+    return False
+_HONEST_SIX={"bolton","oxford","fulham","palace","united","madrid",
+ "celtic","wolves","forest","hearts","galaxy","munich","market",
+ "closed","before","single","double","chance","steady","basket",
+ "lawful","strict","filled","target","source","within","padded",
+ "rebind","county","albion","dundee","mirren","pinnacle","sharp",
+ "oracle","arbiter","guidance","booking","script","supported",
+ "identity","completeness","strength","fotmob","totals","league",
+ "senior","junior","signed","halves","winner","reason","family",
+ "final","other","active","weakly","result","second","exceed",
+ "demand","supply","rushes"}
+_FRAGMENT_WORDS=(_FRAGMENT_HONEST-{"as","rc","og","fc","ac","sv",
+ "cd","us","az","st","ain"})|{"no","bet","yes","btts","final",
+ "signed","league","senior","other","active","weakly","result",
+ "second","alert"}
+_CLUB_ABBREV={"as","rc","og","fc","ac","sv","cd","us","az","st",
+ "ain","al"}
+_HONEST_JOINS={"drawno","homeor","ordraw","alahli","ahlial",
+ "betbet","drawal","noahli","asroma","rclens","ognice","aldraw",
+ "ahlino","alert1"}
+def _is_title_word(w):
+    return bool(re.fullmatch(r"[A-Z][a-z]+",w))
+def _code_tokens(text):
+    return [w for w in re.split(r"[^A-Za-z0-9]+",str(text)) if w]
+def _split_code_in(toks,unknown,title_exempt,pair_only=False):
+    """Split alias code among fragments, filler word or not."""
+    for i in range(len(toks)):
+        stack=[(i,"",0,False)]
+        while stack:
+            j,joined,count,exempt=stack.pop()
+            if j>=len(toks) or j>i+7: continue
+            stack.append((j+1,joined,count,exempt))
+            frag=toks[j]
+            if len(frag)>5 or len(joined)+len(frag)>6: continue
+            nxt=joined+frag
+            nxt_exempt=exempt or (not unknown and (
+                (title_exempt and ((len(frag)>=4
+                    and _is_title_word(frag))
+                    or frag.lower() in _CLUB_ABBREV))
+                or frag.lower() in _FRAGMENT_WORDS))
+            if len(nxt)==6 and count>=1 \
+                    and (not pair_only or count==1) \
+                    and nxt.lower() not in _HONEST_SIX \
+                    and nxt.lower() not in _HONEST_JOINS \
+                    and not nxt_exempt:
+                return True
+            if len(nxt)<6:
+                stack.append((j+1,nxt,count+1,nxt_exempt))
+    return False
+def _whole_code_in(toks,unknown,title_exempt):
+    return any(len(tok)==6 and tok.lower() not in _HONEST_SIX
+               and (unknown or not title_exempt
+                    or any(c.isdigit() for c in tok)
+                    or not _is_title_word(tok)) for tok in toks)
+_TOP_KNOWN={"key","category","name","status","type","section",
+ "slot","source_key","sourceKey","row_id","rowId","legs",
+ "legs_count","legsCount","target_legs","targetLegs",
+ "combined_odds","combinedOdds","joint_hit_prob","jointHitProb",
+ "slip_ev","slipEv","booking_code","booking_codes","bookingCode",
+ "bookingCodes","code","loadUrl","load_url","loadURL","url","link",
+ "href","booking_link","sportybet_link","sportyBetLink",
+ "sportybetLink","shareCode","share_code","share_url",
+ "booking_url","booking_eligible","guidance","shortfall_reason",
+ "shortfallReason","shortfall","id","slug","source","channel",
+ "product","origin","title","kind","delivery","label",
+ "presentation_html"}
+_LEG_KNOWN={"event_id","eventId","fixture","home","away","league",
+ "kickoff_iso","kickoff_wat","kickoff","level","family",
+ "market_family","market","outcome","selection","specifier",
+ "bookie_odds","odds","model_prob","confidence",
+ "confidence_calibrated","c_hat","raw_prob","p_model",
+ "p_model_pct","p_win","data_tier","thin_data","thin_flag",
+ "is_thin_data","is_main_run","is_senior","senior_eligible",
+ "audit_status","audit_verdict","evidence_verdict",
+ "league_over15_rate","combined_xg","xg_sample_matches",
+ "xg_source","engine_exact_match","oracle_prob","goat_prob",
+ "sharp_record","oracle_pick","goat_pick","arbiter_scores",
+ "arbiter_winner","arbiter_reason","is_signed_arbiter",
+ "signed_arbiter","arbiter_final","signed_final","source",
+ "is_simulated","simulated","simulated_reality",
+ "data_completeness","story_strength","exact_identity",
+ "coherence_gap","calibrated_ev","devig_prob","sharp_source",
+ "sharp_captured_at","implied_probability","implied_prob",
+ "lower_bound_ev","lb_ev","weaker_engine_prob",
+ "goat_tier_preference","story_disagreement","story_disagrees",
+ "goal_verifier","engine_selfcheck","evidence_audit",
+ "sharp_market_odds","sharp_odds","no_bet","prob","ev",
+ "_main_stamp_present","_thin_stamp_present","devig_method",
+ "devig_valid","fair_odds","historical_repetition_frequency",
+ "literal_tier","motivation_signal","narrative_summary",
+ "probability_label","sharp_reason","streak_priced_in",}
+_SHARP_KNOWN={"event_id","eventId","provider","bookmaker",
+ "captured_at","kickoff","market","specifier","active","outcomes",
+ "declared_partition","target_outcome","source","captured",
+ "sharp_source"}
+_SCORE_KNOWN={"Oracle","GOAT","oracle","goat","data","audit",
+ "coherence","ev","story","identity","prob","parts"}
+_VERIFIER_KNOWN={"evidence_audit","verdict","audit_verdict",
+ "status","action","swap_target_audit","evidence_audit_verdict",
+ "agreement","agree"}
+_GUIDANCE_KNOWN={"singles_stake_pct","accumulator_stake_pct",
+ "bonus_adjusted_ev"}
+_KNOWN_BY_CTX={"top":_TOP_KNOWN,"leg":_LEG_KNOWN,
+ "sharp":_SHARP_KNOWN,"scores":_SCORE_KNOWN,
+ "verifier":_VERIFIER_KNOWN,"guidance":_GUIDANCE_KNOWN}
+_CONTAINER_CTX={"legs":"leg","guidance":"guidance",
+ "sharp_record":"sharp","sharp_odds":"odds",
+ "sharp_market_odds":"odds","oracle_pick":"leg","goat_pick":"leg",
+ "arbiter_scores":"scores","goal_verifier":"verifier",
+ "engine_selfcheck":"verifier","evidence_audit":"verifier",
+ "swap_target_audit":"verifier","agreement":"verifier",
+ "parts":"scores","outcomes":"outcomes",
+ "declared_partition":"freeArray"}
+_LEG_FREE={"fixture","market","outcome","selection","specifier",
+ "home","away","league","target_outcome"}
+_STRICT_FREE={"family","source","audit_status","audit_verdict",
+ "evidence_verdict","provider","bookmaker","xg_source",
+ "sharp_source","level","arbiter_winner","arbiter_reason",
+ "bonus_adjusted_ev","shortfall_reason","shortfallReason",
+ "shortfall","devig_method","literal_tier","motivation_signal",
+ "narrative_summary","probability_label","sharp_reason"}
+def _classify_code_refuse(slip):
+    """Schema-aware alias scan: unknown and free text only."""
+    unknown_toks=[]; free_texts=[]; nodes=[0]; ancestors=set()
+    def walk(v,ctx,depth):
+        nodes[0]+=1
+        if nodes[0]>3000 or depth>20: return True
+        if isinstance(v,(str,int,float)) and not isinstance(v,bool):
+            if ctx=="unknown":
+                unknown_toks.extend(_code_tokens(v))
+            elif ctx=="freeArray":
+                free_texts.append((str(v),True,False))
+            return len(unknown_toks)>6000
+        if not isinstance(v,(dict,list,tuple)): return False
+        if id(v) in ancestors: return True
+        ancestors.add(id(v))
+        try:
+            if isinstance(v,(list,tuple)):
+                if len(v)>3000: return True
+                return any(walk(x,ctx,depth+1) for x in v)
+            for k,x in v.items():
+                nodes[0]+=1
+                if nodes[0]>3000: return True
+                k=str(k)
+                if ctx=="unknown":
+                    unknown_toks.extend(_code_tokens(k))
+                    if walk(x,"unknown",depth+1): return True
+                    continue
+                if ctx=="outcomes":
+                    free_texts.append((k,True,False))
+                    if walk(x,"structural",depth+1): return True
+                    continue
+                if k in _CONTAINER_CTX and isinstance(
+                        x,(dict,list,tuple)):
+                    if walk(x,_CONTAINER_CTX[k],depth+1):
+                        return True
+                    continue
+                known=_KNOWN_BY_CTX.get(ctx)
+                if known is not None and k in known:
+                    if isinstance(x,str) and k in _LEG_FREE:
+                        free_texts.append((x,True,False))
+                    elif isinstance(x,str) and k in _STRICT_FREE:
+                        free_texts.append((x,False,
+                                           k.startswith("shortfall")))
+                    elif isinstance(x,(dict,list,tuple)) and walk(
+                            x,"structural" if k in (
+                            "booking_codes","bookingCodes",
+                            "singles_stake_pct",
+                            "accumulator_stake_pct") else "unknown",
+                            depth+1):
+                        return True
+                    continue
+                unknown_toks.extend(_code_tokens(k))
+                if walk(x,"unknown",depth+1): return True
+            return False
+        finally:
+            ancestors.discard(id(v))
+    if walk(slip,"top",0): return True
+    if _whole_code_in(unknown_toks,True,False) \
+            or _split_code_in(unknown_toks,True,False):
+        return True
+    leg_toks=[]
+    for text,is_leg,is_reason in free_texts:
+        if is_reason and text.startswith(
+                "Featured slot 12 category not named yet"):
+            continue
+        if is_reason and len(text)>500: return True
+        toks=_code_tokens(text)
+        if len(toks)>200: return True
+        if _whole_code_in(toks,False,is_leg) \
+                or _split_code_in(toks,False,is_leg):
+            return True
+        if is_leg: leg_toks.extend(toks)
+    return _split_code_in(leg_toks,False,True,pair_only=True)
+def _booking_codes_refuse(slip,row_code):
+    codes=slip.get("booking_codes")
+    if codes is None: codes=slip.get("bookingCodes")
+    if codes is None: return False
+    if not isinstance(codes,(list,tuple)) or len(codes)>50:
+        return True
+    if any(not isinstance(c,str)
+           or not re.fullmatch(r"[A-Z0-9]{6}",c) for c in codes):
+        return True
+    if slip.get("key")=="singles_basket":
+        return bool(row_code and codes and row_code not in codes)
+    return any(c!=row_code for c in codes)
 def _forbidden_identity(slip,kind="feeling"):
     """True for a forbidden identity claim, any spelling or shape.
 
@@ -232,7 +488,8 @@ def _forbidden_identity(slip,kind="feeling"):
     legs=slip.get("legs")
     if isinstance(legs,list) and len(legs)>50: return True
     for k,v in slip.items():
-        if k not in ("legs","booking_codes","guidance") \
+        if k not in ("legs","booking_codes","bookingCodes",
+                     "guidance") \
                 and isinstance(v,(dict,list,tuple)): return True
     if isinstance(legs,list):
         for leg in legs:
@@ -253,31 +510,25 @@ def _forbidden_identity(slip,kind="feeling"):
                 for f in ("fixture","market","outcome","specifier",
                           "selection")) for leg in legs):
             return True
-        if _forbidden_text(leg_text) or _fragment_pair(leg_text):
+        if _forbidden_text(leg_text):
             return True
     reason_text=slip.get("shortfall_reason") or slip.get("shortfallReason")
-    if slip.get("key")!="slot12_pending_category" \
-            and isinstance(reason_text,str) and (
-            _forbidden_text(reason_text)
-            or _fragment_pair(reason_text)
-            or any(tok.lower() not in (
-                "market","closed","before","single","double","chance",
-                "steady","basket","lawful","strict","filled","target",
-                "source","within","padded","rebind","county","albion",
-                "dundee","mirren","bolton","oxford","fulham","palace",
-                "united","madrid","celtic","wolves","forest","hearts",
-                "galaxy","munich","booking")
-                for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",
-                                      reason_text))):
+    if isinstance(reason_text,str) and (len(reason_text)>500
+            or (slip.get("key")!="slot12_pending_category"
+                and _forbidden_text(reason_text))):
         return True
     row_code=slip.get("booking_code") or slip.get("code")
     for k in ("link","href","url","loadUrl","load_url","shareCode",
               "share_code","sportybet_link"):
         v=slip.get(k)
         if isinstance(v,str):
-            for tok in re.findall(r"\b[A-Z0-9]{6}\b",v):
-                if tok!=row_code: return True
-    keys=[]; budget=[80000]; sequence=[]
+            for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",v):
+                if tok.upper()!=str(row_code or "").upper() \
+                        and tok.lower() not in _HONEST_SIX \
+                        and (any(c.isdigit() for c in tok)
+                             or not _is_title_word(tok)):
+                    return True
+    keys=[]; budget=[80000,0]; sequence=[]
     values=_identity_region_strings(slip,budget=budget,keys=keys,
                                      sequence=sequence)
     joined=" ".join(values)
@@ -286,58 +537,9 @@ def _forbidden_identity(slip,kind="feeling"):
     if re.search(r"%[0-9a-f]{2}",joined+joined_keys,re.I): return True
     if any(ord(c)>127 for c in _fold_confusables(joined+joined_keys)):
         return True
-    code_scan=list(values)
-    if slip.get("key")=="singles_basket" \
-            and isinstance(slip.get("booking_codes"),list):
-        basket={str(c) for c in slip["booking_codes"]}
-        code_scan=[v for v in code_scan if v not in basket]
-    honest_six={"bolton","oxford","fulham","palace","united","madrid",
-     "celtic","wolves","forest","hearts","galaxy","munich","market",
-     "closed","before","single","double","chance","steady","basket",
-     "lawful","strict","filled","target","source","within","padded",
-     "rebind","county","albion","dundee","mirren","pinnacle","sharp",
-     "oracle","arbiter","guidance","booking","script","supported",
-     "identity","completeness","strength","fotmob","totals"}
-    for value in code_scan:
-        for tok in re.findall(r"\b[A-Za-z0-9]{6}\b",value):
-            if tok.upper()!=str(row_code or "").upper() \
-                    and tok.lower() not in honest_six:
-                return True
-    split_scan=[]
-    def collect_split(v,depth=0):
-        if depth>20 or len(split_scan)>500: return
-        if isinstance(v,str): split_scan.append(v); return
-        if isinstance(v,(int,float)) and not isinstance(v,bool):
-            split_scan.append(str(v)); return
-        if isinstance(v,(list,tuple)):
-            for x in v: collect_split(x,depth+1)
-        elif isinstance(v,dict):
-            for x in v.values(): collect_split(x,depth+1)
-    collect_split(slip.get("guidance"))
-    if slip.get("key")!="singles_basket":
-        collect_split(slip.get("booking_codes"))
-    for k,v in slip.items():
-        if re.search(r"link|code|url|share|promo|voucher|reference|booking|note|info|token|extra|backup|details",
-                     str(k),re.I):
-            collect_split(v)
-    code_toks=[w for w in re.split(r"[^a-z0-9]+",
-               " ".join(split_scan).lower()) if w and w not in
-               ("pool","channel","note","fans","market","and","the",
-                "legs","leg","slip","slips")]
-    for i in range(len(code_toks)):
-        joined_tok=""
-        for k in range(i,len(code_toks)):
-            joined_tok+=code_toks[k]
-            if len(joined_tok)==6 and k>i \
-                    and any(c.isalpha() for c in joined_tok) \
-                    and joined_tok.upper()!=str(row_code or "").upper() \
-                    and joined_tok not in honest_six \
-                    and joined_tok not in (
-                        "drawno","homeor","ordraw","alahli","ahlial",
-                        "betbet","drawal","noahli","asroma","rclens",
-                        "ognice","aldraw","ahlino","alert1"):
-                return True
-            if len(joined_tok)>6: break
+    if _booking_codes_refuse(slip,row_code) \
+            or _classify_code_refuse(slip):
+        return True
     return (_forbidden_text(joined) or _forbidden_text(joined_keys)
             or _forbidden_text(" ".join(sequence)))
 
@@ -358,7 +560,10 @@ def _identity_values(slip):
       ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin","title","kind","delivery","label")]
 
 def _row_strings(v,depth=0,budget=None,seen=None):
-    if budget is None: budget=[80000]
+    if budget is None: budget=[80000,0]
+    if len(budget)<2: budget.append(0)
+    budget[1]+=1
+    if budget[1]>3000: return ["feeling"]
     if seen is None: seen=set()
     if depth>20 or budget[0]<0: return ["feeling_lucky"]
     if isinstance(v,str):
@@ -444,7 +649,7 @@ def _strip_code_link(slip):
                 slip[field]=None
     return slip
 
-def _code_shaped_text(v):
+def _code_shaped_text(v,reason=False,leg=False):
     if isinstance(v,str) and re.fullmatch(r"(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?",v.strip()):
         return False
     if isinstance(v,str) and v.strip() in (
@@ -460,9 +665,16 @@ def _code_shaped_text(v):
         return True
     if re.search(r"%[0-9a-f]{2}|\b[a-z0-9]+\s+\.\s*[a-z]{2,}\b",t,re.I):
         return True
-    if _fragment_pair(v):
+    _toks=[w for w in _code_tokens(v)
+           if w.lower() not in ("v","vs")]
+    if _whole_code_in(_toks,False,leg) \
+            or _split_code_in(_toks,False,leg):
         return True
-    for tok in re.findall(r"\b[A-Za-z]{6}\b",v):
+    if any(len(w)>=6 and ((any(c.isdigit() for c in w)
+            and not _is_title_word(w))
+            or w==w.upper()) for w in _toks):
+        return True
+    for tok in re.findall(r"\b[A-Za-z]{6}\b",v) if not leg else []:
         if tok.lower() not in ("market","closed","before","booking",
                        "lawful","strict","filled","target","source",
                        "within","padded","rebind","county","albion",
@@ -475,16 +687,6 @@ def _code_shaped_text(v):
                        "Within","Padded","Rebind","County","Albion",
                        "Dundee","Mirren"):
             return True
-    ftoks=[w for w in re.split(r"[^a-z0-9]+",t.lower()) if w and w not in
-           ("fans","market","and","the","legs","leg","slip","slips","v","vs")]
-    for i in range(len(ftoks)):
-        joined=""
-        for j in range(i,len(ftoks)):
-            joined+=ftoks[j]
-            if len(joined)==6 and j>i and joined not in (
-                    "drawno","homeor","ordraw","alahli","ahlial","betbet","drawal","noahli","asroma","rclens","ognice","aldraw","ahlino","alert1"):
-                return True
-            if len(joined)>6: break
     if re.search(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])",t):
         # Six character token with a digit, or beside code wording.
         for tok in re.findall(r"[A-Za-z0-9]{6}",t):
@@ -515,14 +717,6 @@ def _code_shaped_text(v):
     if sum(c.isupper() or c.isdigit() for c in t)>=6 and \
             re.search(r"[A-Z0-9]{2,}",t) and len(re.sub(r"[^A-Za-z0-9]","",t))<=12:
         return True
-    toks=[x for x in re.split(r"[^A-Za-z0-9]+",t) if x and x.lower() not in ("v","vs")]
-    for i in range(len(toks)):
-        total=0; joined=""
-        for j in range(i,len(toks)):
-            total+=len(toks[j]); joined+=toks[j]
-            if total==6 and j>i and joined.lower() not in (
-                    "drawno","homeor","ordraw","alahli","ahlial","betbet","drawal","noahli","asroma","rclens","ognice","aldraw","ahlino","alert1"): return True
-            if total>6: break
     return False
 
 def _refuse_row(slip,reason):
@@ -1033,11 +1227,28 @@ def rebind_featured(slip,live,now=None):
 def _esc(v):
     return html.escape("" if v is None else str(v))
 
+def _duplicate_disagree_keys(slips):
+    """Keys whose duplicate rows disagree; identical dedupe."""
+    first={}; dup=set()
+    for slip in slips or []:
+        if not isinstance(slip,dict): continue
+        key=slip.get("key")
+        if key not in SLOT: continue
+        if key in first:
+            try:
+                identical=first[key]==slip
+            except Exception:
+                identical=False
+            if not identical: dup.add(key)
+        else:
+            first[key]=slip
+    return dup
+
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped."""
     slips=(board or {}).get("slips") or []
     out=['<section class="featured12"><h2>Featured 12</h2>']
-    seen_keys=set()
+    seen_keys=set(); dup_keys=_duplicate_disagree_keys(slips)
     for slip in slips:
         if isinstance(slip,dict) and slip.get("key") in SLOT:
             if slip["key"] in seen_keys: continue
@@ -1046,7 +1257,10 @@ def render_featured12_html(board):
                 or _identity_conflict(slip):
             # Hard render refusal: allowlist only, omitted entirely.
             continue
-        if _is_named_exception_row(slip):
+        if slip.get("key") in dup_keys:
+            slip=_refuse_row(dict(slip),
+              "duplicate featured row, refused")
+        elif _is_named_exception_row(slip):
             slip=_refuse_row(dict(slip),
               "Featured slot 12 category not named yet; named exception row, never padded")
         title=SPEC[slip["key"]][1]
@@ -1056,7 +1270,7 @@ def render_featured12_html(board):
         out.append('<p>Status %s | legs %s | combined %s | joint %s | slip EV %s</p>'%(
           _esc(slip.get("status") if slip.get("status") in ("BOOKED","SHORT_SHIPPED","EMPTY","UNAVAILABLE","NAMED_EXCEPTION") else "EMPTY"),_f(slip.get("legs_count")) or 0,
           _esc(_f(slip.get("combined_odds"))),_esc(_f(slip.get("joint_hit_prob"))),_esc(_f(slip.get("slip_ev")))))
-        if slip.get("shortfall_reason") and not _forbidden_text(str(slip["shortfall_reason"])) and not _code_shaped_text(str(slip["shortfall_reason"])):
+        if slip.get("shortfall_reason") and not _forbidden_text(str(slip["shortfall_reason"])) and not _code_shaped_text(str(slip["shortfall_reason"]),reason=True):
             out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
         if slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
@@ -1064,6 +1278,14 @@ def render_featured12_html(board):
             out.append('<p>Code %s</p>'%_esc(code))
             link="https://www.sportybet.com/ng/?shareCode="+code
             out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(link,quote=True))
+            if slip.get("key")=="singles_basket":
+                for extra in slip.get("booking_codes") or []:
+                    if isinstance(extra,str) and extra!=code \
+                            and re.fullmatch(r"[A-Z0-9]{6}",extra):
+                        out.append('<p>Code %s</p>'%_esc(extra))
+                        extra_link=("https://www.sportybet.com/ng/"
+                                    "?shareCode="+extra)
+                        out.append('<p><a href="%s" rel="noopener noreferrer">SportyBet slip</a></p>'%html.escape(extra_link,quote=True))
         out.append('<table><thead><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Devig</th><th>Model</th><th>EV</th><th>Sharp source</th><th>Sharp captured</th></tr></thead><tbody>')
         legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
         for leg in [x for x in legs if isinstance(x,dict)] if slip.get("status") in ("BOOKED","SHORT_SHIPPED") else []:
@@ -1071,25 +1293,14 @@ def render_featured12_html(board):
             _exempt_mk=bool(re.fullmatch(r"(1st Half |2nd Half |Both Halves |Team Totals? )?(Over|Under) [0-9]+\.[0-9]( Yes| No)?",_mk.strip())) or _mk.strip() in ("Draw No Bet","Home or Draw")
             _oc=str(leg.get("outcome") or "")
             _exempt_oc=_oc.strip() in ("Draw No Bet","Home or Draw","Draw or Away") or bool(re.fullmatch(r"(Over|Under) [0-9]+\.[0-9]( Yes| No)?",_oc.strip()))
-            _leg_toks=[w for w in re.split(r"[^a-z0-9]+",_fold_confusables(
-                _fx+" "+("" if _exempt_mk else _mk)+" "+("" if _exempt_oc else _oc)).lower()) if w and w not in ("v","vs")]
-            _honest={"over","under","yes","draw","home","away","both",
-              "halves","team","totals","double","chance","winner","match",
-              "goals","score","clean","sheet","half","first","second",
-              "result","handicap","corners","cards"}
-            _leg_shaped=False
-            for _i in range(len(_leg_toks)):
-                _joined=""
-                for _j in range(_i,len(_leg_toks)):
-                    _joined+=_leg_toks[_j]
-                    if len(_joined)==6 and _j>_i and not any(
-                            w in _honest for w in _leg_toks[_i:_j+1]) \
-                            and _joined not in ("drawno","homeor","ordraw","alahli","ahlial","betbet","drawal","noahli","asroma","rclens","ognice","aldraw","ahlino","alert1"):
-                        _leg_shaped=True
-                    if len(_joined)>6: break
+            _leg_toks=[w for w in _code_tokens(
+                _fx+" "+("" if _exempt_mk else _mk)+" "
+                +("" if _exempt_oc else _oc))
+                if w.lower() not in ("v","vs")]
+            _leg_shaped=_split_code_in(_leg_toks,False,True)
             out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'%(
-              _esc(_fx if not _leg_shaped and not _code_shaped_text(_fx) else ""),
-              _esc(_mk if not _leg_shaped and not _code_shaped_text(_mk) else ""),
+              _esc(_fx if not _leg_shaped and not _code_shaped_text(_fx,leg=True) else ""),
+              _esc(_mk if not _leg_shaped and not _code_shaped_text(_mk,leg=True) else ""),
               _esc(_f(leg.get("bookie_odds"))),_esc(_f(leg.get("devig_prob"))),
               _esc(_f(leg.get("model_prob"))),_esc(_f(leg.get("calibrated_ev"))),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at") if not _code_shaped_text(str(leg.get("sharp_captured_at") or "")) else "")))
         out.append('</tbody></table></article>')
@@ -1102,6 +1313,7 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     seen_keys=set()
+    dup_keys=_duplicate_disagree_keys(result.get("slips") or [])
     for slip in result.get("slips") or []:
         if not isinstance(slip,dict):
             continue
@@ -1110,6 +1322,9 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
                 _refuse_row(slip,"duplicate featured row, first row wins")
                 continue
             seen_keys.add(slip["key"])
+        if slip.get("key") in dup_keys:
+            _refuse_row(slip,"duplicate featured row, refused")
+            continue
         if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):
             # Hard mint and link refusal, zero booking calls.
             _refuse_row(slip,

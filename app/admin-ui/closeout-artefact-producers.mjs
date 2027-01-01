@@ -44,10 +44,23 @@ const foldConfusables = (v) => typeof v === 'string'
       (c) => CONFUSABLES[c] ?? c)
     .replace(/[\u200b-\u200d\u2060\ufeff\u180e\u00ad]/g, '')
   : v;
+const editWithinCache = new Map();
+const editWithin = (a, b, limit) => {
+  const key = a + '|' + b + '|' + limit;
+  if (editWithinCache.has(key)) {
+    return editWithinCache.get(key);
+  }
+  const result = editWithinRaw(a, b, limit);
+  if (editWithinCache.size > 32768) {
+    editWithinCache.clear();
+  }
+  editWithinCache.set(key, result);
+  return result;
+};
 const IDENTITY_TARGETS = [['feeling', 1], ['whatsapp', 2],
   ['slottwelve', 2], ['twelfthslot', 2], ['externaldispatch', 2],
   ['namedexception', 2]];
-const editWithin = (a, b, limit) => {
+const editWithinRaw = (a, b, limit) => {
   if (Math.abs(a.length - b.length) > limit) return false;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   let prev2 = null;
@@ -67,49 +80,6 @@ const editWithin = (a, b, limit) => {
     prev2 = prev; prev = cur;
   }
   return prev[b.length] <= limit;
-};
-const forbiddenText = (text) => {
-  if (typeof text !== 'string') return false;
-  const folded = foldConfusables(text).toLowerCase()
-    .replace(/\b(fans|market|and|the|legs|leg|slip|slips|pool|channel|note|only)\b/g, ' ');
-  const leet = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 6: 'g',
-    7: 't', 9: 'g', '@': 'a', $: 's', '!': 'i', '+': 't', z: 's' };
-  const words = folded.split(/[^a-z0-9@$!+]+/).filter(Boolean)
-    .map((w) => w.replace(/ph/g, 'f').replace(/vv/g, 'w')
-      .split('').map((c) => leet[c] || c).join('')
-      .replace(/[^a-z]/g, ''))
-    .filter(Boolean);
-  const slotWords = folded.split(/[^a-z0-9]+/).filter(Boolean)
-    .map((w) => w.replace(/l/g, '1').replace(/z/g, '2')
-      .replace(/o/g, '0').replace(/s/g, '5'));
-  for (let i = 0; i < words.length; i++) {
-    let joined = '';
-    for (let k = 0; k < 6 && i + k < words.length; k++) {
-      joined += words[i + k];
-      for (const [target, limit] of IDENTITY_TARGETS) {
-        if (joined.includes(target)) return true;
-        if (Math.abs(joined.length - target.length) <= limit + 1
-          && editWithin(joined, target, limit)) return true;
-      }
-    }
-    let slotJoined = '';
-    for (let k = 0; k < 6 && i + k < slotWords.length; k++) {
-      slotJoined += slotWords[i + k];
-      if (slotJoined.includes('slot12')
-        || slotJoined.includes('510t12')) return true;
-      if (Math.abs(slotJoined.length - 6) <= 2
-        && (editWithin(slotJoined, 'slot12', 1)
-          || editWithin(slotJoined, '510t12', 1))) return true;
-    }
-  }
-  for (let i = 0; i < words.length; i++) {
-    if (editWithin(words[i], 'feeling', 2)
-      && ((words[i + 1] && editWithin(words[i + 1], 'lucky', 1))
-        || (words[i - 1] && editWithin(words[i - 1], 'lucky', 1)))) {
-      return true;
-    }
-  }
-  return false;
 };
 const FRAGMENT_HONEST = new Set(['pool', 'at', 'live', 'left', 'legs',
   'only', 'three', 'today', 'never', 'below', 'joint', 'floor', 'odds',
@@ -140,12 +110,322 @@ const fragmentPair = (text) => {
   }
   return false;
 };
+// Identity matching by subsequence: an ordinary word between
+// fragments does not break the join, so feel today ing lucky and
+// whats value app still refuse. Words are capped before scanning.
+const forbiddenText = (text) => {
+  if (typeof text !== 'string') return false;
+  if (text.length > 20000) return true;
+  const folded = foldConfusables(text).toLowerCase();
+  const leet = { 0: 'o', 1: 'l', 3: 'e', 4: 'a', 5: 's', 6: 'g',
+    7: 't', 9: 'g', '@': 'a', $: 's', '!': 'i', '+': 't', z: 's' };
+  const words = folded.split(/[^a-z0-9@$!+]+/).filter(Boolean)
+    .map((w) => w.replace(/ph/g, 'f').replace(/vv/g, 'w')
+      .split('').map((c) => leet[c] || c).join('')
+      .replace(/[^a-z]/g, ''))
+    .filter(Boolean);
+  if (words.length > 4000) return true;
+  const slotWords = folded.split(/[^a-z0-9]+/).filter(Boolean)
+    .map((w) => w.replace(/l/g, '1').replace(/z/g, '2')
+      .replace(/o/g, '0').replace(/s/g, '5'));
+  const targets = IDENTITY_TARGETS;
+  const hit = (joined) => targets.some(([target, limit]) =>
+    joined.includes(target)
+    || (Math.abs(joined.length - target.length) <= limit + 1
+      && (joined[0] === target[0]
+        || joined[joined.length - 1] === target[target.length - 1])
+      && editWithin(joined, target, limit)));
+  const prefixClose = (joined) => targets.some(([target]) =>
+    target.includes(joined)
+    || editWithin(joined, target.slice(0, joined.length),
+      joined.length >= 6 ? 3 : 2));
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].length > 10) continue;
+    if (!'fwsten'.includes(words[i][0])
+      && !targets.some(([target, limit]) =>
+        editWithin(words[i], target, limit + 1)
+        || editWithin(words[i], target.slice(0, words[i].length), 2)
+        || editWithin(words[i], target.slice(0, words[i].length + 1), 2))
+      && editWithin(words[i], 'slot', 1) === false
+      && editWithin(words[i], 'twelve', 2) === false) {
+      continue;
+    }
+    const stack = [[i, '', 0]];
+    while (stack.length) {
+      const [j, joined, count] = stack.pop();
+      if (j >= words.length || j > i + 7) continue;
+      const next = joined + words[j];
+      if (next.length > 18) continue;
+      if (hit(next)) return true;
+      stack.push([j + 1, joined, count]);
+      if (prefixClose(next)) stack.push([j + 1, next, count + 1]);
+    }
+    const slotStack = [[i, '']];
+    while (slotStack.length) {
+      const [j, joined] = slotStack.pop();
+      if (j >= slotWords.length || j > i + 7) continue;
+      const next = joined + slotWords[j];
+      if (next.length > 8) continue;
+      if (next.includes('slot12') || next.includes('510t12')
+        || (Math.abs(next.length - 6) <= 2
+          && (editWithin(next, 'slot12', 1)
+            || editWithin(next, '510t12', 1)))) return true;
+      slotStack.push([j + 1, joined]);
+      if ('slot12'.includes(next) || '510t12'.includes(next)
+        || editWithin(next, 'slot12'.slice(0, next.length), 2)) {
+        slotStack.push([j + 1, next]);
+      }
+    }
+  }
+  const isSubsequence = (small, big) => {
+    let k = 0;
+    for (const c of big) if (c === small[k]) k++;
+    return k >= small.length;
+  };
+  for (let i = 0; i < words.length; i++) {
+    const feelingLike = editWithin(words[i], 'feeling', 2)
+      || (words[i].length >= 4 && isSubsequence(words[i], 'feeling'));
+    if (!feelingLike) continue;
+    for (let j = Math.max(0, i - 3); j <= i + 3; j++) {
+      if (j !== i && words[j] && editWithin(words[j], 'lucky', 1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+// Alias code scan, schema aware. Known structural fields carry
+// honest vocabulary and timestamps, so they are identity scanned
+// only. Unknown fields and free text are code scanned whole and
+// split, with an ordinary filler word between fragments unable
+// to break the join. Leg free text exempts titlecase club and
+// market words; reason and unknown fields do not.
+const HONEST_SIX = new Set(['bolton', 'oxford', 'fulham', 'palace',
+  'united', 'madrid', 'celtic', 'wolves', 'forest', 'hearts',
+  'galaxy', 'munich', 'market', 'closed', 'before', 'single',
+  'double', 'chance', 'steady', 'basket', 'lawful', 'strict',
+  'filled', 'target', 'source', 'within', 'padded', 'rebind',
+  'county', 'albion', 'dundee', 'mirren', 'pinnacle', 'sharp',
+  'oracle', 'arbiter', 'guidance', 'booking', 'script', 'supported',
+  'identity', 'completeness', 'strength', 'fotmob', 'totals',
+  'league', 'senior', 'junior', 'signed', 'halves', 'winner',
+  'reason', 'family', 'final', 'other', 'active', 'weakly',
+  'result', 'second', 'exceed', 'demand', 'supply', 'rushes']);
+const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
+  (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
+    'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
+  'yes', 'btts', 'final', 'signed', 'league', 'senior', 'other',
+  'active', 'weakly', 'result', 'second', 'alert']));
+const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',
+  'sv', 'cd', 'us', 'az', 'st', 'ain', 'al']);
+const HONEST_JOINS = new Set(['drawno', 'homeor', 'ordraw', 'alahli',
+  'ahlial', 'betbet', 'drawal', 'noahli', 'asroma', 'rclens',
+  'ognice', 'aldraw', 'ahlino', 'alert1']);
+const isTitleWord = (w) => /^[A-Z][a-z]+$/.test(w);
+const codeTokens = (text) => String(text).split(/[^A-Za-z0-9]+/)
+  .filter(Boolean);
+const splitCodeIn = (toks, rowCode, unknown, titleExempt,
+  pairOnly = false) => {
+  const row = String(rowCode || '').toUpperCase();
+  for (let i = 0; i < toks.length; i++) {
+    const stack = [[i, '', 0, false]];
+    while (stack.length) {
+      const [j, joined, count, exempt] = stack.pop();
+      if (j >= toks.length || j > i + 7) continue;
+      stack.push([j + 1, joined, count, exempt]);
+      const frag = toks[j];
+      if (frag.length > 5 || joined.length + frag.length > 6) {
+        continue;
+      }
+      const next = joined + frag;
+      const nextExempt = exempt || (!unknown
+        && ((titleExempt && ((frag.length >= 4 && isTitleWord(frag))
+            || CLUB_ABBREV.has(frag.toLowerCase())))
+          || FRAGMENT_WORDS.has(frag.toLowerCase())));
+      if (next.length === 6 && count >= 1
+        && (!pairOnly || count === 1)
+        && !HONEST_SIX.has(next.toLowerCase())
+        && !HONEST_JOINS.has(next.toLowerCase())
+        && !nextExempt) return true;
+      if (next.length < 6) {
+        stack.push([j + 1, next, count + 1, nextExempt]);
+      }
+    }
+  }
+  return false;
+};
+const wholeCodeIn = (toks, rowCode, unknown, titleExempt) => {
+  const row = String(rowCode || '').toUpperCase();
+  return toks.some((tok) => tok.length === 6
+    && !HONEST_SIX.has(tok.toLowerCase())
+    && (unknown || !titleExempt || /\d/.test(tok)
+      || !isTitleWord(tok)));
+};
+const TOP_KNOWN = new Set(['key', 'category', 'name', 'status',
+  'type', 'section', 'slot', 'source_key', 'sourceKey', 'row_id',
+  'rowId', 'legs', 'legs_count', 'legsCount', 'target_legs',
+  'targetLegs', 'combined_odds', 'combinedOdds', 'joint_hit_prob',
+  'jointHitProb', 'slip_ev', 'slipEv', 'booking_code',
+  'booking_codes', 'bookingCode', 'bookingCodes', 'code', 'loadUrl',
+  'load_url', 'loadURL', 'url', 'link', 'href', 'booking_link',
+  'sportybet_link', 'sportyBetLink', 'sportybetLink', 'shareCode',
+  'share_code', 'share_url', 'booking_url', 'booking_eligible',
+  'guidance', 'shortfall_reason', 'shortfallReason', 'shortfall',
+  'id', 'slug', 'source', 'channel', 'product', 'origin', 'title',
+  'kind', 'delivery', 'label', 'presentation_html']);
+const LEG_KNOWN = new Set(['event_id', 'eventId', 'fixture', 'home',
+  'away', 'league', 'kickoff_iso', 'kickoff_wat', 'kickoff', 'level',
+  'family', 'market_family', 'market', 'outcome', 'selection',
+  'specifier', 'bookie_odds', 'odds', 'model_prob', 'confidence',
+  'confidence_calibrated', 'c_hat', 'raw_prob', 'p_model',
+  'p_model_pct', 'p_win', 'data_tier', 'thin_data', 'thin_flag',
+  'is_thin_data', 'is_main_run', 'is_senior', 'senior_eligible',
+  'audit_status', 'audit_verdict', 'evidence_verdict',
+  'league_over15_rate', 'combined_xg', 'xg_sample_matches',
+  'xg_source', 'engine_exact_match', 'oracle_prob', 'goat_prob',
+  'sharp_record', 'oracle_pick', 'goat_pick', 'arbiter_scores',
+  'arbiter_winner', 'arbiter_reason', 'is_signed_arbiter',
+  'signed_arbiter', 'arbiter_final', 'signed_final', 'source',
+  'is_simulated', 'simulated', 'simulated_reality',
+  'data_completeness', 'story_strength', 'exact_identity',
+  'coherence_gap', 'calibrated_ev', 'devig_prob', 'sharp_source',
+  'sharp_captured_at', 'implied_probability', 'implied_prob',
+  'lower_bound_ev', 'lb_ev', 'weaker_engine_prob',
+  'goat_tier_preference', 'story_disagreement', 'story_disagrees',
+  'goal_verifier', 'engine_selfcheck', 'evidence_audit',
+  'sharp_market_odds', 'sharp_odds', 'no_bet', 'prob', 'ev',
+  '_main_stamp_present', '_thin_stamp_present', 'devig_method',
+  'devig_valid', 'fair_odds', 'historical_repetition_frequency',
+  'literal_tier', 'motivation_signal', 'narrative_summary',
+  'probability_label', 'sharp_reason', 'streak_priced_in',]);
+const SHARP_KNOWN = new Set(['event_id', 'eventId', 'provider',
+  'bookmaker', 'captured_at', 'kickoff', 'market', 'specifier',
+  'active', 'outcomes', 'declared_partition', 'target_outcome',
+  'source', 'captured', 'sharp_source']);
+const SCORE_KNOWN = new Set(['Oracle', 'GOAT', 'oracle', 'goat',
+  'data', 'audit', 'coherence', 'ev', 'story', 'identity', 'prob',
+  'parts']);
+const VERIFIER_KNOWN = new Set(['evidence_audit', 'verdict',
+  'audit_verdict', 'status', 'action', 'swap_target_audit',
+  'evidence_audit_verdict', 'agreement', 'agree']);
+const GUIDANCE_KNOWN = new Set(['singles_stake_pct',
+  'accumulator_stake_pct', 'bonus_adjusted_ev']);
+const KNOWN_BY_CTX = { top: TOP_KNOWN, leg: LEG_KNOWN,
+  sharp: SHARP_KNOWN, scores: SCORE_KNOWN, verifier: VERIFIER_KNOWN,
+  guidance: GUIDANCE_KNOWN };
+const CONTAINER_CTX = { legs: 'leg', guidance: 'guidance',
+  sharp_record: 'sharp', sharp_odds: 'odds',
+  sharp_market_odds: 'odds', oracle_pick: 'leg', goat_pick: 'leg',
+  arbiter_scores: 'scores', goal_verifier: 'verifier',
+  engine_selfcheck: 'verifier', evidence_audit: 'verifier',
+  swap_target_audit: 'verifier', agreement: 'verifier',
+  parts: 'scores', outcomes: 'outcomes',
+  declared_partition: 'freeArray' };
+const LEG_FREE = new Set(['fixture', 'market', 'outcome',
+  'selection', 'specifier', 'home', 'away', 'league',
+  'target_outcome']);
+const STRICT_FREE = new Set(['family', 'source', 'audit_status',
+  'audit_verdict', 'evidence_verdict', 'provider', 'bookmaker',
+  'xg_source', 'sharp_source', 'level', 'arbiter_winner',
+  'arbiter_reason', 'bonus_adjusted_ev', 'shortfall_reason',
+  'shortfallReason', 'shortfall']);
+const classifyCodeRefuse = (slip, rowCode) => {
+  const unknownToks = [];
+  const freeTexts = [];
+  let nodes = 0;
+  const ancestors = new Set();
+  const walk = (v, ctx, depth) => {
+    if (++nodes > 3000 || depth > 20) return true;
+    if (typeof v === 'string' || typeof v === 'number') {
+      if (ctx === 'unknown') unknownToks.push(...codeTokens(v));
+      else if (ctx === 'freeArray') {
+        freeTexts.push({ text: String(v), leg: true });
+      }
+      return unknownToks.length > 6000;
+    }
+    if (!v || typeof v !== 'object') return false;
+    if (ancestors.has(v)) return true;
+    ancestors.add(v);
+    try {
+      if (Array.isArray(v)) {
+        if (v.length > 3000) return true;
+        return v.some((x) => walk(x, ctx, depth + 1));
+      }
+      for (const k in v) {
+        if (++nodes > 3000) return true;
+        if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+        const x = v[k];
+        if (ctx === 'unknown') {
+          unknownToks.push(...codeTokens(k));
+          if (walk(x, 'unknown', depth + 1)) return true;
+          continue;
+        }
+        if (ctx === 'outcomes') {
+          freeTexts.push({ text: k, leg: true });
+          if (walk(x, 'structural', depth + 1)) return true;
+          continue;
+        }
+        if (CONTAINER_CTX[k] && x && typeof x === 'object') {
+          if (walk(x, CONTAINER_CTX[k], depth + 1)) return true;
+          continue;
+        }
+        const known = KNOWN_BY_CTX[ctx];
+        if (known && known.has(k)) {
+          if (typeof x === 'string' && LEG_FREE.has(k)) {
+            freeTexts.push({ text: x, leg: true });
+          } else if (typeof x === 'string' && STRICT_FREE.has(k)) {
+            freeTexts.push({ text: x, leg: false,
+              reason: k.startsWith('shortfall') });
+          } else if (x && typeof x === 'object'
+            && walk(x, ['booking_codes', 'bookingCodes',
+              'singles_stake_pct', 'accumulator_stake_pct']
+              .includes(k) ? 'structural' : 'unknown',
+              depth + 1)) return true;
+          continue;
+        }
+        unknownToks.push(...codeTokens(k));
+        if (walk(x, 'unknown', depth + 1)) return true;
+      }
+      return false;
+    } finally {
+      ancestors.delete(v);
+    }
+  };
+  if (walk(slip, 'top', 0)) return true;
+  if (wholeCodeIn(unknownToks, rowCode, true, false)
+    || splitCodeIn(unknownToks, rowCode, true, false)) return true;
+  const legToks = [];
+  for (const entry of freeTexts) {
+    if (entry.reason && entry.text.startsWith(
+      'Featured slot 12 category not named yet')) continue;
+    if (entry.reason && entry.text.length > 500) return true;
+    const toks = codeTokens(entry.text);
+    if (toks.length > 200) return true;
+    if (wholeCodeIn(toks, rowCode, false, entry.leg)
+      || splitCodeIn(toks, rowCode, false, entry.leg)) return true;
+    if (entry.leg) legToks.push(...toks);
+  }
+  return splitCodeIn(legToks, rowCode, false, true, true);
+};
+const bookingCodesRefuse = (slip, rowCode) => {
+  const codes = slip.booking_codes ?? slip.bookingCodes;
+  if (codes === undefined || codes === null) return false;
+  if (!Array.isArray(codes) || codes.length > 50) return true;
+  if (codes.some((c) => typeof c !== 'string'
+    || !/^[A-Z0-9]{6}$/.test(c))) return true;
+  if (slip.key === 'singles_basket') {
+    return Boolean(rowCode && codes.length
+      && !codes.includes(rowCode));
+  }
+  return codes.some((c) => c !== rowCode);
+};
 const forbiddenIdentity = (row) => {
   try {
     if (!row || typeof row !== 'object') return true;
     if (Array.isArray(row.legs) && row.legs.length > 50) return true;
     for (const [k, v] of Object.entries(row)) {
-      if (k !== 'legs' && k !== 'booking_codes' && k !== 'guidance'
+      if (k !== 'legs' && k !== 'booking_codes'
+        && k !== 'bookingCodes' && k !== 'guidance'
         && v && typeof v === 'object') return true;
     }
     if (Array.isArray(row.legs)) {
@@ -173,28 +453,21 @@ const forbiddenIdentity = (row) => {
       && typeof l === 'object' && ['fixture', 'market', 'outcome',
         'specifier', 'selection'].some((f) => typeof l[f] === 'string'
         && l[f].length > 240))) return true;
-    if (forbiddenText(legText) || fragmentPair(legText)) return true;
+    if (forbiddenText(legText)) return true;
     const reasonText = row.shortfall_reason ?? row.shortfallReason;
-    if (row.key !== 'slot12_pending_category'
-      && typeof reasonText === 'string'
-      && (forbiddenText(reasonText) || fragmentPair(reasonText)
-        || (reasonText.match(/\b[A-Za-z0-9]{6}\b/g) || []).some(
-          (tok) => !['market', 'closed', 'before', 'single', 'double',
-            'chance', 'steady', 'basket', 'lawful', 'strict', 'filled',
-            'target', 'source', 'within', 'padded', 'rebind', 'county',
-            'albion', 'dundee', 'mirren', 'bolton', 'oxford', 'fulham',
-            'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
-            'hearts', 'galaxy', 'munich', 'booking']
-            .includes(tok.toLowerCase())))) {
-      return true;
-    }
+    if (typeof reasonText === 'string'
+      && (reasonText.length > 500
+        || (row.key !== 'slot12_pending_category'
+          && forbiddenText(reasonText)))) return true;
     const rowCode = row.booking_code ?? row.code;
     for (const k of ['link', 'href', 'url', 'loadUrl', 'load_url',
       'shareCode', 'share_code', 'sportybet_link']) {
       const v = row[k];
       if (typeof v === 'string') {
-        for (const tok of v.match(/\b[A-Z0-9]{6}\b/g) || []) {
-          if (tok !== rowCode) return true;
+        for (const tok of v.match(/\b[A-Za-z0-9]{6}\b/g) || []) {
+          if (tok.toUpperCase() !== String(rowCode || '').toUpperCase()
+            && !HONEST_SIX.has(tok.toLowerCase())
+            && (/\d/.test(tok) || !isTitleWord(tok))) return true;
         }
       }
     }
@@ -208,6 +481,7 @@ const forbiddenIdentity = (row) => {
     const keysOnly = [];
     const sequence = [];
     let budget = 80000;
+    let walkNodes = 0;
     const push = (list, text) => {
       budget -= text.length + 1;
       if (budget < 0) { values.push('feeling'); return false; }
@@ -215,6 +489,7 @@ const forbiddenIdentity = (row) => {
     };
     const walk = (v, depth, top, inLeg, atLeg) => {
       if (budget < 0) return;
+      if (++walkNodes > 3000) { values.push('feeling'); return; }
       if (depth > 20) { values.push('feeling'); return; }
       if (typeof v === 'string' || typeof v === 'number') {
         if (push(values, String(v))) sequence.push(String(v));
@@ -227,8 +502,10 @@ const forbiddenIdentity = (row) => {
         return;
       }
       if (v && typeof v === 'object') {
-        for (const [k, x] of Object.entries(v)) {
+        for (const k in v) {
           if (budget < 0) return;
+          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+          const x = v[k];
           if (top && skipTop.has(k)) continue;
           if (atLeg && skipFree.has(k)) continue;
           if (!push(keysOnly, k)) return;
@@ -246,45 +523,9 @@ const forbiddenIdentity = (row) => {
     if (/[^\x00-\x7f]/.test(foldConfusables(joined + joinedKeys))) {
       return true;
     }
-    const codeScan = values.slice();
-    if (row.key === 'singles_basket'
-      && Array.isArray(row.booking_codes)) {
-      const basketCodes = new Set(row.booking_codes.map(String));
-      for (let i = codeScan.length - 1; i >= 0; i--) {
-        if (basketCodes.has(codeScan[i])) codeScan.splice(i, 1);
-      }
-    }
-    const honestSix = new Set(['bolton', 'oxford', 'fulham',
-      'palace', 'united', 'madrid', 'celtic', 'wolves', 'forest',
-      'hearts', 'galaxy', 'munich', 'market', 'closed', 'before',
-      'single', 'double', 'chance', 'steady', 'basket', 'lawful',
-      'strict', 'filled', 'target', 'source', 'within', 'padded',
-      'rebind', 'county', 'albion', 'dundee', 'mirren', 'pinnacle',
-      'sharp', 'oracle', 'arbiter', 'guidance', 'booking', 'script',
-      'supported', 'identity', 'completeness', 'strength', 'fotmob', 'totals']);
-    for (const value of codeScan) {
-      for (const tok of value.match(/\b[A-Za-z0-9]{6}\b/g) || []) {
-        if (tok.toUpperCase() !== String(rowCode || '').toUpperCase()
-          && !honestSix.has(tok.toLowerCase())) return true;
-      }
-    }
-    const codeToks = codeScan.join(' ').toLowerCase()
-      .split(/[^a-z0-9]+/).filter(Boolean)
-      .filter((w) => !['pool', 'channel', 'note', 'fans', 'market',
-        'and', 'the', 'legs', 'leg', 'slip', 'slips'].includes(w));
-    for (let i = 0; i < codeToks.length; i++) {
-      let joinedTok = '';
-      for (let k = i; k < codeToks.length && joinedTok.length < 6; k++) {
-        joinedTok += codeToks[k];
-        if (joinedTok.length === 6 && k > i
-          && /[a-z]/.test(joinedTok)
-          && joinedTok.toUpperCase()
-            !== String(rowCode || '').toUpperCase()
-          && !honestSix.has(joinedTok)
-          && !['drawno', 'homeor', 'ordraw', 'alahli', 'ahlial',
-            'betbet', 'drawal', 'noahli', 'asroma', 'rclens', 'ognice',
-            'alert1'].includes(joinedTok)) return true;
-      }
+    if (bookingCodesRefuse(row, rowCode)
+      || classifyCodeRefuse(row, rowCode)) {
+      return true;
     }
     return forbiddenText(joined) || forbiddenText(joinedKeys)
       || forbiddenText(sequence.join(' '));
@@ -331,7 +572,9 @@ function boardIdentity(board) {
   const parsed = nonEmpty(b.date)
     && /^\d{4}-\d{2}-\d{2}$/.test(b.date)
     ? new Date(b.date + 'T00:00:00Z') : null;
+  const year = Number(b.date.slice(0, 4));
   const date = parsed && !Number.isNaN(parsed.getTime())
+    && year >= 2020 && year <= 2100
     && parsed.toISOString().slice(0, 10) === b.date ? b.date : null;
   const generation = b.generation_id ?? b.generationId;
   if (!date || !nonEmpty(generation)) return null;
@@ -469,6 +712,22 @@ function bookedPopulationInner(board) {
   if (containers.some((container) => container.length > 256)) {
     return 'booking_receipts_board_row_malformed';
   }
+  const firstFeatured = new Map();
+  for (const row of featuredRows) {
+    const r = obj(row);
+    const k = r?.key ?? r?.category;
+    if (typeof k !== 'string') continue;
+    if (firstFeatured.has(k)) {
+      let identical = false;
+      try {
+        identical = JSON.stringify(firstFeatured.get(k))
+          === JSON.stringify(row);
+      } catch { identical = false; }
+      if (!identical) {
+        return 'booking_receipts_board_row_malformed';
+      }
+    } else firstFeatured.set(k, row);
+  }
   const rows = [
     ...containers.slice(0, 2).flatMap((container) => container.map((row) => {
       const r = obj(row);
@@ -488,7 +747,7 @@ function bookedPopulationInner(board) {
       return [forged ? `forged:${r?.category}` : r?.category,
         r?.code, r?.status, r !== null, r?.legs];
     })),
-    ...containers[2].map((row) => {
+    ...containers[2].flatMap((row) => {
       const r = obj(row);
       const key = r?.key ?? r?.category;
       // A featured row outside the twelve-row registry, or a
@@ -528,7 +787,7 @@ function bookedPopulationInner(board) {
           const v = canon(r?.[f]);
           return v.includes('feeling_lucky') || v.includes('whatsapp')
             || (f !== 'name' && v && v !== canon(key))
-            || (f === 'name' && v && v !== {single_pick:'single_pick_anchor',singles_basket:'singles_basket','3_odds':'3_odds_priority',double_pick:'double_pick',steady_5:'steady_5',consensus_8:'consensus_8',value_six:'value_six_ev',goal_rush:'goal_rush',xg_edge_6:'x_g_edge_6',halves_tempo_6:'halves_tempo_6',lottery_ticket:'lottery_ticket_priority',slot12_pending_category:'featured_slot_12'}[key]);
+            || (f === 'name' && v && {single_pick:['single_pick_anchor','single_pick'],singles_basket:['singles_basket'],'3_odds':['3_odds_priority'],double_pick:['double_pick'],steady_5:['steady_5'],consensus_8:['consensus_8'],value_six:['value_six_ev'],goal_rush:['goal_rush'],xg_edge_6:['x_g_edge_6'],halves_tempo_6:['halves_tempo_6'],lottery_ticket:['lottery_ticket_priority'],slot12_pending_category:['featured_slot_12']}[key].includes(v) === false);
         })
         || (canon(r?.section) && canon(r?.section) !== 'featured12')
         || (r?.slot !== undefined && r?.slot !== null
@@ -551,6 +810,8 @@ function bookedPopulationInner(board) {
               && canon(r?.status) === 'named_exception'));
       const aliasCodes = new Set();
       for (const [f, v] of Object.entries(r || {})) {
+        if (key === 'singles_basket'
+          && (f === 'booking_codes' || f === 'bookingCodes')) continue;
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
         if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr|pin|ref|info|note)/.test(c)) continue;
         const seen = new Set();
@@ -575,11 +836,20 @@ function bookedPopulationInner(board) {
           || (key === 'slot12_pending_category'
             && (hasAlias || r?.status !== 'NAMED_EXCEPTION'))
           || (EMPTY_ROW_STATUSES.has(r?.status) && hasAlias)));
-      return [
+      const basketCodes = key === 'singles_basket' && !forged
+        && Array.isArray(r?.booking_codes)
+        ? [...new Set(r.booking_codes.filter(
+            (c) => typeof c === 'string' && BOOKING_CODE.test(c)))]
+        : [];
+      const extra = basketCodes
+        .filter((c) => c !== r?.code)
+        .map((c, i) => [`featured12:singles_basket_${i + 2}`, c,
+          r?.status, true, r?.legs]);
+      return [[
         forged ? `featured12:forged:${key ?? 'unnamed'}`
           : nonEmpty(key) ? `featured12:${key}` : key,
         r?.code, r?.status, r !== null, r?.legs,
-      ];
+      ], ...extra];
     }),
   ];
   const byCategory = new Map();
