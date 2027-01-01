@@ -1116,3 +1116,33 @@ test('round21 admin link title six folded level senior', () => {
       legs: [leg({ level })] })]), reloadRow).ok, true, level);
   }
 });
+
+test('round22 admin split exact link honest narrative', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg()], ...over });
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  for (const value of ['ABC-DEF', 'ABC/DEF', 'A-B-C-D-E-F',
+      'https://x.example/ABC-DEF']) {
+    assert.equal(produceBookingReceipts(mk([row({ link: value })]),
+      reloadRow).ok, false, value);
+  }
+  const honest = [
+    ['narrative_summary', 'combined expected goals 2.5; expected goals '
+      + 'source understat; historical repetition 80%; motivation '
+      + 'champions league race'],
+    ['motivation_signal', 'promotion battle'],
+    ['sharp_reason', 'SHARP_EVENT_MISMATCH'],
+    ['sharp_reason', 'SHARP_PARTITION_INCOMPLETE'],
+    ['sharp_reason', 'SHARP_AFTER_KICKOFF'],
+  ];
+  for (const [field, value] of honest) {
+    assert.equal(produceBookingReceipts(mk([row({
+      legs: [leg({ [field]: value })] })]), reloadRow).ok, true,
+      field + ' ' + value);
+  }
+});

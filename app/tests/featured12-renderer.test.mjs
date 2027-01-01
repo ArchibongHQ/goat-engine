@@ -1629,3 +1629,50 @@ test('round21 link title six folded refused level senior serves', () => {
       true, level);
   }
 });
+
+test('round22 split exact link refused honest narrative serve', () => {
+  const leg = (over = {}) => ({ fixture: 'Arsenal v Chelsea',
+    market: 'Over 1.5', outcome: 'Over 1.5', odds: 1.8,
+    bookie_odds: 1.8, ...over });
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg()], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg()], ...over })]);
+  for (const value of ['ABC-DEF', 'ABC/DEF', 'ABC.DEF', 'ABC_DEF',
+      'ABC DEF', 'ABC--DEF', 'A-B-C-D-E-F', 'https://x.example/ABC-DEF',
+      'https://x.example/?c=ABC-DEF']) {
+    assert.equal(cleanFeatured12({ slips: [row({ link: value })] })
+      .slips[0].code, null, value);
+    assert.equal(client({ link: value }).includes('TEST09'), false, value);
+  }
+  const honest = [
+    ['narrative_summary', 'combined expected goals 2.5; expected goals '
+      + 'source understat; historical repetition 80%; motivation '
+      + 'champions league race'],
+    ['narrative_summary', 'combined expected goals 2.5; expected goals '
+      + 'source understat; historical repetition 80%; motivation title race'],
+    ['motivation_signal', 'promotion battle'],
+    ['motivation_signal', 'relegation battles'],
+    ['motivation_signal', 'survival battle'],
+    ['narrative_summary', 'historical repetitions 80%'],
+    ['sharp_reason', 'SHARP_EVENT_MISMATCH'],
+    ['sharp_reason', 'SHARP_MARKET_MISMATCH'],
+    ['sharp_reason', 'SHARP_SPECIFIER_MISMATCH'],
+    ['sharp_reason', 'SHARP_TARGET_MISMATCH'],
+    ['sharp_reason', 'SHARP_PARTITION_INCOMPLETE'],
+    ['sharp_reason', 'SHARP_PARTITION_UNDECLARED'],
+    ['sharp_reason', 'SHARP_INACTIVE'],
+    ['sharp_reason', 'SHARP_TIMESTAMP_MISSING'],
+    ['sharp_reason', 'SHARP_KICKOFF_MISSING'],
+    ['sharp_reason', 'SHARP_KICKOFF_MISMATCH'],
+    ['sharp_reason', 'SHARP_AFTER_KICKOFF'],
+  ];
+  for (const [field, value] of honest) {
+    assert.equal(cleanFeatured12({ slips: [row({
+      legs: [leg({ [field]: value })] })] }).slips[0].code, 'TEST09',
+      field + ' ' + value);
+    assert.equal(client({ legs: [leg({ [field]: value })] })
+      .includes('TEST09'), true, field + ' ' + value);
+  }
+});

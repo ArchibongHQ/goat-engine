@@ -243,14 +243,17 @@ const HONEST_LONG = new Set(['combined', 'expected', 'motivation', 'publicly', '
   'winner', 'verdict', 'evidence', 'audit', 'status', 'sharp',
   'bonus', 'adjusted', 'shortfall', 'expected', 'goals', 'proof',
   'support', 'defined', 'parameter', 'stronger', 'verified', 'terms',
-  'historical', 'repetition', 'relegation', 'battle', 'champions',
+  'promotion', 'survival', 'battles', 'repetitions', 'title',
+  'event', 'mismatch', 'specifier', 'target', 'partition',
+  'incomplete', 'undeclared', 'inactive', 'timestamp', 'kickoff',
+  'after', 'stale', 'bookmaker', 'historical', 'repetition', 'relegation', 'battle', 'champions',
   'league', 'race', 'record', 'approved', 'recorded', 'example', 'invalid', 'empty', 'today', 'ships', 'shown', 'eligible',
   'required', 'otherwise', 'publicly', 'available', 'motivation',
   'combined', 'expected', 'judgement', 'calibration', 'pending']);
 const FRAGMENT_WORDS = new Set([...FRAGMENT_HONEST].filter(
   (w) => !['as', 'rc', 'og', 'fc', 'ac', 'sv', 'cd', 'us',
     'az', 'st', 'ain'].includes(w)).concat(['no', 'bet',
-  'yes', 'btts', 'not', 'proof', 'bonus', 'terms', 'empty', 'today',
+  'yes', 'btts', 'not', 'race', 'title', 'sharp', 'event', 'after', 'proof', 'bonus', 'terms', 'empty', 'today',
   'shown', 'ships', 'code', 'link', 'invalid', 'recorded', 'final', 'signed', 'league', 'senior', 'other', 'or',
   'active', 'weakly', 'result', 'second', 'alert', 'and']));
 const CLUB_ABBREV = new Set(['as', 'rc', 'og', 'fc', 'ac',

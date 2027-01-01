@@ -937,3 +937,58 @@ class ReviewRound12(unittest.TestCase):
         for level in ("Senior", "senior", "Junior", "junior"):
             with self.subTest(level=level):
                 self.assertIn("TEST09", render(row(legs=[leg(level=level)])))
+
+    def test_round22_split_exact_link_honest_narrative(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(r):
+            return f.render_featured12_html({"slips": [r]})
+
+        for value in ("ABC-DEF", "ABC/DEF", "ABC.DEF", "ABC_DEF",
+                      "ABC DEF", "ABC--DEF", "A-B-C-D-E-F",
+                      "https://x.example/ABC-DEF",
+                      "https://x.example/?c=ABC-DEF"):
+            with self.subTest(value=value):
+                self.assertNotIn("TEST09", render(row(link=value)))
+        honest = [
+            ("narrative_summary",
+             "combined expected goals 2.5; expected goals source "
+             "understat; historical repetition 80%; motivation "
+             "champions league race"),
+            ("narrative_summary",
+             "combined expected goals 2.5; expected goals source "
+             "understat; historical repetition 80%; motivation title race"),
+            ("motivation_signal", "promotion battle"),
+            ("motivation_signal", "relegation battles"),
+            ("motivation_signal", "survival battle"),
+            ("narrative_summary", "historical repetitions 80%"),
+            ("sharp_reason", "SHARP_EVENT_MISMATCH"),
+            ("sharp_reason", "SHARP_MARKET_MISMATCH"),
+            ("sharp_reason", "SHARP_SPECIFIER_MISMATCH"),
+            ("sharp_reason", "SHARP_TARGET_MISMATCH"),
+            ("sharp_reason", "SHARP_PARTITION_INCOMPLETE"),
+            ("sharp_reason", "SHARP_PARTITION_UNDECLARED"),
+            ("sharp_reason", "SHARP_INACTIVE"),
+            ("sharp_reason", "SHARP_TIMESTAMP_MISSING"),
+            ("sharp_reason", "SHARP_KICKOFF_MISSING"),
+            ("sharp_reason", "SHARP_KICKOFF_MISMATCH"),
+            ("sharp_reason", "SHARP_AFTER_KICKOFF"),
+        ]
+        for field, value in honest:
+            with self.subTest(field=field, value=value):
+                self.assertIn("TEST09", render(
+                    row(legs=[leg(**{field: value})])))
