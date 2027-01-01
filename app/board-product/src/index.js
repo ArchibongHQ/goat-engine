@@ -478,7 +478,7 @@ export const splitTargetContributors = (texts, targets) => {
   const squashed = texts.map(squash);
   const found = new Set();
   for (const target of targets.slice(0, 128)) {
-    const minChunk = target.length > 6 ? 4 : 2;
+    const minChunk = target.length > 6 ? 2 : 1;
     const chunks = [];
     for (let at = 0; at < target.length; at += 1) {
       for (let len = minChunk;
@@ -507,8 +507,29 @@ export const splitTargetContributors = (texts, targets) => {
         }
       }
     });
+    // Exact whole field pieces are carriage however many fields
+    // they use; honest collateral came from fused chunks.
+    const exactCovered = new Array(target.length).fill(false);
+    const exactOwners = [];
+    squashed.forEach((sq, i) => {
+      if (!sq || sq.length >= target.length) return;
+      let at = target.indexOf(sq);
+      let fresh = false;
+      while (at >= 0) {
+        for (let n = at; n < at + sq.length; n += 1) {
+          if (!exactCovered[n]) { exactCovered[n] = true; fresh = true; }
+        }
+        at = target.indexOf(sq, at + 1);
+      }
+      if (fresh || target.indexOf(sq) !== target.lastIndexOf(sq)) {
+        exactOwners.push(i);
+      }
+    });
+    if (exactCovered.every(Boolean) && exactOwners.length > 1) {
+      exactOwners.forEach((i) => found.add(i));
+    }
     const active = new Set(squashed.keys());
-    for (let round = 0; round < 8; round += 1) {
+    for (let round = 0; round < 12; round += 1) {
     // Greedy cover in field order, longest chunk per field.
     const covered = new Array(target.length).fill(false);
     const used = [];
@@ -519,6 +540,8 @@ export const splitTargetContributors = (texts, targets) => {
         if (!covered[n]) fresh = true;
       }
       if (!fresh) continue;
+      if (used.some((u) => u.owner === o.owner
+        && u.from === o.from && u.to === o.to)) continue;
       for (let n = o.at; n < o.at + o.len; n += 1) covered[n] = true;
       used.push(o);
       if (covered.every(Boolean)) break;
@@ -529,10 +552,16 @@ export const splitTargetContributors = (texts, targets) => {
     // chunks by accident. Carriage is a compact cover: at most
     // three owners and three chunks, and a two character piece
     // needs a long complement or an exact whole field.
-    if (owners.size > 3 || used.length > 3) break;
-    if (used.some((o) => o.len < 3
+    const exactUsed = used.every((o) =>
+      squashed[o.owner].length === o.len);
+    if (!exactUsed && (owners.size > 3 || used.length > 3)) {
+      active.delete(used[0].owner); continue;
+    }
+    if (used.some((o) => o.len < (target.length > 6 ? 4 : 3)
       && squashed[o.owner].length !== o.len
-      && !used.some((u) => u.len >= 4))) break;
+      && !used.some((u) => u.len >= (target.length > 6 ? 8 : 4)))) {
+      active.delete(used[0].owner); continue;
+    }
     const singleDisjoint = owners.size === 1 && used.length > 1
       && used.some((a) => used.some((b) => a !== b
         && (a.to <= b.from || b.to <= a.from)));
@@ -540,7 +569,9 @@ export const splitTargetContributors = (texts, targets) => {
       || occ.some((o) => !owners.has(o.owner)
         && used.some((u) => o.at < u.at + u.len
           && u.at < o.at + o.len));
-    if (!singleDisjoint && !multiOwner) break;
+    if (!singleDisjoint && !multiOwner) {
+      active.delete(used[0].owner); continue;
+    }
     used.forEach((o) => found.add(o.owner));
     // Duplicate exact pieces of a used chunk scrub too.
     const usedChunks = new Set(used.map((o) =>
@@ -641,14 +672,28 @@ export const scrubServedPayload = (root, codes) => {
     ...FEATURED12_DEFS.map(([, n]) => n)]);
   const entries = [];
   const walk = (value, key, parent, depth) => {
-    if (depth > 14) return;
+    if (depth > 14) {
+      if (parent && key !== '') parent[key] = null;
+      return;
+    }
     if (typeof value === 'string') {
+      if (['key', 'layer'].includes(key)
+        && value !== 'feeling_lucky_whatsapp'
+        && (carriesBoardCode(value, codes)
+          || value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+            .includes('FEELINGLUCKY'))) {
+        parent[key] = null;
+        return;
+      }
       const contractCategory = key === 'category'
         && (BOARD_51_DEFS.some((d) => d.category === value)
           || FEATURED12_DEFS.some(([k]) => k === value)
           || ['three_odds', 'overnight', 'mystery_slip',
             'feeling_lucky_whatsapp', 'unknown'].includes(value));
-      if ((!protectedKeys.has(key) || !protectedShapeOk(key, value))
+      if ((!protectedKeys.has(key)
+          || ['eventId', 'generation_id', 'generationId',
+            'categoryVersion', 'version'].includes(key)
+          || !protectedShapeOk(key, value))
         && !contractCategory && !fixed.has(value)) {
         entries.push({ text: value, key, parent });
       }
@@ -673,6 +718,10 @@ export const scrubServedPayload = (root, codes) => {
         .includes('FEELINGLUCKY')
         && !e.text.includes('Feeling Lucky is sent on WhatsApp'));
     if (!whole && !scrubbed.has(i)) return;
+    if (['status', 'linkStatus', 'bookmaker', 'layer', 'date',
+      'key', 'aliasOf', 'alias_of', 'aliasTarget', 'alias_target',
+      'tier', 'access', 'section'].includes(e.key)
+      && protectedShapeOk(e.key, e.text)) return;
     if (e.key === 'category') e.parent.category = 'unknown';
     else if (e.key === 'name' || e.key === 'display_name') {
       const def = BOARD_51_DEFS.find((d) => d.category === e.parent.category);
@@ -1811,7 +1860,10 @@ export function sanitizeBoardPayload(payload) {
   const entries = [];
   const collect = (value, key = '', path = []) => {
     if (typeof value === 'string') {
-      if ((!protectedKeys.has(key) || !protectedShapeOk(key, value)
+      if ((!protectedKeys.has(key)
+          || ['eventId', 'generation_id', 'generationId',
+            'categoryVersion', 'version'].includes(key)
+          || !protectedShapeOk(key, value)
           || (['unknownRows', 'shadowStripped', 'retiredStripped']
             .includes(path[0]) && ['category', 'name'].includes(key)))
         && !fixedText.has(value)
@@ -1867,6 +1919,15 @@ export function sanitizeBoardPayload(payload) {
   if (scrubPaths.size) {
     const scrub = (value, key = '', path = []) => {
       if (typeof value === 'string') {
+        if (['category', 'status', 'linkStatus', 'bookmaker',
+          'layer', 'date', 'key', 'aliasOf', 'alias_of',
+          'aliasTarget', 'alias_target'].includes(key)
+          && protectedShapeOk(key, value)
+          && !(['unknownRows', 'shadowStripped', 'retiredStripped']
+            .includes(path[0]) && key === 'category'
+            && !BOARD_51_DEFS.some((d) => d.category === value))) {
+          return value;
+        }
         return scrubPaths.has(path.join('.')) ? null : value;
       }
       if (Array.isArray(value)) {

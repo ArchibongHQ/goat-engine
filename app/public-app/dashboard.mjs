@@ -10,7 +10,7 @@ import { loadBoard, boardForTier, cleanFeatured12, emptyFeatured12 } from './boa
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
 import { createPremiumBenefits } from './premium-benefits.mjs';
-import { CATEGORY_DEFS, collectBoardCodes, dashboard51Surface, dashboard63Surface, scrubServedPayload } from '../board-product/src/index.js';
+import { CATEGORY_DEFS, cleanServedRow, collectBoardCodes, dashboard51Surface, dashboard63Surface, scrubServedPayload, validBookingCode } from '../board-product/src/index.js';
 const TEAM_SPECIAL_ALLOW = new Set(CATEGORY_DEFS.map((c) => c.category).filter((c) => c !== 'lottery_ticket')); // rule-map: D34 effect=filter
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
@@ -225,23 +225,45 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       // Paid published copies still pass the final split scrub.
       const fenced = paidTier && !unknownTier
         && board?.status === 'published';
-      const safeSlips = fenced ? (board.slips || []) : [];
-      const safe51 = fenced ? (board.board51 || [])
+      const safeSlips = fenced
+        ? (board.slips || []).filter((r) => r
+            && r.category !== 'feeling_lucky_whatsapp')
+            .map((r) => cleanServedRow(r)).filter(Boolean) : [];
+      const safe51 = fenced
+        ? dashboard51Surface(board, { tier })
         : dashboard51Surface({}, { tier: 'free-trial' });
-      const safe63 = fenced ? (board.board63 || [])
+      const safe63 = fenced
+        ? dashboard63Surface(board, { tier })
         : dashboard63Surface({}, { tier: 'free-trial' });
-      const safeTrial = fenced || board?.access === 'summary'
-        ? (board?.freeTrialSlip || null) : null;
+      const trialRaw = board?.freeTrialSlip;
+      const safeTrial = (fenced || board?.access === 'summary')
+        && board?.status === 'published'
+        && trialRaw?.category === 'three_odds'
+        && validBookingCode(trialRaw?.code)
+        ? cleanServedRow(trialRaw) : null;
+      const safeFixtures = fenced ? (board.fixtures || []).map((f) => ({
+        eventId: f?.eventId ?? null, home: f?.home ?? null,
+        away: f?.away ?? null, league: f?.league ?? null,
+        kickoffWat: f?.kickoffWat ?? null, pick: f?.pick ?? null,
+        market: f?.market ?? null, outcome: f?.outcome ?? null,
+        odds: f?.odds ?? null, rationale: f?.rationale ?? null,
+        labels: Array.isArray(f?.labels) ? f.labels : [],
+        explanation: f?.explanation ?? null })) : [];
+      const safeDaily = fenced ? { tier, date: board.date,
+        access: board.access, categories: safe51,
+        board51: safe51, board63: safe63, featured12,
+        note: 'Daily report for your plan. Empty categories ship empty, never padded.' }
+        : null;
       const served = scrubServedPayload({
         reports: board ? { status: board.status, date: board.date,
           access: board.access, counts: board.counts,
-          fixtures: fenced ? (board.fixtures || []) : [],
+          fixtures: safeFixtures,
           freeTrialPick: fenced ? (board.freeTrialPick || null) : null,
           freeTrialSlip: safeTrial,
           freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: fenced || board?.access === 'summary'
             ? (board.freeTrialNote || null) : null,
-          dailyReport: fenced ? (board.dailyReport || null) : null,
+          dailyReport: safeDaily,
           board51: safe51, board63: safe63, featured12,
           note: board.note }
           : { status: 'empty', date: null, access: 'none',

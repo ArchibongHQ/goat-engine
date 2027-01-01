@@ -1888,3 +1888,38 @@ test('123 single field short fused repeated protected tier read model', () => {
   assert.ok(!JSON.stringify(rm.selections).includes('form ABC'));
   assert.ok(!JSON.stringify(rm.selections).includes('form 123'));
 });
+
+test('124 masking four piece short remainder repeated single field', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    note: 'Defensible stale label',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'ABC', away: '123', league: 'Premier League' },
+      { rationale: 'ABC form ABC' }] });
+  assert.ok(!JSON.stringify(clean.selections).includes('"ABC"'));
+  const four = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'A', away: 'BC', market: '12',
+      rationale: '3' }] });
+  assert.ok(!JSON.stringify(four.selections).includes('"BC"'));
+  const short = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'ABC123', legs: 3 }],
+    selections: [{ home: 'xAB', away: '123C', league: 'Premier League' },
+      { rationale: 'manifestAwaybill' },
+      { rationale: 'BC123 coverage' }] });
+  assert.ok(!JSON.stringify(short.selections).includes('xAB'));
+  assert.ok(!JSON.stringify(short.selections).includes('manifestAwaybill'));
+  const identity = sanitizeBoardPayload({ date: '2027-01-01',
+    categories: [{ category: 'steady_2', status: 'booked',
+      code: 'TEST06', legs: 3 }],
+    selections: [{ home: 'FE', away: 'ELINGLUCKY',
+      league: 'Premier League' }] });
+  assert.ok(!JSON.stringify(identity.selections).includes('ELINGLUCKY'));
+  const repeated = boardForTier({ status: 'published',
+    date: '2027-01-01', counts: {}, note: 'ABC form ABC',
+    fixtures: [], slips: [{ category: 'steady_2', status: 'booked',
+      code: 'ABCABC', legs: 3, label: 'Booked.' }] }, 'free-trial');
+  assert.notEqual(repeated.note, 'ABC form ABC');
+});
