@@ -195,11 +195,17 @@ def build_artefact(population, generation_id=None):
         nonsenior_chosen=population.get("nonsenior_chosen") or [],
         population_provenance=PROVENANCE)
     for entry in entries:
-        entry["booked_surface"] = False
-        entry["booking_eligible"] = False
+        # Families 1 and 2 emit built with one state, Peter
+        # 1 Jan 2027. A bookable family row stays eligible in
+        # the artefact; the booking caller still owns journal
+        # and exact reload proof before any code prints.
+        if entry.get("state") != "bookable":
+            entry["booked_surface"] = False
+            entry["booking_eligible"] = False
         entry["held_status"] = (
-            "native artefact prints only; booking needs its own "
-            "journal and reload path")
+            "native artefact row state %s; booking needs its "
+            "own journal and reload path"
+            % (entry.get("state") or "unwired"))
     chosen_ids = {str(c.get("eventId"))
                   for c in population.get("chosen") or []}
     covered_ids = {str(leg.get("eventId"))
@@ -209,8 +215,9 @@ def build_artefact(population, generation_id=None):
         "schema": "oracle-native-categories-v1",
         "generation_id": generation_id,
         "status": ("native Oracle categories from imported chosen "
-                   "population, printed not booked; generation "
-                   "stamp exact, booking caller decides"),
+                   "population; families 1 and 2 emit built with "
+                   "one state each, generation stamp exact, "
+                   "booking caller decides journal and reload"),
         "population_provenance": PROVENANCE,
         "chance_provenance": PROVENANCE,
         "booked_surface": False,
