@@ -40,8 +40,9 @@ SLOT={c[0]:i for i,c in enumerate(CATS,1)}
 # Feeling Lucky is WhatsApp only and never a board row (Peter slot 12
 # Option A, 1 Jan 2027). Any of these identities reaching the board
 # path refuses mint, link and code rendering, namespaced or not.
-FEELING_LUCKY_KEYS={"feeling_lucky","feeling_lucky_whatsapp",
- "featured12_feeling_lucky","featured12_feeling_lucky_whatsapp"}
+FEELING_LUCKY_KEYS={"feeling_lucky","feeling_lucky_whatsapp"}
+CODE_LINK_FIELDS=("booking_code","booking_codes","code","loadUrl",
+ "load_url","url","link","booking_link","sportybet_link")
 
 def row_identity(key):
     """Namespaced Featured identity: row_id, section, slot, source_key.
@@ -53,14 +54,45 @@ def row_identity(key):
     return {"row_id":"featured12_"+key,"section":"featured12",
             "slot":SLOT[key],"source_key":key}
 
+def _canon_identity(v):
+    """Fold an identity spelling to snake_case, namespace stripped."""
+    if not isinstance(v,str): return ""
+    t=re.sub(r"[^a-z0-9]+","_",v.strip().lower()).strip("_")
+    if t.startswith("featured12_"): t=t[len("featured12_"):]
+    return t
+
+def _identity_values(slip):
+    return [_canon_identity(slip.get(f)) for f in
+      ("key","source_key","sourceKey","row_id","rowId","category","name")]
+
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
     if not isinstance(slip,dict): return False
-    for field in ("key","source_key","row_id","category"):
-        v=slip.get(field)
-        if isinstance(v,str) and v.strip().lower() in FEELING_LUCKY_KEYS:
-            return True
-    return slip.get("type")=="external_dispatch"
+    if slip.get("type")=="external_dispatch": return True
+    return any(v in FEELING_LUCKY_KEYS or v.startswith("feeling_lucky_")
+               for v in _identity_values(slip))
+
+def _is_named_exception_row(slip):
+    """True for slot 12 or any row claiming named-exception state.
+
+    Such a row never mints, links or renders a code, whatever a
+    forged or stale board claims about its status or eligibility.
+    """
+    if not isinstance(slip,dict): return False
+    if slip.get("type")=="named_exception": return True
+    if slip.get("status")=="NAMED_EXCEPTION": return True
+    return "slot12_pending_category" in _identity_values(slip)
+
+def _strip_code_link(slip):
+    for field in CODE_LINK_FIELDS:
+        slip[field]=[] if field=="booking_codes" else None
+    return slip
+
+def _refuse_row(slip,reason):
+    slip["status"]="NAMED_EXCEPTION"; slip["legs"]=[]
+    slip["legs_count"]=0; slip["booking_eligible"]=False
+    slip["shortfall_reason"]=reason
+    return _strip_code_link(slip)
 
 def _with_identity(row):
     ident=row_identity(row.get("key"))
@@ -517,12 +549,13 @@ def build_featured12(raw_legs,now=None):
 def rebind_featured(slip,live,now=None):
     """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
     now=_parse_dt(now) or datetime.now(timezone.utc)
-    if _is_feeling_lucky(slip):
-        return {**slip,"status":"NAMED_EXCEPTION","legs":[],"legs_count":0,
-                "combined_odds":0,"joint_hit_prob":0,"slip_ev":None,
-                "booking_code":None,"booking_codes":[],
-                "sportybet_link":None,"booking_eligible":False,
-                "shortfall_reason":"Feeling Lucky is WhatsApp only and never a board row"}
+    if _is_feeling_lucky(slip) or _is_named_exception_row(slip):
+        reason=("Feeling Lucky is WhatsApp only and never a board row"
+          if _is_feeling_lucky(slip) else
+          "Featured slot 12 category not named yet; named exception row, never padded")
+        out=_refuse_row(dict(slip),reason)
+        out.update({"combined_odds":0,"joint_hit_prob":0,"slip_ev":None})
+        return out
     spec=SPEC.get((slip or {}).get("key"))
     if spec is None:
         return {**slip,"status":"EMPTY","legs":[],"legs_count":0,"combined_odds":0,
@@ -568,10 +601,12 @@ def render_featured12_html(board):
     out=['<section class="featured12"><h2>Featured 12</h2>']
     for slip in slips:
         if _is_feeling_lucky(slip):
-            # Hard render refusal: no code, link or legs outside WhatsApp.
-            out.append('<article class="featured-slip"><h3>Feeling Lucky</h3>'
-              '<p>WhatsApp only. Never served on the board.</p></article>')
+            # Hard render refusal: never a board row, omitted entirely.
             continue
+        if _is_named_exception_row(slip):
+            slip=_refuse_row(dict(slip),
+              slip.get("shortfall_reason") or
+              "Featured slot 12 category not named yet; named exception row, never padded")
         title=str(slip.get("name") or "")
         if slip.get("status")=="SHORT_SHIPPED":
             title += " (%s/%s legs shipped)"%(slip.get("legs_count",0),slip.get("target_legs",0))
@@ -600,13 +635,12 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
     Singles basket mints per leg. Empty/refused mint nothing. No stakes."""
     result=deepcopy(board or {}); minted={}; codes=[]
     for slip in result.get("slips") or []:
-        if _is_feeling_lucky(slip):
+        if _is_feeling_lucky(slip) or _is_named_exception_row(slip):
             # Hard mint and link refusal, zero booking calls.
-            slip["status"]="NAMED_EXCEPTION"; slip["legs"]=[]
-            slip["legs_count"]=0; slip["booking_eligible"]=False
-            slip["booking_code"]=None; slip["booking_codes"]=[]
-            slip["sportybet_link"]=None
-            slip["shortfall_reason"]="Feeling Lucky is WhatsApp only and never a board row"
+            _refuse_row(slip,
+              "Feeling Lucky is WhatsApp only and never a board row"
+              if _is_feeling_lucky(slip) else
+              "Featured slot 12 category not named yet; named exception row, never padded")
             continue
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
             slip["booking_code"]=None; slip["booking_codes"]=[]

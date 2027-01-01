@@ -181,6 +181,12 @@ const EMPTY_ROW_STATUSES = new Set([
 const EXPLICIT_EMPTY_STATUSES = new Set([
   'empty', 'EMPTY', 'UNAVAILABLE', 'NAMED_EXCEPTION', 'whatsapp_only',
 ]);
+const FEATURED12_KEYS = new Set([
+  'single_pick', 'singles_basket', '3_odds', 'double_pick',
+  'steady_5', 'consensus_8', 'value_six', 'goal_rush',
+  'xg_edge_6', 'halves_tempo_6', 'lottery_ticket',
+  'slot12_pending_category',
+]);
 function bookedPopulation(board) {
   const featured = board?.featured12;
   const featuredRows = Array.isArray(featured)
@@ -201,8 +207,18 @@ function bookedPopulation(board) {
     ...containers[2].map((row) => {
       const r = obj(row);
       const key = r?.key ?? r?.category;
+      // A featured row outside the twelve-row registry, or a
+      // codeless-status row carrying a code, is a forged board
+      // row: mark it so the population refuses by name instead
+      // of earning a booking receipt. Feeling Lucky is never a
+      // featured row.
+      const forged = nonEmpty(key) && (!FEATURED12_KEYS.has(key)
+        || (EMPTY_ROW_STATUSES.has(r?.status)
+          && r?.code !== null && r?.code !== undefined
+          && r?.code !== ''));
       return [
-        nonEmpty(key) ? `featured12:${key}` : key,
+        forged ? `featured12:forged:${key}`
+          : nonEmpty(key) ? `featured12:${key}` : key,
         r?.code, r?.status, r !== null, r?.legs,
       ];
     }),
@@ -232,12 +248,18 @@ function bookedPopulation(board) {
         : 'booking_receipts_board_row_unbound';
     }
     if (codeless) {
+      if (category.startsWith('featured12:forged:')) {
+        return 'booking_receipts_board_row_malformed';
+      }
       const explicitEmpty = EXPLICIT_EMPTY_STATUSES.has(status);
       if (!EMPTY_ROW_STATUSES.has(status)
         || (explicitEmpty && legBearing)) {
         return 'booking_receipts_board_row_malformed';
       }
       continue;
+    }
+    if (category.startsWith('featured12:forged:')) {
+      return 'booking_receipts_board_row_malformed';
     }
     if (typeof code !== 'string' || !BOOKING_CODE.test(code)) {
       return 'booking_receipts_board_code_invalid';

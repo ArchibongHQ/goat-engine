@@ -76,3 +76,60 @@ class Slot12A(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ForgedRows(unittest.TestCase):
+    LEG = {"event_id": "sr:match:1", "fixture": "A v B",
+           "market": "Over/Under", "outcome": "Over 1.5",
+           "specifier": "", "bookie_odds": 1.7, "model_prob": .7}
+    def _book(self, slip):
+        calls = []
+        out = f.book_featured12(
+            {"slips": [slip]}, lambda l: {"odds": 1.7},
+            lambda chunk: calls.append(chunk) or "XYZ789",
+            now=NOW, link_builder=lambda c: "https://x/" + c)
+        return calls, out
+    def test_forged_slot12_never_mints_links_renders_code(self):
+        for slip in (
+            {"key": "slot12_pending_category", "name": "Featured Slot 12",
+             "type": "named_exception", "status": "BOOKED",
+             "booking_eligible": True, "legs": [self.LEG],
+             "legs_count": 1, "target_legs": 0, "combined_odds": 1.7,
+             "joint_hit_prob": .7, "slip_ev": .19, "code": "ABC123",
+             "loadUrl": "https://sportybet.example/ABC123"},
+            {"key": "steady_5", "name": "Steady 5",
+             "type": "named_exception", "status": "NAMED_EXCEPTION",
+             "booking_eligible": True, "legs": [self.LEG],
+             "legs_count": 1, "target_legs": 5, "combined_odds": 1.7,
+             "joint_hit_prob": .7, "slip_ev": .19, "code": "ABC123",
+             "link": "https://sportybet.example/ABC123"},
+        ):
+            calls, out = self._book(dict(slip))
+            self.assertEqual(calls, [], slip["key"])
+            s = out["slips"][0]
+            for field in ("booking_code", "code", "loadUrl", "link",
+                          "sportybet_link"):
+                self.assertFalse(s.get(field), (slip["key"], field))
+            self.assertNotIn("ABC123", out["presentation_html"])
+            self.assertNotIn("sportybet.example", out["presentation_html"])
+    def test_feeling_spelling_variants_refused_and_omitted(self):
+        variants = [
+            {"key": "feeling-lucky-whatsapp"},
+            {"key": "feeling lucky whatsapp"},
+            {"key": "featured12:feeling_lucky_whatsapp"},
+            {"key": "steady_5", "rowId": "featured12_feeling_lucky_whatsapp"},
+            {"key": "steady_5", "sourceKey": "feeling_lucky_whatsapp"},
+            {"key": "steady_5", "name": "Feeling Lucky (WhatsApp)"},
+        ]
+        for v in variants:
+            slip = {"name": "Feeling Lucky", "status": "BOOKED",
+                    "booking_eligible": True, "legs": [self.LEG],
+                    "legs_count": 1, "target_legs": 1,
+                    "combined_odds": 1.7, "joint_hit_prob": .7,
+                    "slip_ev": .19, "booking_code": "ABC123",
+                    "code": "ABC123",
+                    "sportybet_link": "https://sportybet.example/ABC123"}
+            slip.update(v)
+            calls, out = self._book(slip)
+            self.assertEqual(calls, [], v)
+            self.assertNotIn("ABC123", out["presentation_html"], v)
+            self.assertNotIn("Feeling Lucky", out["presentation_html"], v)

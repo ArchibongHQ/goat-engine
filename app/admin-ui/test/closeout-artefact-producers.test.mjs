@@ -201,7 +201,7 @@ test('alias codes and featured rows join the booked population', () => {
         { key: 'value_six', status: 'BOOKED', code: 'ABC123' },
         { key: 'goal_rush', status: 'EMPTY', code: null },
         {
-          key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+          key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
           code: null,
         },
       ],
@@ -424,7 +424,7 @@ test('codeless rows need a recognised status and empty rows no legs', () => {
       { category: 'later_row', status: 'not-live', code: null, legs: 0 }],
     featured12: { slips: [
       { key: 'goal_rush', status: 'UNAVAILABLE', code: null, legs: [] },
-      { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
         code: null, legs: [] }] },
   }, reload);
   assert.equal(produced.ok, true);
@@ -447,4 +447,23 @@ test('a minted result under the wrong kind refuses and clears stale', () => {
   assert.equal(existsSync(path), false);
   assert.equal(
     closeoutArtefactLoaders(() => dir).loadBookingReceipts(), null);
+});
+
+test('forged featured rows earn no booking receipt', () => {
+  for (const row of [
+    { key: 'slot12_pending_category', status: 'NAMED_EXCEPTION',
+      code: 'ABC123', legs: [] },
+    { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: 'ABC123', legs: [] },
+    { key: 'feeling_lucky_whatsapp', status: 'whatsapp_only',
+      code: null, legs: [] },
+    { key: 'not_a_featured_key', status: 'BOOKED',
+      code: 'ABC123', legs: [] },
+    { key: 'goal_rush', status: 'EMPTY', code: 'ABC123', legs: [] },
+  ]) {
+    assert.equal(
+      produceBookingReceipts(
+        { ...board, featured12: { slips: [row] } }, reload).reason,
+      'booking_receipts_board_row_malformed', row.key);
+  }
 });
