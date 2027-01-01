@@ -7600,6 +7600,13 @@ def main(argv=None):
                    "fixture_appearances":
                        LAST_FIXTURE_APPEARANCES,
                    "funnel_census": LAST_FUNNEL_CENSUS,
+                   # Exactly 63 ordered rows survive the report
+                   # rewrite, so the board that goes out carries
+                   # every slip as built, never 26 alone.
+                   "emit63": slip_builder.emit63_board(
+                       _featured12_report_safe(verdicts), slips,
+                       board_date=_slips_date,
+                       generation_id=_generation_id),
                    "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                            + overnight_note,
                    "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
