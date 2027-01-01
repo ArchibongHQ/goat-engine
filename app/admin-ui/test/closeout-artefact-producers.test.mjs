@@ -198,7 +198,7 @@ test('alias codes and featured rows join the booked population', () => {
     board51: [],
     featured12: {
       slips: [
-        { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [] },
+        { key: 'value_six', row_id: 'featured12_value_six', section: 'featured12', slot: 7, source_key: 'value_six', name: 'Value Six (EV+)', status: 'BOOKED', primary_state: 'bookable', code: 'ABC123', legs: [0,1,2,3].map((i) => ({ fixture: 'A'+i+' v B'+i, market: 'Over', outcome: 'Yes' })) },
         { key: 'goal_rush', row_id: 'featured12_goal_rush', section: 'featured12', slot: 8, source_key: 'goal_rush', status: 'EMPTY', code: null },
         {
           key: 'signed_final_4', row_id: 'featured12_signed_final_4',

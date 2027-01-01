@@ -89,7 +89,9 @@ def resolve_identity(value,section=None):
 def validate_identity_rows(rows):
     """Refuse duplicate or mismatched Featured identities by name."""
     seen=set()
-    for row in rows or []:
+    if not isinstance(rows,list) or len(rows)>32:
+        return "ROW_IDENTITY_MISMATCH_REFUSED"
+    for row in rows:
         if not isinstance(row,dict): return "ROW_IDENTITY_MISMATCH_REFUSED"
         for field in ("row_id","source_key","key","name","category"):
             if _is_feeling_lucky(row.get(field)):
@@ -632,6 +634,10 @@ def rebind_featured(slip,live,now=None):
     for leg in raw_legs[:50]:
         if not isinstance(leg,dict): continue
         if not isinstance(leg.get("event_id"),str): continue
+        if any(leg.get(field) is not None and not isinstance(
+                leg.get(field),str)
+               for field in ("league","family","market","outcome")):
+            continue
         if leg.get("event_id") in seen_events: continue
         info=(live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}
@@ -670,14 +676,18 @@ def rebind_featured(slip,live,now=None):
                 "booking_codes":[],"sportybet_link":None,
                 "booking_eligible":False,"shortfall_reason":reason}
     status="BOOKED" if len(kept)>=spec[4] else "SHORT_SHIPPED"
-    return {**base,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
+    return {**base,"booking_code":None,"booking_codes":[],
+            "subentries":[],"sportybet_link":None,"legs":kept,"legs_count":len(kept),"combined_odds":comb,
             "joint_hit_prob":joint,"slip_ev":sev,"booking_eligible":True,
             "status":status,"primary_state":"bookable","alias_of":None,
             "shortfall_reason":None if status=="BOOKED" else "live rebind left %d lawful legs below target %d"%(len(kept),spec[4])}
 
 def _esc(v):
-    text=v if isinstance(v,str) else "" if v is None else str(v)[:240]
-    return html.escape(text[:240])
+    if isinstance(v,str): text=v[:240]
+    elif isinstance(v,(int,float)) and not isinstance(v,bool):
+        text=str(v)[:240]
+    else: text=""
+    return html.escape(text)
 
 def render_featured12_html(board):
     """Featured-first presentation, all dynamic text escaped.
@@ -691,6 +701,26 @@ def render_featured12_html(board):
     if not isinstance(slips,list): slips=[]
     out=['<section class="featured12"><h2>Featured 12</h2>']
     seen=set()
+    # Code integrity: duplicate code on different legs, unlawful
+    # leg count and alias without earliest owner render no code.
+    def _leg_set(slip):
+        legs=slip.get("legs") if isinstance(slip,dict) and isinstance(
+            slip.get("legs"),list) else []
+        return tuple(sorted((str(l.get("fixture") or ""),
+          str(l.get("market") or ""),str(l.get("specifier") or ""),
+          str(l.get("outcome") or ""))
+          for l in legs if isinstance(l,dict)))
+    code_sets={}
+    for slip in slips[:32]:
+        if isinstance(slip,dict) and isinstance(
+                slip.get("booking_code"),str):
+            code_sets.setdefault(slip["booking_code"],set()).add(
+                _leg_set(slip))
+    conflict_codes={c for c,sets in code_sets.items() if len(sets)>1}
+    by_row={}
+    for slip in slips[:32]:
+        identity,_refusal=_slip_identity(slip)
+        if identity: by_row[identity["row_id"]]=slip
     for slip in slips[:32]:
         identity,refusal=_slip_identity(slip)
         if refusal or identity["row_id"] in seen: continue
@@ -710,7 +740,18 @@ def render_featured12_html(board):
           _esc(slip.get("combined_odds")),_esc(slip.get("joint_hit_prob")),_esc(slip.get("slip_ev"))))
         if slip.get("shortfall_reason"): out.append('<p>%s</p>'%_esc(slip["shortfall_reason"]))
         code=slip.get("booking_code")
+        spec=SPEC[identity["source_key"]]
+        raw_count=len(slip.get("legs")) if isinstance(
+            slip.get("legs"),list) else 0
+        alias_ok=True
+        if slip.get("primary_state")=="alias":
+            target=by_row.get(slip.get("alias_of") or "")
+            alias_ok=bool(target) and target.get("booking_code")==code \
+                and target.get("primary_state") in (None,"bookable") \
+                and _leg_set(target)==_leg_set(slip)
         code=code if isinstance(code,str) and re.fullmatch(r"[A-Z0-9]{6}",code) \
+            and code not in conflict_codes and alias_ok \
+            and spec[3]<=raw_count<=spec[5] \
             and slip.get("status") in ("BOOKED","SHORT_SHIPPED") \
             and slip.get("primary_state") in (None,"bookable","alias") else None
         if code:
@@ -765,32 +806,39 @@ def book_featured12(board,live_lookup,mint_code,now=None,link_builder=None):
             slip.update(status="EMPTY",primary_state="named_exception",
               alias_of=None,booking_code=None,booking_codes=[],
               subentries=[],sportybet_link=None,booking_eligible=False,
-              shortfall_reason=refusal)
+              legs=[],legs_count=0,shortfall_reason=refusal)
             continue
         seen_rows.add(identity["row_id"])
         slip.update(_identity_fields(identity["source_key"]))
         slip.update(key=identity["source_key"],name=identity["name"])
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
-            slip["booking_code"]=None; slip["booking_codes"]=[]
-            slip["sportybet_link"]=None
-            if slip.get("status")=="EMPTY":
-                slip["primary_state"]="lawful_empty"; slip["alias_of"]=None
+            slip.update(booking_code=None,booking_codes=[],subentries=[],
+              sportybet_link=None,legs=[],legs_count=0,alias_of=None,
+              primary_state="lawful_empty" if slip.get("status")=="EMPTY"
+                else "named_exception")
             continue
         raw_legs=slip.get("legs") if isinstance(slip.get("legs"),list) else []
-        rebound=rebind_featured(slip,{l["event_id"]:(live_lookup(l) or {})
-          for l in raw_legs[:50] if isinstance(l,dict)
-          and isinstance(l.get("event_id"),str)},now=now)
+        live={}
+        for leg in raw_legs[:50]:
+            if not isinstance(leg,dict) or not isinstance(
+                    leg.get("event_id"),str):
+                continue
+            try:
+                live[leg["event_id"]]=live_lookup(leg) or {}
+            except Exception:
+                live[leg["event_id"]]={}
+        rebound=rebind_featured(slip,live,now=now)
         slip.update(rebound)
         if not slip.get("booking_eligible") or slip.get("status") not in ("BOOKED","SHORT_SHIPPED"):
-            slip["booking_code"]=None; slip["booking_codes"]=[]
-            slip["sportybet_link"]=None
+            slip.update(booking_code=None,booking_codes=[],subentries=[],
+              sportybet_link=None,legs=[],legs_count=0,alias_of=None)
             continue
         is_basket=slip["source_key"]=="singles_basket"
         chunks=[[l] for l in slip["legs"]] if is_basket else [slip["legs"]]
         slip_codes=[]; subentries=[]; alias_of=None; mint_refusal=None
         fresh_codes=[]
         for index,chunk in enumerate(chunks):
-            leg_identity=tuple(sorted((l.get("event_id"),l.get("market"),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
+            leg_identity=tuple(sorted((str(l.get("event_id") or ""),str(l.get("market") or ""),str(l.get("specifier") or ""),str(l.get("outcome") or "")) for l in chunk))
             prior=minted.get(leg_identity)
             if prior is None:
                 try:

@@ -97,9 +97,17 @@ function featured12Cards(featured){
  const slips=(featured&&Array.isArray(featured.slips))?featured.slips:[];
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
- const feeling=s=>typeof s==='string'&&s.length<=128&&['feeling lucky','feeling lucky whatsapp','featured12 feeling lucky','featured12 feeling lucky whatsapp'].includes(s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' '));
- return head+slips.slice(0,12).filter(s=>s&&typeof s==='object'&&![s.key,s.source_key,s.row_id,s.category,s.name].some(feeling)).map(s=>{
-  const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&(s.primary_state==null||s.primary_state==='bookable'||s.primary_state==='alias')?s.code:null;
+ const feeling=s=>{if(typeof s!=='string')return false;const n=s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');return n.length<=64&&['feeling lucky','feeling lucky whatsapp','featured12 feeling lucky','featured12 feeling lucky whatsapp'].includes(n)};
+ const bounds={single_pick:[1,1],singles_basket:[3,8],'3_odds':[3,3],double_pick:[2,2],steady_5:[4,5],consensus_8:[5,8],value_six:[4,6],goal_rush:[4,6],xg_edge_6:[4,6],halves_tempo_6:[4,6],lottery_ticket:[12,20],signed_final_4:[3,4]};
+ const rows=slips.slice(0,12).filter(s=>s&&typeof s==='object'&&![s.key,s.source_key,s.row_id,s.category,s.name].some(feeling));
+ const legSet=s=>JSON.stringify((Array.isArray(s.legs)?s.legs:[]).map(l=>[String(l&&l.fixture||'').slice(0,128),String(l&&l.market||'').slice(0,128),String(l&&l.specifier||''),String(l&&l.outcome||'')]).sort());
+ const codeSets={};rows.forEach(s=>{if(typeof s.code==='string'){(codeSets[s.code]=codeSets[s.code]||new Set()).add(legSet(s))}});
+ return head+rows.map(s=>{
+  const bound=bounds[s.source_key||s.key];
+  const legCount=Array.isArray(s.legs)?s.legs.length:0;
+  const aliasTarget=s.primary_state==='alias'?rows.find(x=>x.row_id===s.alias_of):null;
+  const aliasOk=s.primary_state!=='alias'||(aliasTarget&&aliasTarget.code===s.code&&(aliasTarget.primary_state==null||aliasTarget.primary_state==='bookable')&&legSet(aliasTarget)===legSet(s));
+  const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)&&(s.status==='BOOKED'||s.status==='SHORT_SHIPPED')&&(s.primary_state==null||s.primary_state==='bookable'||s.primary_state==='alias')&&bound&&legCount>=bound[0]&&legCount<=bound[1]&&codeSets[s.code]&&codeSets[s.code].size===1&&aliasOk?s.code:null;
   const legs=(validCode&&Array.isArray(s.legs)?s.legs.slice(0,50):[]).filter(l=>l&&typeof l==='object').map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
   const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
   return '<div class="card featured-slip" data-row-id="'+esc(s.row_id||'')+'"><b>'+esc(s.name||s.key||'Featured slip')+'</b> <small>'+esc(validCode?(s.primary_state==='alias'?'Alias of '+(s.alias_of||'earlier row'):(s.status||'EMPTY')):(s.primary_state==='named_exception'?'Named exception':'EMPTY'))+' - '+esc(validCode?(s.legsCount||0):0)+' legs'+(validCode&&s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small> '+coded+(legs?'<ul>'+legs+'</ul>':'')+'</div>';

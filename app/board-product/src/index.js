@@ -896,63 +896,112 @@ export function cleanFeatured12(raw) {
     const primaryState = code
       ? (aliasOf ? 'alias' : 'bookable')
       : status === 'EMPTY' ? 'lawful_empty' : 'named_exception';
+    const rawBookingCodes = snapshotRows(
+      readField(slip, 'booking_codes')
+        ?? readField(slip, 'bookingCodes'), 50);
     const bookingCodes = code
-      ? snapshotRows(readField(slip, 'booking_codes')
-          ?? readField(slip, 'bookingCodes'), 50)
-          .map(validBookingCode).filter(Boolean)
-      : [];
+      ? rawBookingCodes.map(validBookingCode).filter(Boolean) : [];
+    const rawSubentries = snapshotRows(
+      readField(slip, 'subentries'), 50);
     const subentries = code && key === 'singles_basket'
-      ? snapshotRows(readField(slip, 'subentries'), 50)
-          .map((entry, entryIndex) => ({
+      ? rawSubentries.map((entry, entryIndex) => {
+          const aliasRaw = readField(entry, 'alias_of');
+          return {
             subentry_id: identity.row_id + '#' + entryIndex,
             row_id: identity.row_id, index: entryIndex,
             code: validBookingCode(readField(entry, 'code')),
-            alias_of: boundFeaturedText(
-              readField(entry, 'alias_of'), 80),
-          })).filter((entry) => entry.code)
+            alias_of: typeof aliasRaw === 'string'
+              && aliasRaw.startsWith('featured12_')
+              && FEATURED_BY_KEY.has(
+                aliasRaw.slice('featured12_'.length))
+              ? aliasRaw : null,
+            aliasValid: aliasRaw == null
+              || (typeof aliasRaw === 'string'
+                && aliasRaw.startsWith('featured12_')
+                && FEATURED_BY_KEY.has(
+                  aliasRaw.slice('featured12_'.length))),
+          };
+        })
       : [];
+    // Basket codes bind to the leg set: one code per leg in
+    // order, headline code first, subentries naming the same
+    // codes. Anything else refuses the row by name below.
+    const basketBound = !code || (key === 'singles_basket'
+      ? bookingCodes.length === legs.length
+        && bookingCodes[0] === code
+        && rawBookingCodes.length === bookingCodes.length
+        && subentries.length === legs.length
+        && subentries.every((entry, entryIndex) =>
+          entry.code === bookingCodes[entryIndex]
+          && entry.aliasValid)
+      : bookingCodes.length <= 1
+        && (bookingCodes.length === 0 || bookingCodes[0] === code)
+        && rawSubentries.length === 0);
     return { key, ...identity,
       name, status, primary_state: primaryState, alias_of: aliasOf,
-      code, bookingCodes: bookingCodes.length ? bookingCodes
-        : code ? [code] : [], subentries,
+      code, basketBound,
+      bookingCodes: bookingCodes.length ? bookingCodes
+        : code ? [code] : [],
+      subentries: subentries.map(({ aliasValid, ...entry }) => entry),
       loadUrl: sportyBetLoadUrl(code), legs,
       legsCount: legs.length,
       combinedOdds: code ? boundOdds(readField(slip, 'combined_odds')
         ?? readField(slip, 'combinedOdds')) : null,
       shortfallReason };
   });
-  // Alias pointer cross-check: target must be an earlier row
-  // carrying the same valid code, else the claim refuses by name.
+  // Code integrity cross-check over the whole surface: a code
+  // shared by different leg sets refuses every row carrying it,
+  // identical sets alias the earliest row, alias pointers must
+  // name that earliest bookable owner, basket codes must bind.
   const legSet = (row) => JSON.stringify(row.legs.map((leg) =>
     [leg.fixture, leg.market, leg.specifier || '',
       leg.outcome || '']).sort());
+  const refuseRow = (row, reason) => Object.assign(row, {
+    status: 'NAMED_EXCEPTION', primary_state: 'named_exception',
+    alias_of: null, code: null, bookingCodes: [], subentries: [],
+    loadUrl: null, legs: [], legsCount: 0, combinedOdds: null,
+    shortfallReason: reason });
+  for (const row of slips) {
+    if (row.code && row.basketBound === false) {
+      refuseRow(row, 'BASKET_CODE_UNBOUND_REFUSED');
+    }
+    delete row.basketBound;
+  }
+  const byCode = new Map();
   for (const row of slips) {
     if (!row.code) continue;
-    const sameCode = slips.filter((x) => x.code === row.code
-      && x.row_id !== row.row_id);
-    const duplicateConflict = sameCode.some((x) =>
-      legSet(x) !== legSet(row));
-    if (duplicateConflict && !row.alias_of) {
-      Object.assign(row, { status: 'NAMED_EXCEPTION',
-        primary_state: 'named_exception', alias_of: null,
-        code: null, bookingCodes: [], subentries: [],
-        loadUrl: null, legs: [], legsCount: 0,
-        combinedOdds: null,
-        shortfallReason: 'DUPLICATE_CODE_REFUSED' });
+    if (!byCode.has(row.code)) byCode.set(row.code, []);
+    byCode.get(row.code).push(row);
+  }
+  for (const group of byCode.values()) {
+    if (group.length < 2) continue;
+    const sets = new Set(group.map(legSet));
+    if (sets.size > 1) {
+      for (const row of group) {
+        refuseRow(row, 'DUPLICATE_CODE_REFUSED');
+      }
       continue;
     }
+    const [earliest, ...later] = group;
+    if (earliest.alias_of) {
+      refuseRow(earliest, 'ALIAS_TARGET_REFUSED');
+      for (const row of later) refuseRow(row, 'ALIAS_TARGET_REFUSED');
+      continue;
+    }
+    earliest.primary_state = 'bookable';
+    for (const row of later) {
+      row.primary_state = 'alias';
+      row.alias_of = earliest.row_id;
+    }
+  }
+  for (const row of slips) {
     if (!row.alias_of) continue;
     const target = slips.find((x) => x.row_id === row.alias_of);
     if (!target || target.slot >= row.slot
         || target.code !== row.code
         || target.primary_state !== 'bookable'
         || legSet(target) !== legSet(row)) {
-      Object.assign(row, { status: 'NAMED_EXCEPTION',
-        primary_state: 'named_exception', alias_of: null,
-        code: null, bookingCodes: [], subentries: [],
-        loadUrl: null, legs: [], legsCount: 0,
-        combinedOdds: null,
-        shortfallReason: 'ALIAS_TARGET_REFUSED' });
+      refuseRow(row, 'ALIAS_TARGET_REFUSED');
     }
   }
   const booked = slips.filter((x) => x.code).length; // rule-map: D36 effect=filter

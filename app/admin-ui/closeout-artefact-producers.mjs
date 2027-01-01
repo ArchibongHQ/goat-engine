@@ -185,18 +185,18 @@ const EXPLICIT_EMPTY_STATUSES = new Set([
 const FEATURED_COLLIDING = new Set(['single_pick', 'singles_basket',
   'steady_5', 'goal_rush', 'lottery_ticket', 'double_pick']);
 const FEATURED_REGISTRY = new Map([
-  ['single_pick', ['Single Pick (Anchor)', 1]],
-  ['singles_basket', ['Singles Basket', 2]],
-  ['3_odds', ['3 Odds (Priority)', 3]],
-  ['double_pick', ['Double Pick', 4]],
-  ['steady_5', ['Steady 5', 5]],
-  ['consensus_8', ['Consensus 8', 6]],
-  ['value_six', ['Value Six (EV+)', 7]],
-  ['goal_rush', ['Goal Rush', 8]],
-  ['xg_edge_6', ['xG Edge 6', 9]],
-  ['halves_tempo_6', ['Halves & Tempo 6', 10]],
-  ['lottery_ticket', ['Lottery Ticket (Priority)', 11]],
-  ['signed_final_4', ['Signed Final 4', 12]],
+  ['single_pick', ['Single Pick (Anchor)', 1, 1, 1]],
+  ['singles_basket', ['Singles Basket', 2, 3, 8]],
+  ['3_odds', ['3 Odds (Priority)', 3, 3, 3]],
+  ['double_pick', ['Double Pick', 4, 2, 2]],
+  ['steady_5', ['Steady 5', 5, 4, 5]],
+  ['consensus_8', ['Consensus 8', 6, 5, 8]],
+  ['value_six', ['Value Six (EV+)', 7, 4, 6]],
+  ['goal_rush', ['Goal Rush', 8, 4, 6]],
+  ['xg_edge_6', ['xG Edge 6', 9, 4, 6]],
+  ['halves_tempo_6', ['Halves & Tempo 6', 10, 4, 6]],
+  ['lottery_ticket', ['Lottery Ticket (Priority)', 11, 12, 20]],
+  ['signed_final_4', ['Signed Final 4', 12, 3, 4]],
 ]);
 const normaliseIdentityText = (value) => typeof value === 'string'
   && value.length <= 128
@@ -224,12 +224,12 @@ function bookedPopulation(board) {
     ...containers[0].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false, null];
+        isFeelingLuckyClaim(r), false, false, null, null, null];
     }),
     ...containers[1].map((row) => {
       const r = obj(row);
       return [r?.category, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), false, false, null];
+        isFeelingLuckyClaim(r), false, false, null, null, null];
     }),
     ...containers[2].map((row) => {
       const r = obj(row);
@@ -255,15 +255,17 @@ function bookedPopulation(board) {
           || r?.source_key !== key));
       return [
         identity, r?.code, r?.status, r !== null, r?.legs,
-        isFeelingLuckyClaim(r), mismatch, true, r?.primary_state,
+        isFeelingLuckyClaim(r), mismatch, true, r?.primary_state, r?.alias_of, key,
       ];
     }),
   ];
   const byCategory = new Map();
   const seenCategories = new Set();
   const featuredCodeLegs = new Map();
+  const featuredRowsById = new Map();
   for (const [category, code, status, isRecord, legs, feeling,
-    mismatch, isFeatured, primaryState] of rows) {
+    mismatch, isFeatured, primaryState, aliasOf, featuredKey]
+    of rows) {
     if (feeling) return 'booking_receipts_feeling_lucky_board_refused';
     if (mismatch) return 'booking_receipts_board_row_malformed';
     if (isFeatured && nonEmpty(category)) {
@@ -305,10 +307,17 @@ function bookedPopulation(board) {
     if (typeof code !== 'string' || !BOOKING_CODE.test(code)) {
       return 'booking_receipts_board_code_invalid';
     }
-    if (isFeatured && (status !== 'BOOKED'
-        && status !== 'SHORT_SHIPPED'
-        || (primaryState != null && primaryState !== 'bookable'
-          && primaryState !== 'alias'))) {
+    if (isFeatured) {
+      const registry = FEATURED_REGISTRY.get(featuredKey);
+      if ((status !== 'BOOKED' && status !== 'SHORT_SHIPPED')
+          || (primaryState !== 'bookable'
+            && primaryState !== 'alias')
+          || !Array.isArray(legs) || !registry
+          || legs.length < registry[2] || legs.length > registry[3]) {
+        return 'booking_receipts_board_row_malformed';
+      }
+    } else if (status != null && !['booked', 'short', 'alias',
+        'BOOKED', 'SHORT_SHIPPED'].includes(status)) {
       return 'booking_receipts_board_row_malformed';
     }
     if (Array.isArray(legs) && legs.length > 50) {
@@ -317,14 +326,24 @@ function bookedPopulation(board) {
     if (isFeatured && Array.isArray(legs)) {
       const legSet = JSON.stringify(legs.map((leg) => {
         const l = obj(leg) || {};
-        return [l.fixture || l.event_id || '', l.market || '',
-          l.specifier || '', l.outcome || ''];
+        return [l.fixture, l.event_id, l.market, l.specifier, l.outcome]
+          .map((v) => String(v ?? '').slice(0, 128));
       }).sort());
       if (featuredCodeLegs.has(code)
           && featuredCodeLegs.get(code) !== legSet) {
         return 'booking_receipts_board_code_conflict';
       }
       featuredCodeLegs.set(code, legSet);
+      if (primaryState === 'alias') {
+        const target = featuredRowsById.get(aliasOf);
+        if (!target || target.code !== code
+            || target.primaryState !== 'bookable'
+            || target.legSet !== legSet) {
+          return 'booking_receipts_board_code_conflict';
+        }
+      }
+      featuredRowsById.set(category,
+        { code, primaryState, legSet });
     }
     if (byCategory.has(category) && byCategory.get(category) !== code) {
       return 'booking_receipts_board_code_conflict';
