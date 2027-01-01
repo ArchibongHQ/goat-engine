@@ -368,11 +368,13 @@ def slip_lines(run_dir, date_str):
             if parent.get("state") in ("named_exception", "lawful_empty") \
                     or parent.get("status") in ("EMPTY", "UNAVAILABLE", "empty"):
                 continue
-            if len(parent.get("subentries") or []) > 10 \
-                    or len(nested) + len(parent.get("subentries") or []) > 10:
+            subs = parent.get("subentries") or []
+            if not isinstance(subs, list) \
+                    or any(not isinstance(x, dict) for x in subs) \
+                    or len(subs) > 10 or len(nested) + len(subs) > 10:
                 nested = []
                 break
-            for sub in parent.get("subentries") or []:
+            for sub in subs:
                 nested.append({**sub, "category": name,
                                "subentry_id": sub.get("subentry_id")
                                or sub.get("subentryId")
@@ -399,17 +401,24 @@ def slip_lines(run_dir, date_str):
                     for leg in legs:
                         if isinstance(leg, dict):
                             leg_keys.append((str(leg.get("event_id") or leg.get("eventId") or ""),
-                                             str(leg.get("market") or leg.get("market_name") or ""),
+                                             str(leg.get("market") or leg.get("market_name") or leg.get("marketName") or ""),
                                              str(leg.get("specifier") or ""),
                                              str(leg.get("outcome") or leg.get("selection") or "")))
                         elif isinstance(leg, (list, tuple)):
                             leg_keys.append(tuple(str(x or "") for x in leg))
                         else:
                             leg_invalid = True
-                elif e.get("leg_identity"):
+                elif isinstance(e.get("leg_identity"), (list, tuple)):
                     leg_keys.append(tuple(str(x or "") for x in e["leg_identity"]))
+                elif e.get("leg_identity") is not None:
+                    leg_invalid = True
                 elif e.get("code"):
                     leg_invalid = True
+            if any(len(k) != 4 or not k[0] or not k[1] or not k[3]
+                   for k in leg_keys):
+                leg_invalid = True
+            if len(indexes) != len(nested):
+                leg_invalid = True
             if len(ids) != len(set(ids)) \
                     or len(codes_seen) != len(set(codes_seen)) \
                     or len(indexes) != len(set(indexes)) \
