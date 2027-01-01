@@ -642,7 +642,12 @@ class ReviewBlockTests(unittest.TestCase):
             before = list(sys.path)
             self.assertTrue(o._norm("Arsenal FC"))
             self.assertEqual(sys.path, before)
-            self.assertNotIn(str(o.TOOLS), sys.path)
+            # Scoped to what _norm changed: it must not add the tools
+            # directory. Global absence is not the property, because
+            # an earlier module in a shared process may have put the
+            # tools directory on sys.path lawfully.
+            self.assertEqual(sys.path.count(str(o.TOOLS)),
+                             before.count(str(o.TOOLS)))
 
     def test_teams_file_preserves_league_pairs(self):
         with tempfile.TemporaryDirectory() as tmp:

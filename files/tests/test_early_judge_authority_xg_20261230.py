@@ -39,6 +39,21 @@ def _verdict(name):
             "reason": "packet evidence"}
 
 
+def _write_json_atomic(path, payload):
+    """Write JSON so a polling reader never sees a truncated file.
+
+    Purpose: the join wait test rewrites the prep manifest while
+    xg_join polls it, and a truncating write opens a race window
+    where the manifest reads as unreadable. Inputs: target path and
+    JSON payload. Output: the file replaced in one atomic step.
+    Failure behaviour: a failed write leaves the old file intact.
+    """
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    os.replace(tmp_path, path)
+
+
 class MixedFailureRetryTests(unittest.TestCase):
     def _run(self, outputs):
         rows = list(outputs)
@@ -136,14 +151,11 @@ class XgJoinWaitTests(unittest.TestCase):
             def finish():
                 time.sleep(0.3)
                 manifest["status"] = "ok"
-                with open(os.path.join(
-                        run_dir, "xg_prep_%s.json" % date),
-                        "w") as f:
-                    json.dump(manifest, f)
-                with open(os.path.join(
-                        run_dir, "xg_rows_%s.json" % date),
-                        "w") as f:
-                    json.dump({"rows": []}, f)
+                _write_json_atomic(os.path.join(
+                    run_dir, "xg_prep_%s.json" % date), manifest)
+                _write_json_atomic(os.path.join(
+                    run_dir, "xg_rows_%s.json" % date),
+                    {"rows": []})
 
             threading.Thread(target=finish).start()
             code, report = xg_join.run(

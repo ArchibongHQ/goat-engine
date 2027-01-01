@@ -257,10 +257,25 @@ def _worker(modules, result_path):
         suite = unittest.TestSuite()
         try:
             suite.addTests(loader.loadTestsFromName(mod))
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
-            suite.addTests(loader.loadTestsFromName(
-                "unittest.loader._FailedTest"))
+            # Exactly one error test naming the module. The empty
+            # _FailedTest suite used before recorded zero tests and
+            # zero errors, so an import-broken module was swallowed
+            # and the aggregate could stay green. Re-raising the
+            # captured exception carries the original traceback into
+            # totals details for the aggregate log.
+            def _reraise(exc=exc):
+                raise exc
+            # The method name names the module in the error list
+            # and is set as a real attribute, because TestCase.run
+            # resolves it with getattr before running.
+            method_name = "import_error_%s" % mod
+            _reraise.__name__ = method_name
+            case = unittest.FunctionTestCase(_reraise)
+            setattr(case, method_name, _reraise)
+            case._testMethodName = method_name
+            suite.addTest(case)
         started = time.time()
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         totals["durations"][mod] = time.time() - started
@@ -451,6 +466,17 @@ def main():
             if not os.path.exists(result_path):
                 print("ERROR: suite worker died without a result; see %s"
                       % log_path)
+                # Hosted runners discard worker logs, so the tail
+                # travels into the aggregate log or the death has
+                # no visible cause.
+                try:
+                    with open(log_path, encoding="utf-8",
+                              errors="replace") as f:
+                        tail = f.read().splitlines()[-40:]
+                except OSError:
+                    tail = []
+                for line in tail:
+                    print("detail: worker log: %s" % line)
                 totals["errors"].append("worker died: %s" % log_path)
                 continue
             with open(result_path, encoding="utf-8") as f:
