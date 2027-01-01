@@ -530,7 +530,7 @@ def _league_phrase_refuse(text,league=False):
                          "examples","samples","dummies",
                          "placeholders","foobars","bazquxes",
                          "testing","tbd","unknown","anonymous","mock","stub",
-                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","chat","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","chat","chat","01","02","03","04","05","06","07","08","09","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
+                         "trial","fake","host","squad","winner","generic","default","null","void","testers","fakers","mockers","anons","acmes","testleague","fakeleague","acmeleague","bundesligatest","tester","dummyleague","mockleague","sampleleague","exampleleague","placeholderleague","foobarleague","loremleague","unknownleague","guestleague","hostleague","testersleague","dummies","noname","vacant","named","undecided","runner","up","contestant","other","someone","telegram","signal","champion","fictional","imaginary","bogus","simulated","virtual","fantasy","substitute","wildcard","opposition","smith","mocking","walkover","untitled","xi","cpu","entry","athletic","reserve","standin","w1","w2","chat","01","02","03","04","05","06","07","08","09","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
                    for t in toks) \
             or (league and any(t in ("data","chrome",
                          "about","intent","market") for t in toks)) \
@@ -824,7 +824,7 @@ def _league_refuse(text):
     if len(toks)>1 and toks[0].lower()=="bundesliga" \
             and toks[-1].lower() in ("united","rovers"):
         return True
-    if len(toks)==2 and toks[0].lower()=="group" \
+    if len(toks)==2 and toks[0].lower() in ("group","chat") \
             and toks[1].lower()=="league":
         return True
     if any(t.lower()=="bot" for t in toks) and not (
