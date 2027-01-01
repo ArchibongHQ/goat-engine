@@ -492,10 +492,18 @@ def _safe_census(value, known=None):
     }
 
 
-def _derived_name(entry, known):
+def _figure(entry, key, legs, high=100000000.0, low=0.0):
+    """Honesty figure only beside legs shown. An empty row
+    prints None, never a caller asserted figure."""
+    if not legs:
+        return None
+    return _bounded_num(entry.get(key), low, high)
+
+
+def _derived_name(entry, known, legs=None):
     name = entry.get("name")
     if known in ("STATS_ODDS100", "STATS_ODDS1000") \
-            and type(name) is str:
+            and legs and type(name) is str:
         match = re.fullmatch(
             r"(\d+\.\d{2}) odds achieved \(target "
             r"(100|1000), shortfall (\d+\.\d{2})\)", name)
@@ -533,7 +541,7 @@ def _row(entry, state, reason, legs=None, code=None,
         else None
     return {
         "category": known,
-        "name": _derived_name(entry, known),
+        "name": _derived_name(entry, known, legs),
         "primary_state": _derived_primary(entry, known, state),
         "native_row": _NATIVE_ROW.get(known),
         "board_position": (12 + _NATIVE_ROW[known]
@@ -541,17 +549,15 @@ def _row(entry, state, reason, legs=None, code=None,
         "census": _safe_census(entry.get("census"), known),
         "target_odds": {"STATS_ODDS100": 100,
                         "STATS_ODDS1000": 1000}.get(known),
-        "achieved_odds": _bounded_num(
-            entry.get("achieved_odds"), 0.0, 100000000.0),
-        "combined_odds": _bounded_num(
-            entry.get("combined_odds"), 0.0, 100000000.0),
-        "joint_probability": _bounded_num(
-            entry.get("joint_probability"), 0.0, 1.0),
-        "one_in_n": _bounded_num(entry.get("one_in_n"), 0.0, 1e12),
-        "implied_probability": _bounded_num(
-            entry.get("implied_probability"), 0.0, 1.0),
-        "expected_value": _bounded_num(
-            entry.get("expected_value"), -1.0, 1000000.0),
+        "achieved_odds": _figure(entry, "achieved_odds", legs),
+        "combined_odds": _figure(entry, "combined_odds", legs),
+        "joint_probability": _figure(
+            entry, "joint_probability", legs, 1.0),
+        "one_in_n": _figure(entry, "one_in_n", legs, 1e12),
+        "implied_probability": _figure(
+            entry, "implied_probability", legs, 1.0),
+        "expected_value": _figure(
+            entry, "expected_value", legs, 1000000.0, -1.0),
         "state": state,
         "reason": reason,
         "code": code,

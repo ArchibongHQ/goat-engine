@@ -804,13 +804,16 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         return isinstance(c, dict) and c.get("eventId") \
             and _num(c.get("odds")) is not None \
             and _num(c.get("p_stats")) is not None
+    raw_chosen = list(chosen or [])
     chosen = [dict(c, book_as=c.get("book_as")
                    if isinstance(c.get("book_as"), dict) else {})
-              for c in (chosen or []) if _sound(c)]
-    # Census selected counts the uncapped population per story.
+              for c in raw_chosen if _sound(c)]
+    # Census selected counts the uncapped supplied population
+    # per story, including legs refused for missing chance.
     census_selected = {}
-    for leg in chosen:
-        if leg.get("senior") and not leg.get("thin"):
+    for leg in raw_chosen:
+        if isinstance(leg, dict) and leg.get("senior") \
+                and not leg.get("thin"):
             story = leg.get("story")
             census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
@@ -911,7 +914,10 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             entries.append(_honesty(entry, qualified_pool=0, cap=20))
         else:
             clean = [
-                leg for leg in legs_all
+                dict(leg, book_as=leg.get("book_as")
+                     if isinstance(leg.get("book_as"), dict)
+                     else {})
+                for leg in legs_all
                 if isinstance(leg, dict) and _clean_leg(leg)
                 and leg.get("senior") and not leg.get("thin")
                 and _num(leg.get("odds")) is not None
@@ -929,15 +935,16 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                 entry, qualified_pool=qualified,
                 cap=int(cfg.get("ladder_max")
                         or _stats.LADDER_MAX)))
-    pool = _stats.standing_pool(
+    pool = [leg for leg in _stats.standing_pool(
         senior, cfg=cfg, band=band, live=populate)
+        if _clean_leg(leg)]
     legs, reason = _stats.build_top20(pool, cfg=cfg)
     top20 = _entry("STATS_TOP20", legs, reason, booked=False)
     _suppress_identical(top20, best_entry)
     entries.append(top20)
     # Clean target rows never take a below-floor leg; below
     # minus 21.8 percent belongs to Lottery only, labelled.
-    target_pool = [leg for leg in pool if _clean_leg(leg)]
+    target_pool = pool
     target_entries = {}
     for kind, target in (("STATS_ODDS100", 100),
                          ("STATS_ODDS1000", 1000)):
