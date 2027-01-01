@@ -3611,3 +3611,50 @@ class ReviewRound69(unittest.TestCase):
                 self.assertFalse(shown([row(generation_id=gen)]))
         self.assertTrue(shown([row(
             generation_id="2027-01-01-main-011425-55f5eabd")]))
+
+class ReviewRound70(unittest.TestCase):
+    # Combined re-review at eb1a03fa2: named league fences evaded
+    # by inserting a word or time, and generation channel words
+    # joined by underscore evaded the word boundary scan.
+    def test_round70_inserted_and_underscore_forms(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea",
+                    "market": "Over 1.5", "outcome": "Over 1.5",
+                    "bookie_odds": 1.8, "league": "ENG Premier League"}
+            base.update(over)
+            return base
+        def row(**over):
+            base = {"key": "single_pick",
+                    "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+        def shown(rows):
+            return "TEST09" in f.render_featured12_html(
+                {"slips": rows})
+        for league in ("Kickoff Bundesliga United",
+                       "Bundesliga United 9:05",
+                       "9:05 Bundesliga United",
+                       "Kickoff 9:05 Bundesliga United",
+                       "Group 9:05 League", "Chat 9:05 League",
+                       "Feeling 9:05 League"):
+            with self.subTest(league=league):
+                self.assertFalse(shown([row(legs=[
+                    leg(league=league)])]))
+        for gen in ("signal_only", "telegram_only",
+                    "viber_only", "discord_only",
+                    "messenger_only", "skype_only"):
+            with self.subTest(generation_id=gen):
+                self.assertFalse(shown([row(generation_id=gen)]))
+        for league in ("Kickoff 9:05 League",
+                       "ENG Premier League", "GER Bundesliga",
+                       "Group Stage Premier League"):
+            with self.subTest(league=league):
+                self.assertTrue(shown([row(legs=[
+                    leg(league=league)])]))
+        self.assertTrue(shown([row(
+            generation_id="2027-01-01-main-011425-55f5eabd")]))

@@ -1323,11 +1323,16 @@ const leagueRefuse = (text) => {
   if (text.length > 80) return true;
   if (leaguePhraseRefuse(text, true)) return true;
   const toks = codeTokens(text);
-  if (toks.length > 1 && ['united', 'rovers'].includes(
-      toks.at(-1).toLowerCase())
-      && toks[0].toLowerCase() === 'bundesliga') return true;
-  if (toks.length === 2 && ['group', 'chat'].includes(toks[0].toLowerCase())
-      && toks[1].toLowerCase() === 'league') return true;
+  // Adjacent named pairs refuse wherever they sit, so an
+  // inserted word or time cannot evade the fence.
+  const words = toks.filter((t) => !/^[0-9]+$/.test(t));
+  if (words.some((t, i) => t.toLowerCase() === 'bundesliga'
+      && i + 1 < words.length
+      && ['united', 'rovers'].includes(
+        words[i + 1].toLowerCase()))) return true;
+  if (words.some((t, i) => ['group', 'chat'].includes(
+        t.toLowerCase()) && i + 1 < words.length
+      && words[i + 1].toLowerCase() === 'league')) return true;
   if (toks.some((t) => t.toLowerCase() === 'bot')
       && !(toks[0] === 'BOT' && toks.length > 1
         && ['premier','first','premiership','league','division','fnb']
@@ -1959,7 +1964,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
         if ((k === 'generation_id' || k === 'generationId')
             && (typeof x === 'boolean' || (typeof x === 'string'
               && !/^(g1|\d{4}-\d{2}-\d{2}-(?:early|main|late)-\d{6}-[0-9a-f]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9A-HJKMNP-TV-Z]{26})$/.test(x)
-              && (/\b(signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)\b/i.test(x) || hyphenPairCode(x)
+              && (/(?<![A-Za-z])(signal|telegram|whatsapp|feeling|lucky|viber|skype|imo|discord|messenger)(?![A-Za-z])/i.test(x) || hyphenPairCode(x)
               || codeTokens(x).some((tok) => tok.length >= 3
                 && /^[A-Za-z]+$/.test(tok) && /[A-Z]/.test(tok))
               || codeTokens(x).some((tok) => tok.length >= 6

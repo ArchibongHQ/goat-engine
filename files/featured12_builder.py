@@ -821,11 +821,16 @@ def _league_refuse(text):
     if _league_phrase_refuse(text,True):
         return True
     toks=_code_tokens(text)
-    if len(toks)>1 and toks[0].lower()=="bundesliga" \
-            and toks[-1].lower() in ("united","rovers"):
+    # Adjacent named pairs refuse wherever they sit, so an
+    # inserted word or time cannot evade the fence.
+    words=[t for t in toks if not t.isdigit()]
+    if any(a.lower()=="bundesliga"
+           and b.lower() in ("united","rovers")
+           for a,b in zip(words,words[1:])):
         return True
-    if len(toks)==2 and toks[0].lower() in ("group","chat") \
-            and toks[1].lower()=="league":
+    if any(a.lower() in ("group","chat")
+           and b.lower()=="league"
+           for a,b in zip(words,words[1:])):
         return True
     if any(t.lower()=="bot" for t in toks) and not (
             toks and toks[0]=="BOT" and len(toks)>1
@@ -1505,9 +1510,9 @@ def _classify_code_refuse(slip):
                             r"|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                             r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
                             r"|[0-9A-HJKMNP-TV-Z]{26}",x) and (
-                        re.search(r"\b(signal|telegram|whatsapp|"
+                        re.search(r"(?<![A-Za-z])(signal|telegram|whatsapp|"
                                   r"feeling|lucky|viber|skype|imo|"
-                                  r"discord|messenger)\b",x,re.I)
+                                  r"discord|messenger)(?![A-Za-z])",x,re.I)
                         or _hyphen_pair_code(x) or any(
                         len(tok)>=3 and tok.isalpha()
                         and any(c.isupper() for c in tok)
