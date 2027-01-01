@@ -204,6 +204,7 @@ function bookedPopulation(board) {
         || cat.includes('feelinglucky')
         || cat.includes('slot12_pending_category')
         || cat.includes('slot_12_pending_category')
+        || /slot_?12|whatsapp|whats_app|external_dispatch|named_exception/.test(cat)
         || ['name', 'sourceKey', 'source_key', 'channel', 'product',
           'origin'].some((f) => typeof r?.[f] === 'string'
           && /feeling|whatsapp|whats_app/i.test(r[f]));
@@ -227,7 +228,7 @@ function bookedPopulation(board) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .toLowerCase();
         if (!aliasFields.includes(f)
-          && !/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr)/.test(c)) return false;
+          && !/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr|pin|ref|info|note)/.test(c)) return false;
         const v = r?.[f];
         return v !== null && v !== undefined && v !== ''
           && !(Array.isArray(v) && v.length === 0);
@@ -239,7 +240,8 @@ function bookedPopulation(board) {
           .replace(/^featured12_/, '') : '';
       const registrySlot = [...FEATURED12_KEYS].indexOf(key) + 1;
       const identityConflict = ['source_key', 'sourceKey', 'row_id',
-        'rowId', 'category', 'name', 'id', 'slug', 'source'].some((f) => {
+        'rowId', 'category', 'name', 'id', 'slug', 'source', 'channel',
+        'product', 'origin', 'title', 'kind', 'delivery', 'label'].some((f) => {
           const v = canon(r?.[f]);
           return v.includes('feeling_lucky') || v.includes('whatsapp')
             || (f !== 'name' && v && v !== canon(key));
@@ -258,7 +260,7 @@ function bookedPopulation(board) {
       const aliasCodes = new Set();
       for (const [f, v] of Object.entries(r || {})) {
         const c = f.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-        if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr)/.test(c)) continue;
+        if (!/(code|link|url|href|share|promo|voucher|redirect|ticket|coupon|token|reference|betslip|slip_?id|booking_ref|load|bet_id|qr|pin|ref|info|note)/.test(c)) continue;
         const walk = (x) => {
           if (typeof x === 'string') {
             for (const m of x.matchAll(/(?<![A-Za-z0-9])[A-Za-z0-9]{6}(?![A-Za-z0-9])/g)) {

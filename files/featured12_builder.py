@@ -68,7 +68,7 @@ def _canon_identity(v):
 
 def _identity_values(slip):
     return [_canon_identity(slip.get(f)) for f in
-      ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin")]
+      ("key","source_key","sourceKey","row_id","rowId","category","name","id","slug","source","channel","product","origin","title","kind","delivery","label")]
 
 def _is_feeling_lucky(slip):
     """True when a slip claims the WhatsApp-only product, any spelling."""
@@ -83,7 +83,7 @@ def _identity_conflict(slip):
     if not isinstance(slip,dict): return True
     key=slip.get("key")
     if not isinstance(key,str) or key not in SLOT: return True
-    for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source","channel","product","origin"):
+    for f in ("source_key","sourceKey","row_id","rowId","category","id","slug","source","channel","product","origin","title","kind","delivery","label"):
         v=_canon_identity(slip.get(f))
         if v and v!=_canon_identity(key): return True
     section=_canon_identity(slip.get("section"))
@@ -113,7 +113,7 @@ def _strip_code_link(slip):
         slip[field]=[] if field=="booking_codes" else None
     for field in list(slip):
         c=_canon_identity(field)
-        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slip_id","booking_ref","bet_id","load","qr","meta","details","extra","booking")) \
+        if any(w in c for w in ("code","link","url","href","share","promo","voucher","redirect","ticket","coupon","token","reference","betslip","slip_id","booking_ref","bet_id","load","qr","meta","details","extra","booking","pin","ref","info","note","title")) \
                 and field not in CODE_LINK_FIELDS and field!="booking_eligible":
             slip[field]=None
     if isinstance(slip.get("note"),str) and _code_shaped_text(slip["note"]):
@@ -622,6 +622,7 @@ def build_featured12(raw_legs,now=None):
     return board
 
 def rebind_featured(slip,live,now=None):
+    if not isinstance(slip,dict): slip={}
     """Featured drift: drop kickoff<10/suspended/missing live/-EV, re-evaluate."""
     now=_parse_dt(now) or datetime.now(timezone.utc)
     if _is_feeling_lucky(slip) or _is_named_exception_row(slip) or _identity_conflict(slip):
@@ -637,7 +638,7 @@ def rebind_featured(slip,live,now=None):
                 "joint_hit_prob":0,"slip_ev":None,"booking_code":None,"booking_codes":[],
                 "booking_eligible":False,"shortfall_reason":"unknown featured category"}
     kept=[]
-    for leg in slip.get("legs",[]):
+    for leg in [x for x in slip.get("legs") if isinstance(x,dict)] if isinstance(slip.get("legs"),list) else []:
         info=(live or {}).get(leg.get("event_id")) or {}
         if not isinstance(info,dict): info={}
         ko=_parse_dt(leg.get("kickoff_iso") or leg.get("kickoff_wat") or leg.get("kickoff"))
@@ -706,7 +707,7 @@ def render_featured12_html(board):
               _esc(_f(leg.get("bookie_odds"))),_esc(_f(leg.get("devig_prob"))),
               _esc(_f(leg.get("model_prob"))),_esc(_f(leg.get("calibrated_ev"))),_esc(leg.get("sharp_source") if not _code_shaped_text(str(leg.get("sharp_source") or "")) else ""),_esc(leg.get("sharp_captured_at") if not _code_shaped_text(str(leg.get("sharp_captured_at") or "")) else "")))
         out.append('</tbody></table></article>')
-    rejected=(board or {}).get("rejected_audit_log") or []
+    rejected=(board or {}).get("rejected_audit_log") if isinstance((board or {}).get("rejected_audit_log"),list) else []
     out.append('<p>Rejected audit log: %d entries</p></section>'%len(rejected))
     return "".join(out)
 
