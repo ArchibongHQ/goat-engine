@@ -601,7 +601,10 @@ class ReviewBlockTests(unittest.TestCase):
             self._teams(tmp)
             counts = {}
             def runner(cmd, **kw):
-                name = pathlib.Path(cmd[1]).name
+                # Understat now runs through the priming wrapper;
+                # count it as the fetch_xg step it executes.
+                name = ("fetch_xg.py" if "--understat-fetch" in cmd
+                        else pathlib.Path(cmd[1]).name)
                 counts[name] = counts.get(name, 0) + 1
                 if name == "fetch_xg_fallback.py":
                     return FakeProc(1, stderr="[WinError 32] .tmp in use")
