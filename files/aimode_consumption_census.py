@@ -2320,15 +2320,29 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             return str(row.get("fixture") or row.get("name")
                        or row.get("eventId")
                        or row.get("event_id") or "")
+        def _fd_sources(row, keys):
+            out = set()
+            for key in keys:
+                for part in str(row.get(key) or "").lower(
+                        ).split("+"):
+                    if part in ("football-data", "football_data",
+                                "fd_xg_season", "backfill_xg"):
+                        out.add(part)
+            return out
         _vnames = [_name(v) for v in verdict_rows
-                   if str(v.get("xg_src") or v.get("xg_source")
-                          or "").lower() in (
-                       "football-data", "football_data",
-                       "fd_xg_season", "backfill_xg")]
-        _onames = [_name(e) for e in event_rows
-                   if isinstance(e.get("oracle_xg"), dict)
-                   and str((e.get("oracle_xg") or {}).get(
-                       "src") or "").lower() != "google_ai"]
+                   if _fd_sources(v, ("xg_src", "xg_source",
+                                      "xg_home_source",
+                                      "xg_away_source"))]
+        def _oracle_fd(event):
+            pair = event.get("oracle_xg")
+            if not isinstance(pair, dict):
+                return False
+            sides = [pair.get("home"), pair.get("away")]
+            if not any(isinstance(x, dict) for x in sides):
+                return bool(_fd_sources(pair, ("src", "source")))
+            return any(isinstance(x, dict) and _fd_sources(
+                x, ("src", "source")) for x in sides)
+        _onames = [_name(e) for e in event_rows if _oracle_fd(e)]
         _vnames = [n for n in _vnames if n]
         _onames = [n for n in _onames if n]
         if _vnames or _onames:
