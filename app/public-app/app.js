@@ -178,7 +178,7 @@ function featured12Cards(featured){
           'html', 'render_html', 'markup', 'display_html'].includes(k)
           && x !== undefined && x !== null
           && (typeof x !== 'string'
-            || /&#x?[0-9a-f]+;/i.test(x))) return true;
+            || /&#x?[0-9a-f]+;?/i.test(x))) return true;
         if (k === 'section' && x !== undefined && x !== null
           && typeof x !== 'string') return true;
         if ((k === 'event_id' || k === 'eventId') && x !== undefined
@@ -625,7 +625,7 @@ function featured12Cards(featured){
  };
  const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
-  && !/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/i
+  && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v))
 ;
 const bookingCodesRefuse = (slip, rowCode) => {
@@ -676,7 +676,7 @@ const bookingCodesRefuse = (slip, rowCode) => {
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  const seen=new Set();const rows=[];const overCap=(()=>{try{return featured&&Array.isArray(featured.slips)&&featured.slips.length>256}catch{return true}})();
  const dupKeys=new Set();const firstByKey={};
- for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category)){const dk=x.key??x.category;if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
+ for(let n=0;n<Math.min(slips.length,256);n++){let x;try{x=slips[n]}catch{continue}try{if(x&&typeof x==='object'&&(x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??x.name)){const dk=(()=>{const nk=defs.find(d=>d[1]===x.name)?.[0];const raw=x.key??x.category??x.row_id??x.rowId??x.source_key??x.sourceKey??x.id??nk;return typeof raw==='string'?raw.toLowerCase().replace(/^featured12[:_]/,''):raw})();if(firstByKey[dk]){let identical=false;try{identical=(()=>{const canon=v=>Array.isArray(v)?v.map(canon):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon(v[k])])):v;return JSON.stringify(canon(firstByKey[dk]))===JSON.stringify(canon(x))})()}catch{}if(!identical)dupKeys.add(dk)}else firstByKey[dk]=x}}catch{}}
  for(let n=0;n<Math.min(slips.length,32);n++){let s;try{s=slips[n]}catch{continue}
   let dupKey=null;try{dupKey=s&&typeof s==='object'?s.key:null}catch{continue}
   if(dupKey&&seen.has(dupKey))continue;if(dupKey)seen.add(dupKey);

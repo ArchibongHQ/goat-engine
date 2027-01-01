@@ -713,3 +713,48 @@ class ReviewRound12(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertNotIn("TEST09", render(row(**{field: "xxtest09x"})))
         self.assertNotIn("TEST09", render(row(legs=[leg(p_win="123 456")])))
+
+    def test_round16_basket_spaced_domain_entity_duplicate(self):
+        def leg(**over):
+            base = {"fixture": "Arsenal v Chelsea", "market": "Over 1.5",
+                    "outcome": "Over 1.5", "bookie_odds": 1.8}
+            base.update(over)
+            return base
+
+        def row(**over):
+            base = {"key": "single_pick", "name": "Single Pick (Anchor)",
+                    "row_id": "featured12_single_pick",
+                    "section": "featured12", "slot": 1,
+                    "source_key": "single_pick", "type": "single",
+                    "status": "BOOKED", "booking_code": "TEST09",
+                    "legs": [leg()]}
+            base.update(over)
+            return base
+
+        def render(rows):
+            return f.render_featured12_html({"slips": rows})
+
+        basket = {"key": "singles_basket", "name": "Singles Basket",
+                  "row_id": "featured12_singles_basket",
+                  "section": "featured12", "slot": 2,
+                  "source_key": "singles_basket",
+                  "type": "individual_codes", "status": "BOOKED",
+                  "booking_code": "TEST09",
+                  "booking_codes": ["TEST09", "TEST08"]}
+        for bad in (leg(fixture="evil . example v Bolton"),
+                    leg(market="evil . example"),
+                    leg(fixture="evil%2eexample v Bolton"),
+                    leg(market="evil%2eexample")):
+            self.assertNotIn("TEST08", render([dict(basket, legs=[leg(), bad])]))
+        self.assertNotIn("TEST09", render([row(
+            presentation_html="&#84EST09")]))
+        for dup in ({"row_id": "featured12_single_pick"},
+                    {"source_key": "single_pick"},
+                    {"name": "Single Pick (Anchor)"},
+                    {"id": "single_pick"},
+                    {"key": "Single_Pick"},
+                    {"category": "featured12:single_pick"}):
+            second = dict(dup, status="BOOKED", code="TEST08",
+                          booking_code="TEST08", legs=[leg()])
+            with self.subTest(dup=dup):
+                self.assertNotIn("TEST09", render([row(), second]))

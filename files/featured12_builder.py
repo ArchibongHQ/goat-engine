@@ -493,7 +493,7 @@ def _leg_text_valid(v):
     """A served leg text: non-blank, bounded, no link or code shape."""
     if not isinstance(v,str) or not v.strip() or len(v)>240:
         return False
-    if re.search(r"https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)",
+    if re.search(r"https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)",
                  _fold_confusables(v),re.I):
         return False
     return True
@@ -609,7 +609,7 @@ def _structural_refuse(slip):
                         "presentation","html","render_html","markup",
                         "display_html") and x is not None and (
                         not isinstance(x,str)
-                        or re.search(r"&#x?[0-9a-f]+;",x,re.I)):
+                        or re.search(r"&#x?[0-9a-f]+;?",x,re.I)):
                     return True
                 if k=="section" and x is not None \
                         and not isinstance(x,str):
@@ -1442,7 +1442,14 @@ def _duplicate_disagree_keys(slips):
     first={}; dup=set()
     for slip in slips or []:
         if not isinstance(slip,dict): continue
-        key=slip.get("key") or slip.get("category")
+        name_key=next((k for k,v in SPEC.items()
+                       if v[1]==slip.get("name")),None)
+        raw=(slip.get("key") or slip.get("category")
+             or slip.get("row_id") or slip.get("rowId")
+             or slip.get("source_key") or slip.get("sourceKey")
+             or slip.get("id") or name_key)
+        key=(re.sub(r"^featured12[:_]","",raw.lower())
+             if isinstance(raw,str) else raw)
         if key not in SLOT: continue
         if key in first:
             try:

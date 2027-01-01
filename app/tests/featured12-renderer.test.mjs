@@ -1402,3 +1402,46 @@ test('round15 padded known codes and honest neighbouring clubs', () => {
   assert.equal(client({ legs: [leg({ p_win: '123 456' })] })
     .includes('TEST09'), false);
 });
+
+test('round16 basket spaced domain entity duplicate identity', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8, bookie_odds: 1.8 };
+  const basket = (legs) => ({ key: 'singles_basket', status: 'BOOKED',
+    booking_code: 'TEST09', booking_codes: ['TEST09', 'TEST08'], legs });
+  for (const badLeg of [
+      { ...leg, fixture: 'evil . example v Bolton' },
+      { ...leg, market: 'evil . example' },
+      { ...leg, fixture: 'evil%2eexample v Bolton' },
+      { ...leg, market: 'evil%2eexample' }]) {
+    assert.equal(cleanFeatured12({ slips: [basket([leg, badLeg])] })
+      .slips[1].code, null, JSON.stringify(badLeg));
+    assert.equal(clientCards([bookedRow({ key: 'singles_basket',
+      name: 'Singles Basket', code: 'TEST09',
+      booking_codes: ['TEST09', 'TEST08'], legs: [leg, badLeg] })])
+      .includes('TEST08'), false, JSON.stringify(badLeg));
+  }
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    booking_code: 'TEST09', legs: [leg], ...over });
+  const client = (over = {}) => clientCards([bookedRow({
+    key: 'single_pick', name: 'Single Pick (Anchor)', code: 'TEST09',
+    legs: [leg], ...over })]);
+  assert.equal(cleanFeatured12({ slips: [row({
+    presentation_html: '&#84EST09' })] }).slips[0].code, null);
+  assert.equal(client({ presentation_html: '&#84EST09' })
+    .includes('TEST09'), false);
+  for (const dup of [
+      { row_id: 'featured12_single_pick' },
+      { source_key: 'single_pick' },
+      { name: 'Single Pick (Anchor)' },
+      { id: 'single_pick' },
+      { key: 'Single_Pick' },
+      { category: 'featured12:single_pick' }]) {
+    const second = { ...dup, status: 'BOOKED', code: 'TEST08',
+      booking_code: 'TEST08', legs: [leg] };
+    assert.equal(cleanFeatured12({ slips: [row(), second] })
+      .slips[0].code, null, JSON.stringify(dup));
+    assert.equal(clientCards([bookedRow({ key: 'single_pick',
+      name: 'Single Pick (Anchor)', code: 'TEST09', legs: [leg] }),
+      second]).includes('TEST09'), false, JSON.stringify(dup));
+  }
+});

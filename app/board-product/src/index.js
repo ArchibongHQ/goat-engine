@@ -1152,7 +1152,7 @@ const classifyCodeRefuse = (slip, rowCode) => {
 };
 const legTextValid = (v) => typeof v === 'string' && v.trim()
   && v.length <= 240
-  && !/https?:|www\.|sharecode|[a-z0-9-]+\.[a-z]{2,}(?:[/?#=\s]|$)/i
+  && !/https?:|www\.|sharecode|%[0-9a-f]{2}|[a-z][a-z0-9-]*\s*\.\s*[a-z]{2,}(?:[/?#=\s]|$)/i
     .test(foldConfusables(v))
 ;
 const bookingCodesRefuse = (slip, rowCode) => {
@@ -1257,7 +1257,7 @@ const structuralRefuse = (slip) => {
           'html', 'render_html', 'markup', 'display_html'].includes(k)
           && x !== undefined && x !== null
           && (typeof x !== 'string'
-            || /&#x?[0-9a-f]+;/i.test(x))) return true;
+            || /&#x?[0-9a-f]+;?/i.test(x))) return true;
         if (k === 'section' && x !== undefined && x !== null
           && typeof x !== 'string') return true;
         if ((k === 'event_id' || k === 'eventId') && x !== undefined
@@ -1568,7 +1568,16 @@ export function cleanFeatured12(raw) {
       if (typeof badKey === 'string') duplicateKeys.add(badKey);
       continue;
     }
-    const key = readField(slip, 'key') ?? readField(slip, 'category');
+    const key = (() => {
+      const nameKey = FEATURED12_DEFS.find(
+        ([, n]) => n === readField(slip, 'name'))?.[0];
+      const raw = readField(slip, 'key') ?? readField(slip, 'category')
+        ?? readField(slip, 'row_id') ?? readField(slip, 'rowId')
+        ?? readField(slip, 'source_key') ?? readField(slip, 'sourceKey')
+        ?? readField(slip, 'id') ?? nameKey;
+      return typeof raw === 'string'
+        ? raw.toLowerCase().replace(/^featured12[:_]/, '') : raw;
+    })();
     if (typeof key === 'string' && byKey.has(key)) {
       let identical = false;
       try {

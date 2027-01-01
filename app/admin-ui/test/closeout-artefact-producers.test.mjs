@@ -939,3 +939,42 @@ test('round15 admin padded known codes and honest clubs', () => {
   assert.equal(produceBookingReceipts(
     mk([row({ legs: [leg({ p_win: '123 456' })] })]), reloadRow).ok, false);
 });
+
+test('round16 admin basket spaced domain entity duplicate identity', () => {
+  const leg = { fixture: 'Arsenal v Chelsea', market: 'Over 1.5',
+    outcome: 'Over 1.5', odds: 1.8 };
+  const mk = (slips) => ({ ...board, slips: [], board51: [],
+    featured12: { slips } });
+  const reloads = [
+    { category: 'featured12:singles_basket', code: 'TEST09',
+      generation_id: 'g1', booking_reload_exact: true },
+    { category: 'featured12:singles_basket_2', code: 'TEST08',
+      generation_id: 'g1', booking_reload_exact: true }];
+  for (const badLeg of [
+      { ...leg, fixture: 'evil . example v Bolton' },
+      { ...leg, market: 'evil . example' },
+      { ...leg, fixture: 'evil%2eexample v Bolton' },
+      { ...leg, market: 'evil%2eexample' }]) {
+    assert.equal(produceBookingReceipts(mk([{ key: 'singles_basket',
+      status: 'BOOKED', code: 'TEST09',
+      booking_codes: ['TEST09', 'TEST08'], legs: [leg, badLeg] }]),
+      reloads).ok, false, JSON.stringify(badLeg));
+  }
+  const row = (over = {}) => ({ key: 'single_pick', status: 'BOOKED',
+    code: 'TEST09', legs: [leg], ...over });
+  const reloadRow = [{ category: 'featured12:single_pick', code: 'TEST09',
+    generation_id: 'g1', booking_reload_exact: true }];
+  assert.equal(produceBookingReceipts(mk([row({
+    presentation_html: '&#84EST09' })]), reloadRow).ok, false);
+  for (const dup of [
+      { row_id: 'featured12_single_pick' },
+      { source_key: 'single_pick' },
+      { name: 'Single Pick (Anchor)' },
+      { id: 'single_pick' },
+      { key: 'Single_Pick' },
+      { category: 'featured12:single_pick' }]) {
+    assert.equal(produceBookingReceipts(mk([row(),
+      { ...dup, status: 'BOOKED', code: 'TEST08', legs: [leg] }]),
+      reloadRow).ok, false, JSON.stringify(dup));
+  }
+});
