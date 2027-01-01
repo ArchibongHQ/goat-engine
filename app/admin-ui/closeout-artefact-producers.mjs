@@ -239,7 +239,7 @@ const isFeelingLuckyClaim = (row) => {
 const SAFE_TEXT_KEYS = new Set(['category', 'row_id', 'source_key',
   'key', 'section', 'name', 'status', 'primary_state', 'alias_of',
   'generation_id', 'generationId', 'fixture', 'market', 'outcome',
-  'selection', 'event_id', 'league', 'home', 'away']);
+  'selection', 'event_id', 'league', 'home', 'away', 'note', 'reason']);
 const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
   if (!rawRow || typeof rawRow !== 'object') return false;
   const allowed = new Set([...allowedCodes, category,
@@ -278,28 +278,44 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category) => {
           || [...token].every((ch, i) =>
             i === 0 || ch.charCodeAt(0) === token.charCodeAt(i - 1) - 1)
           || 'QWERTYUIOPASDFGHJKLZXCVBNM'.includes(token)
-          || !/[AEIOU]/.test(token));
+          || !/[AEIOU]/.test(token)
+          || /[^AEIOU0-9]{3}/.test(token)
+          || /[AEIOU]{3}/.test(token));
         return letterDigit
           || (upperToken && (!textField || sequenceToken));
       };
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{6}\b/g)) {
         if (tokenRefuses(match[0])) return true;
       }
-      const groups = textField && !['note', 'reason'].includes(key)
-        ? [] : [...decoded.matchAll(/[A-Za-z0-9]+/g)]
+      const groups = [...decoded.matchAll(/[A-Za-z0-9]+/g)]
         .map((match) => match[0]);
+      const lawfulWindow = (slice, token) => {
+        const upper = token.toUpperCase();
+        if (['FINAL4', 'TEMPO6', 'BEST40', 'OVER15', 'UNDER15',
+          'OVER25', 'UNDER25', 'OVER05', 'UNDER05'].includes(upper)) {
+          return true;
+        }
+        const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun',
+          'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        return slice.some((group) => months.includes(group.toLowerCase()))
+          && slice.some((group) => /^[0-9]+$/.test(group));
+      };
       for (let i = 0; i < groups.length; i += 1) {
         let token = '';
         for (let j = i; j < groups.length && token.length < 6; j += 1) {
           token += groups[j];
-          if (j > i && token.length === 6 && tokenRefuses(token)) {
+          if (j > i && token.length === 6
+              && !lawfulWindow(groups.slice(i, j + 1), token)
+              && tokenRefuses(token)) {
             return true;
           }
         }
       }
       for (const match of decoded.matchAll(/\b[A-Za-z0-9]{7,}\b/g)) {
         const word = match[0];
-        if (textField && !['note', 'reason'].includes(key)) continue;
+        if (['category', 'row_id', 'source_key', 'key', 'section', 'name',
+            'status', 'primary_state', 'alias_of', 'generation_id',
+            'generationId', 'league', 'home', 'away', 'date'].includes(key)) continue;
         for (let i = 0; i + 6 <= word.length; i += 1) {
           if (tokenRefuses(word.slice(i, i + 6))) return true;
         }
@@ -522,7 +538,11 @@ function bookedPopulation(board) {
             .every((v) => typeof v === 'string' && v.trim())
             || !((l.bookie_odds ?? l.odds) > 1)
             || !(typeof l.event_id === 'string' && l.event_id.trim())
-            || (needsSpecifier && !hasSpecifier); })) {
+            || (needsSpecifier && !hasSpecifier)
+            || (l.specifier != null && l.specifier !== '' && !hasSpecifier)
+            || (lineLawful && specifierText && hasSpecifier
+              && /over|under|total/i.test(parsedLine[1])
+              && Number(specifierText) !== Number(parsedLine[2])); })) {
       return 'booking_receipts_board_row_malformed';
     }
     if (!isFeatured && Array.isArray(legs)) {

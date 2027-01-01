@@ -731,6 +731,10 @@ def _specifier_complete(leg):
         text,re.I)
     if parsed and (not re.search(r"over|under|total",parsed.group(1),re.I)
                    or float(parsed.group(2))>0):
+        if text_spec and spec_ok \
+                and re.search(r"over|under|total",parsed.group(1),re.I) \
+                and float(text_spec)!=float(parsed.group(2)):
+            return False
         return True
     return spec_ok
 
@@ -738,14 +742,30 @@ def _leg_text_clean(leg):
     """Refuse a second code shaped token in leg text fields."""
     text=" ".join(str(leg.get(k) or "") for k in
                   ("fixture","market","outcome","event_id"))
-    for token in re.findall(r"\b[A-Za-z0-9]{6}\b",text):
+    def bad(token):
         if token.isdigit():
-            continue
-        if any(c.isalpha() for c in token) and any(c.isdigit() for c in token):
             return False
-        if token.isupper() and token.isalpha() \
-                and not any(c in "AEIOU" for c in token):
-            return False
+        if any(c.isalpha() for c in token) \
+                and any(c.isdigit() for c in token):
+            return token.upper() not in {
+                "FINAL4","TEMPO6","BEST40","OVER15","UNDER15"}
+        return token.isupper() and token.isalpha() and (
+            not any(c in "AEIOU" for c in token)
+            or re.search(r"[^AEIOU0-9]{3}",token)
+            or re.search(r"[AEIOU]{3}",token))
+    groups=re.findall(r"[A-Za-z0-9]+",text)
+    for i in range(len(groups)):
+        token=""
+        for j in range(i,len(groups)):
+            token+=groups[j]
+            if len(token)>6:
+                break
+            if len(token)==6 and bad(token):
+                return False
+    for word in re.findall(r"\b[A-Za-z0-9]{7,}\b",text):
+        for i in range(len(word)-5):
+            if bad(word[i:i+6]):
+                return False
     return True
 
 def render_featured12_html(board):
@@ -1129,10 +1149,13 @@ def attach_reload_records(board,receipts):
             categories=[raw_category.strip()
                         if isinstance(raw_category,str) else raw_category]
         gen_a=r.get("generation_id"); gen_b=r.get("generationId")
+        raw_generation=gen_a if gen_a is not None else gen_b
         generation=None if gen_a is not None and gen_b is not None \
             and str(gen_a).strip()!=str(gen_b).strip() \
-            else (str(gen_a if gen_a is not None else gen_b).strip()
-                  if gen_a is not None or gen_b is not None else None)
+            else (str(raw_generation).strip()
+                  if raw_generation is not None
+                  and not isinstance(raw_generation,bool)
+                  and 0<len(str(raw_generation).strip())<=256 else None)
         exact_a=r.get("booking_reload_exact"); exact_b=r.get("reload_exact")
         exact=False if exact_a is not None and exact_b is not None \
             and exact_a is not exact_b else exact_a is True or exact_b is True

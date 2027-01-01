@@ -836,18 +836,42 @@ function cleanFeaturedLeg(leg) {
     && (!/\b(over|under|total)\b/i.test(lineText)
       || Number(specifierText) > 0);
   const legText = [fixture, market, outcome, eventId].join(' ');
-  const fixtureCodeToken = [...legText.matchAll(/\b[A-Za-z0-9]{6}\b/g)]
+  const tokenBad = (token) => {
+    if (/^[0-9]{6}$/.test(token)) return false;
+    if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) {
+      return !['FINAL4', 'TEMPO6', 'BEST40', 'OVER15', 'UNDER15']
+        .includes(token.toUpperCase());
+    }
+    return /^[A-Z]{6}$/.test(token)
+      && (!/[AEIOU]/.test(token) || /[^AEIOU0-9]{3}/.test(token)
+        || /[AEIOU]{3}/.test(token));
+  };
+  const legGroups = [...legText.matchAll(/[A-Za-z0-9]+/g)]
+    .map((match) => match[0]);
+  let fixtureCodeToken = [...legText.matchAll(/\b[A-Za-z0-9]{6,}\b/g)]
     .some((match) => {
-      const token = match[0];
-      if (/^[0-9]{6}$/.test(token)) return false;
-      if (/[A-Za-z]/.test(token) && /[0-9]/.test(token)) return true;
-      return /^[A-Z]{6}$/.test(token) && !/[AEIOU]/.test(token);
+      const word = match[0];
+      for (let i = 0; i + 6 <= word.length; i += 1) {
+        if (tokenBad(word.slice(i, i + 6))) return true;
+      }
+      return false;
     });
+  for (let i = 0; i < legGroups.length && !fixtureCodeToken; i += 1) {
+    let token = '';
+    for (let j = i; j < legGroups.length && token.length < 6; j += 1) {
+      token += legGroups[j];
+      if (j > i && token.length === 6 && tokenBad(token)) {
+        fixtureCodeToken = true;
+      }
+    }
+  }
   if (!fixture || !market || !outcome || !(odds > 1) || !eventId
       || fixtureCodeToken
       || (needsSpecifier && !hasSpecifier)
-      || (specifier != null && specifier !== '' && !hasSpecifier
-        )) {
+      || (specifier != null && specifier !== '' && !hasSpecifier)
+      || (lineLawful && specifierText && hasSpecifier
+        && /over|under|total/i.test(parsedLine[1])
+        && Number(specifierText) !== Number(parsedLine[2]))) {
     return null;
   }
   return { fixture, market, outcome,
