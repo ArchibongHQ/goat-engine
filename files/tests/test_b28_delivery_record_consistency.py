@@ -202,6 +202,8 @@ class ChecklistCloseAndStageTests(Base):
                    "codes ABC123 and XYZ789\n")
         self.write("report.html", "report\n")
         self.write("all_fixtures_%s.html" % DATE, "fixtures\n")
+        self.write("codes.json", "codes\n")
+        self.write("telegram_codes_message.txt", "codes\n")
         checklist = {
             "summary": {"PASS": 1, "FAIL": 0, "WARN": 1,
                         "N/A": 0, "PENDING": 2},
@@ -274,15 +276,21 @@ class ChecklistCloseAndStageTests(Base):
 
     def test_stage_reconcile_append_only_from_record_path(self):
         self.seed()
-        for artifact in ("codes_text", "report", "all_fixtures"):
+        sources = {
+            "codes_text": "telegram_codes_message.txt",
+            "report": "report.html",
+            "all_fixtures": "all_fixtures_%s.html" % DATE}
+        for artifact, name in sources.items():
             dl.record_channel_delivery(
                 self.ledger, DATE, "telegram:111", artifact,
-                "telegram message id recorded")
-        for artifact in ("codes_text", "report", "all_fixtures"):
+                "telegram message id recorded",
+                source_file=os.path.join(self.run, name))
+        sources["codes_text"] = "codes.json"
+        for artifact, name in sources.items():
             dl.record_channel_delivery(
                 self.ledger, DATE, "dashboard:primary", artifact,
                 "dashboard readback recorded",
-                content=dl.proof_for_text("dashboard " + artifact),
+                source_file=os.path.join(self.run, name),
                 generation="test-gen")
         dl.record_channel_delivery(
             self.ledger, DATE, WA, "whatsapp_board", "board job fired",
