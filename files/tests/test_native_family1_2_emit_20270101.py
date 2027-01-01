@@ -659,5 +659,30 @@ class ReviewRepairFifteenTest(unittest.TestCase):
                              "bookable", text)
 
 
+class ReviewRepairSixteenTest(unittest.TestCase):
+    def test_zero_synonym_neighbours_refused(self):
+        for text in ("Scoreless", "ScorelessDraw", "NilNil",
+                     "ZeroZero", "BlankScore", "NilAnGoal",
+                     "ZeroAnGoal", "NoAnGoal",
+                     "CorrectScoreBlank", "CorrectScoreScoreless",
+                     "WinEitherHalfANo", "EitherHalfANo",
+                     "ScorelessUnderdog", "NilSunderlandNil"):
+            bad = leg("e1", "GOALS", 1.80)
+            bad["selection"] = text
+            entries = by_kind(build([bad]))
+            self.assertNotEqual(entries["STATS_BEST"]["state"],
+                                "bookable", text)
+
+    def test_lawful_neighbours_ship(self):
+        for text in ("ScoreDraw", "GoalDraw", "CleanSheetYes",
+                     "CorrectScoreNilAOne", "CorrectScoreOneANil",
+                     "BothHalvesUnderAQuarterNo", "BTTSYes"):
+            good = leg("e1", "GOALS", 1.80)
+            good["selection"] = text
+            entries = by_kind(build([good]))
+            self.assertEqual(entries["STATS_BEST"]["state"],
+                             "bookable", text)
+
+
 if __name__ == "__main__":
     unittest.main()

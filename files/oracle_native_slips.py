@@ -528,9 +528,13 @@ def _banned_text(text):
             "bothteamstoscoreno", "bothteamstoscoreng",
             "bothteamstoscoreang", "bothteamstoscoreanng",
             "wineitherhalfno", "eitherhalfno",
-            "nogoal", "noagoal", "zerogoal", "zeroagoal",
-            "nilgoal", "goalless", "noscore", "zeroscore",
-            "nilscore")):
+            "wineitherhalfano", "eitherhalfano",
+            "wineitherhalfanno", "eitherhalfanno",
+            "nogoal", "noagoal", "noangoal", "zerogoal",
+            "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
+            "nilangoal", "goalless", "scoreless", "noscore",
+            "zeroscore", "nilscore", "blankscore", "nilnil",
+            "zerozero", "correctscoreblank")):
         return True
     if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", compact):
@@ -566,9 +570,13 @@ def _banned_text(text):
             "bothteamstoscoreno", "bothteamstoscoreng",
             "bothteamstoscoreang", "bothteamstoscoreanng",
             "wineitherhalfno", "eitherhalfno",
-            "nogoal", "noagoal", "zerogoal", "zeroagoal",
-            "nilgoal", "goalless", "noscore", "zeroscore",
-            "nilscore")):
+            "wineitherhalfano", "eitherhalfano",
+            "wineitherhalfanno", "eitherhalfanno",
+            "nogoal", "noagoal", "noangoal", "zerogoal",
+            "zeroagoal", "zeroangoal", "nilgoal", "nilagoal",
+            "nilangoal", "goalless", "scoreless", "noscore",
+            "zeroscore", "nilscore", "blankscore", "nilnil",
+            "zerozero", "correctscoreblank")):
         return True
     if re.search(r"correctscore(?:0+|nil|zero)(?:to|vs|a|an)?"
                  r"(?:0+|nil|zero)(?![0-9])", probe):
