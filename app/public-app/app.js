@@ -96,7 +96,7 @@ function featured12Cards(featured){
  const head='<h3>Featured 12</h3><p><small>Strict positive-value view first. Empty stays empty, never padded. Chance is judgement until calibration proof.</small></p>';
  if(!slips.length)return head+'<p><small>No featured slips served today. Nothing is padded.</small></p>';
  return head+slips.map(s=>{
-  if(s.key==='feeling_lucky_whatsapp')return '<div class="card featured-slip"><b>'+esc(s.name||'Feeling Lucky (WhatsApp)')+'</b> <small>WhatsApp only, sent once daily. Never served in the app.</small></div>';
+  if(s.key==='feeling_lucky_whatsapp'||s.key==='slot12_pending_category'||/feeling|whatsapp/i.test(String(s.name||'')))return '<div class="card featured-slip"><b>'+esc(s.name||'Feeling Lucky (WhatsApp)')+'</b> <small>WhatsApp only, sent once daily. Never served in the app.</small></div>';
   const validCode=typeof s.code==='string'&&/^[A-Z0-9]{6}$/.test(s.code)?s.code:null;
   const legs=(validCode&&Array.isArray(s.legs)?s.legs:[]).map(l=>'<li>'+esc(l.fixture)+' - '+esc(l.market)+(l.outcome?' '+esc(l.outcome):'')+(l.specifier?' '+esc(l.specifier):'')+' @ '+esc(l.odds)+'</li>').join('');
   const coded=validCode?'<span class="badge">'+esc(validCode)+'</span> <button data-copy="'+esc(validCode)+'">Copy code</button>'+sportyLink({code:validCode}):'<small>'+esc(s.shortfallReason||'No code. Empty today, never padded.')+'</small>';
