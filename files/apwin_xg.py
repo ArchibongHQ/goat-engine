@@ -373,6 +373,14 @@ def league_ok(performance, league, category=None):
     if _CUP.search(norm(league)):
         return True  # cup/continental: performance league is domestic league; title+seniority gate identity
     pk, lk = _league_key(performance), _league_key(league)
+    # Division markers are identity: Serie B is not Serie A,
+    # Ligue 2 is not Ligue 1, La Liga 2 is not La Liga.
+    _markers = {"a", "b", "c", "d", "1", "2", "3"}
+    if (set(pk.split()) & _markers) != (set(lk.split()) & _markers) \
+            and (set(pk.split()) - _markers) & (set(lk.split()) - _markers):
+        return False
+    if pk == lk == "premier league" and cat and cat != "england":
+        return False
     _country_prefix = {
         "english": {"england"}, "israeli": {"israel"},
         "scottish": {"scotland"}, "turkish": {"turkiye", "turkey"},

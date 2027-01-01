@@ -453,6 +453,22 @@ class WrongTeamRefusal(unittest.TestCase):
             "English Premier League 2026/27", "Premier League",
             category="England"))
 
+    def test_league_division_and_category_held(self):
+        self.assertFalse(apwin_xg.league_ok(
+            "Serie B 2026/27", "Serie A", category="Italy"))
+        self.assertFalse(apwin_xg.league_ok(
+            "Ligue 2 2026/27", "Ligue 1", category="France"))
+        self.assertFalse(apwin_xg.league_ok(
+            "La Liga 2 2026/27", "La Liga", category="Spain"))
+        self.assertFalse(apwin_xg.league_ok(
+            "Premier League 2026/27", "Premier League",
+            category="Israel"))
+        self.assertTrue(apwin_xg.league_ok(
+            "Serie A 2026/27", "Serie A", category="Italy"))
+        self.assertTrue(apwin_xg.league_ok(
+            "Premier League 2026/27", "Premier League",
+            category="England"))
+
     def test_alias_verified_slug_still_accepted(self):
         # Verified alias map entry is identity proof for spelling
         # variants the subset rule alone would refuse.
