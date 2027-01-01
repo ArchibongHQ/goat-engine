@@ -1,0 +1,199 @@
+"""Native families 1 and 2 emit built rows, 1 Jan 2027.
+
+Peter: all slips emit today as built in the 63, bookable, alias,
+lawful empty or named exception, no missing, no padding. Family 1
+is Stats market rows 4 to 9. Family 2 is Stats Best ranking rows
+1, 2, 3, 19 and 25 with the 1.19 step, no 5.00 ceiling, row 25
+verbatim labelled. Oracle builders stay verbatim, plumbing only.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(
+    0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import oracle_native_slips as native  # noqa: E402
+
+FAMILY_KINDS = [
+    "STATS_BEST", "STATS_BEST_TOP5", "STATS_BEST_TOP10",
+    "STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS",
+    "STATS_RESULT_HANDICAP", "STATS_HALVES",
+    "STATS_CORRECT_SCORE", "STATS_TOP20", "TOP39_PRICE_ONLY",
+]
+POSITIONS = {
+    "STATS_BEST": 13, "STATS_BEST_TOP5": 14,
+    "STATS_BEST_TOP10": 15, "STATS_GOALS": 16,
+    "STATS_BTTS": 17, "STATS_TEAM_GOALS": 18,
+    "STATS_RESULT_HANDICAP": 19, "STATS_HALVES": 20,
+    "STATS_CORRECT_SCORE": 21, "STATS_TOP20": 31,
+    "TOP39_PRICE_ONLY": 37,
+}
+
+
+def leg(event, story, odds, chance=0.7, market="Total Goals",
+        outcome="Over 2.5", specifier="total=2.5", **kw):
+    row = {
+        "eventId": event, "fixture": "Home %s v Away %s" % (event, event),
+        "home": "Home %s" % event, "away": "Away %s" % event,
+        "league": "League", "ko": "2027-01-01T16:00:00+01:00",
+        "odds": odds, "mid": "18", "story": story,
+        "key": "%s|%s|%s" % (market, specifier, outcome),
+        "p_stats": chance, "p_stats_win": chance,
+        "p_stats_push": 0.0, "delta_p": 0.05, "data_tier": 0,
+        "story_strength": chance, "played_min": 10,
+        "senior": True, "thin": False,
+        "book_as": {"market_name": market, "specifier": specifier,
+                    "selection_desc": outcome},
+        "chance_provenance": native.NATIVE_CHANCE_PROVENANCE,
+    }
+    row.update(kw)
+    return row
+
+
+def build(chosen, legs_all=None):
+    return native.build_native_categories(
+        chosen, legs_all=legs_all or [],
+        population_provenance=native.NATIVE_CHANCE_PROVENANCE)
+
+
+def by_kind(entries):
+    return {e["category"]: e for e in entries}
+
+
+class FamilyEmitStateTest(unittest.TestCase):
+    def test_family_rows_carry_position_and_one_state(self):
+        chosen = [
+            leg("e1", "GOALS", 1.80),
+            leg("e2", "BTTS", 1.90, market="Both Teams To Score",
+                outcome="Yes", specifier=""),
+            leg("e3", "TEAM_GOALS", 1.70, market="Home Team Total",
+                outcome="Over 1.5", specifier="total=1.5"),
+            leg("e4", "RESULT_HANDICAP", 1.60, market="Double Chance",
+                outcome="Home or Draw", specifier=""),
+            leg("e5", "HALVES", 1.50, market="1st Half Total",
+                outcome="Over 0.5", specifier="total=0.5"),
+            leg("e6", "CORRECT_SCORE", 8.00, chance=0.2,
+                market="Correct Score", outcome="2:1", specifier=""),
+        ]
+        entries = by_kind(build(chosen))
+        for kind in FAMILY_KINDS:
+            self.assertIn(kind, entries, kind)
+            entry = entries[kind]
+            self.assertEqual(entry["board_position"],
+                             POSITIONS[kind], kind)
+            self.assertIn(entry["state"],
+                          ("bookable", "alias", "lawful_empty",
+                           "named_exception"), kind)
+            self.assertEqual(entry["achieved_count"],
+                             len(entry["legs"]), kind)
+        for kind in ("STATS_GOALS", "STATS_BTTS", "STATS_TEAM_GOALS",
+                     "STATS_RESULT_HANDICAP", "STATS_HALVES",
+                     "STATS_CORRECT_SCORE"):
+            self.assertEqual(entries[kind]["state"], "bookable", kind)
+            self.assertTrue(entries[kind]["booking_eligible"], kind)
+
+    def test_empty_family_rows_are_lawful_empty_with_reason(self):
+        entries = by_kind(build([]))
+        for kind in FAMILY_KINDS:
+            entry = entries[kind]
+            self.assertEqual(entry["state"], "lawful_empty", kind)
+            self.assertTrue(entry["empty_reason"], kind)
+            self.assertFalse(entry["booking_eligible"], kind)
+            self.assertNotIn("alias_of", entry, kind)
+
+    def test_identical_rungs_alias_earliest_never_pad(self):
+        chosen = [leg("e%d" % i, "GOALS", 1.80, chance=0.9 - i * 0.01)
+                  for i in range(3)]
+        entries = by_kind(build(chosen))
+        self.assertEqual(entries["STATS_BEST"]["state"], "bookable")
+        self.assertEqual(entries["STATS_BEST"]["achieved_count"], 3)
+        self.assertEqual(entries["STATS_BEST"]["shortfall"], 37)
+        for kind in ("STATS_BEST_TOP5", "STATS_BEST_TOP10",
+                     "STATS_TOP20"):
+            self.assertEqual(entries[kind]["state"], "alias", kind)
+            self.assertEqual(entries[kind]["alias_of"],
+                             "STATS_BEST", kind)
+            self.assertEqual(entries[kind]["legs"], [], kind)
+
+    def test_mapped_population_is_named_exception_not_bookable(self):
+        mapped = leg("e1", "GOALS", 1.80)
+        mapped["chance_provenance"] = (
+            "arbiter_final_confidence_mapped, not native stats "
+            "story chance")
+        entries = by_kind(native.build_native_categories([mapped]))
+        self.assertEqual(entries["STATS_GOALS"]["state"],
+                         "named_exception")
+        self.assertFalse(entries["STATS_GOALS"]["booking_eligible"])
+
+
+class StatsBestStepTest(unittest.TestCase):
+    def test_below_119_steps_to_strongest_other_line_both_print(self):
+        chosen = [leg("e1", "GOALS", 1.18, chance=0.95)]
+        other = leg("e1", "BTTS", 1.45, chance=0.80,
+                    market="Both Teams To Score", outcome="Yes",
+                    specifier="")
+        weaker = leg("e1", "HALVES", 2.10, chance=0.60,
+                     market="1st Half Total", outcome="Over 0.5",
+                     specifier="total=0.5")
+        entries = by_kind(build(chosen, legs_all=[other, weaker]))
+        best = entries["STATS_BEST"]
+        self.assertEqual([l["odds"] for l in best["legs"]], [1.45])
+        step = best["legs"][0]["stats_best_step"]
+        self.assertEqual(step["original"]["odds"], 1.18)
+        self.assertEqual(step["stepped"]["odds"], 1.45)
+        self.assertIn("1.19", step["rule"])
+        self.assertEqual(best["stats_best_census"]["stepped"], 1)
+        # Chosen leg still reaches its own story row.
+        self.assertEqual(
+            [l["odds"] for l in entries["STATS_GOALS"]["legs"]],
+            [1.18])
+
+    def test_exactly_119_does_not_step_and_above_5_accepted(self):
+        chosen = [leg("e1", "GOALS", 1.19, chance=0.95),
+                  leg("e2", "GOALS", 6.50, chance=0.30)]
+        entries = by_kind(build(chosen))
+        odds = sorted(l["odds"]
+                      for l in entries["STATS_BEST"]["legs"])
+        self.assertEqual(odds, [1.19, 6.50])
+        census = entries["STATS_BEST"]["stats_best_census"]
+        self.assertEqual(census["refused_by_5_ceiling"], 0)
+        self.assertNotIn("5.00", census["band"])
+
+    def test_all_below_119_out_of_pool_only_reason_printed(self):
+        chosen = [leg("e1", "GOALS", 1.10, chance=0.95)]
+        other = leg("e1", "BTTS", 1.15, chance=0.90,
+                    market="Both Teams To Score", outcome="Yes",
+                    specifier="")
+        entries = by_kind(build(chosen, legs_all=[other]))
+        best = entries["STATS_BEST"]
+        self.assertEqual(best["legs"], [])
+        census = best["stats_best_census"]
+        self.assertEqual(census["no_step_out_of_pool_only"], 1)
+        self.assertEqual(
+            census["excluded_from_board_for_floor_alone"], 0)
+        self.assertTrue(any("1.19" in r["reason"]
+                            for r in census["pool_only_exclusions"]))
+        self.assertEqual(
+            [l["odds"] for l in entries["STATS_GOALS"]["legs"]],
+            [1.10])
+
+    def test_banned_direction_never_step_target(self):
+        chosen = [leg("e1", "GOALS", 1.18, chance=0.95)]
+        banned = leg("e1", "GOALS", 1.90, chance=0.99,
+                     outcome="Under 2.5")
+        entries = by_kind(build(chosen, legs_all=[banned]))
+        self.assertEqual(entries["STATS_BEST"]["legs"], [])
+
+    def test_row25_verbatim_labelled_price_only(self):
+        chosen = [leg("e%d" % i, "GOALS", 1.50 + i * 0.1,
+                      chance=0.9 - i * 0.05) for i in range(3)]
+        entry = by_kind(build(chosen))["TOP39_PRICE_ONLY"]
+        self.assertIn("price only", entry["name"].lower())
+        self.assertIn("price", entry["ranking_basis"].lower())
+        self.assertNotIn("conviction",
+                         entry["ranking_basis"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

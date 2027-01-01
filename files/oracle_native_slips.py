@@ -86,6 +86,29 @@ DISPLAY = {
     "TOP39_PRICE_ONLY": "Top best 40 (price only)",
 }
 
+# Native families 1 and 2, Peter 1 Jan 2027: every slip emits
+# built in the 63 with one state. Kind to (native row, board
+# position, cap). Caps are ceilings, never quotas.
+FAMILY12_ROWS = {
+    "STATS_BEST": (1, 13, 40),
+    "STATS_BEST_TOP5": (2, 14, 5),
+    "STATS_BEST_TOP10": (3, 15, 10),
+    "STATS_GOALS": (4, 16, 40),
+    "STATS_BTTS": (5, 17, 40),
+    "STATS_TEAM_GOALS": (6, 18, 40),
+    "STATS_RESULT_HANDICAP": (7, 19, 40),
+    "STATS_HALVES": (8, 20, 40),
+    "STATS_CORRECT_SCORE": (9, 21, 40),
+    "STATS_TOP20": (19, 31, 20),
+    "TOP39_PRICE_ONLY": (25, 37, 40),
+}
+
+# Peter Stats Best decision, 1 Jan 2027: step floor 1.19, no
+# 5.00 ceiling. Plumbing passes this band to the imported
+# builder for the Stats Best pool only. Family 1 story rows
+# keep the imported band until its conflict is ruled.
+STATS_BEST_STEP_FLOOR = 1.19
+
 _FAMILY_TO_STORY = {
     "totals": "GOALS", "goals": "GOALS", "over_under": "GOALS",
     "goal_bounds": "GOALS",  # v6 THEMES GOALS_ONLY membership
@@ -472,10 +495,106 @@ def _identity(legs):
                      for leg in legs)
 
 
+def _line_record(leg):
+    """Printed line identity for the Stats Best step pair."""
+    book = leg.get("book_as") or {}
+    return {
+        "eventId": str(leg.get("eventId")),
+        "fixture": leg.get("fixture"),
+        "story": leg.get("story"),
+        "market_name": book.get("market_name") or leg.get("market"),
+        "specifier": book.get("specifier") or leg.get("specifier") or "",
+        "outcome": book.get("selection_desc") or leg.get("outcome"),
+        "odds": leg.get("odds"),
+    }
+
+
+def _stats_best_pool(senior, legs_all, populate, cfg):
+    """Stats Best pool under Peter 1.19 step rule, plumbing only.
+
+    A chosen leg at or above 1.19 enters as itself. Below 1.19
+    it steps to the strongest other live story leg of the same
+    fixture at or above 1.19, ranked by the imported rank_key,
+    banned directions never a step target, both lines recorded
+    on the stepped leg. No step available leaves the fixture
+    out of this pool only, reason recorded, chosen leg untouched
+    for every other row. Returns (pool, census).
+    """
+    by_event = {}
+    for leg in legs_all or []:
+        if isinstance(leg, dict) and leg.get("eventId") is not None:
+            by_event.setdefault(str(leg["eventId"]), []).append(leg)
+    pool, stepped, unstepped, exclusions = [], 0, 0, []
+    for chosen_leg in senior:
+        odds = _num(chosen_leg.get("odds"))
+        if odds is not None and odds >= STATS_BEST_STEP_FLOOR:
+            pool.append(chosen_leg)
+            unstepped += 1
+            continue
+        candidates = []
+        for leg in by_event.get(str(chosen_leg.get("eventId")), []):
+            cand_odds = _num(leg.get("odds"))
+            if cand_odds is None or cand_odds < STATS_BEST_STEP_FLOOR:
+                continue
+            if leg.get("story") not in populate or leg.get("thin"):
+                continue
+            if leg.get("senior") is False:
+                continue
+            if leg.get("p_stats") is None \
+                    or leg.get("p_stats_win") is None:
+                continue
+            book = leg.get("book_as") or {}
+            if banned_direction(
+                    book.get("market_name") or leg.get("market") or "",
+                    book.get("selection_desc")
+                    or leg.get("outcome") or "",
+                    book.get("specifier")
+                    or leg.get("specifier") or ""):
+                continue
+            if not _stats.ranked_ok(leg, cfg):
+                continue
+            candidates.append(leg)
+        if not candidates:
+            exclusions.append({
+                "eventId": str(chosen_leg.get("eventId")),
+                "fixture": chosen_leg.get("fixture"),
+                "strongest_line": _line_record(chosen_leg),
+                "reason": (
+                    "every live story line below 1.19; out of "
+                    "the Stats Best pool only under the Stats "
+                    "Best 1.19 rule, chosen leg still ships on "
+                    "its other rows"),
+            })
+            continue
+        target = min(candidates, key=_stats.rank_key)
+        stepped_leg = dict(target)
+        stepped_leg["stats_best_step"] = {
+            "rule": "Stats Best 1.19 rule: strongest line below "
+                    "1.19 steps to the strongest other live "
+                    "story line at or above 1.19, no ceiling",
+            "original": _line_record(chosen_leg),
+            "stepped": _line_record(target),
+        }
+        pool.append(stepped_leg)
+        stepped += 1
+    census = {
+        "unstepped": unstepped,
+        "stepped": stepped,
+        "no_step_out_of_pool_only": len(exclusions),
+        "pool_only_exclusions": exclusions,
+        "excluded_from_board_for_floor_alone": 0,
+        "refused_by_5_ceiling": 0,
+        "pool_size": len(pool),
+        "band": "leg odds at or above 1.19, no ceiling",
+    }
+    return pool, census
+
+
 def _suppress_identical(entry, other):
     """Identical leg set under a second name ships once (A9)."""
     if entry["legs"] and other["legs"] and \
             _identity(entry["legs"]) == _identity(other["legs"]):
+        entry["alias_of"] = other["category"]
         entry["empty_reason"] = (
             "%d qualified leg(s) but 0 shipped: identical leg "
             "set to %s, not booked separately"
@@ -546,11 +665,23 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     exclusions = [r["line"] for r in exclusion_records]
     entries = []
 
+    # Stats Best pool under Peter 1.19 step, no ceiling. The
+    # imported builder still ranks and caps verbatim; plumbing
+    # supplies the stepped pool and the ruled band only.
+    best_pool, best_census = _stats_best_pool(
+        senior, legs_all, populate, cfg)
+    best_band = dict(band, leg_odds_min=STATS_BEST_STEP_FLOOR,
+                     leg_odds_max=float("inf"),
+                     cs_leg_odds_max=float("inf"))
     best, reason = _stats.build_best(
-        senior, populate, cfg=cfg, band=band)
+        best_pool, populate, cfg=cfg, band=best_band)
     best_entry = _entry("STATS_BEST", best, reason, booked=False)
     best_entry["pool_exclusions"] = exclusions
     best_entry["pool_exclusion_identities"] = exclusion_records
+    best_entry["stats_best_census"] = best_census
+    best_entry["stats_best_steps"] = [
+        leg["stats_best_step"] for leg in best
+        if isinstance(leg, dict) and leg.get("stats_best_step")]
     entries.append(best_entry)
     for kind, n in (("STATS_BEST_TOP5", 5), ("STATS_BEST_TOP10", 10)):
         rung = best[:n]
@@ -563,9 +694,21 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             booked=False, population=population)
         _suppress_identical(entry, best_entry)
         entries.append(entry)
+    # Adopted 51 law: no odds ceilings, floors or odds-derived
+    # selection. Family 1 story rows therefore pass a ruled
+    # band with no floor or ceiling to the imported builder.
+    # Other story families keep the imported band until their
+    # own family lane rules it.
+    family1_stories = {
+        "GOALS", "BTTS", "TEAM_GOALS", "RESULT_HANDICAP",
+        "HALVES", "CORRECT_SCORE"}
+    ruled_band = dict(band, leg_odds_min=1.0,
+                      leg_odds_max=float("inf"),
+                      cs_leg_odds_max=float("inf"))
     for story in STORIES:
         legs, reason = _stats.build_story(
-            senior, story, cfg=cfg, band=band)
+            senior, story, cfg=cfg,
+            band=ruled_band if story in family1_stories else band)
         entry = _entry("STATS_" + story, legs, reason,
                        booked=False)
         entry["booking_proof_reason"] = (
@@ -586,7 +729,10 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             entries.append(_entry(kind, legs, reason, booked=False))
     pool = _stats.standing_pool(
         senior, cfg=cfg, band=band, live=populate)
-    legs, reason = _stats.build_top20(pool, cfg=cfg)
+    # Top 20 truncates the same Stats Best ranked pool.
+    best_standing = _stats.standing_pool(
+        best_pool, cfg=cfg, band=best_band, live=populate)
+    legs, reason = _stats.build_top20(best_standing, cfg=cfg)
     top20 = _entry("STATS_TOP20", legs, reason, booked=False)
     _suppress_identical(top20, best_entry)
     entries.append(top20)
@@ -711,8 +857,54 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                 "mapped non-story entry never books from mapped "
                 "confidence until the native chosen population "
                 "runs; prints unbooked under decision A7"))
-    # Both rows book through the caller with exact reload;
-    # the generic artefact reason above already says so.
+    # Families 1 and 2 emit built in the 63, Peter 1 Jan 2027:
+    # one state per row, never missing, never padded. Bookable
+    # needs legs from the native population. Identical sets
+    # alias the earliest row. Empty with a reason is lawful
+    # empty. Mapped population legs are a named exception,
+    # never bookable from mapped confidence.
+    for entry in entries:
+        row = FAMILY12_ROWS.get(entry["category"])
+        if row is None:
+            continue
+        native_row, position, cap = row
+        entry["native_row"] = native_row
+        entry["board_position"] = position
+        entry["section"] = "oracle_native"
+        entry["cap"] = cap
+        entry["achieved_count"] = len(entry["legs"])
+        entry["shortfall"] = max(0, cap - len(entry["legs"]))
+        if entry["category"] == "TOP39_PRICE_ONLY":
+            entry["ranking_basis"] = (
+                "price only, Oracle definition verbatim: senior "
+                "legs in the Top best price band ranked by "
+                "calibrated chance to win outright, ties to "
+                "the higher price")
+        if entry.get("alias_of") and native_population:
+            entry["state"] = "alias"
+            entry["booking_eligible"] = False
+        elif entry.get("alias_of"):
+            entry["state"] = "named_exception"
+            entry["booking_eligible"] = False
+        elif entry["legs"] and native_population:
+            entry["state"] = "bookable"
+            entry["booking_eligible"] = True
+            entry["booked_surface"] = True
+        elif entry["legs"]:
+            entry["state"] = "named_exception"
+            entry["booking_eligible"] = False
+            entry["empty_reason"] = (
+                "mapped Arbiter population; native chosen "
+                "population not produced, row prints as named "
+                "exception and never books from mapped "
+                "confidence")
+        else:
+            entry["state"] = "lawful_empty"
+            entry["booking_eligible"] = False
+            if not entry.get("empty_reason"):
+                entry["empty_reason"] = (
+                    "no qualified legs; short and honest, "
+                    "never padded")
     return entries
 
 
