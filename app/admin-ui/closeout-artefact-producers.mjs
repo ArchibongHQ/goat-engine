@@ -294,16 +294,17 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
     'BOOKED', 'EMPTY', 'ALIAS', 'SHORT', 'SHORT_SHIPPED']);
   // Identity tokens the reload-bound leg tuple proves. A whole
   // uppercase token in a descriptive field is identity text
-  // only when a leg fixture, market or outcome carries it;
-  // otherwise it is an extra code claim, whatever the field is
-  // named and wherever it nests.
+  // only when a leg fixture, market or outcome carries it, in
+  // whatever case that tuple spells it; otherwise it is an
+  // extra code claim, whatever the field is named and wherever
+  // it nests.
   const identityTokens = new Set();
   for (const leg of Array.isArray(rawRow.legs) ? rawRow.legs : []) {
     if (!leg || typeof leg !== 'object') continue;
     for (const field of ['fixture', 'market', 'outcome']) {
       if (typeof leg[field] !== 'string') continue;
       for (const token of leg[field].matchAll(/[A-Za-z0-9]+/g)) {
-        identityTokens.add(token[0]);
+        identityTokens.add(token[0].toUpperCase());
       }
     }
   }
@@ -405,7 +406,7 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
       // sharecode fences below still apply either way.
       const descriptive = ['league', 'home', 'away', 'family',
         'pick', 'selection'].includes(key)
-        && identityTokens.has(value.trim());
+        && identityTokens.has(value.trim().toUpperCase());
       let decoded = value;
       for (let i = 0; i < 3; i += 1) {
         try { decoded = decodeURIComponent(decoded); } catch { break; }

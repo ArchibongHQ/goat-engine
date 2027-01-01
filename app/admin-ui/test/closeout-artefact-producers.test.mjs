@@ -744,3 +744,42 @@ test('round 38 descriptive whole token binds to leg identity', () => {
     assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
   }
 });
+
+test('round 39 descriptive identity binding ignores case', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // Honest bound descriptive text serves whatever case the
+  // reload-bound fixture, market or outcome spells it in.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.legs[0].home = 'BAYERN'; } },
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.legs[0].away = 'DORTMUND'; } },
+    (row) => { if (row.category === 'steady_2') row.home = 'Arsenal'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+  // An unbound whole-field uppercase token still refuses.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') { row.legs[0].fixture = 'Bayern v Dortmund'; row.legs[0].league = 'BANANA'; } },
+    (row) => { if (row.category === 'steady_2') row.legs[0].home = 'BANANA'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(produceBookingReceipts(mutated, reloadFor(mutated)).ok, false);
+  }
+});
