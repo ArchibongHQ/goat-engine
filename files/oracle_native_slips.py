@@ -546,10 +546,21 @@ def _banned_text(text):
             r"|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
             r"|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
             r"|forty|fifty|sixty|seventy|eighty|ninety|hundred"
+            r"|thousand|million|dozen|quarter|quarters"
             r"|point|half|and|nil)+)")
     probe = re.sub(
         r"(?:bothhalvesunder|overunder)" + line
         + r"no(?!(?:yes|no|under))", "", probe)
+    # Removing a club name, the word underdog or a lawful
+    # complement must not join the pieces left behind into a
+    # banned spelling that was never judged as a whole.
+    if any(name in probe for name in (
+            "bttsno", "ggno", "ggng", "bothteamstoscoreno",
+            "wineitherhalfno", "eitherhalfno")):
+        return True
+    if re.search(r"correctscore(?:0+|nil|zero)"
+                 r"(?:0+|nil|zero)(?![0-9])", probe):
+        return True
     # Any Under left is a banned direction, whatever number,
     # word number or suffix is joined to it. The bare market
     # name alone is not a direction; its outcome judges apart.
