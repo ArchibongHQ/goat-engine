@@ -267,11 +267,13 @@ def _worker(modules, result_path):
             # totals details for the aggregate log.
             def _reraise(exc=exc):
                 raise exc
-            # Description names the module in the error list. The
-            # method name must stay a real attribute, because
-            # TestCase.run resolves it with getattr before running.
-            case = unittest.FunctionTestCase(
-                _reraise, description="import_error:%s" % mod)
+            # The method name names the module in the error list
+            # and is set as a real attribute, because TestCase.run
+            # resolves it with getattr before running.
+            case = unittest.FunctionTestCase(_reraise)
+            method_name = "import_error_%s" % mod
+            setattr(case, method_name, _reraise)
+            case._testMethodName = method_name
             suite.addTest(case)
         started = time.time()
         result = unittest.TextTestRunner(verbosity=2).run(suite)
