@@ -570,10 +570,12 @@ def _identity_allowlisted(market, outcome, specifier, story):
                 out_line.group(1)):
         return False
     # A bare Over is an identity only when the specifier
-    # binds its line; with no line anywhere it is unproven.
+    # binds its line; with no line anywhere, or a zero
+    # line, it is unproven.
     over_line = bool(re.fullmatch(
-        r"over( \d+(?:\.\d+)?)?", o)) \
-        and bool(out_line or spec_line)
+        r"over( \d+(?:\.\d+)?)?", o)) and bool(
+        (out_line and float(out_line.group(1)) > 0)
+        or (spec_line and float(spec_line.group(1)) > 0))
     score = re.fullmatch(r"(\d+) (\d+)", o)
     score_ok = bool(score) and not (
         int(score.group(1)) == 0 and int(score.group(2)) == 0)
@@ -605,7 +607,12 @@ def _identity_allowlisted(market, outcome, specifier, story):
             r"\d+ \d+(?:(?: or)? \d+ \d+)+", o)) \
             and any(int(a) or int(b) for a, b in pairs)
     if {"double", "chance"} <= mtokens:
-        return combo
+        # Double Chance covers exactly two results: a
+        # single result and the all-cover triple are not
+        # that identity.
+        return o in ("1x", "x2", "12") or bool(re.fullmatch(
+            r"(home|away|draw) or (home|away|draw)", o)) \
+            and combo_parts[0] != combo_parts[1]
     if "clean" in mtokens and mtokens & {"sheet", "sheets"}:
         # Both clean sheets name 0-0. One side clean sheet
         # Yes, and its No complement, stay lawful.
@@ -619,7 +626,16 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if {"odd", "even"} <= mtokens:
         return o in ("odd", "even")
     if "handicap" in mtokens:
-        return bool(re.search(r"\d", o)) and "under" not in o
+        # A handicap identity names a side and its line,
+        # Home -1 or a team name with a line. A score pair
+        # or a banned word with a number is not that shape.
+        otokens = o.split()
+        return len(otokens) >= 2 \
+            and bool(re.fullmatch(r"\d+(?:\.\d+)?",
+                                  otokens[-1])) \
+            and not otokens[0].isdigit() \
+            and not set(otokens) & {"no", "ng", "under",
+                                    "none", "neither"}
     if "1x2" in mtokens or {"draw", "no", "bet"} <= mtokens \
             or "no bet" in m:
         # Outcome is a team name or Draw on SportyBet; a
@@ -627,6 +643,8 @@ def _identity_allowlisted(market, outcome, specifier, story):
         # No Bet carries no Draw selection.
         if set(o.split()) & {"no", "ng", "under", "none",
                               "neither"} \
+                or o in ("yes", "gg", "even", "odd") \
+                or o.startswith("over") \
                 or re.fullmatch(r"\d+ \d+", o):
             return False
         if "no bet" in m and o == "draw":
@@ -635,8 +653,12 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "which" in mtokens or {"team", "to", "score"} <= mtokens:
         return o in ("home", "away", "both", "yes")
     if "scorer" in mtokens or "goalscorer" in mtokens:
-        return o not in ("no", "ng", "none", "neither", "") \
-            and not o.startswith("no ")
+        # A scorer identity names a player. A no-scorer
+        # outcome, however spelled, and a score pair are
+        # not a player.
+        return bool(o) and not set(o.split()) & {
+            "no", "ng", "none", "neither", "under"} \
+            and not re.fullmatch(r"\d+ \d+", o)
     if mtokens & {"exact", "bounds", "multigoals", "range"}:
         bounds = [int(x) for x in re.findall(r"\d+", o)]
         # A bound topping out at one goal from zero is
@@ -644,6 +666,8 @@ def _identity_allowlisted(market, outcome, specifier, story):
         return bool(re.fullmatch(
             r"\d+( \d+)?( or more| or \d+)?", o)) \
             and o not in ("0", "0 0") \
+            and not (re.fullmatch(r"\d+ \d+", o)
+                     and bounds[0] > bounds[1]) \
             and not (bounds and "or more" not in o
                      and min(bounds) == 0
                      and max(bounds) <= 1) \
@@ -653,7 +677,10 @@ def _identity_allowlisted(market, outcome, specifier, story):
     if "excluded" in mtokens:
         # Excluding one exact count, zero included, is
         # lawful. Excluding an open tail settles below it.
+        bounds = [int(x) for x in re.findall(r"\d+", o)]
         return bool(re.fullmatch(r"\d+( \d+)?", o)) \
+            and not (len(bounds) == 2
+                     and bounds[0] > bounds[1]) \
             and "+" not in str(outcome or "")
     if mtokens & {"total", "goals", "goal", "corners",
                   "cards", "shots", "fouls", "offsides",

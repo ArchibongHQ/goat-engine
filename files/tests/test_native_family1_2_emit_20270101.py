@@ -615,6 +615,96 @@ class StructuralIdentityTest(unittest.TestCase):
             self.assertEqual(self.state(row), "bookable",
                              row["book_as"])
 
+    def test_structural_rereview4_identity_shapes(self):
+        # A result, scorer or handicap identity carries only
+        # its own outcome shape: a Yes, GG, Over or Even
+        # outcome is not a team, a no-scorer outcome is not
+        # a player, and a score pair is not a handicap line.
+        # Double Chance covers exactly two results. A
+        # reversed range and an Over 0 line are not
+        # identities at all.
+        cases = [
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="Yes", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="GG", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="Over 2.5", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="Even", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Draw No Bet", outcome="Yes",
+                specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Anytime Goalscorer",
+                outcome="GG No", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Anytime Goalscorer",
+                outcome="Neither Team", specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Anytime Goalscorer",
+                outcome="0:0", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Handicap", outcome="0:0",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Handicap", outcome="No 1",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Double Chance", outcome="Home",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Double Chance",
+                outcome="Home or Away or Draw",
+                specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Excluded Goals", outcome="2-0",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Exact Goals",
+                outcome="3-1", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Total Goals",
+                outcome="Over 0", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Total Goals",
+                outcome="Over", specifier="total=0"),
+        ]
+        for row in cases:
+            self.assertNotEqual(self.state(row), "bookable",
+                                row["book_as"])
+        lawful = [
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="Arsenal", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80, market="1X2",
+                outcome="Draw", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Draw No Bet", outcome="Arsenal",
+                specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Anytime Goalscorer",
+                outcome="Player Name", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Handicap", outcome="Home -1",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Handicap", outcome="Arsenal +1.5",
+                specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Double Chance",
+                outcome="Home or Draw", specifier=""),
+            leg("e1", "RESULT_HANDICAP", 1.80,
+                market="Double Chance", outcome="1X",
+                specifier=""),
+            leg("e1", "GOALS", 1.80,
+                market="Excluded Goals", outcome="0-1",
+                specifier=""),
+            leg("e1", "GOALS", 1.80, market="Multigoals",
+                outcome="1-3", specifier=""),
+            leg("e1", "GOALS", 1.80, market="Total Goals",
+                outcome="Over 0.5", specifier="total=0.5"),
+        ]
+        for row in lawful:
+            self.assertEqual(self.state(row), "bookable",
+                             row["book_as"])
+
 
 if __name__ == "__main__":
     unittest.main()
