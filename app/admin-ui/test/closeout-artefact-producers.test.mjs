@@ -649,3 +649,52 @@ test('round 36 identity text binds to reload and registry, not shape', () => {
     booking_reload_exact: true,
   }]).ok, false);
 });
+
+test('round 37 descriptive leg fields carry no extra code claim', () => {
+  const mirror = (mutate) => {
+    const board51 = board.board51.map((row) => {
+      const copy = JSON.parse(JSON.stringify(row));
+      mutate(copy);
+      return copy;
+    });
+    return { ...board, board51, slips: board51 };
+  };
+  const reloadFor = (mutated) => [{
+    category: 'steady_2', code: 'RETNXD', generation_id: 'g1',
+    booking_reload_exact: true,
+    legs: mutated.board51.find((r) => r.category === 'steady_2')
+      .legs.map((leg) => ({
+        fixture: leg.fixture, market: leg.market,
+        outcome: leg.outcome, specifier: leg.specifier ?? '',
+        event_id: leg.event_id ?? '',
+      })),
+  }];
+  // Honest descriptive text serves: a league or club name is not
+  // a code claim merely for being one uppercase word.
+  for (const mutate of [
+    (row) => { if (row.category === 'steady_2') row.legs[0].league = 'LALIGA'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].home = 'BAYERN'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].away = 'DORTMUND'; },
+    (row) => { if (row.category === 'steady_2') row.legs[0].pick = 'Over 1.5 Yes'; },
+    (row) => { if (row.category === 'steady_2') row.league = 'LALIGA'; },
+    (row) => { if (row.category === 'steady_2') row.home = 'BAYERN'; },
+  ]) {
+    const mutated = mirror(mutate);
+    assert.equal(
+      produceBookingReceipts(mutated, reloadFor(mutated)).ok, true);
+  }
+  // Descriptive fields are not bound by the reload leg tuple, so
+  // an extra code claim inside one refuses receipts. Only the
+  // tuple fields fixture, market and outcome are exempt.
+  for (const field of ['league', 'home', 'away', 'family', 'pick',
+    'selection']) {
+    for (const claim of ['use TEST09 today', 'use BANANA today']) {
+      const mutated = mirror((row) => {
+        if (row.category === 'steady_2') row.legs[0][field] = claim;
+      });
+      assert.equal(
+        produceBookingReceipts(mutated, reloadFor(mutated)).ok, false,
+        field + ' ' + claim);
+    }
+  }
+});

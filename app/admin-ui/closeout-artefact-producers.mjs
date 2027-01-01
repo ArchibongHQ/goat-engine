@@ -371,17 +371,25 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
         continue;
       }
       if (isLegField) {
-        // Leg identity and descriptive fields. Fixture must name
-        // two sides; the rest bind through the reload leg tuple
-        // and are never spelling-judged.
+        // Only the reload leg tuple fields are exempt from the
+        // code claim fence, because the record proves them.
+        // Fixture must name two sides. Descriptive fields such
+        // as league, home, away, family, pick and selection are
+        // not in the tuple, so they fall through to the fence
+        // below like any other free text.
         if (key === 'fixture' && !fixtureIdentity(value)) {
           return true;
         }
-        if (['fixture', 'market', 'outcome', 'selection', 'home',
-          'away', 'league', 'family', 'pick'].includes(key)) {
+        if (['fixture', 'market', 'outcome'].includes(key)) {
           continue;
         }
       }
+      // A descriptive field naming one league or club in a
+      // single uppercase word is identity text, not a code
+      // claim. The token, cue, split and sharecode fences below
+      // still apply to it, so a claim inside the field refuses.
+      const descriptive = ['league', 'home', 'away', 'family',
+        'pick', 'selection'].includes(key);
       let decoded = value;
       for (let i = 0; i < 3; i += 1) {
         try { decoded = decodeURIComponent(decoded); } catch { break; }
@@ -393,7 +401,8 @@ const hasExtraCodeClaim = (rawRow, allowedCodes, category,
       const codeLikeKey = Boolean(key
         && /code|share|link|url|href/i.test(key));
       const whole = decoded.trim();
-      if (/^[A-Za-z0-9]{6}$/.test(whole) && !allowed.has(whole)
+      if (!descriptive && /^[A-Za-z0-9]{6}$/.test(whole)
+          && !allowed.has(whole)
           && (codeLikeKey || /^[A-Z0-9]{6}$/.test(whole))) {
         return true;
       }
