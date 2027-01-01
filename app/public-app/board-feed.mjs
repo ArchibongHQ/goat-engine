@@ -832,8 +832,8 @@ const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
   && !/^[A-Za-z0-9]{6}$/.test(value)
   && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6}$/.test(seg)
-    && (/[0-9]/.test(seg) || seg === seg.toUpperCase()
-      || (/[A-Z]/.test(seg) && /[a-z]/.test(seg))))
+    && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
+      'oracle', 'matchx'].includes(seg.toLowerCase()))
   && !scriptScheme(value) ? value : null;
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
@@ -932,9 +932,14 @@ function cleanFreeTrialClaim(claim) {
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
   const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  return words.some((w, i) => ['code', 'codes', 'booking'].includes(w)
-    && words.some((x, j) => j !== i && Math.abs(j - i) <= 4
-      && /^[a-z0-9]{6}$/.test(x)));
+  const triggers = ['code', 'codes', 'booking', 'book', 'reference',
+    'voucher', 'coupon', 'slip', 'ticket', 'redeem', 'enter'];
+  const codeLike = (x) => /^[a-z0-9]{6,8}$/.test(x);
+  return words.some((w, i) => triggers.includes(w)
+    && words.some((x, j) => j !== i && Math.abs(j - i) <= 8
+      && (codeLike(x)
+        || (j + 1 < words.length && codeLike(x + words[j + 1])
+          && x.length < 6))));
 };
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)

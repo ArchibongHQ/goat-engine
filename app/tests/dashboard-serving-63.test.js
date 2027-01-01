@@ -918,3 +918,30 @@ test('60 id fields refuse code shaped segments', () => {
         { eventId: 'sr:TESTON', market: 'Over', outcome: 'Over' }] }] } });
   assert.ok(!/teston/i.test(JSON.stringify(clean)));
 });
+
+test('61 lowercase id segment and padded token refuse', () => {
+  const clean = sanitizeBoardPayload({ date: '2027-01-01',
+    selections: [{ fixtureId: 'sr:teston', id: 'x.teston', home: 'A',
+      away: 'B', market: 'Over 1.5', pick: 'Over',
+      rationale: 'code xteston', labels: [] },
+    { fixtureId: 'sr:1', home: 'A', away: 'B', market: 'Over 1.5',
+      pick: 'Over', rationale: 'code test-on', labels: [] }] });
+  assert.ok(!/teston|test-on/i.test(JSON.stringify(clean)));
+  const view = boardForTier({ status: 'published', date: '2027-01-01',
+    slips: [], fixtures: [{ eventId: 'sr:teston', home: 'A', away: 'B' }],
+    counts: {} }, 'jjc');
+  assert.ok(!JSON.stringify(view.fixtures).includes('teston'));
+});
+
+test('62 wider trigger phrasing scrubbed', () => {
+  for (const text of ['the code for today is here teston',
+    'teston is the one to use for booking today', 'book with teston',
+    'use teston to book', 'reference teston', 'voucher teston',
+    'coupon teston', 'slip teston', 'ticket teston', 'redeem teston',
+    'enter teston', 'code teston1']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
+  }
+});
