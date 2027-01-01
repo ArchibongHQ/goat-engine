@@ -519,9 +519,12 @@ class WrongTeamRefusal(unittest.TestCase):
         self.assertFalse(apwin_xg.identity_proof(
             "Rio Ave", "rio", "Rio Standings",
             aliases={"rio ave": "rio"})[0])
+        self.assertFalse(apwin_xg.identity_proof(
+            "Union SG", "union", "Union Standings",
+            aliases={"union sg": "union"})[0])
 
     def test_malformed_matches_played_never_fresh(self):
-        for mp in (True, "5", -3, 0, None):
+        for mp in (True, "5", -3, 0, None, 1000000000):
             ok, _why = apwin_xg.freshness_ok(
                 {"season": "2026/27", "matches_played": mp},
                 "2027-01-01")
