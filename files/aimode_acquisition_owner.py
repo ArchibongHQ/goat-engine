@@ -309,8 +309,10 @@ class AcquisitionJob:
 
         Accepted and joined may be backfilled after a task already
         moved past them, when the record proves they happened.
-        Affected requires consumed, because only an answer analysis
-        received can change a selection. Idempotent per stage.
+        Affected requires consumed, and expected-goals affected
+        also requires reader_consumed first. Reader consumed
+        requires verified same-generation verdict proof.
+        Idempotent per stage.
         """
         self._require_owner(agent_id, now)
         if stage not in ("accepted", "joined", "reader_consumed",

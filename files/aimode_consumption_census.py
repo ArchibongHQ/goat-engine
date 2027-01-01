@@ -2321,13 +2321,17 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                        or row.get("eventId")
                        or row.get("event_id") or "")
         _vnames = [_name(v) for v in verdict_rows
-                   if v.get("xg_home") is not None
-                   or v.get("xg_src") or v.get("xg_source")]
+                   if str(v.get("xg_src") or v.get("xg_source")
+                          or "").lower() in (
+                       "football-data", "football_data",
+                       "fd_xg_season", "backfill_xg")]
         _onames = [_name(e) for e in event_rows
-                   if e.get("oracle_xg")]
+                   if isinstance(e.get("oracle_xg"), dict)
+                   and str((e.get("oracle_xg") or {}).get(
+                       "src") or "").lower() != "google_ai"]
         _vnames = [n for n in _vnames if n]
         _onames = [n for n in _onames if n]
-        if _vnames:
+        if _vnames or _onames:
             _xg_reconcile = reconcile_xg_counts(
                 _vnames, _onames,
                 [n for n in _vnames if n not in _onames])

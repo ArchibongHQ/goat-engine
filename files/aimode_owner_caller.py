@@ -68,10 +68,12 @@ def _load_record(run_dir):
     path = os.path.join(run_dir, JOB_NAME)
     if not os.path.exists(path):
         return None
+    if not os.path.isfile(path):
+        raise ValueError("job record not a regular file: %r" % path)
     with open(path, "rb") as handle:
         raw = handle.read(20000001)
     if len(raw) > 20000000:
-        raise ValueError("verdicts file oversized: %r" % path)
+        raise ValueError("job record oversized: %r" % path)
     return json.loads(raw.decode("utf-8"))
 
 
