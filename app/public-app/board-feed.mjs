@@ -830,10 +830,13 @@ const coverageLabelShape = (value) => typeof value === 'string'
   && COVERAGE_LABEL_SHAPE.test(value) ? value : null;
 const boundFeedId = (value) => typeof value === 'string'
   && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
-  && !/^[A-Za-z0-9]{6}$/.test(value)
-  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6}$/.test(seg)
+  && !/^[A-Za-z0-9]{6,12}$/.test(value)
+  && !value.split(/[._:-]+/).some((seg) => /^[A-Za-z0-9]{6,12}$/.test(seg)
     && !['single', 'steady', 'ticket', 'basket', 'double', 'halves',
-      'oracle', 'matchx'].includes(seg.toLowerCase()))
+      'oracle', 'native', 'matchx'].includes(seg.toLowerCase()))
+  && !(() => { const segs = value.split(/[._:-]+/).filter(Boolean);
+    return segs.length > 1 && segs.every((seg) => seg.length < 6)
+      && segs.join('').length >= 6 && segs.join('').length <= 12; })()
   && !scriptScheme(value) ? value : null;
 function cleanFixture(f) {
   if (!f || typeof f !== 'object') return null;
@@ -932,14 +935,22 @@ function cleanFreeTrialClaim(claim) {
 const codePhrasing = (t) => {
   if (typeof t !== 'string') return false;
   const words = t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const triggers = ['code', 'codes', 'booking', 'book', 'reference',
-    'voucher', 'coupon', 'slip', 'ticket', 'redeem', 'enter'];
-  const codeLike = (x) => /^[a-z0-9]{6,8}$/.test(x);
-  return words.some((w, i) => triggers.includes(w)
-    && words.some((x, j) => j !== i && Math.abs(j - i) <= 8
-      && (codeLike(x)
-        || (j + 1 < words.length && codeLike(x + words[j + 1])
-          && x.length < 6))));
+  const stems = ['code', 'book', 'reference', 'voucher', 'coupon',
+    'slip', 'ticket', 'redeem', 'enter', 'paste', 'load', 'ref'];
+  if (!words.some((w) => stems.some((stem) => w.startsWith(stem)))) {
+    return false;
+  }
+  if (words.some((w) => /^[a-z0-9]{6,12}$/.test(w)
+    && !stems.some((stem) => w.startsWith(stem)))) return true;
+  for (let i = 0; i < words.length; i += 1) {
+    let joined = '';
+    for (let j = i; j < words.length && joined.length < 12; j += 1) {
+      joined += words[j];
+      if (j > i && joined.length >= 6 && joined.length <= 12
+        && words.slice(i, j + 1).every((w) => w.length < 6)) return true;
+    }
+  }
+  return false;
 };
 const scrubFeedText = (t) => t && !/\b[A-Z0-9]{6}\b/.test(t)
   && !codePhrasing(t)

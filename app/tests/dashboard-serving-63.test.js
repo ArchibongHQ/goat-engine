@@ -945,3 +945,27 @@ test('62 wider trigger phrasing scrubbed', () => {
     assert.ok(!/teston/i.test(JSON.stringify(clean)), text);
   }
 });
+
+test('63 trigger stems padded split distance scrubbed', () => {
+  for (const text of ['tickets teston', 'slips teston', 'bookings teston',
+    'booked with teston', 'paste teston', 'load teston', 'ref teston',
+    'bookingcode teston', 'code xtestonxx', 'code teston123',
+    'code tes to n', 'code te st on', 'code t e s t o n',
+    'code is in my app to use ok now teston']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: 'sr:1', home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: text, labels: [] }] });
+    assert.ok(!/teston|tes to n|te st on|t e s t o n/i
+      .test(JSON.stringify(clean.selections)), text);
+  }
+});
+
+test('64 id padded split segments refuse', () => {
+  for (const id of ['sr:xteston', 'sr:teston1', 'sr:test-on',
+    'sr:tes-ton', 'sr:t.e.s.t.o.n']) {
+    const clean = sanitizeBoardPayload({ date: '2027-01-01',
+      selections: [{ fixtureId: id, home: 'A', away: 'B',
+        market: 'Over 1.5', pick: 'Over', rationale: 'plain', labels: [] }] });
+    assert.ok(!JSON.stringify(clean).includes(id), id);
+  }
+});
