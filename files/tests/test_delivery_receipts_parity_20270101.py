@@ -97,13 +97,13 @@ class DeliveryReceiptsParityTest(unittest.TestCase):
                     content=content, generation="gen-1")
 
     def test_channel_delivery_dedupes_across_labels_same_claim(self):
-        content = proof("dashboard board")
+        content = proof("telegram board")
         first = dl.record_channel_delivery(
-            self.path, "2027-01-01", "dashboard:primary", "report.html",
-            "readback ok", content=content, generation="gen-1")
+            self.path, "2027-01-01", "telegram:alice", "report.html",
+            "sent ok", content=content, generation="gen-1")
         second = dl.record_channel_delivery(
-            self.path, "2027-01-01", "dashboard:mirror", "report.html",
-            "readback ok again", content=content, generation="gen-1")
+            self.path, "2027-01-01", "telegram:bob", "report.html",
+            "sent ok again", content=content, generation="gen-1")
         self.assertFalse(first["deduplicated"])
         self.assertTrue(second["deduplicated"])
         self.assertEqual(second["key"], first["key"])

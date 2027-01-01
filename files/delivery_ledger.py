@@ -2070,7 +2070,7 @@ def delivery_completeness(ledger_or_path, run_date,
                 chan["sent"].discard(family)
                 for group in chan["presentations"].values():
                     group.discard(family)
-    missing, detail = [], {}
+    missing, detail, satisfied_by_label = [], {}, {}
     for chat_id in sorted(channels):
         chan = channels[chat_id]
         detail[chat_id] = {
@@ -2101,6 +2101,7 @@ def delivery_completeness(ledger_or_path, run_date,
             groups = sorted(chan["presentations"].values(),
                             key=lambda g: (len(g), sorted(g)))
             satisfied = set(groups[-1]) if groups else set()
+        satisfied_by_label[chat_id] = satisfied
         for family in expected_families(chat_id):
             if family not in satisfied:
                 seen = sorted(set(chan["statuses"].get(family, [])))
@@ -2121,6 +2122,14 @@ def delivery_completeness(ledger_or_path, run_date,
                     "channel": chat_id, "family": family,
                     "status": status,
                     "statuses_seen": seen})
+    # One whole surface satisfies its kind. A partial extra label
+    # of that kind is detail, not a missing board family.
+    whole_kinds = {
+        channel_kind(label) for label, satisfied
+        in satisfied_by_label.items()
+        if set(expected_families(label)).issubset(satisfied)}
+    missing = [m for m in missing
+               if channel_kind(m["channel"]) not in whole_kinds]
     for kind in expected_channel_kinds or ():
         if kind not in CHANNEL_EXPECTED_FAMILIES:
             raise ValueError("unknown expected channel kind %r" % (kind,))
