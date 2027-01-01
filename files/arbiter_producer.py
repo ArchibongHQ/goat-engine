@@ -230,6 +230,43 @@ def _valid_named_exception_row(row):
                 == str(row["event_id"]))
 
 
+def _d37_exception_valid(row, *probe_sources):
+    """True only for a D37 exception recomputed from the signed final.
+
+    Inputs: builder exception row and signed-final source rows.
+    Output: bool. Failure: any missing, forged, mismatched or
+    unknown exception, or reasons that do not recompute exactly
+    from the signed final, returns False and the fault stands.
+    """
+    if not _valid_named_exception_row(row):
+        return False
+    probe = {}
+    for source in probe_sources:
+        if isinstance(source, dict):
+            probe.update(source)
+    event_id = str(row["event_id"])
+    signed = {
+        "eventId": event_id,
+        "market": probe.get("market"),
+        "specifier": probe.get("specifier") or "",
+        "outcome": probe.get("outcome"),
+    }
+    if _census_leg_identity(row.get("exact_identity") or {}) \
+            != _census_leg_identity(signed):
+        return False
+    probe.update(signed)
+    probe["arbiter_final"] = True
+    try:
+        import leg_parity
+        # rule-map: D37 effect=exclusion
+        recomputed = leg_parity.signed_final_lottery_fence_exception(
+            probe)
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return bool(recomputed and set(recomputed.get("reasons") or [])
+                == set(row.get("reasons") or []))
+
+
 def category_population_census(categories, final_event_ids,
                                uncovered_reasons=None,
                                builder_status=None,
@@ -417,10 +454,9 @@ def category_population_census(categories, final_event_ids,
         exact_covered_ids = list(fixture_covered_ids)
     exact_covered_set = set(exact_covered_ids)
     fixture_covered_set = set(fixture_covered_ids)
-    synthetic_only_ids = [
-        event_id for event_id in finals
-        if event_id in fixture_covered_set
-        and event_id not in exact_covered_set]
+    identity_by_event = {
+        str(row.get("eventId") or row.get("event_id")): row
+        for row in identity_rows}
     builder_refusals = {}
     builder_exceptions = {}
     if isinstance(exact_coverage, dict):
@@ -429,11 +465,20 @@ def category_population_census(categories, final_event_ids,
                 builder_refusals[str(row["event_id"])] = row
         for row in exact_coverage.get(
                 "exact_named_exceptions") or []:
-            if _valid_named_exception_row(row):
+            if isinstance(row, dict) and row.get("event_id") \
+                    and _d37_exception_valid(
+                        row, identity_by_event.get(
+                            str(row["event_id"])) or {}):
                 builder_exceptions[str(row["event_id"])] = row
-    identity_by_event = {
-        str(row.get("eventId") or row.get("event_id")): row
-        for row in identity_rows}
+    # Peter D37: a valid named exception is not synthetic-only
+    # coverage. The classifiers must agree, so the exception
+    # leaves this list here, in the builder record and in the
+    # fresh census. Synthetic coverage without one still faults.
+    synthetic_only_ids = [
+        event_id for event_id in finals
+        if event_id in fixture_covered_set
+        and event_id not in exact_covered_set
+        and event_id not in builder_exceptions]
     exact_uncovered = []
     exact_named_exceptions = []
     for event_id in finals:
@@ -2415,7 +2460,7 @@ def build(run_dir, now=None, future_only=True, checker=None,
     try:
         result["run_dir"] = run_dir
         result["arbiter_fresh_census"] = fresh_census_from_result(
-            result, applied=applied, now=now)
+            result, applied=applied, now=now, early=early)
         _fresh_reasons = result["arbiter_fresh_census"].get(
             "withholding_reasons") or []
         result["arbiter_fresh_census_blocked"] = list(_fresh_reasons)
@@ -4233,7 +4278,7 @@ def _judge_environ_from_args(args, environ=None):
 
 
 def fresh_census_from_result(result, applied=None, now=None,
-                             artefact_hashes=None):
+                             artefact_hashes=None, early=False):
     """Build the fresh Arbiter coverage census from production rows.
 
     Inputs: producer result dict, applied verdict rows (read from
@@ -4265,6 +4310,10 @@ def fresh_census_from_result(result, applied=None, now=None,
     synthetic_only = set(
         str(item) for item in
         (population.get("synthetic_only_event_ids") or []))
+    population_exceptions = {}
+    for entry in population.get("exact_named_exceptions") or []:
+        if isinstance(entry, dict) and entry.get("event_id"):
+            population_exceptions[str(entry["event_id"])] = entry
     buffer_ids = set(
         str(item) for item in
         (result.get("buffer_excluded_event_ids") or []))
@@ -4309,6 +4358,20 @@ def fresh_census_from_result(result, applied=None, now=None,
                 "market gone", "kickoff", "buffer",
                 "no lawful home", "kicked off"))
         exception = fixture.get("exception") or final.get("exception")
+        # Peter D37: the builder named exception rides the
+        # population census. Pass a valid closed exception into
+        # this row and clear synthetic_only for it, so the fresh
+        # census agrees with the builder and the board verifier.
+        # A forged, mismatched or unknown exception faults by
+        # name through the recount mismatched count.
+        named = population_exceptions.get(event_id)
+        if named is not None:
+            if _d37_exception_valid(named, applied_row, final):
+                exception = named
+                synthetic_only.discard(event_id)
+            else:
+                exception = named
+                mismatched = True
         rows.append({
             "event_id": event_id,
             "covered": bool(covered),
@@ -4332,15 +4395,34 @@ def fresh_census_from_result(result, applied=None, now=None,
             "applied_rows": "sha256:" + hashlib.sha256(
                 encoded).hexdigest(),
         }
-    generation_id = result.get("generation_id")
-    if not isinstance(generation_id, str) or not generation_id.strip():
+    # Bind the census to the governing generation from every
+    # artefact that carries one. Disagreement refuses by name;
+    # a generation is never invented or backfilled.
+    generation_sources = []
+    for source in (result, result.get("_canonical_slips_document"),
+                   result.get("repository_slips")):
+        if isinstance(source, dict):
+            value = source.get("generation_id")
+            if isinstance(value, str) and value.strip():
+                generation_sources.append(value.strip())
+    for row in applied if isinstance(applied, (list, tuple)) else []:
+        if isinstance(row, dict):
+            value = row.get("generation_id")
+            if isinstance(value, str) and value.strip():
+                generation_sources.append(value.strip())
+    if result.get("run_dir"):
         try:
             import board_generation
-            generation_id = board_generation.read_generation(
-                result.get("run_dir") or ".") \
-                if hasattr(board_generation, "read_generation") else None
-        except Exception:
-            generation_id = None
+            value = board_generation.current_generation(
+                result["run_dir"], early=early)
+            if isinstance(value, str) and value.strip():
+                generation_sources.append(value.strip())
+        except Exception:  # noqa: BLE001 - named below
+            generation_sources.append("unreadable_generation_manifest")
+    generation_values = sorted(set(generation_sources))
+    generation_id = generation_values[0] \
+        if len(generation_values) == 1 else None
+    generation_mismatch = len(generation_values) > 1
     booking_allowed = result.get("booking_allowed") is True
     canonical_promoted = (booking_allowed
                           and result.get("withheld") is not True)
@@ -4357,7 +4439,17 @@ def fresh_census_from_result(result, applied=None, now=None,
         reasons = list(reasons) + [
             "census_recount_mismatch:%s" % item
             for item in census["recount"].get("mismatches") or []]
+    if generation_mismatch:
+        reasons = list(reasons) + [
+            "generation_mismatch:%s" % ",".join(generation_values)]
     census["withholding_reasons"] = reasons
+    if reasons:
+        # Recompute the booleans after withholding reasons so
+        # the census cannot claim booking or promotion beside
+        # its own named fault.
+        census["booking_allowed"] = False
+        census["canonical_promoted"] = False
+        census["withheld"] = True
     census["skipped_no_bet_finals"] = skipped_no_bet
     census["skipped_buffer_finals"] = skipped_buffer
     census["row_source"] = "arbiter_producer.build"

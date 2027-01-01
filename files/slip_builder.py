@@ -9697,9 +9697,13 @@ def _exact_coverage_record(built, finals, actions,
                 reason for rows in refusals.values()
                 for reason in rows}),
         })
+    # Peter D37: a valid named exception is not synthetic-only.
+    _exception_ids = {str(row.get("event_id") or "")
+                      for row in named_exceptions}
     synthetic_only = [event_id for event_id in signed_ids
                       if event_id in fixture_covered
-                      and event_id not in exact_covered]
+                      and event_id not in exact_covered
+                      and event_id not in _exception_ids]
     by_id = {str(v.get("eventId") or ""): v for v in finals}
     return {
         "signed_finals": len(finals),

@@ -281,5 +281,116 @@ class ProducerWiringTests(unittest.TestCase):
                             for r in contract["promotion_blocked_reasons"]))
 
 
+class D37SyntheticOnlyTests(unittest.TestCase):
+    """Peter D37 named exception must agree across all classifiers."""
+
+    EVENT = "sr:match:72340268"
+    IDENTITY = {"eventId": EVENT, "market": "Multiscores",
+                "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                "odds": 4.91, "probability": 0.16631,
+                "lb_ev": -0.6166, "arbiter_final": True}
+    EXCEPTION = {
+        "exception_code": "signed_final_lottery_fence_exception",
+        "event_id": EVENT,
+        "exact_identity": {"event_id": EVENT, "market": "Multiscores",
+                           "specifier": "",
+                           "outcome": "0:1, 0:2 or 0:3"},
+        "reasons": ["lottery_odds_out_of_band",
+                    "lottery_confidence_below_50",
+                    "lottery_lb_ev_below_floor"],
+        "arbiter_record_preserved": True,
+        "board_ships_if_other_gates_pass": True}
+
+    def _population(self, exception):
+        import arbiter_producer as producer
+        return producer.category_population_census(
+            {"clean_sheet": {"legs": [{
+                "eventId": self.EVENT,
+                "market": "Home Or Any Clean Sheet",
+                "specifier": "", "outcome": "Yes"}]}},
+            [self.EVENT], signed_final_identities=[dict(self.IDENTITY)],
+            exact_coverage={"exact_uncovered": [],
+                            "exact_named_exceptions": [exception]})
+
+    def _result(self, population):
+        return {
+            "fixtures": [{"event_id": self.EVENT, "final_pick": {
+                "event_id": self.EVENT, "market": "Multiscores",
+                "specifier": "", "outcome": "0:1, 0:2 or 0:3",
+                "odds": 4.91, "chosen_engine": "oracle",
+                "probability": 0.16631, "lb_ev": -0.6166}}],
+            "reconciliation": {"category_population": population},
+            "_canonical_slips_document": {
+                "generation_id": "2027-01-01-main-test"},
+            "booking_allowed": True, "withheld": False}
+
+    def test_valid_d37_exception_is_not_synthetic_only(self):
+        import arbiter_producer as producer
+        population = self._population(copy.deepcopy(self.EXCEPTION))
+        self.assertEqual(population["synthetic_only_finals"], 0)
+        self.assertEqual(population["exact_named_exception_event_ids"],
+                         [self.EVENT])
+        self.assertEqual(population["exact_uncovered_finals"], 0)
+        census = producer.fresh_census_from_result(
+            self._result(population), applied=[{
+                "eventId": self.EVENT, "verdict": "SELECTION"}])
+        self.assertEqual(census["counts"]["synthetic_only"], 0)
+        self.assertEqual(census["counts"]["exceptions"], 1)
+        self.assertEqual(census["rows"][0]["exception"],
+                         "signed_final_lottery_fence_exception")
+        self.assertFalse(census["rows"][0]["synthetic_only"])
+        self.assertEqual(census["withholding_reasons"], [])
+        self.assertEqual(census["generation_id"],
+                         "2027-01-01-main-test")
+        self.assertTrue(census["booking_allowed"])
+        self.assertTrue(census["canonical_promoted"])
+        self.assertFalse(census["withheld"])
+        self.assertTrue(census["recount"]["ok"])
+
+    def test_forged_exception_identity_still_faults(self):
+        import arbiter_producer as producer
+        forged = copy.deepcopy(self.EXCEPTION)
+        forged["exact_identity"]["outcome"] = "1:0"
+        population = self._population(forged)
+        self.assertEqual(population["synthetic_only_finals"], 1)
+        self.assertEqual(population["exact_named_exceptions"], [])
+        census = producer.fresh_census_from_result(
+            self._result(population), applied=[{
+                "eventId": self.EVENT, "verdict": "SELECTION"}])
+        self.assertEqual(census["counts"]["synthetic_only"], 1)
+        self.assertEqual(census["counts"]["exceptions"], 0)
+        self.assertIn("synthetic_only=1",
+                      census["withholding_reasons"])
+        self.assertFalse(census["booking_allowed"])
+        self.assertFalse(census["canonical_promoted"])
+        self.assertTrue(census["withheld"])
+
+    def test_synthetic_without_exception_still_withholds(self):
+        import arbiter_producer as producer
+        population = self._population({
+            "exception_code": "made_up_exception",
+            "event_id": self.EVENT, "reasons": ["x"],
+            "exact_identity": {"event_id": self.EVENT}})
+        census = producer.fresh_census_from_result(
+            self._result(population), applied=[{
+                "eventId": self.EVENT, "verdict": "SELECTION"}])
+        self.assertEqual(census["counts"]["synthetic_only"], 1)
+        self.assertTrue(census["withheld"])
+
+    def test_generation_mismatch_refuses_by_name(self):
+        import arbiter_producer as producer
+        population = self._population(copy.deepcopy(self.EXCEPTION))
+        result = self._result(population)
+        result["generation_id"] = "2027-01-01-main-other"
+        census = producer.fresh_census_from_result(
+            result, applied=[{"eventId": self.EVENT,
+                              "verdict": "SELECTION"}])
+        self.assertTrue(any(
+            str(r).startswith("generation_mismatch")
+            for r in census["withholding_reasons"]))
+        self.assertFalse(census["booking_allowed"])
+        self.assertTrue(census["withheld"])
+
+
 if __name__ == "__main__":
     unittest.main()

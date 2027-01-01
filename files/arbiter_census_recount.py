@@ -119,7 +119,9 @@ def _counts(rows):
             continue
         if row.get("covered"):
             counts["covered"] += 1
-        else:
+        elif not row.get("exception"):
+            # A valid closed exception is named, not uncovered.
+            # The covered flag itself stays honest.
             counts["uncovered"] += 1
         if row.get("exact_covered"):
             counts["exact_covered"] += 1
