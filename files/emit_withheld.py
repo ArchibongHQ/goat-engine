@@ -294,9 +294,17 @@ def _slips_shape_ok(doc):
     corrupt, never honestly empty.
     """
     def entry_ok(entry):
-        return isinstance(entry, dict) and (
-            isinstance(entry.get("legs"), list)
-            or isinstance(entry.get("singles"), list))
+        if not isinstance(entry, dict):
+            return False
+        seen = False
+        for key in ("legs", "singles"):
+            if key in entry:
+                seen = True
+                if not isinstance(entry[key], list) or not all(
+                        isinstance(leg, (dict, str))
+                        for leg in entry[key]):
+                    return False
+        return seen
     if isinstance(doc, list):
         return all(entry_ok(entry) for entry in doc)
     if not isinstance(doc, dict):
@@ -361,6 +369,8 @@ def _assert_page_code_free(page_html):
         # the builder, so a remaining mixed token with a lower
         # case letter is the gap this check closes.
         for token in re.findall(r"\b[A-Za-z0-9]{6}\b", text):
+            if re.fullmatch(r"rule\d+", token):
+                continue
             if any(c.isdigit() for c in token) \
                     and any(c.islower() for c in token):
                 found.append("lowercase-code")
@@ -383,13 +393,138 @@ def _validator_state_problem(run_dir, run_date, checklist):
     except (OSError, ValueError):
         return "dated validator result is unreadable"
     if not isinstance(doc, dict) \
-            or doc.get("slips_state") is None:
-        return None
+            or doc.get("slips_state") not in _SLIPS_STATES:
+        return ("dated validator result carries no valid "
+                "slips_state word")
+    if doc.get("generation_id") and checklist.get("generation_id") \
+            and doc["generation_id"] != checklist["generation_id"]:
+        return ("validator result generation disagrees with "
+                "checklist generation")
     state = _checklist_slips_state(checklist)
-    if state is not None and doc["slips_state"] != state:
+    if state is None:
+        if doc["slips_state"] in ("absent", "corrupt"):
+            return ("validator result slips_state %r beside a "
+                    "checklist with no state word"
+                    % doc["slips_state"])
+        return None
+    if doc["slips_state"] != state:
         return ("validator result slips_state %r disagrees with "
                 "checklist slips_state %r"
                 % (doc["slips_state"], state))
+    return None
+
+
+def _final_gate(checklist):
+    """(gate record, malformed flag) for a checklist document."""
+    gate = checklist.get("final_gate")
+    if gate is None:
+        return {}, False
+    if not isinstance(gate, dict):
+        return {}, True
+    return gate, False
+
+
+_CODE_WORD_ALLOWLIST = frozenset({
+    "absent", "beside", "checks", "exists", "folder", "record",
+    "slips", "state", "title", "board", "gate", "clean",
+    "empty", "present", "corrupt", "blocked", "failing",
+    "evidence", "checklist", "withheld", "validator",
+    "report", "early", "main", "final", "failed",
+    "errors", "passed", "result", "status", "reason"})
+
+
+def _strip_lowercase_codes(text):
+    """Remove lowercase code shapes from a dynamic page field.
+
+    Booking codes are six characters and pure letter codes exist,
+    so a six character token with a lowercase letter in evidence,
+    a title or a fix note is treated as code-like, apart from the
+    plain words the gate itself writes. The replacement is
+    visible so the page stays auditable.
+    """
+    def replace(match):
+        token = match.group(0)
+        if token.lower() in _CODE_WORD_ALLOWLIST:
+            return token
+        if any(c.islower() for c in token) \
+                and any(c.isalpha() for c in token):
+            return "[code removed]"
+        return token
+    # Underscore counts as a separator here because the page
+    # builder renders it as a space, which would otherwise
+    # expose a six character folder-name segment as a token.
+    return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{6}"
+                  r"(?![A-Za-z0-9])", replace, str(text or ""))
+
+
+def _sanitise_failing(failing):
+    """Copy failing items with lowercase codes stripped."""
+    out = []
+    for item in failing:
+        if isinstance(item, dict):
+            item = dict(item)
+            for key in ("title", "rule", "evidence"):
+                if item.get(key):
+                    item[key] = _strip_lowercase_codes(item[key])
+        out.append(item)
+    return out
+
+
+def _fingerprint_files(checklist):
+    """Verdicts and slips filenames a checklist fingerprint binds."""
+    fp = checklist.get("board_fingerprint") or {}
+    if not isinstance(fp, dict):
+        return {}
+    out = {}
+    for key, out_key in (("verdicts", "verdicts_file"),
+                         ("slips", "slips_file")):
+        entry = fp.get(key)
+        if isinstance(entry, dict) \
+                and isinstance(entry.get("file"), str):
+            out[out_key] = entry["file"]
+    return out
+
+
+def _resolve_binding_problem(event, checklist):
+    """Pass and generation binding between event and checklist.
+
+    A checklist proves only the pass its fingerprint judged.
+    Early verdicts beside main slips, an early event cleared by
+    main fingerprint files, a main event cleared by early
+    fingerprint files, or generations that disagree all refuse.
+    Events written before fingerprint binding carry no
+    fingerprint_files record, so the verdict file name and the
+    generation carry the binding for those.
+    """
+    files = _fingerprint_files(checklist)
+    verdicts = files.get("verdicts_file", "")
+    slips = files.get("slips_file", "")
+    if verdicts and slips \
+            and verdicts.startswith("early_") \
+            != slips.startswith("early_"):
+        return ("checklist fingerprint mixes early and main "
+                "pass files")
+    bound = event.get("fingerprint_files") or {}
+    if isinstance(bound, dict) and bound:
+        for key, value in bound.items():
+            if files.get(key) != value:
+                return ("checklist fingerprint %s does not match "
+                        "the withheld event binding" % key)
+    event_verdict = str(event.get("verdict_file") or "")
+    if event_verdict.startswith("early_") and verdicts \
+            and not verdicts.startswith("early_"):
+        return ("early withheld event cannot clear on main "
+                "pass proof")
+    if event_verdict in ("checklist.json",
+                         "checklist_prebooking.json") \
+            and verdicts.startswith("early_"):
+        return ("main withheld event cannot clear on early "
+                "pass proof")
+    if event.get("generation_id") \
+            and checklist.get("generation_id") \
+            and event["generation_id"] \
+            != checklist["generation_id"]:
+        return "checklist generation does not match the event"
     return None
 
 
@@ -578,6 +713,10 @@ def _absent_state_refusal(run_dir, checklist, failing):
             if it.get("id") != "checklist-fingerprint"
             and not _is_booking_pending(it)
             and it.get("id") not in _PREBOOKING_PENDING_IDS]
+    gate, gate_malformed = _final_gate(checklist)
+    if gate.get("blocked") or gate_malformed \
+            or checklist.get("validator_result_write_failure"):
+        core = core or [{"id": "checklist-final-gate"}]
     if not core:
         return ("absent slips state beside a clean checklist "
                 "with no blocking failure")
@@ -1236,6 +1375,11 @@ def _load_gate_checklist(run_dir):
         core = [it for it in failing
                 if it.get("id") not in _PREBOOKING_PENDING_IDS
                 and not _is_booking_pending(it)]
+        gate, gate_malformed = _final_gate(checklist)
+        if gate.get("blocked") or gate_malformed \
+                or checklist.get("validator_result_write_failure") \
+                or _checklist_slips_state(checklist) == "corrupt":
+            return checklist, name
         if not core:
             raise FileNotFoundError(
                 "pre-booking checklist %s carries no blocking "
@@ -1346,8 +1490,13 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             # without trying the explicit blocker fallback, so a
             # hard blockers record can never defeat the refusal.
             return 5
-        gate = checklist.get("final_gate") or {}
-        if gate.get("blocked") \
+        gate, gate_malformed = _final_gate(checklist)
+        summary_malformed = checklist_summary is not None \
+            and not isinstance(checklist_summary, dict)
+        if summary_malformed:
+            checklist_summary = None
+        if gate.get("blocked") or gate_malformed \
+                or summary_malformed \
                 or checklist.get("validator_result_write_failure"):
             failing = failing + [{
                 "id": "checklist-final-gate",
@@ -1358,7 +1507,11 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                 "evidence": str(
                     checklist.get(
                         "validator_result_write_failure")
-                    or "final_gate.blocked is true")}]
+                    or ("final_gate record is malformed"
+                        if gate_malformed else
+                        "summary record is malformed"
+                        if summary_malformed else
+                        "final_gate.blocked is true"))}]
         if _checklist_slips_state(checklist) == "corrupt":
             failing = failing + [{
                 "id": "slips-state-corrupt",
@@ -1556,6 +1709,8 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         "checklist_summary": checklist_summary,
         "generation_id": generation_id,
         "generation_conflict": generation_conflict,
+        "fingerprint_files": _fingerprint_files(
+            locals().get("checklist") or {}),
         "fix_attempts": attempts,
         "fixed": False,
         "fixed_at_utc": None,
@@ -1573,11 +1728,13 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
         # leave no withheld.html behind for a later send to pick up.
         page_html = build_withheld_html(
             run_date=run_date,
-            run_dir_name=os.path.basename(
-                os.path.abspath(run_dir)),
-            artifact=artifact, failing=failing,
+            run_dir_name=_strip_lowercase_codes(
+                os.path.basename(os.path.abspath(run_dir))),
+            artifact=_strip_lowercase_codes(artifact),
+            failing=_sanitise_failing(failing),
             summary=checklist_summary,
-            checklist_path=verdict_file, fix_note=fix_note,
+            checklist_path=verdict_file,
+            fix_note=_strip_lowercase_codes(fix_note),
             generation_id=generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
@@ -1775,9 +1932,12 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     try:
         page_html = build_withheld_html(
             run_date=run_date,
-            run_dir_name=os.path.basename(os.path.abspath(run_dir)),
-            artifact=artifact, failing=explicit, summary=None,
-            checklist_path="hard_blockers.json", fix_note=fix_note,
+            run_dir_name=_strip_lowercase_codes(
+                os.path.basename(os.path.abspath(run_dir))),
+            artifact=_strip_lowercase_codes(artifact),
+            failing=_sanitise_failing(explicit), summary=None,
+            checklist_path="hard_blockers.json",
+            fix_note=_strip_lowercase_codes(fix_note),
             generation_id=generation_id)
         _assert_page_code_free(page_html)
         page_bytes = page_html.encode("utf-8")
@@ -1893,6 +2053,11 @@ def cmd_resolve(run_dir, run_date, superseded_by):
                   "not bind to this withheld event",
                   file=sys.stderr)
             return 1
+    binding_problem = _resolve_binding_problem(event, checklist)
+    if binding_problem:
+        print("ERROR: resolve refused, %s" % binding_problem,
+              file=sys.stderr)
+        return 1
     failing = gate_failure_items(checklist.get("items", []),
                                  checklist=checklist)
     fp_problem = _fingerprint_failure(run_dir, checklist)
@@ -1902,8 +2067,11 @@ def cmd_resolve(run_dir, run_date, superseded_by):
         print("ERROR: resolve refused, slips state is %s"
               % _checklist_slips_state(checklist), file=sys.stderr)
         return 1
-    gate = checklist.get("final_gate") or {}
-    if gate.get("blocked") \
+    gate, gate_malformed = _final_gate(checklist)
+    summary = checklist.get("summary")
+    if gate.get("blocked") or gate_malformed \
+            or (summary is not None
+                and not isinstance(summary, dict)) \
             or checklist.get("validator_result_write_failure"):
         print("ERROR: resolve refused, checklist final gate is "
               "blocked", file=sys.stderr)

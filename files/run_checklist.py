@@ -2180,9 +2180,17 @@ def _slips_shape_ok(sdata):
     is corrupt, never honestly empty.
     """
     def entry_ok(entry):
-        return isinstance(entry, dict) and (
-            isinstance(entry.get("legs"), list)
-            or isinstance(entry.get("singles"), list))
+        if not isinstance(entry, dict):
+            return False
+        seen = False
+        for key in ("legs", "singles"):
+            if key in entry:
+                seen = True
+                if not isinstance(entry[key], list) or not all(
+                        isinstance(leg, (dict, str))
+                        for leg in entry[key]):
+                    return False
+        return seen
     if isinstance(sdata, list):
         return all(entry_ok(entry) for entry in sdata)
     if not isinstance(sdata, dict):

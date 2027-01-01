@@ -272,12 +272,12 @@ class EmitterAbsentStateTests(unittest.TestCase):
             [c["id"] for c in event["failing_checks"]], ["an-dnb"])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-class ReviewRound2Tests(EmitterAbsentStateTests):
+class ReviewRound2Tests(unittest.TestCase):
     """Fresh and security review blocks at head 2fe46b63."""
+
+    _emit = EmitterAbsentStateTests._emit
+    _run_dir = EmitterAbsentStateTests._run_dir
 
     def test_absent_beside_early_booking_records_refuses(self):
         for name in ("early_booking.json",
@@ -382,3 +382,96 @@ class ReviewRound2Tests(EmitterAbsentStateTests):
         self.assertNotEqual(self._emit(tmp), 0)
         self.assertFalse(os.path.exists(
             os.path.join(tmp, "withheld.html")))
+
+
+class ReviewRound3Tests(unittest.TestCase):
+    _emit = EmitterAbsentStateTests._emit
+    _run_dir = EmitterAbsentStateTests._run_dir
+
+    def test_pure_letter_lowercase_code_stripped_from_page(self):
+        item = _item("an-dnb", "FAIL")
+        item["evidence"] = "leaked code abcdef in evidence"
+        tmp = self._run_dir([item])
+        self.assertEqual(self._emit(tmp), 0)
+        page = open(os.path.join(tmp, "withheld.html"),
+                    encoding="utf-8").read()
+        self.assertNotIn("abcdef", page)
+
+    def test_malformed_final_gate_and_summary_fail_closed(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")],
+                            slips_state="empty",
+                            slips_sha=_sha(b"{}"))
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            fh.write("{}")
+        path = os.path.join(tmp, "checklist.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc["final_gate"] = "blocked"
+        doc["summary"] = "clean"
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertIn("checklist-final-gate",
+                      [c["id"] for c in event["failing_checks"]])
+
+    def test_malformed_validator_result_is_a_problem(self):
+        tmp = self._run_dir([_item("acq-count", "PASS")],
+                            slips_state="empty",
+                            slips_sha=_sha(b"{}"))
+        with open(os.path.join(tmp, "slips.json"), "w") as fh:
+            fh.write("{}")
+        with open(os.path.join(
+                tmp, "validator_result_2027-01-01.json"), "w") as fh:
+            json.dump({"slips_state": None}, fh)
+        self.assertEqual(self._emit(tmp), 0)
+
+    def test_blocked_prebooking_clean_rows_still_emits(self):
+        pending = [_item(iid, "PENDING") for iid in (
+            "book-live", "book-buffer", "book-verify",
+            "postbook-quality", "rep-deliver", "wa-deliver")]
+        tmp = self._run_dir(
+            pending,
+            checklist_name="early_checklist_prebooking.json",
+            verdicts_name="early_verdicts.json",
+            slips_name="early_slips.json")
+        path = os.path.join(
+            tmp, "early_checklist_prebooking.json")
+        doc = json.load(open(path, encoding="utf-8"))
+        doc["final_gate"] = {"blocked": True,
+                             "slips_state": "absent"}
+        doc["validator_result_write_failure"] = "forced failure"
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        self.assertEqual(self._emit(tmp), 0)
+        event = json.load(open(os.path.join(
+            tmp, "withheld_2027-01-01.json"), encoding="utf-8"))
+        self.assertIn("checklist-final-gate",
+                      [c["id"] for c in event["failing_checks"]])
+
+    def test_masked_wrong_shape_slips_are_corrupt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for body in ('{"slips": [{"legs": "bad", "singles": []}]}',
+                         '{"slips": [{"legs": [], "singles": "bad"}]}',
+                         '{"slips": [{"legs": [123]}]}'):
+                path = os.path.join(tmp, "slips.json")
+                with open(path, "w") as fh:
+                    fh.write(body)
+                self.assertEqual(
+                    run_checklist.slips_state_for(path), "corrupt",
+                    body)
+
+    def test_page_scan_allows_check_id_rule21(self):
+        self.assertNotIn(
+            "cfska0", emit_withheld._strip_lowercase_codes(
+                "checklist_emitter_l_cfska0"))
+        emit_withheld._assert_page_code_free(
+            "<p>an-rule21 failing</p>")
+        with self.assertRaises(
+                emit_withheld.WithheldPageUnsafeError):
+            emit_withheld._assert_page_code_free(
+                "<p>code abc123 here</p>")
+
+
+if __name__ == "__main__":
+    unittest.main()
