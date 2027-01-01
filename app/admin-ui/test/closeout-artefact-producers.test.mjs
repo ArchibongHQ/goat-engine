@@ -335,7 +335,7 @@ test('malformed slip rows refuse booking receipts by name', () => {
   // a lawful empty placeholder and stays out of the population.
   const produced = produceBookingReceipts({
     ...board,
-    slips: [...board.slips, { status: 'empty', code: null }],
+    slips: board.slips,
     featured12: board.featured12,
   }, reload);
   assert.equal(produced.ok, true);

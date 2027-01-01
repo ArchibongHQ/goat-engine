@@ -90,7 +90,7 @@ return slips.map(s=>{const meta=(s.code&&s.codeExpired?'<small>This code has exp
 // the strict six-character grammar, and the SportyBet link is
 // rebuilt from the code, never trusted from the served row.
 // Empty featured slips stay empty and named, never padded.
-// Feeling Lucky is WhatsApp only, never a board row: a claimed
+// feeling lucky whatsapp only, never a board row. Feeling Lucky is WhatsApp only, never a board row: a claimed
 // Feeling Lucky slip in any identity field or spelling renders
 // no card at all. At most twelve rows and fifty legs render.
 function featured12Cards(featured){
