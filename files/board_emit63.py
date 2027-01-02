@@ -223,7 +223,13 @@ def _native_state_guard(reg, slip):
                 "hfpts_stats_story.analyse_fixture via "
                 "oracle_adapter; not mapped Arbiter "
                 "confidence"))
-        or (slip.get("booking_eligible") is False
+        or ((slip.get("booking_eligible") is False
+             or (type(slip.get("booking_eligible"))
+                 in (int, float)
+                 and slip.get("booking_eligible") == 0)
+             or (type(slip.get("booking_eligible")) is str
+                 and slip.get("booking_eligible")
+                 .strip().lower() in ("false", "no", "0")))
             and any(label in ("bookable", "claim")
                     for label in labels)
             and "alias" not in labels))

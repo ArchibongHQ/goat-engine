@@ -1980,6 +1980,22 @@ def native_artefact_hash(categories):
     return hashlib.sha256(payload).hexdigest()
 
 
+def booking_eligible_refused(value):
+    """Restrictive booking eligible stamp in any false shape.
+
+    Review, 2 Jan 2027: a non boolean false shape beside
+    an explicit bookable state resolved ready to book.
+    Malformed restrictive stamps fail closed, as malformed
+    audit labels already do. True and absent never refuse.
+    """
+    if value is False:
+        return True
+    if type(value) in (int, float) and value == 0:
+        return True
+    return type(value) is str and value.strip().lower() in (
+        "false", "no", "0")
+
+
 def restrictive_native_state(entry):
     """Most restrictive state label on a native entry.
 
@@ -2030,7 +2046,8 @@ def restrictive_native_state(entry):
         return status
     if "alias" in labels:
         return "alias"
-    if entry.get("booking_eligible") is False \
+    if booking_eligible_refused(
+            entry.get("booking_eligible")) \
             and entry.get("state") in ("bookable", "claim"):
         # Explicit bookable state beside booking_eligible
         # false, 2 Jan 2027 review: restrictive stamp
@@ -2122,7 +2139,8 @@ def project_native_entries(entries):
             continue
         state = restrictive_native_state(entry) or ""
         if entry.get("state") in ("bookable", "claim") \
-                and entry.get("booking_eligible") is False:
+                and booking_eligible_refused(
+            entry.get("booking_eligible")):
             # Bookable beside booking_eligible false, 2 Jan
             # 2027 review: the restrictive stamp wins. An
             # alias row lawfully carries false and keeps

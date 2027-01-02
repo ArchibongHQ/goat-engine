@@ -1269,3 +1269,25 @@ class CounterIdentityChanceTest(unittest.TestCase):
                 verifier._native_claim_legs(slips), [], leg)
             self.assertEqual(
                 list(acr._slip_legs(slips)), [], leg)
+
+
+class BookingEligibleShapeTest(unittest.TestCase):
+    def test_non_boolean_false_stamp_refuses(self):
+        import oracle_native_booking as booking
+        for value in (0, "false", "False", "no"):
+            entry = {"category": "STATS_BTTS",
+                     "state": "bookable",
+                     "booking_eligible": value,
+                     "legs": [native_leg(event="e9")]}
+            projected = native.project_native_entries(
+                [dict(entry)])
+            self.assertEqual(projected[0]["legs"], [], value)
+            rows = booking.resolve_native_booking(
+                [dict(entry)], {"slips": {}})
+            self.assertNotEqual(rows[0]["state"],
+                                "ready_to_book", value)
+            fallback = {"categories": {},
+                        "native_categories": [dict(entry)]}
+            self.assertEqual(
+                verifier._native_claim_legs(fallback), [],
+                value)

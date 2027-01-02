@@ -311,6 +311,15 @@ def _native_row_legs(raw_legs, category):
         return None
     return legs
 
+def _booking_eligible_refused(value):
+    if value is False:
+        return True
+    if type(value) in (int, float) and value == 0:
+        return True
+    return type(value) is str and value.strip().lower() in (
+        "false", "no", "0")
+
+
 def _native_provenance():
     try:
         from oracle_native_slips import (
@@ -379,7 +388,8 @@ def _slip_legs(slips):
                     or ("chance_provenance" in row
                         and row.get("chance_provenance")
                         != _native_provenance()) \
-                    or (row.get("booking_eligible") is False
+                    or (_booking_eligible_refused(
+                    row.get("booking_eligible"))
                         and row.get("state") == "claim"):
                 # Player shots never claims on any path,
                 # 2 Jan 2027 security review.
@@ -433,7 +443,8 @@ def _slip_legs(slips):
                         or (entry.get("key")
                             and str(entry.get("key")) != key):
                     continue
-                if entry.get("booking_eligible") is False \
+                if _booking_eligible_refused(
+                entry.get("booking_eligible")) \
                         and entry.get("state") == "bookable":
                     continue
                 if "chance_provenance" in entry:
