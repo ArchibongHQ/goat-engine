@@ -241,6 +241,133 @@ class TestExactLegCardBinding(unittest.TestCase):
             slip_builder._assert_exact_signed_odds(
                 built, [verdict])
 
+    def test_subset_bind_recomputes_claims_at_signed_odds(self):
+        # Honest coherent card at 52 percent and odds 1.8.
+        # The exact leg stands at 65 percent and the signed
+        # odds 1.9. Binding the card probability subset onto
+        # the leg must reprice every odds-derived claim at
+        # 52 percent and 1.9, never leave the 65 percent
+        # expected value and edges beside it.
+        verdict = signed_verdict()
+        verdict["arbiter"]["final_pick"]["odds"] = 1.9
+        leg = leg_parity.exact_final_leg(verdict)
+        self.assertEqual(leg["c_hat"], 65.0)
+        self.assertEqual(leg["odds"], 1.9)
+        self.assertEqual(leg["ev_value"], 23.5)
+        built = {"lottery_ticket": {"legs": [leg], "notes": []}}
+        slip_builder._assert_exact_signed_odds(built, [verdict])
+        self.assertEqual(leg["c_hat"], 52.0)
+        self.assertEqual(leg["confidence"], 52.0)
+        self.assertEqual(leg["odds"], 1.9)
+        self.assertAlmostEqual(leg["ev_value"], -1.2, places=4)
+        implied = leg["implied_prob"]
+        self.assertAlmostEqual(
+            leg["value_edge"], 52.0 - implied, places=4)
+        self.assertAlmostEqual(
+            leg["raw_edge"], 52.0 - implied, places=4)
+        self.assertAlmostEqual(
+            leg["claimed_raw_edge_pts"], 52.0 - implied,
+            places=4)
+        expected_lb = leg_parity.compute_lb(leg)
+        self.assertEqual(leg["lb_chance"],
+                         expected_lb["lb_chance"])
+        self.assertEqual(leg["lb_ev"], expected_lb["lb_ev"])
+        self.assertEqual(leg["lower_bound_ev"], leg["lb_ev"])
+        self.assertEqual(
+            slip_builder._probability_incoherence(leg), [])
+        # The coherent card itself is not rewritten.
+        self.assertEqual(verdict["c_hat"], 52.0)
+        self.assertEqual(verdict["odds"], 1.8)
+
+    def invented_leg(self, verdict, keep_stamp):
+        leg = leg_parity.exact_final_leg(verdict)
+        if not keep_stamp:
+            leg.pop("exact_final_probability_restamped", None)
+            leg.pop("signed_final_odds_restamped", None)
+        leg.update({
+            "raw_prob": 99.0, "confidence": 99.0,
+            "c_hat": 99.0, "confidence_calibrated": 99.0,
+            "p_win_pct": 99.0, "p_push_pct": 0.0,
+            "p_lose_pct": 1.0, "p_push": 0.0,
+            "ev_value": 78.2, "raw_edge": 44.0,
+            "value_edge": 44.0, "claimed_raw_edge_pts": 44.0,
+        })
+        leg.update(leg_parity.compute_lb(leg))
+        leg["lower_bound_ev"] = leg["lb_ev"]
+        self.assertEqual(
+            slip_builder._probability_incoherence(leg), [])
+        return leg
+
+    def test_invented_leg_without_provenance_faults_clean(self):
+        # A coherent leg echo must never rewrite an
+        # incoherent card to an invented 99 percent. With
+        # no repair provenance bound to the signed final,
+        # the check faults and touches neither row.
+        verdict = signed_verdict()
+        verdict["c_hat"] = 90.0
+        verdict["confidence_calibrated"] = 90.0
+        leg = self.invented_leg(verdict, keep_stamp=False)
+        verdict_before = copy.deepcopy(verdict)
+        leg_before = copy.deepcopy(leg)
+        built = {"lottery_ticket": {"legs": [leg], "notes": []}}
+        with self.assertRaisesRegex(
+                ValueError, "provenance_missing"):
+            slip_builder._assert_exact_signed_odds(
+                built, [verdict])
+        self.assertEqual(verdict, verdict_before)
+        self.assertEqual(leg, leg_before)
+
+    def test_stamped_invented_leg_restamps_from_signed_final(self):
+        # Even with a repair stamp, the leg fields are never
+        # echoed. The card and leg restamp from the signed
+        # final record at 65 percent, with coherence
+        # recomputed on that basis.
+        verdict = signed_verdict()
+        verdict["c_hat"] = 90.0
+        verdict["confidence_calibrated"] = 90.0
+        leg = self.invented_leg(verdict, keep_stamp=True)
+        built = {"lottery_ticket": {"legs": [leg], "notes": []}}
+        slip_builder._assert_exact_signed_odds(built, [verdict])
+        self.assertEqual(leg["c_hat"], 65.0)
+        self.assertEqual(verdict["c_hat"], 65.0)
+        self.assertEqual(verdict["confidence"], 65.0)
+        self.assertEqual(verdict["odds"], leg["odds"])
+        self.assertEqual(
+            slip_builder._probability_incoherence(leg), [])
+        self.assertEqual(
+            slip_builder._probability_incoherence(verdict), [])
+
+    def test_missing_signed_probability_faults_clean(self):
+        verdict = signed_verdict()
+        verdict["c_hat"] = 90.0
+        verdict["confidence_calibrated"] = 90.0
+        leg = leg_parity.exact_final_leg(verdict)
+        verdict["arbiter"]["final_pick"].pop("probability")
+        verdict_before = copy.deepcopy(verdict)
+        built = {"lottery_ticket": {"legs": [leg], "notes": []}}
+        with self.assertRaisesRegex(
+                ValueError, "provenance_missing"):
+            slip_builder._assert_exact_signed_odds(
+                built, [verdict])
+        self.assertEqual(verdict, verdict_before)
+
+    def test_signed_odds_mismatch_faults_before_mutation(self):
+        verdict = signed_verdict()
+        verdict["c_hat"] = 90.0
+        verdict["confidence_calibrated"] = 90.0
+        leg = leg_parity.exact_final_leg(verdict)
+        leg["odds"] = 2.0
+        leg["ev_value"] = 30.0
+        leg.update(leg_parity.compute_lb(leg))
+        leg["lower_bound_ev"] = leg["lb_ev"]
+        verdict_before = copy.deepcopy(verdict)
+        built = {"lottery_ticket": {"legs": [leg], "notes": []}}
+        with self.assertRaisesRegex(
+                ValueError, "exact_identity_odds_mismatch"):
+            slip_builder._assert_exact_signed_odds(
+                built, [verdict])
+        self.assertEqual(verdict, verdict_before)
+
     def test_coherent_card_still_binds_exact_leg(self):
         verdict = signed_verdict(
             card_pct=77.9, final_probability=0.59, odds=1.51,
