@@ -133,6 +133,67 @@ class TestJoinedEventsStreaming(unittest.TestCase):
         rows = load_joined_events(self.run)
         self.assertEqual([r["eventId"] for r in rows], ["e1"])
 
+    def test_slimming_preserves_identity_precedence(self):
+        # A present but unusable first spelling must not let the
+        # fallback spelling prove consumption after slimming.
+        from aimode_consumed_producer import _xg_readback_ok
+        record = {"eventId": "e1", "side": "home"}
+        for first in (999, True, "x" * 300):
+            row = {"eventId": first, "event_id": "e1",
+                   "xg": {"home": dict(XG_HOME)}}
+            with open(os.path.join(self.run, "events.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump([row], handle)
+            rows = load_joined_events(self.run)
+            self.assertFalse(
+                _xg_readback_ok(record, rows), repr(first))
+        # A numeric identity alone still proves, as before.
+        row = {"eventId": 123, "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump([row], handle)
+        rows = load_joined_events(self.run)
+        self.assertTrue(_xg_readback_ok(
+            {"eventId": "123", "side": "home"}, rows))
+
+    def test_slimming_preserves_source_precedence(self):
+        from aimode_consumed_producer import _xg_readback_ok
+        record = {"eventId": "e1", "side": "home"}
+        for src in ("x" * 65, ["google_ai"], {"a": 1}):
+            block = dict(XG_HOME, src=src, source="google_ai")
+            row = {"eventId": "e1", "xg": {"home": block}}
+            with open(os.path.join(self.run, "events.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump([row], handle)
+            rows = load_joined_events(self.run)
+            self.assertFalse(
+                _xg_readback_ok(record, rows), repr(src))
+
+    def test_large_wrapper_member_is_skipped_not_held(self):
+        import tracemalloc
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"pad": "x" * 30000000, "events": [row]},
+                      handle)
+        tracemalloc.start()
+        try:
+            rows = load_joined_events(self.run)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual([r["eventId"] for r in rows], ["e1"])
+        self.assertLess(peak, 20000000)
+
+    def test_null_events_falls_back_to_fixtures(self):
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"events": None, "fixtures": [row]},
+                      handle)
+        rows = load_joined_events(self.run)
+        self.assertEqual([r["eventId"] for r in rows], ["e1"])
+
     def test_bulky_xg_payload_is_slimmed(self):
         row = {"eventId": "e1",
                "xg": {"home": dict(XG_HOME, blob="x" * 100000),
