@@ -1641,6 +1641,23 @@ def _check_pricing_ev(x, tag, in_slip, report):
                     report(f"R33 {tag}: DC implied_prob {implied} != "
                            f"margin-removed {fair[key] * 100.0:.2f} "
                            f"from actual DC odds", blocked)
+                # The triple must price the shipped pick. A
+                # cover priced at other odds proves the fair
+                # chance of that price, never of this pick,
+                # even when the implied matches its margin
+                # removed fair exactly. Half a cent is the
+                # odds tolerance a stamped final price is
+                # already judged by.
+                cover_odds = _num(triple.get({
+                    "p_1x": "1X", "p_12": "12",
+                    "p_x2": "X2"}.get(key))) if key else None
+                if key and odds is not None \
+                        and cover_odds is not None and abs(
+                            cover_odds - odds) > 0.005:
+                    report(f"R33 {tag}: DC triple cover odds "
+                           f"{cover_odds} != shipped odds {odds}; "
+                           f"margin-removed proof priced another "
+                           f"price", blocked)
                 priced = priced and key is not None
             except Exception:
                 priced = False

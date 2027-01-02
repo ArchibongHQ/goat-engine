@@ -1407,6 +1407,41 @@ def _infer_family(market, outcome):
         return None
 
 
+def _dc_cover_odds_match(row):
+    """Whether the DC triple cover odds are the shipped odds.
+
+    True only when the margin removed method stands, the
+    triple carries the shipped cover, and its odds match the
+    shipped odds within half a cent, the odds tolerance the
+    validator already uses for a stamped final price. False
+    only on a proven mismatch. None when the row carries no
+    margin removed claim or no triple cover to judge, so a
+    leftover triple beside another method is never judged.
+    A triple priced at another cover price proves the fair
+    chance of that price, never of the shipped pick.
+    """
+    if not isinstance(row, dict) or row.get(
+            "devig_method_live") != "dc_margin_removed":
+        return None
+    triple = row.get("dc_odds")
+    if not isinstance(triple, dict):
+        return None
+    cover = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+             "home or away": "12", "12": "12", "1 or 2": "12",
+             "draw or away": "X2", "x2": "X2",
+             "x or 2": "X2"}.get(
+                 str(row.get("outcome") or "").strip().lower())
+    if cover is None or cover not in triple:
+        return None
+    shipped = row.get("odds")
+    cover_odds = triple.get(cover)
+    if isinstance(shipped, bool) or isinstance(cover_odds, bool) \
+            or not isinstance(shipped, (int, float)) \
+            or not isinstance(cover_odds, (int, float)):
+        return False
+    return abs(float(cover_odds) - float(shipped)) <= 0.005
+
+
 def _clear_stale_devig(row):
     """Clear de-vig proof that names a different pick.
 
@@ -1426,7 +1461,8 @@ def _clear_stale_devig(row):
     want = [str(row.get(field) or "") for field in
             ("market", "outcome", "market_id",
              "specifier")] + [row.get("odds")]
-    if list(key) == want:
+    if list(key) == want \
+            and _dc_cover_odds_match(row) is not False:
         return False
     # A Double Chance claim already priced from the actual
     # triple margin removed is proven proof for the shipped
@@ -1437,7 +1473,10 @@ def _clear_stale_devig(row):
     # removed implied, and clearing the method failed R33
     # on a priced claim. Restamp the key to the shipped
     # pick only when the triple proves the implied within
-    # the validator tolerance. Anything else clears below,
+    # the validator tolerance and its cover odds are the
+    # shipped odds within half a cent. A triple priced at
+    # another cover price proves that price, not this pick.
+    # Anything else clears below,
     # exactly as before. Oracle slipPolicy carries the
     # de-vigged fair chance when known and null when not;
     # proven fair proof stands, unproven never does.
@@ -1450,7 +1489,8 @@ def _clear_stale_devig(row):
             _cover = _gp._DC_OUTCOME_KEY.get(
                 str(row.get("outcome") or "").strip().lower())
             _implied = row.get("implied_prob")
-            if _cover and isinstance(_implied, (int, float)) \
+            if _cover and _dc_cover_odds_match(row) is True \
+                    and isinstance(_implied, (int, float)) \
                     and not isinstance(_implied, bool) and abs(
                         float(_implied)
                         - _fair[_cover] * 100.0) <= 0.15:
@@ -3049,7 +3089,30 @@ def _restamp_same_leg_claimed(new, final):
         new[key] = pct
     if new.get("p_model_pct") is not None:
         new["p_model_pct"] = pct
-    new["p_win"] = pct / 100.0
+    # p_win restamps only where it is the selection chance
+    # itself. On a plain Double Chance or Draw No Bet leg
+    # p_win is the selected side win split beside p_draw:
+    # the cover chance is p_win plus p_draw, and the Draw No
+    # Bet claim is conditional on no draw. Writing the
+    # signed cover or conditional claim into p_win corrupted
+    # that split, so the recorded split stands untouched and
+    # no p_win is created where the split is absent. Family
+    # is inferred from the shipped market first, so a
+    # compound Double Chance and Total leg, whose p_win is
+    # the compound selection chance, still restamps. A half
+    # Double Chance market infers as halves, so the plain
+    # market name is judged too, compound names excluded.
+    _family = _infer_family(new.get("market"),
+                            new.get("outcome")) or str(
+        new.get("market_family") or new.get("family")
+        or "").strip().lower()
+    _market_text = str(new.get("market") or "").strip().lower()
+    _split_p_win = _family in ("double_chance", "draw_no_bet") \
+        or ("double chance" in _market_text
+            and "&" not in _market_text) \
+        or "draw no bet" in _market_text
+    if not _split_p_win:
+        new["p_win"] = pct / 100.0
     new["confidence_source"] = "arbiter_signed_final"
     new["confidence_scale"] = obj.get("scale")
     new["signed_confidence_basis"] = obj.get("basis")
@@ -4501,10 +4564,31 @@ def stamp_board_provenance(rows, now=None, early=False):
         # claimed_probability_invalid board wide. The valid
         # claim stands byte identical and its signing time
         # bucket identity never counts as a second board
-        # snapshot. An unsigned or invalid claimed holder is
-        # not signed proof, so its variant labels still join
-        # collection, stamping and clearing like every other
-        # surface and a forged label cannot survive.
+        # snapshot. Valid means valid for this row: the
+        # claim is judged against the row identity and the
+        # chosen engine the row records, never against
+        # itself, so a claim signed for another leg or
+        # another engine earns no exemption. Holders that
+        # name different chosen engines, or none, prove no
+        # chosen engine and earn no exemption either. An
+        # unsigned or invalid claimed holder is not signed
+        # proof, so its variant labels still join collection,
+        # stamping and clearing like every other surface and
+        # a forged label cannot survive.
+        _identity = {
+            "event_id": r.get("eventId") or r.get("event_id"),
+            "market": r.get("market"),
+            "specifier": r.get("specifier") or "",
+            "outcome": r.get("outcome"),
+        }
+        _engines = {
+            str(_holder.get("chosen_engine")).strip()
+            for _holder in (r, _arb, _fin, _rfin, _rafin)
+            if isinstance(_holder, dict)
+            and isinstance(_holder.get("chosen_engine"), str)
+            and _holder.get("chosen_engine").strip()}
+        _chosen_engine = next(iter(_engines)) \
+            if len(_engines) == 1 else None
         for _holder in (r, _arb, _fin, _rfin, _rafin):
             _claimed = _h((_holder or {}).get(
                 "claimed_probability"))
@@ -4514,8 +4598,7 @@ def stamp_board_provenance(rows, now=None, early=False):
                 _status, _reason = (
                     claimed_probability
                     .validate_claimed_probability(
-                        _claimed, _claimed,
-                        _claimed.get("chosen_engine")))
+                        _claimed, _identity, _chosen_engine))
             except Exception:
                 _status = "invalid"
             if _status == "present":
