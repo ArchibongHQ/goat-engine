@@ -509,6 +509,40 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
             claimed = list(acr._slip_legs(slips))
             self.assertEqual(claimed, [], (label, claimed))
 
+    def test_booking_resolver_never_books_refused_leg(self):
+        # Fresh review, 2 Jan 2027: the native booking
+        # resolver never read the entry state and never
+        # ran the lawful recheck, so a refused leg in a
+        # stored artefact resolved ready to book under a
+        # lawful empty or named exception label, and under
+        # a bookable label outside the family table.
+        import oracle_native_booking as booking
+        refused = native_leg(event="e9")
+        refused["market"] = "Cards"  # disagrees with book_as
+        for category, label in (
+                ("NONSENIOR", "lawful_empty"),
+                ("STATS_BTTS", "named_exception"),
+                ("NONSENIOR", "bookable"),
+                ("STATS_BTTS", "held"),
+                ("STATS_BTTS", "")):
+            entry = {"category": category, "state": label,
+                     "legs": [dict(refused)]}
+            rows = booking.resolve_native_booking(
+                [entry], {"slips": {}})
+            self.assertNotEqual(rows[0]["state"],
+                                "ready_to_book",
+                                (category, label, rows))
+            self.assertFalse(rows[0].get("code"),
+                             (category, label, rows))
+        # An honest bookable row still resolves ready.
+        honest = {"category": "NONSENIOR",
+                  "state": "bookable",
+                  "legs": [native_leg(event="e10")]}
+        rows = booking.resolve_native_booking(
+            [honest], {"slips": {}})
+        self.assertEqual(rows[0]["state"], "ready_to_book",
+                         rows)
+
 
 class NativeProducerWiringTest(unittest.TestCase):
     def test_native_failure_names_reason_and_claims_nothing(self):

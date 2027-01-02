@@ -77,7 +77,9 @@ import unicodedata
 import booking_journal
 import booking_links
 from market_register import is_simulated_fixture
-from oracle_native_slips import DISPLAY, _basis_ok, banned_direction
+from oracle_native_slips import (
+    DISPLAY, _basis_ok, _identity_allowlisted, _norm, _num,
+    banned_direction)
 
 # Peter, 1 Jan 2027: no print-only native rows. The table stays
 # as an empty named contract so importers and census readers
@@ -332,8 +334,97 @@ def _identity(leg):
             leg["specifier"], leg["outcome"])
 
 
-def _checked_legs(entry):
-    """Journal legs for one entry, or raise with the reason."""
+def _native_state(entry):
+    """Stamped native state label, or None when unstamped."""
+    if "state" not in entry and "primary_state" not in entry:
+        return None
+    return str(entry.get("state")
+               or entry.get("primary_state") or "")
+
+
+def _native_leg_refused(raw):
+    """True when a native leg fails the builder recheck parts
+    that judge identity integrity on the raw leg.
+
+    Fresh review, 2 Jan 2027: a refused leg in a stored
+    artefact resolved ready to book because the resolver
+    never ran the recheck. The parts applied here are the
+    ones that hold for every native leg shape the resolver
+    accepts: a gate failure stamp, a duplicate identity
+    field disagreeing with book_as, an invalid chance
+    where chance fields or native provenance are present,
+    and the canonical identity allowlist where a story is
+    stamped. Banned direction is judged separately below.
+    A journal shaped leg with none of those markers keeps
+    the existing checks, which already judge it.
+    """
+    if type(raw) is not dict:
+        return True
+    try:
+        return _native_leg_refused_checked(raw)
+    except Exception:
+        # A hostile shape that raises on inspection is
+        # refused by name upstream, never a crash here.
+        return True
+
+
+def _native_leg_refused_checked(raw):
+    if raw.get("gate_fail"):
+        return True
+    book = raw.get("book_as")
+    if type(book) is dict:
+        market = book.get("market_name")
+        outcome = book.get("selection_desc")
+        specifier = book.get("specifier")
+        if specifier is None:
+            specifier = ""
+        if type(specifier) is not str:
+            return True
+        if type(market) is str and type(outcome) is str \
+                and market.strip() and outcome.strip():
+            for field, identity in (
+                    ("market", market), ("outcome", outcome),
+                    ("specifier", specifier)):
+                duplicate = raw.get(field)
+                if duplicate is None or duplicate == "":
+                    continue
+                if type(duplicate) is not str \
+                        or _norm(duplicate) != _norm(identity):
+                    return True
+            story = raw.get("story")
+            if type(story) is str and story \
+                    and not _identity_allowlisted(
+                        market.strip(), outcome.strip(),
+                        specifier.strip(), story):
+                return True
+    if "chance_provenance" in raw or "p_stats" in raw \
+            or "p_stats_win" in raw:
+        chance = _num(raw.get("p_stats"))
+        win = _num(raw.get("p_stats_win"))
+        if chance is None or not 0.0 < chance <= 1.0 \
+                or win is None or not 0.0 < win <= 1.0:
+            return True
+    return False
+
+
+def _checked_legs(entry, native=False):
+    """Journal legs for one entry, or raise with the reason.
+
+    Native entries also pass the identity, chance and
+    banned direction recheck the builder applies, judged
+    on the raw leg. Fresh review, 2 Jan 2027: the resolver
+    never ran that recheck, so a refused leg in a stored
+    artefact resolved ready to book. The recheck is scoped
+    to native entries because GOAT legs, which reuse this
+    shared check, do not carry the native chance and
+    book_as shape. Inside native entries the recheck
+    parts in _native_leg_refused apply, because the
+    resolver also accepts journal shaped legs with no
+    chance fields, which the existing checks already
+    judge. A stored artefact leg always carries the
+    markers those parts judge, so the refused population
+    is fully covered.
+    """
     raw_legs = entry.get("legs")
     if raw_legs is None:
         raw_legs = []
@@ -355,6 +446,10 @@ def _checked_legs(entry):
         if simulated:
             raise ValueError(
                 "simulated fixture banned; never slipped or booked")
+        if native and _native_leg_refused(raw):
+            raise ValueError(
+                "native leg fails identity, chance or banned "
+                "direction recheck; held, never booked")
         leg = journal_leg(raw)
         raw_story = str(raw.get("story") or "").strip().upper() \
             if type(raw) is dict else ""
@@ -431,7 +526,12 @@ def journal_record_for(entry, code, reload_verified=False):
         raise ValueError(
             "unknown native category (%s)"
             % booking_journal.safe_category_label(kind))
-    legs = _checked_legs(entry)
+    state = _native_state(entry)
+    if state is not None and state not in ("bookable", "alias"):
+        raise ValueError(
+            "native state %r may not book; only a bookable "
+            "or alias entry mints" % (state or "blank"))
+    legs = _checked_legs(entry, native=True)
     if not legs:
         raise ValueError("empty native category never books")
     if type(code) is not str:
@@ -695,6 +795,37 @@ def resolve_native_booking(entries, journal, reload_legs=None,
                 % booking_journal.safe_category_label(kind)))
             identity_sets.append(None)
             continue
+        # Fresh review, 2 Jan 2027: honour the state label
+        # beside its legs. Only a bookable or alias entry
+        # may book. A lawful empty, held, mapped, blank or
+        # named exception entry carrying legs in a stored
+        # artefact holds by name and mints nothing.
+        state = _native_state(entry)
+        if state is not None \
+                and state not in ("bookable", "alias"):
+            raw = entry.get("legs")
+            if state == "named_exception":
+                rows.append(_row(
+                    entry, "named_exception",
+                    _safe_reason(
+                        entry.get("empty_reason")
+                        or entry.get("reason"),
+                        "named exception; never booked")))
+            elif state == "lawful_empty" and not raw:
+                rows.append(_row(
+                    entry, "empty",
+                    _safe_reason(
+                        entry.get("empty_reason"),
+                        "no qualified legs; short and honest, "
+                        "no code")))
+            else:
+                rows.append(_row(
+                    entry, "held",
+                    "native state %r may not book; only a "
+                    "bookable or alias entry mints, held, "
+                    "never booked" % (state or "blank")))
+            identity_sets.append(None)
+            continue
         raw_legs = entry.get("legs")
         if raw_legs is None or (
                 type(raw_legs) in (list, tuple)
@@ -707,7 +838,7 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             identity_sets.append(None)
             continue
         try:
-            legs = _checked_legs(entry)
+            legs = _checked_legs(entry, native=True)
         except ValueError as exc:
             rows.append(_row(entry, "held", str(exc)))
             identity_sets.append(None)
