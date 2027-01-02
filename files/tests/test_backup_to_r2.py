@@ -213,6 +213,162 @@ class RepoBundle(unittest.TestCase):
         self.assertEqual(
             key, "goat-backup/repo/2026-12-17-08dfd2e12345.tar.xz")
 
+    # Head freshness: the daily bundle must bind fetched origin main,
+    # never the shared checkout local head alone. Temporary bare
+    # origin and clones only, no network, no shared checkout.
+    def _git(self, repo, *args):
+        import subprocess
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], capture_output=True,
+            text=True, check=True).stdout.strip()
+
+    def _make_repos(self, td):
+        import subprocess
+        seed = td / "seed"; seed.mkdir()
+        self._git(seed, "init", "-q", "-b", "main")
+        self._git(seed, "config", "user.email", "t@t")
+        self._git(seed, "config", "user.name", "t")
+        (seed / "f.txt").write_text("one\n")
+        self._git(seed, "add", "f.txt")
+        self._git(seed, "commit", "-qm", "one")
+        head1 = self._git(seed, "rev-parse", "HEAD")
+        origin = td / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(seed),
+                        str(origin)], check=True, capture_output=True)
+        self._git(seed, "remote", "add", "origin", str(origin))
+        work = td / "work"
+        subprocess.run(["git", "clone", "-q", str(origin), str(work)],
+                       check=True, capture_output=True)
+        self._git(work, "config", "user.email", "t@t")
+        self._git(work, "config", "user.name", "t")
+        return seed, origin, work, head1
+
+    def _advance_origin(self, seed, text):
+        (seed / "f.txt").write_text(text)
+        self._git(seed, "add", "f.txt")
+        self._git(seed, "commit", "-qm", text.strip())
+        self._git(seed, "push", "-q", "origin", "main")
+        return self._git(seed, "rev-parse", "HEAD")
+
+    def _run_bundle(self, td, work, manifest_dict, uploads):
+        staging = td / "staging"; staging.mkdir(exist_ok=True)
+        hidden = td / "hidden"; hidden.mkdir(exist_ok=True)
+
+        def fake_upload(path, key, extra=None):
+            uploads.append((key, dict(extra or {})))
+            return {"key": key, **(extra or {})}
+
+        with mock.patch.object(r2.base, "STAGING", staging), \
+                mock.patch.object(r2, "HIDDEN", hidden), \
+                mock.patch.object(r2, "manifest",
+                                  lambda: dict(manifest_dict)), \
+                mock.patch.object(r2, "upload_split", fake_upload), \
+                mock.patch.object(r2, "log", lambda m: None):
+            return r2.repo_bundle(str(work), "2027-01-01")
+
+    def test_stale_local_main_binds_fetched_origin_main(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            head2 = self._advance_origin(seed, "two\n")
+            uploads = []
+            man = self._run_bundle(td, work, {}, uploads)
+            self.assertEqual(
+                man["key"],
+                f"goat-backup/repo/2027-01-01-{head2[:12]}.tar.xz")
+            self.assertEqual(man["repo_head_sha"], head1)
+            self.assertEqual(man["origin_main_sha"], head2)
+            stage = td / "staging" / "repo-bundle-2027-01-01"
+            self.assertEqual((stage / "HEAD.txt").read_text().strip(),
+                             head1)
+            self.assertEqual(
+                (stage / "ORIGIN-MAIN.txt").read_text().strip(), head2)
+            heads = self._git(work, "bundle", "list-heads",
+                              str(stage / "goat-engine.bundle"))
+            self.assertIn(f"{head2} refs/remotes/origin/main", heads)
+
+    def test_fetch_failure_refuses_by_name_no_upload(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            self._git(work, "remote", "set-url", "origin",
+                      str(td / "missing.git"))
+            uploads = []
+            with self.assertRaisesRegex(RuntimeError,
+                                        "origin main not fetched"):
+                self._run_bundle(td, work, {}, uploads)
+            self.assertEqual(uploads, [])
+
+    def test_missing_origin_main_ref_refuses_by_name(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            real_run = subprocess.run
+
+            def fake_run(cmd, **kw):
+                if cmd[-2:] == ["rev-parse", "refs/remotes/origin/main"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout="", stderr="unknown revision")
+                return real_run(cmd, **kw)
+
+            uploads = []
+            with mock.patch.object(r2.subprocess, "run", fake_run):
+                with self.assertRaisesRegex(RuntimeError,
+                                            "origin main not fetched"):
+                    self._run_bundle(td, work, {}, uploads)
+            self.assertEqual(uploads, [])
+
+    def test_bundle_missing_fetched_sha_refuses_before_upload(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            real_run = subprocess.run
+
+            def fake_run(cmd, **kw):
+                if "list-heads" in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout=f"{'0' * 40} refs/heads/main\n",
+                        stderr="")
+                return real_run(cmd, **kw)
+
+            uploads = []
+            with mock.patch.object(r2.subprocess, "run", fake_run):
+                with self.assertRaisesRegex(
+                        RuntimeError, "bundle missing origin main"):
+                    self._run_bundle(td, work, {}, uploads)
+            self.assertEqual(uploads, [])
+
+    def test_honest_twin_local_equals_origin_succeeds(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            uploads = []
+            man = self._run_bundle(td, work, {}, uploads)
+            self.assertEqual(
+                man["key"],
+                f"goat-backup/repo/2027-01-01-{head1[:12]}.tar.xz")
+            self.assertEqual(man["repo_head_sha"], head1)
+            stage = td / "staging" / "repo-bundle-2027-01-01"
+            self.assertEqual((stage / "HEAD.txt").read_text().strip(),
+                             head1)
+
+    def test_same_day_rerun_after_origin_advances_new_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            seed, origin, work, head1 = self._make_repos(td)
+            uploads = []
+            man1 = self._run_bundle(td, work, {}, uploads)
+            head2 = self._advance_origin(seed, "two\n")
+            man2 = self._run_bundle(td, work, {man1["key"]: man1},
+                                    uploads)
+            self.assertIsNotNone(man2)
+            self.assertEqual(
+                man2["key"],
+                f"goat-backup/repo/2027-01-01-{head2[:12]}.tar.xz")
+            self.assertEqual(len(uploads), 2)
+
 
 class Policy(unittest.TestCase):
     def test_warn_below_free_tier(self):
