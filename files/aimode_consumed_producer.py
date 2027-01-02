@@ -154,8 +154,15 @@ def _xg_readback_ok(record, joined_events):
     for event in joined_events or []:
         if not isinstance(event, dict):
             continue
-        if str(event.get("eventId")
-               or event.get("event_id") or "") != event_id:
+        raw_identity = event.get("eventId") \
+            or event.get("event_id") or ""
+        # A non-scalar identity, including the slimming marker
+        # for a dropped first spelling, can never match a record
+        # identity as text. It fails closed instead.
+        if not isinstance(raw_identity,
+                          (str, int, float, bool)):
+            continue
+        if str(raw_identity) != event_id:
             continue
         block = (event.get("xg") or {}).get(side) \
             if isinstance(event.get("xg"), dict) else None
@@ -344,7 +351,7 @@ def _joined_readback_row(event):
         text = value if isinstance(value, str) else str(value) \
             if isinstance(value, (int, float, bool)) else None
         row[key] = text if text is not None \
-            and len(text) <= 4096 else "\x00dropped-identity"
+            and len(text) <= 4096 else ("dropped-identity",)
         break
     pair = event.get("xg")
     if isinstance(pair, dict):

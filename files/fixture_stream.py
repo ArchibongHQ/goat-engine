@@ -427,8 +427,11 @@ def _load_transformed_strict(path, transform):
     The wrapper is parsed member by member, never searched for a
     key substring, so garbage members, trailing commas, a nested
     object where the events list belongs, non-object rows and
-    trailing garbage all refuse, exactly as a whole-file parse
-    refused them. An empty events list beside a fixtures list
+    trailing garbage all refuse. A few exotic shapes refuse here
+    where a whole-file parse accepted them, such as nesting past
+    the depth cap, a row past the row cap, or a duplicate events
+    key whose first list is malformed. Every such difference
+    fails closed. An empty events list beside a fixtures list
     yields the fixtures rows, matching the old whole-load
     choice. Wrapper members other than the events lists are
     skipped by scanning, never built, so a huge member cannot
@@ -474,6 +477,16 @@ def _load_transformed_strict(path, transform):
                     raise ValueError(
                         "value nested too deep in %s" % path)
                 except ValueError:
+                    # A parse error may mean truncation, so fill
+                    # and retry, but only to a named row cap. A
+                    # malformed early row in a huge file then
+                    # refuses with bounded memory instead of
+                    # buffering the whole remainder. The cap is
+                    # far above any real fixture row.
+                    if len(buf) - pos > (32 << 20):
+                        raise ValueError(
+                            "events row malformed or over the "
+                            "32 MB row cap in %s" % path)
                     if eof or not fill():
                         raise ValueError(
                             "truncated or invalid value in %s"
@@ -481,10 +494,13 @@ def _load_transformed_strict(path, transform):
                     continue
                 # A scalar ending at the buffer edge may continue
                 # in the next chunk, so refill and decode again.
-                if end == len(buf) and not eof and isinstance(
-                        value, (int, float, bool)) or (
-                        end == len(buf) and not eof
-                        and value is None):
+                if end == len(buf) and not eof and (
+                        isinstance(value, (int, float, bool))
+                        or value is None):
+                    if len(buf) - pos > (32 << 20):
+                        raise ValueError(
+                            "events row malformed or over the "
+                            "32 MB row cap in %s" % path)
                     if fill():
                         continue
                 pos = end
@@ -514,6 +530,12 @@ def _load_transformed_strict(path, transform):
                     buf_trim()
             return char
 
+        def advance_bulk(count):
+            nonlocal pos
+            pos += count
+            if pos > _CHUNK:
+                buf_trim()
+
         def scan_string(keep=0):
             """Scan one JSON string, keeping at most keep chars.
 
@@ -526,6 +548,30 @@ def _load_transformed_strict(path, transform):
             kept = []
             total = 0
             while True:
+                # Bulk-consume plain text up to the next quote,
+                # escape or control character, so skipping a
+                # large string is not a character loop.
+                nonlocal_pos = pos
+                match = re.search(
+                    r'["\\\x00-\x1f]', buf[nonlocal_pos:])
+                if match is None:
+                    segment = buf[nonlocal_pos:]
+                    if segment:
+                        total += len(segment)
+                        if total <= keep:
+                            kept.append(segment)
+                        advance_bulk(len(segment))
+                    if eof or not fill():
+                        raise ValueError(
+                            "truncated string in %s" % path)
+                    continue
+                if match.start():
+                    segment = buf[nonlocal_pos:
+                                  nonlocal_pos + match.start()]
+                    total += len(segment)
+                    if total <= keep:
+                        kept.append(segment)
+                    advance_bulk(match.start())
                 char = advance()
                 if not char:
                     raise ValueError(
@@ -623,7 +669,7 @@ def _load_transformed_strict(path, transform):
             while True:
                 char = peek()
                 if char and char in \
-                        "-+0123456789.eEtruefalsn":
+                        "-+0123456789.eEtruefalsnNaInfinity":
                     token.append(advance())
                     if len(token) > 1024:
                         raise ValueError(
@@ -700,16 +746,20 @@ def _load_transformed_strict(path, transform):
             if key in ("events", "fixtures"):
                 if peek() == "[":
                     by_key[key] = parse_rows()
-                elif buf[pos:pos + 4] == "null" or \
-                        peek() == "n":
-                    # A null list falls back exactly as the old
-                    # whole-load choice fell back.
-                    skip_value()
-                    by_key[key] = []
-                else:
+                elif peek() == "{":
                     raise ValueError(
                         "wrapper %r is not a list in %s"
                         % (key, path))
+                else:
+                    # A falsy scalar list falls back exactly as
+                    # the old whole-load choice fell back. A
+                    # truthy non-list refuses by name.
+                    value = decode()
+                    if value:
+                        raise ValueError(
+                            "wrapper %r is not a list in %s"
+                            % (key, path))
+                    by_key[key] = []
             else:
                 skip_value()
             skip_ws()
