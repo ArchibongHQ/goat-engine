@@ -324,15 +324,38 @@ def _joined_readback_row(event):
     """Slim joined row carrying only what readback reads.
 
     Inputs: one parsed fixture. Outputs: its identity under both
-    spellings the readback accepts, plus its expected-goals block
-    exactly as joined. The market and odds payload, which makes a
-    full day events file hundreds of megabytes, is dropped per
-    fixture instead of being held whole.
+    spellings the readback accepts, plus only the expected-goals
+    side fields the readback checks. The market and odds payload,
+    which makes a full day events file hundreds of megabytes, is
+    dropped per fixture instead of being held whole, and a bulky
+    payload hiding under the expected-goals key is dropped too.
+    A value the readback would reject anyway, such as a nested
+    payload or an overlong label, is dropped rather than kept.
     """
     row = {}
-    for key in ("eventId", "event_id", "xg"):
-        if key in event:
-            row[key] = event[key]
+    for key in ("eventId", "event_id"):
+        value = event.get(key)
+        if isinstance(value, str) and len(value) <= 256:
+            row[key] = value
+    pair = event.get("xg")
+    if isinstance(pair, dict):
+        slim_pair = {}
+        for side in ("home", "away"):
+            block = pair.get(side)
+            if not isinstance(block, dict):
+                continue
+            slim_block = {}
+            for key in ("xgf", "xga", "kind", "weight",
+                        "measured", "src", "source"):
+                value = block.get(key)
+                if isinstance(value, bool) or isinstance(
+                        value, (int, float)):
+                    slim_block[key] = value
+                elif isinstance(value, str) \
+                        and len(value) <= 64:
+                    slim_block[key] = value
+            slim_pair[side] = slim_block
+        row["xg"] = slim_pair
     return row
 
 

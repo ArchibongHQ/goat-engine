@@ -421,6 +421,165 @@ def load_gate_events(path, strict=False):
         return []
 
 
+def _load_transformed_strict(path, transform):
+    """Strict streamed events parse, wrapper object included.
+
+    The wrapper is parsed member by member, never searched for a
+    key substring, so garbage members, trailing commas, a nested
+    object where the events list belongs, non-object rows and
+    trailing garbage all refuse, exactly as a whole-file parse
+    refused them. An empty events list beside a fixtures list
+    yields the fixtures rows, matching the old whole-load
+    choice. Peak memory is the largest single fixture or wrapper
+    value plus the transformed rows.
+    """
+    dec = json.JSONDecoder()
+    with open(path, encoding="utf-8") as handle:
+        buf = ""
+        pos = 0
+        eof = False
+
+        def fill():
+            nonlocal buf, pos, eof
+            chunk = handle.read(_CHUNK)
+            if not chunk:
+                eof = True
+                return False
+            buf = buf[pos:] + chunk
+            pos = 0
+            return True
+
+        def peek():
+            while pos >= len(buf) and not eof:
+                if not fill():
+                    break
+            return buf[pos] if pos < len(buf) else ""
+
+        def skip_ws():
+            nonlocal pos
+            while True:
+                while pos < len(buf) and buf[pos] in " \t\r\n":
+                    pos += 1
+                if pos < len(buf) or eof or not fill():
+                    return
+
+        def decode():
+            nonlocal pos
+            while True:
+                try:
+                    value, end = dec.raw_decode(buf, pos)
+                except ValueError:
+                    if eof or not fill():
+                        raise ValueError(
+                            "truncated or invalid value in %s"
+                            % path)
+                    continue
+                # A scalar ending at the buffer edge may continue
+                # in the next chunk, so refill and decode again.
+                if end == len(buf) and not eof and isinstance(
+                        value, (int, float, bool)) or (
+                        end == len(buf) and not eof
+                        and value is None):
+                    if fill():
+                        continue
+                pos = end
+                if pos > _CHUNK:
+                    buf_trim()
+                return value
+
+        def buf_trim():
+            nonlocal buf, pos
+            buf = buf[pos:]
+            pos = 0
+
+        def expect(char):
+            nonlocal pos
+            skip_ws()
+            if peek() != char:
+                raise ValueError(
+                    "expected %r in %s" % (char, path))
+            pos += 1
+
+        def parse_rows():
+            """Transformed rows from one events array."""
+            expect("[")
+            rows = []
+            skip_ws()
+            if peek() == "]":
+                expect("]")
+                return rows
+            while True:
+                skip_ws()
+                item = decode()
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        "events row is not an object in %s" % path)
+                rows.append(transform(item))
+                skip_ws()
+                char = peek()
+                if char == ",":
+                    expect(",")
+                    continue
+                if char == "]":
+                    expect("]")
+                    return rows
+                raise ValueError(
+                    "expected ',' or ']' in %s" % path)
+
+        def finish():
+            skip_ws()
+            if peek() != "":
+                raise ValueError(
+                    "trailing garbage after events in %s" % path)
+
+        skip_ws()
+        char = peek()
+        if char == "[":
+            rows = parse_rows()
+            finish()
+            return rows
+        if char != "{":
+            raise ValueError(
+                "events file does not start with '[' or '{': %s"
+                % path)
+        expect("{")
+        by_key = {}
+        skip_ws()
+        if peek() == "}":
+            expect("}")
+            finish()
+            return []
+        while True:
+            skip_ws()
+            key = decode()
+            if not isinstance(key, str):
+                raise ValueError(
+                    "wrapper key is not a string in %s" % path)
+            expect(":")
+            skip_ws()
+            if key in ("events", "fixtures"):
+                if peek() != "[":
+                    raise ValueError(
+                        "wrapper %r is not a list in %s"
+                        % (key, path))
+                by_key[key] = parse_rows()
+            else:
+                decode()
+            skip_ws()
+            char = peek()
+            if char == ",":
+                expect(",")
+                continue
+            if char == "}":
+                expect("}")
+                break
+            raise ValueError(
+                "expected ',' or '}' in %s" % path)
+        finish()
+        return by_key.get("events") or by_key.get("fixtures") \
+            or []
+
+
 def load_transformed_events(path, transform, strict=True):
     """Events file -> one transformed row per fixture, streamed.
 
@@ -430,14 +589,14 @@ def load_transformed_events(path, transform, strict=True):
     the largest single fixture plus the transformed rows, never
     the whole file, so a full day events file far larger than any
     whole-load cap still reads. Failure: strict mode raises
-    ValueError naming a truncated, malformed or wrapper-less
-    file instead of returning a short list a gate could mistake
-    for the whole day; non-strict returns whatever parsed.
+    ValueError naming a truncated or malformed file, wrapper
+    included, instead of returning a short list a gate could
+    mistake for the whole day; non-strict returns whatever
+    parsed.
     """
     if strict:
         try:
-            return _fallback(path, transform=transform,
-                             strict=True)
+            return _load_transformed_strict(path, transform)
         except OSError as exc:
             raise ValueError(
                 "cannot read events file %s: %s" % (path, exc)) \
