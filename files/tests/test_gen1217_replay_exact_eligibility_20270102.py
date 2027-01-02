@@ -29,6 +29,8 @@ STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import arbiter_board_verifier  # noqa: E402
+import arbiter_census_recount  # noqa: E402
 import leg_parity  # noqa: E402
 import slip_builder  # noqa: E402
 from test_board_exact_completion_20261230 import (  # noqa: E402
@@ -136,6 +138,116 @@ class TestLotteryCapacityException(unittest.TestCase):
                 leg_parity.exact_final_leg(clean), clean,
                 lottery_leg_count=50,
                 lottery_sole_exact_leg_count=50))
+
+    def _final_record(self, row):
+        return {
+            "event_id": row["eventId"],
+            "market": row["market"],
+            "specifier": row["specifier"],
+            "outcome": row["outcome"],
+            "odds": row["odds"],
+            "probability": row["confidence"] / 100.0,
+            "lower_bound_ev": row["lb_ev"],
+            "chosen_engine": "goat",
+        }
+
+    def _stamped_leg(self, row):
+        leg = dict(row)
+        leg["exact_final_identity"] = {
+            "event_id": row["eventId"],
+            "market": row["market"],
+            "specifier": row["specifier"],
+            "outcome": row["outcome"],
+        }
+        return leg
+
+    def _capacity_record(self, overflow):
+        record = leg_parity.signed_final_lottery_capacity_exception(
+            leg_parity.exact_final_leg(overflow), overflow,
+            lottery_leg_count=50,
+            lottery_sole_exact_leg_count=50)
+        self.assertIsNotNone(record)
+        return record
+
+    def test_self_stamped_lottery_legs_prove_no_capacity(self):
+        # Hostile shape: fifty Lottery legs stamp their own
+        # exact final identity, but no signed final stands
+        # behind any of them. The overflow final is the only
+        # signed final, so the ticket proves no capacity and
+        # the exception must not cover it. The same shape with
+        # fifty real seated signed finals still proves it.
+        overflow = below_floor("sr:match:overflow")
+        record = self._capacity_record(overflow)
+        invented = [below_floor("sr:match:invented%d" % i)
+                    for i in range(50)]
+        slips = {
+            "categories": {"lottery_ticket": built_info(
+                [self._stamped_leg(row) for row in invented])},
+            "exact_final_coverage": {
+                "exact_named_exceptions": [record]},
+        }
+        result = arbiter_board_verifier.verify_board(
+            [overflow],
+            {"final_picks": [self._final_record(overflow)]},
+            slips)
+        coverage = result["exact_final_coverage"]
+        self.assertEqual(
+            coverage["exact_exception_event_ids"], [], coverage)
+        self.assertEqual(
+            coverage["exact_uncovered_event_ids"],
+            ["sr:match:overflow"], coverage)
+        # Positive control: seated legs backed by signed
+        # finals, each counted once, prove the capacity.
+        seated = [below_floor("sr:match:seated%d" % i)
+                  for i in range(50)]
+        slips["categories"]["lottery_ticket"] = built_info(
+            [self._stamped_leg(row) for row in seated])
+        result = arbiter_board_verifier.verify_board(
+            seated + [overflow],
+            {"final_picks": [self._final_record(row)
+                             for row in seated + [overflow]]},
+            slips)
+        coverage = result["exact_final_coverage"]
+        self.assertEqual(
+            coverage["exact_exception_event_ids"],
+            ["sr:match:overflow"], coverage)
+        self.assertEqual(
+            coverage["exact_uncovered_event_ids"], [], coverage)
+
+    def test_census_recount_self_stamped_legs_prove_no_capacity(
+            self):
+        overflow = below_floor("sr:match:overflow")
+        record = self._capacity_record(overflow)
+        invented = [below_floor("sr:match:invented%d" % i)
+                    for i in range(50)]
+        result = {
+            "generation_id": "gen-hostile",
+            "fixtures": [{
+                "event_id": overflow["eventId"],
+                "final_pick": self._final_record(overflow),
+            }],
+            "applied": [overflow],
+            "repository_slips": {"categories": {
+                "lottery_ticket": {"legs": [
+                    self._stamped_leg(row)
+                    for row in invented]}}},
+            "arbiter_fresh_census": {
+                "generation_id": "gen-hostile",
+                "rows": [{
+                    "event_id": overflow["eventId"],
+                    "market": overflow["market"],
+                    "specifier": overflow["specifier"],
+                    "outcome": overflow["outcome"],
+                    "exception":
+                        "signed_final_lottery_capacity_exception",
+                    "exception_record": record,
+                }],
+            },
+        }
+        reasons = arbiter_census_recount \
+            .fresh_census_result_reasons(result)
+        self.assertIn(
+            "exception_unproven:sr:match:overflow", reasons)
 
 
 if __name__ == "__main__":

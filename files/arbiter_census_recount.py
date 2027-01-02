@@ -1470,7 +1470,11 @@ def fresh_census_result_reasons(result,
                 add("exception_unproven:%s" % row.get("event_id"))
         # Lottery capacity exceptions prove against the ticket
         # itself: fifty legs, every leg stamped exact final
-        # identity matching itself and appearing nowhere else.
+        # identity matching itself, backed by a signed final
+        # identity from the finals source, each signed final
+        # counted once, and appearing nowhere else. A leg that
+        # stamps its own identity with no signed final behind
+        # it proves nothing.
         if any(isinstance(row, dict) and row.get("exception")
                == "signed_final_lottery_capacity_exception"
                for row in rows):
@@ -1489,14 +1493,20 @@ def fresh_census_result_reasons(result,
                             cat_name)
                         if cat_name == "lottery_ticket":
                             lottery_legs.append(leg)
+            signed_final_identities = {
+                identity_tuple(final) for final in finals}
             sole = 0
+            counted = set()
             for leg in lottery_legs:
                 ident = leg.get("exact_final_identity")
+                leg_key = identity_tuple(leg)
                 if isinstance(ident, dict) \
-                        and identity_tuple(ident) \
-                        == identity_tuple(leg) \
+                        and identity_tuple(ident) == leg_key \
+                        and leg_key in signed_final_identities \
+                        and leg_key not in counted \
                         and len(appearances.get(
-                            identity_tuple(leg)) or []) == 1:
+                            leg_key) or []) == 1:
+                    counted.add(leg_key)
                     sole += 1
             if (len(lottery_legs), sole) != (50, 50):
                 for row in rows:

@@ -7658,6 +7658,37 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
             ranked, _events_by_id(events),
             enrichment if isinstance(enrichment, dict) else None))
+        if tier1_proof_sink is not None and build.get(
+                "optimizer"):
+            # The admitted record was stamped before this
+            # enrichment attached the implied rates and shadow
+            # score the optimizer ranking reads. Carry those
+            # three inputs onto the admitted legs from the
+            # enriched pool the optimizer is about to search,
+            # in the admitted order the prices were stamped
+            # in, so the census core match judges the real
+            # ranking inputs and a tampered implied rate in
+            # the searched proof cannot pass.
+            _enriched = {}
+            for _row in _eranked:
+                _key = (str(_row.get("eventId") or ""),
+                        str(_row.get("market") or ""),
+                        str(_row.get("specifier") or ""),
+                        str(_row.get("outcome") or ""))
+                _enriched.setdefault(_key, []).append(_row)
+            for _entry in tier1_proof_sink.get(
+                    "admitted_legs") or []:
+                _key = (str(_entry.get("eventId") or ""),
+                        str(_entry.get("market") or ""),
+                        str(_entry.get("specifier") or ""),
+                        str(_entry.get("outcome") or ""))
+                _queue = _enriched.get(_key) or []
+                if not _queue:
+                    continue
+                _row = _queue.pop(0)
+                for _field in ("shadow_score", "btts_implied",
+                               "fh_over05_implied"):
+                    _entry[_field] = _num(_row.get(_field))
         if build.get("optimizer"):
             acc = _optimizer_acc(
                 _eranked,

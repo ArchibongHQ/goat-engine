@@ -486,7 +486,8 @@ _PROOF_NUMERIC_FIELDS = (
     "raw_prob", "p_market_pct", "p_implied", "implied_prob",
     "tier1_penalty_pts", "home_over15_rate",
     "away_over15_rate", "team_over15_rate",
-    "recent_goals_per_match")
+    "recent_goals_per_match", "shadow_score",
+    "btts_implied", "fh_over05_implied")
 _PROOF_TEXT_FIELDS = (
     "market", "specifier", "outcome", "kickoff_wat", "league",
     "competition", "country", "country_name", "league_country",

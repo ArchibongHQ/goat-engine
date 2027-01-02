@@ -396,6 +396,23 @@ class SearchedPoolProofTests(unittest.TestCase):
             census = census_for(hostile, qualified=138)
             self.assertEqual(len(oracle_alarms(census)), 1)
 
+    def test_tampered_btts_implied_beyond_prefix_keeps_alarm(self):
+        # Only btts_implied changes on one beyond prefix leg,
+        # from absent to a value below the boost floor, so the
+        # recomputed shadow score and rank key stay honest.
+        # The admitted record still carries the absent value,
+        # so the proof leg no longer matches the admitted leg
+        # and the empty keeps its alarm.
+        proof, _result = gen_proof("three_odds_enhanced")
+        beyond = proof["searched_pool_proof"][
+            "beyond_prefix_legs"][0]
+        self.assertIsNone(beyond["btts_implied"])
+        beyond["btts_implied"] = 10.0
+        census = census_for(
+            json.loads(json.dumps(proof)),
+            "three_odds_enhanced")
+        self.assertEqual(len(oracle_alarms(census)), 1)
+
     def test_slip_builder_stamps_searched_proof(self):
         for category in ("three_odds", "three_odds_enhanced"):
             pool = admitted_pool()
