@@ -185,6 +185,25 @@ class TestJoinedEventsStreaming(unittest.TestCase):
         self.assertEqual([r["eventId"] for r in rows], ["e1"])
         self.assertLess(peak, 20000000)
 
+    def test_skipped_member_many_small_strings_stays_fast(self):
+        # A skipped member of many tiny strings must not copy the
+        # remaining buffer per string: 300k tiny strings beside
+        # one honest row read in well under the old slicing cost.
+        import time
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            handle.write('{"pad": [')
+            handle.write(",".join(['"a"'] * 300000))
+            handle.write('], "events": [')
+            json.dump(row, handle)
+            handle.write("]}")
+        start = time.monotonic()
+        rows = load_joined_events(self.run)
+        elapsed = time.monotonic() - start
+        self.assertEqual([r["eventId"] for r in rows], ["e1"])
+        self.assertLess(elapsed, 2.0)
+
     def test_null_events_falls_back_to_fixtures(self):
         row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
         with open(os.path.join(self.run, "events.json"), "w",
