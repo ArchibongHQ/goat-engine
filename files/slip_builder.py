@@ -2368,16 +2368,13 @@ def _assert_exact_signed_odds(built, verdicts):
         if not sourced.startswith("best40:"):
             card_incoherence = _probability_incoherence(verdict)
             leg_incoherence = _probability_incoherence(leg)
-            if card_incoherence and leg_incoherence:
-                raise ValueError(
-                    "exact_signed_probability_incoherent: %s %s "
-                    "%s %s in %s card %s leg %s" % (
-                        leg.get("eventId"), leg.get("market"),
-                        leg.get("specifier") or "",
-                        leg.get("outcome"), name,
-                        ",".join(card_incoherence),
-                        ",".join(leg_incoherence)))
             if card_incoherence:
+                # Both rows incoherent still repairs here when
+                # provenance proves the signed final record:
+                # gen1217 steady_5 card and leg both carried
+                # confidence 57.2 beside c_hat 60.4, while the
+                # signed probability was 0.572. Faulting before
+                # the restamp withheld a repairable board.
                 # Never echo the leg over the card. Provenance
                 # and signed odds are proven first, then both
                 # rows restamp from the signed final record.

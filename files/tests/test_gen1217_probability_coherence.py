@@ -229,17 +229,31 @@ class TestExactLegCardBinding(unittest.TestCase):
         self.assertEqual(
             leg_parity.leg_probability_truth_violations(leg), [])
 
-    def test_both_incoherent_faults_by_name(self):
+    def test_both_incoherent_without_provenance_faults(self):
         verdict = signed_verdict()
         verdict["c_hat"] = 90.0
         verdict["confidence_calibrated"] = 90.0
         leg = dict(verdict)
         built = {"lottery_ticket": {"legs": [leg], "notes": []}}
         with self.assertRaisesRegex(
-                ValueError,
-                "exact_signed_probability_incoherent"):
+                ValueError, "provenance_missing"):
             slip_builder._assert_exact_signed_odds(
                 built, [verdict])
+
+    def test_both_incoherent_with_stamp_restamps_signed(self):
+        verdict = signed_verdict()
+        leg = leg_parity.exact_final_leg(verdict)
+        for row in (verdict, leg):
+            row["c_hat"] = 90.0
+            row["confidence_calibrated"] = 90.0
+        built = {"steady_5": {"legs": [leg], "notes": []}}
+        slip_builder._assert_exact_signed_odds(built, [verdict])
+        self.assertEqual(verdict["c_hat"], 65.0)
+        self.assertEqual(leg["c_hat"], 65.0)
+        self.assertEqual(
+            slip_builder._probability_incoherence(verdict), [])
+        self.assertEqual(
+            slip_builder._probability_incoherence(leg), [])
 
     def test_subset_bind_recomputes_claims_at_signed_odds(self):
         # Honest coherent card at 52 percent and odds 1.8.
