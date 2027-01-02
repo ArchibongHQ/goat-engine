@@ -1115,3 +1115,51 @@ class CounterMixedRowTest(unittest.TestCase):
         self.assertEqual(
             verifier._native_claim_legs(cards_row), [])
         self.assertEqual(list(acr._slip_legs(cards_row)), [])
+
+
+class RestrictiveEmitRowTest(unittest.TestCase):
+    def test_counter_emit_row_restrictive_fields_refuse(self):
+        lawful = {"eventId": "e9", "event_id": "e9",
+                  "market": "GG/NG", "specifier": "",
+                  "outcome": "Yes", "odds": 1.9,
+                  "story": "BTTS"}
+        for extra in ({"named_exception": True},
+                      {"census_only": True},
+                      {"print_only": True},
+                      {"status": "lawful_empty"},
+                      {"status": "held"},
+                      {"primary_state": "lawful_empty"},
+                      {"chance_provenance": "mapped"}):
+            row = {"section": "oracle_native",
+                   "source_key": "STATS_BTTS",
+                   "state": "claim", "legs": [lawful]}
+            row.update(extra)
+            slips = {"categories": {},
+                     "emit63": {"rows": [row]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], extra)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], extra)
+        line = dict(lawful, market="Cards",
+                    specifier="total=3.5",
+                    outcome="Over 2.5", story="BTTS")
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_BTTS",
+            "state": "claim", "legs": [line]}]}}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+
+    def test_emit_guard_restrictive_status_and_provenance(self):
+        import board_emit63
+        reg = {"section": "oracle_native"}
+        for extra in ({"status": "lawful_empty"},
+                      {"chance_provenance": "mapped"},
+                      {"booking_eligible": False}):
+            slip = {"category": "STATS_BTTS",
+                    "state": "bookable",
+                    "legs": [native_leg(event="e9")]}
+            slip.update(extra)
+            guarded = board_emit63._native_state_guard(
+                reg, slip)
+            self.assertEqual(guarded["legs"], [], extra)

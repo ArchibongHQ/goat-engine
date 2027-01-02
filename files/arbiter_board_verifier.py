@@ -323,6 +323,19 @@ def _native_leg_refused(leg):
     """
     if leg.get("gate_fail"):
         return True
+    # Identity line disagreement, 2 Jan 2027 review: a
+    # specifier total beside a different outcome line
+    # names two selections and booking refuses it.
+    import re as _re
+    _total = _re.search(
+        r"total=([0-9]+(?:\.[0-9]+)?)",
+        str(leg.get("specifier") or ""))
+    _line = _re.search(
+        r"\b(?:Over|Under)\s+([0-9]+(?:\.[0-9]+)?)\b",
+        str(leg.get("outcome") or ""))
+    if _total and _line and float(_total.group(1)) \
+            != float(_line.group(1)):
+        return True
     if "chance_provenance" in leg:
         try:
             from oracle_native_slips import (
@@ -392,6 +405,14 @@ def _native_row_legs(raw_legs, category):
         return None
     return legs
 
+def _native_provenance():
+    try:
+        from oracle_native_slips import (
+            NATIVE_CHANCE_PROVENANCE)
+        return NATIVE_CHANCE_PROVENANCE
+    except Exception:
+        return None
+
 def _native_keys():
     try:
         from oracle_native_slips import DISPLAY
@@ -436,7 +457,20 @@ def _native_claim_legs(slips):
                 or row.get("source_key") == "STATS_PLAYER_SHOTS" \
                 or str(row.get("source_key") or "") not in _known \
                 or _row_counts.get(
-                    str(row.get("source_key") or ""), 0) > 1:
+                    str(row.get("source_key") or ""), 0) > 1 \
+                or row.get("named_exception") \
+                or row.get("census_only") \
+                or row.get("print_only") \
+                or ("primary_state" in row and row.get(
+                    "primary_state") not in (
+                        "bookable", "alias", "claim")) \
+                or str(row.get("status") or "").strip().lower() in (
+                    "named_exception", "print_only",
+                    "census_only", "exception", "held",
+                    "mapped", "lawful_empty") \
+                or ("chance_provenance" in row and row.get(
+                    "chance_provenance")
+                    != _native_provenance()):
             # Player shots never claims on any path,
             # 2 Jan 2027 security review, even under a
             # forged claim label in a stored emit.

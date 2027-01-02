@@ -216,7 +216,17 @@ def _native_state_guard(reg, slip):
         or slip.get("census_only")
         or slip.get("print_only")
         or status in ("named_exception", "print_only",
-                      "census_only", "exception"))
+                      "census_only", "exception")
+        or ("chance_provenance" in slip and slip.get(
+            "chance_provenance") != (
+                "native stats story chance from imported "
+                "hfpts_stats_story.analyse_fixture via "
+                "oracle_adapter; not mapped Arbiter "
+                "confidence"))
+        or (slip.get("booking_eligible") is False
+            and any(label in ("bookable", "claim")
+                    for label in labels)
+            and "alias" not in labels))
     if not labels and not exception_flag \
             and status not in ("held", "mapped"):
         # A genuine native entry always carries a state,
@@ -235,7 +245,8 @@ def _native_state_guard(reg, slip):
         return guarded
     if exception_flag or "named_exception" in labels:
         state = "named_exception"
-    elif "lawful_empty" in labels:
+    elif "lawful_empty" in labels \
+            or status == "lawful_empty":
         state = "lawful_empty"
     else:
         state = next(
