@@ -195,7 +195,23 @@ def import_smoke(names=("hfpts_engine_v6", "xg_funnel",
 
     Failing-first proof that anti-shadow roots resolve the
     authoritative copies; failures are named, never swallowed.
+
+    The roots are scoped to this call and the caller's sys.path
+    is restored exactly, the same rule the pack producer and
+    the private xG staging already follow. Leaving the roots
+    installed kept the writable oracle_xg tree importable for
+    every later caller in the process and polluted the suite.
+    Callers that need the roots afterwards install them
+    themselves with install_import_roots.
     """
+    before_path = list(sys.path)
+    try:
+        return _import_smoke_scoped(names)
+    finally:
+        sys.path[:] = before_path
+
+
+def _import_smoke_scoped(names) -> dict:
     install_import_roots()
     ok, failed = [], {}
     for name in names:

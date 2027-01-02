@@ -85,8 +85,14 @@ class Oracle409ReviewBlocksTest(unittest.TestCase):
             for target in tsconfig["compilerOptions"]["paths"][name]:
                 self.assertTrue((FULL / target).exists(), target)
     def test_import_smoke_hfpts_xg_football_data(self):
+        import sys
         from oracle_full_plumbing import import_smoke
+        before_path = list(sys.path)
         result = import_smoke()
+        # The smoke installs anti-shadow roots only for its own
+        # imports. Leaving them behind pollutes later tests, and
+        # the writable oracle_xg tree must never stay importable.
+        self.assertEqual(sys.path, before_path)
         self.assertEqual(result["failed"], {}, result)
         for name in ("hfpts_engine_v6", "xg_funnel", "football_data_features",
                      "stats_sidecar_features"):
