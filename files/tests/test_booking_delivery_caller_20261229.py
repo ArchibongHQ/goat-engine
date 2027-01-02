@@ -120,11 +120,14 @@ def leg(i=1, market="Draw No Bet", spec="", outcome="Home",
 
 def entry(category, legs, name=None, **extra):
     # Genuine native entries always carry a state label.
+    # A bookable entry carries booking_eligible true from
+    # the builder; false beside bookable refuses since
+    # 2 Jan 2027 review.
     row = {"category": category, "name": name or category,
            "state": "bookable",
            "legs": list(legs), "combined_odds": None,
            "empty_reason": None, "booked_surface": False,
-           "booking_eligible": False}
+           "booking_eligible": True}
     row.update(extra)
     return row
 
