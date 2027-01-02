@@ -10221,7 +10221,17 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                     rows = proposal_refusals(
                         name, legs, legs + [exact_leg],
                         "add_headroom", exact_leg, verdict)
-                    if set(rows) - {"leg_cap"}:
+                    # The hypothetical addition on top is not
+                    # the displacement: adding multiplies the
+                    # combined odds past a ceiling the real
+                    # swap stays under. Ceiling and combined
+                    # cap refusals from that test never refuse
+                    # the displacement, because the swapped
+                    # proposal below is rechecked in full.
+                    if set(rows) - {
+                            "leg_cap",
+                            "combined_odds_shape:ceiling",
+                            "combined_odds_shape:combined_cap"}:
                         continue
                     for index, leg in enumerate(legs):
                         if placed:

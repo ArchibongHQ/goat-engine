@@ -83,6 +83,33 @@ class TestExactFinalCapacity(unittest.TestCase):
         moved = built["steady_5"]["legs"][0]["eventId"]
         self.assertNotIn(moved, self.ids(built, "lottery_ticket"))
 
+    def test_displacement_ceiling_judged_on_swap_not_add(self):
+        # steady_5 full at cap 8, combined 9.41 under ceiling
+        # 10, every leg sole exact. The Over final moves
+        # lawfully to empty goal_rush, and swapping the
+        # uncovered Double Chance final into its slot keeps
+        # combined at 9.41. Judging the hypothetical addition
+        # on top, combined 14.12, must not refuse the lawful
+        # displacement.
+        legs = [exact_row("sr:match:f%d" % i, odds=1.3)
+                for i in range(7)]
+        over = exact_row(
+            "sr:match:over", market="Over/Under",
+            specifier="total=1.5", outcome="Over 1.5", odds=1.5)
+        legs.append(dict(over))
+        a = exact_row("sr:match:a", odds=1.5)
+        built = {
+            "steady_5": built_info(legs),
+            "goal_rush": built_info([]),
+        }
+        verdicts = [exact_row("sr:match:f%d" % i, odds=1.3)
+                    for i in range(7)] + [over, a]
+        record = self.complete(built, verdicts)
+        self.assertEqual(record["exact_uncovered"], [], record)
+        self.assertIn("sr:match:a", self.ids(built, "steady_5"))
+        self.assertIn("sr:match:over",
+                      self.ids(built, "goal_rush"))
+
 
 if __name__ == "__main__":
     unittest.main()
