@@ -333,11 +333,27 @@ def _native_claim_legs(slips):
     for row in rows or []:
         if not isinstance(row, dict) \
                 or row.get("section") != "oracle_native" \
-                or row.get("state") not in ("claim", "alias"):
+                or row.get("state") not in ("claim", "alias") \
+                or row.get("source_key") == "STATS_PLAYER_SHOTS":
+            # Player shots never claims on any path,
+            # 2 Jan 2027 security review, even under a
+            # forged claim label in a stored emit.
             continue
-        for leg in row.get("legs") or []:
-            if isinstance(leg, dict):
-                out.append((str(row.get("source_key") or ""), leg))
+        row_legs = [leg for leg in row.get("legs") or []
+                    if isinstance(leg, dict)
+                    and "player" not in str(
+                        leg.get("market") or "").lower()]
+        identities = [
+            (str(leg.get("event_id")
+                 or leg.get("eventId") or ""),
+             str(leg.get("market") or ""),
+             str(leg.get("specifier") or ""),
+             str(leg.get("outcome") or ""))
+            for leg in row_legs]
+        if len(set(identities)) != len(identities):
+            continue
+        for leg in row_legs:
+            out.append((str(row.get("source_key") or ""), leg))
     if rows is not None:
         # Security review, 2 Jan 2027: an emit document
         # that judged the native rows to claim nothing is

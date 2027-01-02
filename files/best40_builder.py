@@ -613,9 +613,11 @@ def _clean_leg(leg, engine, census):
                 return value
             return None
         audited_odds = _num(audit.get("audited_odds"))
-        faults = [f for f in audit.get("faults") or []
+        raw_faults = audit.get("faults")
+        faults = [f for f in raw_faults
                   if type(f) is str and len(f) <= 128
-                  and _clean_text(f)][:20]
+                  and _clean_text(f)][:20] \
+            if isinstance(raw_faults, (list, tuple)) else []
         stamp = {
             "verdict": audit["verdict"], "faults": faults,
             "audited_eventId": _audit_text("audited_eventId"),
@@ -632,7 +634,20 @@ def _clean_leg(leg, engine, census):
             "specifier": stamp["audited_specifier"],
             "outcome": stamp["audited_outcome"],
             "odds": audited_odds}
-        out["goal_verifier"] = {"evidence_audit": stamp}
+        # Security review, 2 Jan 2027: the stamp travels
+        # only when it binds exactly to this leg event,
+        # market, specifier, outcome and odds. A blank or
+        # foreign audited event drops the stamp, and the
+        # contract then names audit_missing honestly
+        # instead of reading a borrowed stamp supported.
+        if stamp["audited_eventId"] == out["event_id"] \
+                and stamp["audited_market"] == out["market"] \
+                and stamp["audited_specifier"] \
+                == out["specifier"] \
+                and stamp["audited_outcome"] == out["outcome"] \
+                and audited_odds is not None \
+                and abs(audited_odds - out["odds"]) <= 1e-9:
+            out["goal_verifier"] = {"evidence_audit": stamp}
     return out
 
 

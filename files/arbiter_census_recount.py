@@ -211,11 +211,28 @@ def _slip_legs(slips):
         for row in rows or []:
             if not isinstance(row, dict) \
                     or row.get("section") != "oracle_native" \
-                    or row.get("state") not in ("claim", "alias"):
+                    or row.get("state") not in ("claim", "alias") \
+                    or row.get("source_key") \
+                    == "STATS_PLAYER_SHOTS":
+                # Player shots never claims on any path,
+                # 2 Jan 2027 security review.
                 continue
-            for leg in row.get("legs") or []:
-                if isinstance(leg, dict):
-                    yield str(row.get("source_key") or ""), leg
+            row_legs = [
+                leg for leg in row.get("legs") or []
+                if isinstance(leg, dict)
+                and "player" not in str(
+                    leg.get("market") or "").lower()]
+            identities = [
+                (str(leg.get("event_id")
+                     or leg.get("eventId") or ""),
+                 str(leg.get("market") or ""),
+                 str(leg.get("specifier") or ""),
+                 str(leg.get("outcome") or ""))
+                for leg in row_legs]
+            if len(set(identities)) != len(identities):
+                continue
+            for leg in row_legs:
+                yield str(row.get("source_key") or ""), leg
         if rows is None:
             # Security review, 2 Jan 2027: the fallback
             # serves only artefacts with no emit document

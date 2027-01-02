@@ -10794,8 +10794,35 @@ def _best40_generic_leg(leg, by_event):
     holder = leg.get("goal_verifier")
     if isinstance(holder, dict) and isinstance(
             holder.get("evidence_audit"), dict):
-        out["goal_verifier"] = {
-            "evidence_audit": dict(holder["evidence_audit"])}
+        # Bounded field copy, 2 Jan 2027 security review:
+        # the same field list the Best 40 cleaner allows,
+        # so a leg that reaches here without the cleaner
+        # cannot echo hostile extra audit fields.
+        _audit = holder["evidence_audit"]
+        def _audit_text(name):
+            value = _audit.get(name)
+            return value[:256] if type(value) is str else None
+        _faults = _audit.get("faults")
+        _stamp = {
+            "verdict": _audit_text("verdict"),
+            "faults": [f[:128] for f in _faults
+                       if type(f) is str][:20]
+            if isinstance(_faults, (list, tuple)) else [],
+            "audited_eventId": _audit_text("audited_eventId"),
+            "audited_market": _audit_text("audited_market"),
+            "audited_specifier":
+                _audit_text("audited_specifier") or "",
+            "audited_outcome": _audit_text("audited_outcome"),
+            "audited_odds": _num(_audit.get("audited_odds")),
+            "method": _audit_text("method"),
+        }
+        _stamp["evidence_key"] = {
+            "eventId": _stamp["audited_eventId"],
+            "market": _stamp["audited_market"],
+            "specifier": _stamp["audited_specifier"],
+            "outcome": _stamp["audited_outcome"],
+            "odds": _stamp["audited_odds"]}
+        out["goal_verifier"] = {"evidence_audit": _stamp}
     # Alternative leg proof, 2 Jan 2027: a Best 40 leg from
     # the engine Arbiter did not choose sits beside a
     # different signed final by design, and the board

@@ -654,3 +654,107 @@ class NativeProducerWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewRoundFourTest(unittest.TestCase):
+    """Reachable findings from the e6f615c05 reviews."""
+
+    def _chosen(self, event, market, outcome, specifier="",
+                odds=1.9, story="BTTS"):
+        leg = native_leg(event=event, market=market,
+                         outcome=outcome, specifier=specifier,
+                         odds=odds)
+        leg.update({
+            "fixture": "Home FC v Away FC", "story": story,
+            "p_stats_win": 0.62, "p_stats_push": 0.0,
+            "data_tier": 0, "story_strength": 0.62,
+            "played_min": 10, "senior": True, "thin": False,
+            "mid": "58",
+            "key": "%s|%s|%s" % (market, specifier, outcome)})
+        return leg
+
+    def test_stats_best_step_never_steps_to_unproven_basis(self):
+        chosen = self._chosen("e1", "GG/NG", "Yes", odds=1.10)
+        cards = self._chosen(
+            "e1", "Cards", "Over 3.5", "total=3.5",
+            odds=1.90, story="CARDS")
+        entries = native.build_native_categories(
+            [chosen], legs_all=[cards], nonsenior_chosen=[],
+            population_provenance=
+            native.NATIVE_CHANCE_PROVENANCE)
+        best = {e["category"]: e for e in entries}["STATS_BEST"]
+        self.assertEqual(best["legs"], [], best)
+
+    def test_counters_never_count_player_shots_claim(self):
+        leg = {"eventId": "e9", "event_id": "e9",
+               "market": "GG/NG", "specifier": "",
+               "outcome": "No", "odds": 1.9}
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_PLAYER_SHOTS",
+            "state": "claim", "legs": [leg]}]}}
+        self.assertEqual(
+            verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+
+    def test_projection_refuses_duplicate_identity_row(self):
+        entry = {"category": "STATS_BTTS",
+                 "state": "bookable",
+                 "legs": [native_leg(event="e9"),
+                          native_leg(event="e9")]}
+        projected = native.project_native_entries([entry])
+        self.assertEqual(projected[0]["legs"], [], projected)
+        self.assertEqual(projected[0]["state"],
+                         "named_exception", projected)
+
+    def test_best40_stamp_must_bind_to_the_leg(self):
+        for audited_event in ("", None, "sr:match:other"):
+            leg = persisted()
+            leg["goal_verifier"]["evidence_audit"][
+                "audited_eventId"] = audited_event
+            cleaned = best40_builder._clean_leg(
+                leg, "goat",
+                {"unknown_origin": 0, "identity_fault": 0,
+                 "malformed": 0})
+            self.assertNotIn("goal_verifier", cleaned,
+                             audited_event)
+        leg = persisted()
+        leg["goal_verifier"]["evidence_audit"]["faults"] = 7
+        cleaned = best40_builder._clean_leg(
+            leg, "goat",
+            {"unknown_origin": 0, "identity_fault": 0,
+             "malformed": 0})
+        self.assertIsNotNone(cleaned)
+
+    def test_booking_refuses_inconsistent_line_identity(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_GOALS",
+                 "state": "bookable",
+                 "legs": [{"eventId": "e9",
+                           "market": "Over/Under",
+                           "specifier": "total=2.5",
+                           "outcome": "Over 1.5",
+                           "odds": 1.9}]}
+        rows = booking.resolve_native_booking(
+            [entry], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"],
+                            "ready_to_book", rows)
+        long_label = {"category": "STATS_BTTS",
+                      "state": "x" * 5000,
+                      "legs": [native_leg(event="e9")]}
+        rows = booking.resolve_native_booking(
+            [long_label], {"slips": {}})
+        self.assertLess(len(rows[0]["reason"]), 300, rows)
+
+    def test_projection_caps_entries_legs_and_text(self):
+        entries = [{
+            "category": "STATS_BTTS", "state": "bookable",
+            "display": "d" * 5000,
+            "legs": [native_leg(event="e%d" % i)
+                     for i in range(80)]}
+            for _ in range(40)]
+        projected = native.project_native_entries(entries)
+        self.assertLessEqual(len(projected), 25)
+        for row in projected:
+            self.assertLessEqual(len(row["legs"]), 50)
+            self.assertLessEqual(len(row["display"]), 512)

@@ -5379,19 +5379,6 @@ def main(argv=None):
         "verdicts": applied})
     slips_path = os.path.join(args.run_dir, names["slips_sidecar"])
     _write_json(slips_path, result.get("repository_slips") or {})
-    # Native artefact beside the sidecars, stamped with the
-    # promoted generation, 2 Jan 2027, so the booking caller
-    # books the same native population the promotion gate
-    # counted. The report phase reuses this artefact for the
-    # same generation instead of rerunning Oracle and
-    # risking a different population.
-    _native_artefact = result.get("oracle_native_artefact")
-    if isinstance(_native_artefact, dict):
-        _native_artefact = dict(_native_artefact)
-        _native_artefact["generation_id"] = generation_id
-        _write_json(os.path.join(
-            args.run_dir, "oracle_native_categories.json"),
-            _native_artefact)
     # Per-fixture judge ledger sidecar with reconciled counts and named
     # degraded causes; written before any canonical promotion so a
     # withheld or faulted pass still carries its ledger for audit.
@@ -5439,6 +5426,28 @@ def main(argv=None):
         slips_document["generation_id"] = generation_id
         _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
+        # Native artefact beside the canonical files,
+        # stamped with the promoted generation, 2 Jan
+        # 2027, so the booking caller books the same
+        # native population the promotion gate counted.
+        # Security review, same day: this file is the
+        # canonical booking input, so it writes only on a
+        # promoted main pass. A withheld or early pass
+        # never overwrites the population a promoted
+        # board counted. The report phase reuses this
+        # artefact for the same generation instead of
+        # rerunning Oracle and risking a different
+        # population.
+        _native_artefact = result.get(
+            "oracle_native_artefact")
+        if isinstance(_native_artefact, dict) \
+                and not args.early:
+            _native_artefact = dict(_native_artefact)
+            _native_artefact["generation_id"] = generation_id
+            _write_json(os.path.join(
+                args.run_dir,
+                "oracle_native_categories.json"),
+                _native_artefact)
         promoted = True
         # Lane 112: bind the Arbiter record to the promoted
         # board content. The record was first written before the

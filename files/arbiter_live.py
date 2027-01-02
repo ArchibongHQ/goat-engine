@@ -382,9 +382,14 @@ def _persisted_engine_leg(clean, core, fixture):
             str(audit_leg.get("specifier") or ""),
             str(audit_leg.get("outcome") or ""))
         faults = [str(f) for f in audit.get("faults") or []]
+        audit_event = audit_leg.get("eventId") \
+            or audit_leg.get("event_id") \
+            or audit.get("eventId") or audit.get("event_id")
         identity_ok = audited == (
             str(out["market"]), str(out["specifier"]),
-            str(out["outcome"]))
+            str(out["outcome"])) and (
+                audit_event is None
+                or str(audit_event) == str(out["event_id"]))
         odds_ok = _is_number(audit.get("odds")) \
             and _is_number(out.get("odds")) \
             and abs(float(audit["odds"])

@@ -454,6 +454,23 @@ def _checked_legs(entry, native=False):
                 "native leg fails identity, chance or banned "
                 "direction recheck; held, never booked")
         leg = journal_leg(raw)
+        # Identity line consistency, 2 Jan 2027 security
+        # review: a specifier line and an outcome line
+        # that disagree name two different selections, so
+        # the leg refuses however its markers were
+        # stripped. Journal shaped legs carry both fields,
+        # so this check needs no native marker.
+        _total = re.search(
+            r"total=([0-9]+(?:\.[0-9]+)?)",
+            leg["specifier"] or "")
+        _line = re.search(
+            r"\b(?:Over|Under)\s+([0-9]+(?:\.[0-9]+)?)\b",
+            leg["outcome"] or "")
+        if _total and _line and float(_total.group(1)) \
+                != float(_line.group(1)):
+            raise ValueError(
+                "native leg identity line disagrees with "
+                "its specifier; held, never booked")
         raw_story = str(raw.get("story") or "").strip().upper() \
             if type(raw) is dict else ""
         if raw_story == "PLAYER_SHOTS" \
@@ -532,8 +549,9 @@ def journal_record_for(entry, code, reload_verified=False):
     state = _native_state(entry)
     if state is not None and state not in ("bookable", "alias"):
         raise ValueError(
-            "native state %r may not book; only a bookable "
-            "or alias entry mints" % (state or "blank"))
+            "native state %s may not book; only a bookable "
+            "or alias entry mints"
+            % _safe_reason(state, "blank")[:64])
     legs = _checked_legs(entry, native=True)
     if not legs:
         raise ValueError("empty native category never books")
@@ -824,9 +842,10 @@ def resolve_native_booking(entries, journal, reload_legs=None,
             else:
                 rows.append(_row(
                     entry, "held",
-                    "native state %r may not book; only a "
+                    "native state %s may not book; only a "
                     "bookable or alias entry mints, held, "
-                    "never booked" % (state or "blank")))
+                    "never booked"
+                    % _safe_reason(state, "blank")[:64]))
             identity_sets.append(None)
             continue
         raw_legs = entry.get("legs")

@@ -923,6 +923,14 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
             # free text selection or key judges nothing.
             if not _family_leg_lawful(leg):
                 continue
+            # Fresh review, 2 Jan 2027: a step candidate
+            # must also pass the bookable pool gate, so a
+            # cards, fouls or offsides leg without proven
+            # pricing basis, a player shots leg or a
+            # simulated leg never steps into Stats Best and
+            # claims coverage the resolver then refuses.
+            if not _bookable_leg(leg):
+                continue
             if not _stats.ranked_ok(leg, cfg):
                 continue
             candidates.append(leg)
@@ -1569,10 +1577,16 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     # that ship. A row left empty ships lawful empty with
     # the exclusion named in its reason.
     for entry in entries:
+        # The bookable pool gate joins the lawful recheck
+        # here, 2 Jan 2027, so a basis unproven, player
+        # shots or simulated leg leaves its row named
+        # instead of claiming coverage booking refuses.
         lawful = [leg for leg in entry["legs"]
-                  if _family_leg_lawful(leg)]
+                  if _family_leg_lawful(leg)
+                  and _bookable_leg(leg)]
         excluded = [leg for leg in entry["legs"]
-                    if not _family_leg_lawful(leg)]
+                    if not (_family_leg_lawful(leg)
+                            and _bookable_leg(leg))]
         entry["excluded_unlawful_legs"] = len(excluded)
         # Fresh and security review, 2 Jan 2027: exclusion
         # runs whether or not a lawful leg remains. The
@@ -1976,8 +1990,16 @@ def project_native_entries(entries):
     around the imported Oracle builders, which stay
     verbatim.
     """
+    # Bounded work, 2 Jan 2027 security review: at most
+    # the 25 native entries and 50 legs per entry project,
+    # and echoed text is length bounded, so a swapped
+    # artefact cannot force unbounded work in the emit.
+    def _bounded(value, limit=512):
+        if type(value) is not str:
+            return value
+        return value[:limit]
     projected = []
-    for entry in entries or []:
+    for entry in list(entries or [])[:25]:
         if not isinstance(entry, dict):
             continue
         key = entry.get("category") or entry.get("key") \
@@ -1988,7 +2010,9 @@ def project_native_entries(entries):
         legs = []
         excluded_unlawful = 0
         dropped_nonclaim = 0
-        for leg in entry.get("legs") or []:
+        raw_legs = entry.get("legs")
+        for leg in list(raw_legs)[:50] \
+                if isinstance(raw_legs, (list, tuple)) else []:
             if not isinstance(leg, dict):
                 continue
             # Defence in depth, 2 Jan 2027 reviews: only a
@@ -2006,7 +2030,8 @@ def project_native_entries(entries):
             if state not in ("bookable", "alias"):
                 dropped_nonclaim += 1
                 continue
-            if not _family_leg_lawful(leg):
+            if not _family_leg_lawful(leg) \
+                    or not _bookable_leg(leg):
                 excluded_unlawful += 1
                 continue
             book = leg.get("book_as") \
@@ -2041,6 +2066,20 @@ def project_native_entries(entries):
                     "selection_desc": outcome},
             }
             legs.append(projected_leg)
+        identities = [
+            (leg.get("eventId"), leg.get("market"),
+             leg.get("specifier"), leg.get("outcome"))
+            for leg in legs]
+        duplicate_identity = len(set(identities)) \
+            != len(identities)
+        if duplicate_identity and state in ("bookable",
+                                            "alias"):
+            # Fresh review, 2 Jan 2027: a duplicate
+            # identity row is refused by the emit and held
+            # by the resolver, so it claims nothing here
+            # either and every counter agrees.
+            state = "named_exception"
+            legs = []
         if excluded_unlawful and not legs \
                 and state in ("bookable", "alias"):
             state = "lawful_empty"
@@ -2053,14 +2092,15 @@ def project_native_entries(entries):
         out = {
             "key": str(key), "category": str(key),
             "source_key": str(key),
-            "display": entry.get("display")
+            "display": _bounded(entry.get("display"))
             or DISPLAY.get(str(key), str(key)),
             "state": state, "legs": legs,
-            "empty_reason": entry.get("empty_reason"),
-            "reason": entry.get("reason")
-            or entry.get("empty_reason"),
-            "notes": entry.get("notes"),
-            "alias_of": entry.get("alias_of"),
+            "empty_reason": _bounded(
+                entry.get("empty_reason")),
+            "reason": _bounded(entry.get("reason")
+                               or entry.get("empty_reason")),
+            "notes": _bounded(entry.get("notes")),
+            "alias_of": _bounded(entry.get("alias_of")),
             "booking_eligible":
                 entry.get("booking_eligible") is True,
         }
@@ -2074,6 +2114,12 @@ def project_native_entries(entries):
                     "empty, never padded"
                     % (key, excluded_unlawful))
                 out["empty_reason"] = out["reason"]
+        if duplicate_identity:
+            out["reason"] = (
+                "%s: duplicate leg identity in one native "
+                "row; row held as named exception, claims "
+                "nothing" % key)
+            out["empty_reason"] = out["reason"]
         if dropped_nonclaim:
             out["dropped_nonclaim_legs"] = dropped_nonclaim
             if not out.get("reason"):
