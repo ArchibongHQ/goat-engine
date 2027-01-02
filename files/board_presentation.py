@@ -1273,6 +1273,32 @@ def _row_id(row):
     return row
 
 
+def is_named_phantom_no_bet(row):
+    """True only for the lawful phantom exclusion board shape.
+
+    The row sits on the verdict board as a named no-bet with
+    code and reason prefix phantom_11111111, no market or
+    confidence carried and never slip eligible. It counts as
+    an exclusion, never as a reported selection fixture.
+    """
+    if not isinstance(row, dict):
+        return False
+    if not is_placeholder_id(row.get("eventId")):
+        return False
+    if row.get("verdict") != "NO_BET":
+        return False
+    if row.get("no_bet_reason_code") != "phantom_11111111":
+        return False
+    reason = str(row.get("no_bet_reason") or "").strip().lower()
+    if not reason.startswith("no bet (phantom_11111111):"):
+        return False
+    if row.get("market") is not None or row.get("confidence") is not None:
+        return False
+    if row.get("slip_eligible") is True:
+        return False
+    return True
+
+
 def reconcile_fixture_counts(listed, reported, excluded=None):
     """Listed must equal reported plus excluded, with reasons.
 
@@ -1280,9 +1306,11 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     excluded is a list of exclusion records, each with a named
     reason_code or reason. A listed row missing from both sides
     is classified here: SRL and placeholder rows become named
-    exclusions, priced markets and stamps notwithstanding, a
-    reported placeholder row is a problem, and anything else
-    is unexplained. Duplicates, reported rows
+    exclusions, priced markets and stamps notwithstanding. A
+    placeholder row reported as a named phantom no-bet counts
+    as that exclusion, never as reported. A placeholder row
+    reported in any other shape is a problem, and anything else
+    missing is unexplained. Duplicates, reported rows
     that were never listed, and exclusions for unlisted rows
     are problems. Returns counts, the full excluded list,
     excluded counts by reason, problems, and ok.
@@ -1302,6 +1330,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             listed_by_id[eid] = row if isinstance(row, dict) else {
                 "eventId": eid}
     reported_ids = []
+    reported_by_id = {}
     for row in reported_rows:
         eid = _row_id(row)
         if not eid:
@@ -1310,9 +1339,13 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append("duplicate reported eventId %s" % eid)
         else:
             reported_ids.append(eid)
+            reported_by_id[eid] = row
+    phantom_no_bet_ids = {
+        eid for eid in reported_ids
+        if is_named_phantom_no_bet(reported_by_id.get(eid))}
     reported_set = set(reported_ids)
     for eid in reported_ids:
-        if is_placeholder_id(eid):
+        if is_placeholder_id(eid) and eid not in phantom_no_bet_ids:
             problems.append(
                 "placeholder fixture %s was reported; the id "
                 "has no Sportradar record and must be excluded "
@@ -1322,12 +1355,27 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
                 "reported fixture %s was never listed" % eid)
     excluded_records = []
     excluded_ids = []
+    for eid in reported_ids:
+        if eid in phantom_no_bet_ids and eid in listed_by_id:
+            rec = exclusion_record(
+                reported_by_id[eid],
+                reason_code="phantom_11111111",
+                reason=("Placeholder 11111111 eventId with no "
+                        "Sportradar record; named no-bet "
+                        "exclusion on the verdict board, never "
+                        "a selection"))
+            excluded_records.append(rec)
+            excluded_ids.append(eid)
     for rec in excluded or []:
         if not isinstance(rec, dict) or not rec.get("eventId"):
             problems.append("exclusion record with no eventId: %r"
                             % (rec,))
             continue
         eid = rec["eventId"]
+        if eid in phantom_no_bet_ids:
+            # The named no-bet row and an acquisition exclusion
+            # record name the same fixture once. Count it once.
+            continue
         if eid in excluded_ids:
             problems.append("duplicate exclusion for %s" % eid)
             continue
@@ -1366,7 +1414,9 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         code = rec.get("reason_code") or "named_reason"
         by_reason[code] = by_reason.get(code, 0) + 1
     counts = {"listed": len(listed_rows),
-              "reported": len(reported_rows),
+              "reported": len(reported_rows) - len(
+                  [eid for eid in phantom_no_bet_ids
+                   if eid in listed_by_id]),
               "excluded": len(excluded_records)}
     if counts["listed"] != counts["reported"] + counts["excluded"]:
         problems.append(

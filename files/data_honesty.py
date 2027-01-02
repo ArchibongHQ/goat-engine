@@ -31,8 +31,9 @@ once, at booking: a leg whose market is gone or inside the
 30-minute kickoff buffer drops there (book_slips_api), nothing
 else is re-gated on price age.
 """
+import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 DIVERGENCE_GATE_PTS = 20.0
 DATA_FLOOR = 40.0
@@ -69,6 +70,41 @@ def parse_ts(x):
         except ValueError:
             continue
     return None
+
+
+def stated_board_time(now=None):
+    """The clock odds age and snapshot proof are judged at.
+
+    An explicit now wins. Otherwise the regeneration driver
+    states its board time in GOAT_REGEN_TIME_WAT for every step
+    it runs, and that stated time governs, never the wall clock
+    alone. The gen1217 replay stated 12:17 Nigerian time while
+    the merge ran hours later, so wall clock age stamps made
+    fresh odds read stale and the Arbiter demanded a refresh
+    the board never owed. A live regeneration states the
+    current time, so live behaviour is unchanged. A malformed
+    stated time fails loudly by name, because a silent fall
+    back to the wall clock is the defect itself.
+    """
+    if now is not None:
+        moment = now
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment
+    stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+    if stated:
+        try:
+            moment = datetime.fromisoformat(
+                str(stated).strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "GOAT_REGEN_TIME_WAT is not a valid stated board "
+                "time: %r (%s)" % (stated, exc)) from exc
+        if moment.tzinfo is None:
+            moment = moment.replace(
+                tzinfo=timezone(timedelta(hours=1)))  # WAT
+        return moment
+    return datetime.now(timezone.utc)
 
 
 def snapshot_proof(event, now=None):
@@ -115,9 +151,7 @@ def snapshot_proof(event, now=None):
     retrieved = parse_ts(odds.get("retrieved_at"))
     if retrieved is None:
         return None
-    moment_now = now or datetime.now(timezone.utc)
-    if moment_now.tzinfo is None:
-        moment_now = moment_now.replace(tzinfo=timezone.utc)
+    moment_now = stated_board_time(now)
     if captured > moment_now or retrieved > moment_now:
         return None
     if abs((retrieved - captured).total_seconds()) > \
@@ -212,9 +246,7 @@ def odds_age_hours(v, now=None, event=None):
         ts = parse_ts(m.group(1)) if m else None
     if ts is None:
         return None
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
+    now = stated_board_time(now)
     return (now - ts).total_seconds() / 3600.0
 
 

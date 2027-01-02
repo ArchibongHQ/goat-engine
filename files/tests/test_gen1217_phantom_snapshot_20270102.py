@@ -83,9 +83,17 @@ class PhantomRefusalTest(unittest.TestCase):
         event = phantom_row(
             odds={"markets": PRICED})
         result = goat_merge.normalise_verdict(verdict, event=event)
+        # Slice J: a phantom already past acquisition becomes a
+        # named no-bet exclusion at merge, never a selection
+        # left standing behind a problem line.
+        self.assertEqual(result["problems"], [], result)
         self.assertTrue(
-            any("phantom 11111111" in p
-                for p in result["problems"]), result)
+            any("phantom 11111111" in c
+                for c in result["corrections"]), result)
+        self.assertEqual(verdict["verdict"], "NO_BET", verdict)
+        self.assertEqual(verdict["no_bet_reason_code"],
+                         "phantom_11111111", verdict)
+        self.assertIsNone(verdict["market"], verdict)
 
     def test_validation_refuses_phantom_without_stamp_exception(self):
         import validate_board

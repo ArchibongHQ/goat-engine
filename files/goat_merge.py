@@ -98,8 +98,11 @@ Fix 8 (phantoms): eventIds matching ^sr:match:11111111 have no
     a placeholder_markets_bind stamp are ignored for this
     class, because that exception let eight such fixtures reach
     verdicts and slips. Every one drops at acquisition as a
-    named exclusion (drop_phantom_fixtures), is a merge problem
-    here, and validate_board.py fails it as a backstop.
+    named exclusion (drop_phantom_fixtures). A row already past
+    that boundary, as in a replay of frozen inputs, becomes a
+    named phantom no-bet exclusion on the verdict board here,
+    never a selection, and validate_board.py fails any phantom
+    row that is not in that shape as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
     combined_score. The dict carries the 17 canonical whitelist families
     (5 Dec 2026, D-b B2 as amended A2/A3; + clean_sheet, D-27, 10 Dec 2026) PLUS the 2 cut families
@@ -511,6 +514,76 @@ def placeholder_bindable(row):
     markets and stamps are ignored for this class.
     """
     return False
+
+
+PHANTOM_NO_BET_REASON = (
+    "No bet (phantom_11111111): placeholder 11111111 eventId "
+    "with no Sportradar record; excluded from analysis, "
+    "never booked.")
+
+
+def convert_phantom_to_no_bet(v):
+    """Turn one phantom verdict row into a named exclusion.
+
+    Inputs: a verdict dict whose eventId is a placeholder id.
+    Output: True when the row was a phantom and now stands as
+    a NO_BET with code phantom_11111111, else False with the
+    row untouched. The shipped pick fields are cleared and
+    the original pick is kept only as gated_original_pick for
+    audit, so no later stage can read the row as a selection,
+    a slip leg or a signed final. Priced markets and bindable
+    stamps are ignored for this class. Idempotent.
+    """
+    if not isinstance(v, dict) or not is_phantom(v.get("eventId")):
+        return False
+    if _bp is not None:
+        _bp.stamp_placeholder(v)
+    else:
+        v["placeholder_id"] = True
+        v["placeholder_markets_bind"] = False
+    if v.get("market") is not None or v.get("confidence") is not None:
+        v["gated_original_pick"] = {
+            k: v.get(k) for k in (
+                "market", "outcome", "odds", "confidence",
+                "value_edge", "raw_edge", "market_family",
+                "bookAs", "rationale")}
+    for key in ("market", "market_family", "family", "market_id",
+                "outcome", "odds", "confidence", "value_edge",
+                "raw_edge", "implied_prob", "combined_score",
+                "combined_score_labelled", "ranking_edge",
+                "bookAs", "p_fair_live", "edge_live_pts",
+                "odds_age_hours",
+                "devig_method_live", "odds_snapshot_id",
+                "odds_snapshot_carried"):
+        v[key] = None
+    v.pop("devig_pick_key", None)
+    v.pop("needs_odds_refresh", None)
+    check = v.get("odds_check")
+    if isinstance(check, dict):
+        check.pop("snapshot_id", None)
+        check.pop("age_hours", None)
+    fams = v.get("evaluated_families")
+    if isinstance(fams, dict):
+        for rec in fams.values():
+            if isinstance(rec, dict):
+                rec["selected"] = False
+    v["specifier"] = ""
+    v["verdict"] = "NO_BET"
+    v["no_bet"] = True
+    v["no_bet_reason_code"] = "phantom_11111111"
+    v["no_bet_bucket"] = "phantom_11111111"
+    v["no_bet_reason"] = PHANTOM_NO_BET_REASON
+    v["decision_reason"] = PHANTOM_NO_BET_REASON
+    v["rationale"] = PHANTOM_NO_BET_REASON
+    v["slip_eligible"] = False
+    v["slip_ineligible_reason"] = "phantom_11111111"
+    v["gate_labels"] = []
+    v["story_pick"] = None
+    v["story_runner_up"] = None
+    v.pop("two_picks", None)
+    v.pop("arbiter", None)
+    v["arbiter_final"] = False
+    return True
 
 
 def drop_phantom_fixtures(fixtures):
@@ -1094,17 +1167,16 @@ def normalise_verdict(v, event=None, enrichment=None):
     if is_phantom(eid):
         # Unconditional refusal: priced markets on the verdict
         # or the event packet, and any bindable stamp, are
-        # ignored for this class. The stamp is rewritten to
-        # the refusal so no later gate reads it as keep proof.
-        if _bp is not None:
-            _bp.stamp_placeholder(v)
-        else:
-            v["placeholder_id"] = True
-            v["placeholder_markets_bind"] = False
-        problems.append("%s: phantom 11111111 eventId (no Sportradar "
-                        "record) - drop at acquisition as a named "
-                        "exclusion, priced markets and stamps "
-                        "notwithstanding" % tag)
+        # ignored for this class. The row becomes a named
+        # phantom no-bet exclusion on the verdict board, never
+        # a selection, so counts reconcile and no later gate
+        # can resurrect, sign or book it.
+        convert_phantom_to_no_bet(v)
+        corrections.append(
+            "%s: phantom 11111111 eventId (no Sportradar record) "
+            "converted to named no-bet exclusion "
+            "phantom_11111111, priced markets and stamps "
+            "notwithstanding" % tag)
         return {"corrections": corrections, "flags": flags, "problems": problems}
 
     if v.get("verdict") != "SELECTION":
@@ -1451,7 +1523,9 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
             report["flagged"] += 1
         c = report["counts"]
         for corr in res["corrections"]:
-            if ": implied_prob " in corr:
+            if "phantom 11111111" in corr:
+                c["phantom"] += 1
+            elif ": implied_prob " in corr:
                 c["implied_corrected"] += 1
             elif ": value_edge " in corr:
                 c["value_edge_corrected"] += 1
@@ -1479,9 +1553,7 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
             elif fl.startswith("selection ") and "outscored by" in fl:
                 c["best_pick_not_top"] += 1
         for p in res["problems"]:
-            if "phantom 11111111" in p:
-                c["phantom"] += 1
-            elif "without a combined_score" in p or "no eligible family" in p \
+            if "without a combined_score" in p or "no eligible family" in p \
                     or "evaluated_families missing" in p:
                 c["best_pick_unverifiable"] += 1
         if v.get("proxy_note_removed") is False:

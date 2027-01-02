@@ -218,16 +218,23 @@ class MergeAndValidatorTest(unittest.TestCase):
         self.assertFalse(real["placeholder_markets_bind"])
 
     def test_normalise_placeholder_needs_proof(self):
+        # Slice J: priced markets are never proof. Merge turns
+        # the row into the named phantom no-bet exclusion with
+        # or without an event packet, and reports no problem
+        # once the row stands in that lawful shape.
         import goat_merge
         row = placeholder()
         v = verdict(row["eventId"], row["ko"], kind="NO_BET",
                     market=None, outcome=None)
-        res = goat_merge.normalise_verdict(dict(v), event=row)
-        self.assertTrue(any("phantom 11111111" in p
-                            for p in res["problems"]))
-        res = goat_merge.normalise_verdict(dict(v), event=None)
-        self.assertTrue(any("phantom 11111111" in p
-                            for p in res["problems"]))
+        for event in (row, None):
+            out = dict(v)
+            res = goat_merge.normalise_verdict(out, event=event)
+            self.assertEqual(res["problems"], [], res)
+            self.assertTrue(any("phantom 11111111" in c
+                                for c in res["corrections"]))
+            self.assertEqual(out["verdict"], "NO_BET", out)
+            self.assertEqual(out["no_bet_reason_code"],
+                             "phantom_11111111", out)
 
     def test_validator_proof(self):
         import validate_board

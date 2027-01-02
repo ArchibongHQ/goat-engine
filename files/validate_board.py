@@ -172,10 +172,12 @@ except ImportError:  # layout without goat_pricing.py alongside
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed
-# eventIds have no Sportradar record. A verdict carrying one is
-# a structural FAIL, unconditionally (2 Jan 2027, R11). Priced
-# markets on the verdict or the event packet and any bindable
-# stamp are ignored for this class.
+# eventIds have no Sportradar record. Refusal is unconditional
+# (2 Jan 2027, R11): priced markets on the verdict or the event
+# packet and any bindable stamp are ignored for this class. The
+# one lawful board shape is a named phantom no-bet exclusion
+# carrying no market, no confidence and no slip leg. Anything
+# else carrying the id is a structural FAIL.
 PHANTOM_RE = re.compile(r"^sr:match:11111111")
 try:
     import board_presentation as _bp
@@ -185,6 +187,33 @@ except ImportError:  # layout without the presentation module
 
 def _is_phantom(event_id):
     return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
+
+
+def _is_named_phantom_no_bet(x, in_slip=False):
+    """True only for the lawful phantom exclusion shape.
+
+    A placeholder row may sit on the verdict board only as a
+    named no-bet: code and reason prefix phantom_11111111, no
+    market or confidence carried, never slip eligible and in
+    no slip. A selection, an unnamed no-bet or a slip leg in
+    this id class fails R11.
+    """
+    if not isinstance(x, dict) or in_slip:
+        return False
+    if not _is_phantom(x.get("eventId")):
+        return False
+    if x.get("verdict") != "NO_BET":
+        return False
+    if x.get("no_bet_reason_code") != "phantom_11111111":
+        return False
+    reason = str(x.get("no_bet_reason") or "").strip().lower()
+    if not reason.startswith("no bet (phantom_11111111):"):
+        return False
+    if x.get("market") is not None or x.get("confidence") is not None:
+        return False
+    if x.get("slip_eligible") is True:
+        return False
+    return True
 
 
 def _placeholder_bindable(verdict, event):
@@ -1125,13 +1154,15 @@ def main():
         tag = f"{x.get('home')} v {x.get('away')} ({x.get('eventId')})"
         in_slip = x.get("eventId") in slip_ids
         # NE6 fix 8 backstop: a placeholder 11111111 verdict is
-        # a structural FAIL, priced markets and bindable stamps
-        # notwithstanding. It must have been dropped at
-        # acquisition as a named exclusion.
-        if _is_phantom(x.get("eventId")):
+        # a structural FAIL unless it stands as the named
+        # phantom no-bet exclusion, priced markets and bindable
+        # stamps notwithstanding. It must never be a selection
+        # or a slip leg.
+        if _is_phantom(x.get("eventId")) and not \
+                _is_named_phantom_no_bet(x, in_slip=in_slip):
             fail(f"R11 {tag}: phantom 11111111 eventId (no Sportradar "
-                 f"record) - drop at acquisition as a named "
-                 f"exclusion, do not book")
+                 f"record) is not a named phantom_11111111 no-bet "
+                 f"exclusion - never a selection, do not book")
             continue
         try:
             verdict = x.get("verdict")
@@ -1200,8 +1231,11 @@ def main():
                                  f"{x.get('level')!r} with Data "
                                  f"{_data} (D-42 needs non-senior "
                                  f"and Data < 40)")
+                    elif code == "phantom_11111111" and \
+                            _is_phantom(x.get("eventId")):
+                        pass  # named phantom exclusion, R11 shape
                     elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin only)")
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/phantom/D-42 nonsenior-thin only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)
