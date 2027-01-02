@@ -194,6 +194,53 @@ class TestJoinedEventsStreaming(unittest.TestCase):
         rows = load_joined_events(self.run)
         self.assertEqual([r["eventId"] for r in rows], ["e1"])
 
+    def test_sentinel_identity_never_proves_consumption(self):
+        # The dropped-identity marker must not be matchable text.
+        from aimode_consumed_producer import _xg_readback_ok
+        for first in (["e1"], "x" * 5000):
+            row = {"eventId": first,
+                   "xg": {"home": dict(XG_HOME)}}
+            with open(os.path.join(self.run, "events.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump([row], handle)
+            rows = load_joined_events(self.run)
+            marker = rows[0].get("eventId")
+            self.assertFalse(_xg_readback_ok(
+                {"eventId": str(marker), "side": "home"}, rows))
+            self.assertFalse(_xg_readback_ok(
+                {"eventId": marker, "side": "home"}, rows))
+
+    def test_malformed_large_file_refuses_bounded_memory(self):
+        import tracemalloc
+        path = os.path.join(self.run, "events.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('[{"eventId": "e1", BROKEN')
+            chunk = "x" * 1000000
+            for _ in range(80):
+                handle.write(chunk)
+            handle.write("}]")
+        tracemalloc.start()
+        try:
+            with self.assertRaises(ValueError):
+                load_joined_events(self.run)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 90000000)
+
+    def test_falsy_events_and_nan_member_fall_back(self):
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        path = os.path.join(self.run, "events.json")
+        for shape in ('{"events": false, "fixtures": [%s]}',
+                      '{"events": 0, "fixtures": [%s]}',
+                      '{"events": "", "fixtures": [%s]}',
+                      '{"pad": NaN, "events": [%s]}'):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(shape % json.dumps(row))
+            rows = load_joined_events(self.run)
+            self.assertEqual(
+                [r["eventId"] for r in rows], ["e1"], shape)
+
     def test_bulky_xg_payload_is_slimmed(self):
         row = {"eventId": "e1",
                "xg": {"home": dict(XG_HOME, blob="x" * 100000),
