@@ -9893,17 +9893,15 @@ def _exact_shape_refusals(name, cat, current, proposed, action, cfg):
     proposed_odds = combined_odds(proposed) if proposed else None
     current_odds = combined_odds(current) if current and all(
         v is not None and v > 1.0 for v in current_values) else None
-    target = _num(build.get("target"))
-    if action == "add_headroom" and target is not None \
-            and current_odds is not None \
-            and current_odds >= target:
-        add("combined_odds_shape:target_reached")
-    if action != "add_headroom" and target is not None \
-            and current_odds is not None \
-            and current_odds >= target \
-            and proposed_odds is not None \
-            and proposed_odds < target:
-        add("combined_odds_shape:target_lost")
+    # A combined-odds target is a fill target, never a leg
+    # cap and never a placement refusal for a signed final
+    # (2 Jan 2027: accumulate categories carried leg-cap
+    # headroom past their targets while 20 to 22 signed
+    # finals stood uncovered). Oracle records target_reached
+    # as metadata and an honest note in hfpts_engine_v6, not
+    # a refusal, and overshoot keeps the target name while a
+    # shortfall renames to the achieved odds. Leg cap,
+    # ceiling, family and contract fences still bind here.
     ceiling = _num(build.get("ceiling"))
     if ceiling is not None and proposed_odds is not None:
         if name in ("three_odds", "three_odds_enhanced"):
@@ -10199,6 +10197,72 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                               verdict, leg, refusals)
                         placed = True
                         break
+            # Phase 4: displace a sole exact leg to its own
+            # lawful headroom home, freeing a full category
+            # for this final (2 Jan 2027: the Lottery stood
+            # full of clean legs with lawful clean homes
+            # while below clean floor finals, Lottery only,
+            # stood uncovered). Neither final is erased:
+            # the displaced final places first in its new
+            # home under every refusal check, then this
+            # final takes the freed slot under every check.
+            if not placed:
+                by_id = {str(v.get("eventId") or ""): v
+                         for v in finals}
+                for name in order:
+                    if placed:
+                        break
+                    legs = list(
+                        (built[name] or {}).get("legs") or [])
+                    if any(str(leg.get("eventId") or "")
+                           == event_id for leg in legs):
+                        continue
+                    exact_leg = _exact_final_leg(verdict)
+                    rows = proposal_refusals(
+                        name, legs, legs + [exact_leg],
+                        "add_headroom", exact_leg, verdict)
+                    if set(rows) - {"leg_cap"}:
+                        continue
+                    for index, leg in enumerate(legs):
+                        if placed:
+                            break
+                        leg_event = str(
+                            leg.get("eventId") or "")
+                        own = by_id.get(leg_event)
+                        if own is None or not _is_exact_signed_leg(
+                                leg, own):
+                            continue
+                        proposed = legs[:index] + [exact_leg] \
+                            + legs[index + 1:]
+                        if proposal_refusals(
+                                name, legs, proposed,
+                                "displace_to_headroom",
+                                exact_leg, verdict):
+                            continue
+                        for dest in order:
+                            if dest == name:
+                                continue
+                            dlegs = list(
+                                (built[dest] or {}).get("legs")
+                                or [])
+                            if any(str(d.get("eventId") or "")
+                                   == leg_event
+                                   for d in dlegs):
+                                continue
+                            d_exact = _exact_final_leg(own)
+                            d_proposed = dlegs + [d_exact]
+                            if proposal_refusals(
+                                    dest, dlegs, d_proposed,
+                                    "add_headroom", d_exact, own):
+                                continue
+                            place(dest, d_proposed,
+                                  "displace_to_headroom", own,
+                                  None, refusals)
+                            place(name, proposed,
+                                  "displace_to_headroom",
+                                  verdict, leg, refusals)
+                            placed = True
+                            break
             if not placed:
                 for name in order:
                     if not refusals[name]:
