@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import arbiter_board_verifier  # noqa: E402
 import arbiter_census_recount  # noqa: E402
+import arbiter_producer  # noqa: E402
 import leg_parity  # noqa: E402
 import slip_builder  # noqa: E402
 from test_board_exact_completion_20261230 import (  # noqa: E402
@@ -248,6 +249,113 @@ class TestLotteryCapacityException(unittest.TestCase):
             .fresh_census_result_reasons(result)
         self.assertIn(
             "exception_unproven:sr:match:overflow", reasons)
+
+    def test_census_capacity_record_recounts_clean(self):
+        # Replay2, 2 Jan 2027: the census held finals 245,
+        # covered 231, uncovered 0, synthetic 0 and exceptions
+        # 28, yet promotion blocked on exception_record 10 and
+        # exception_unproven 10, the ten capacity exceptions.
+        # The row check judged capacity reasons against the
+        # fence reason set, so a lawful capacity record could
+        # never recount clean. A capacity record with short
+        # proof, or a fence record carrying the capacity
+        # reason, must still refuse by name.
+        overflow = below_floor("sr:match:overflow")
+        record = self._capacity_record(overflow)
+        hashes = {
+            key: "sha256:" + "0" * 64
+            for key in arbiter_census_recount.ARTEFACT_HASH_KEYS}
+        row = {
+            "event_id": overflow["eventId"],
+            "market": overflow["market"],
+            "specifier": overflow["specifier"],
+            "outcome": overflow["outcome"],
+            "covered": False, "exact_covered": False,
+            "exception": record,
+        }
+        census = arbiter_census_recount.fresh_census(
+            [row], "gen-capacity", hashes,
+            booking_allowed=True, canonical_promoted=True)
+        self.assertEqual(census["counts"]["exceptions"], 1)
+        self.assertEqual(census["counts"]["uncovered"], 0)
+        self.assertEqual(
+            arbiter_census_recount.withholding_reasons(census),
+            [], census)
+        short = dict(record, lottery_leg_count=49)
+        census = arbiter_census_recount.fresh_census(
+            [dict(row, exception=short)], "gen-capacity", hashes,
+            booking_allowed=True, canonical_promoted=True)
+        self.assertIn(
+            "census_recount_mismatch:exception_record:"
+            "sr:match:overflow",
+            arbiter_census_recount.withholding_reasons(census))
+        fence = dict(
+            record,
+            exception_code="signed_final_lottery_fence_exception")
+        census = arbiter_census_recount.fresh_census(
+            [dict(row, exception=fence)], "gen-capacity", hashes,
+            booking_allowed=True, canonical_promoted=True)
+        self.assertIn(
+            "census_recount_mismatch:exception_record:"
+            "sr:match:overflow",
+            arbiter_census_recount.withholding_reasons(census))
+
+    def test_repository_projection_keeps_exact_identity_stamp(self):
+        # The builder stamps exact_final_identity on exact
+        # legs, and the board verifier and census gate count
+        # sole exact Lottery legs from that stamp. The
+        # repository projection dropped it, so every seated
+        # Lottery leg read unproven and the ten capacity
+        # exceptions blocked promotion.
+        seated = below_floor("sr:match:seated")
+        leg = self._stamped_leg(seated)
+        projected = arbiter_producer._repository_leg_projection(
+            leg, {seated["eventId"]: seated})
+        self.assertEqual(
+            projected.get("exact_final_identity"),
+            leg["exact_final_identity"])
+        projected["exact_final_identity"]["market"] = "Changed"
+        self.assertEqual(
+            leg["exact_final_identity"]["market"],
+            seated["market"])
+
+    def test_census_gate_proves_capacity_from_projected_slips(self):
+        seated = [below_floor("sr:match:seated%d" % i)
+                  for i in range(50)]
+        overflow = below_floor("sr:match:overflow")
+        record = self._capacity_record(overflow)
+        finals = [self._final_record(row)
+                  for row in seated + [overflow]]
+        slips = {"categories": {"lottery_ticket": {"legs": [
+            arbiter_producer._repository_leg_projection(
+                self._stamped_leg(row), {row["eventId"]: row})
+            for row in seated]}}}
+        rows = arbiter_census_recount.derive_rows(finals, slips)
+        rows[-1]["exception"] = record
+        hashes = {
+            "verdicts": arbiter_census_recount.artefact_hash(
+                seated + [overflow]),
+            "slips": arbiter_census_recount.slips_artefact_hash(
+                slips),
+            "signed_finals": arbiter_census_recount.artefact_hash(
+                finals),
+        }
+        census = arbiter_census_recount.fresh_census(
+            rows, "gen-capacity", hashes,
+            booking_allowed=True, canonical_promoted=True)
+        result = {
+            "generation_id": "gen-capacity",
+            "fixtures": [{
+                "event_id": final["event_id"],
+                "final_pick": final,
+            } for final in finals],
+            "applied": seated + [overflow],
+            "repository_slips": slips,
+            "arbiter_fresh_census": census,
+        }
+        self.assertEqual(
+            arbiter_census_recount.fresh_census_result_reasons(
+                result), [])
 
 
 if __name__ == "__main__":

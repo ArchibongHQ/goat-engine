@@ -898,19 +898,36 @@ def _row_identity_mismatches(row):
     # An exception code alone proves nothing. The recorded
     # exception must bind this exact identity with closed
     # reasons; D37 recomputation at build stays the proof.
+    # Each closed code carries its own reason set, the same
+    # split the producer and board verifier apply. Judging
+    # the capacity reason against the fence set withheld
+    # every lawful capacity record in replay2, 2 Jan 2027.
     if row.get("exception") in CLOSED_EXCEPTIONS:
         record = row.get("exception_record")
         ident = record.get("exact_identity") \
             if isinstance(record, dict) else None
         reasons = record.get("reasons") \
             if isinstance(record, dict) else None
+        if row.get("exception") == \
+                "signed_final_lottery_capacity_exception":
+            reasons_ok = bool(
+                isinstance(record, dict)
+                and reasons == ["lottery_capacity_full_sole_exact"]
+                and record.get("lottery_leg_count") == 50
+                and record.get(
+                    "lottery_sole_exact_leg_count") == 50)
+        else:
+            reasons_ok = bool(
+                isinstance(reasons, list) and reasons
+                and all(isinstance(reason, str)
+                        for reason in reasons)
+                and set(reasons) <= LOTTERY_FENCE_REASONS)
         if not isinstance(record, dict) \
                 or record.get("exception_code") != row.get("exception") \
                 or str(record.get("event_id") or "") != event_id \
                 or not isinstance(ident, dict) \
                 or identity_hash(ident) != row.get("identity_hash") \
-                or not isinstance(reasons, list) or not reasons \
-                or not set(reasons) <= LOTTERY_FENCE_REASONS:
+                or not reasons_ok:
             out.append("exception_record:%s" % event_id)
     elif row.get("exception_record") is not None:
         out.append("exception_record:%s" % event_id)

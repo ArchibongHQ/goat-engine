@@ -4134,6 +4134,14 @@ def _repository_leg_projection(leg, finals_by_id=None):
         "speculative_labels": leg.get("speculative_labels"),
         "lottery_booking_safety_only": leg.get(
             "lottery_booking_safety_only"),
+        # The builder exact identity stamp rides the
+        # projection, as it rides the canonical slips
+        # document. Dropping it left every seated Lottery
+        # leg unproven to the board verifier and census
+        # gate sole exact count, so lawful capacity
+        # exceptions blocked promotion, replay2 2 Jan 2027.
+        "exact_final_identity": copy.deepcopy(
+            leg.get("exact_final_identity")),
     }
 
 
