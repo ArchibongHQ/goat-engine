@@ -213,16 +213,29 @@ def _native_leg_refused(leg):
         if type(_value) is str and len(_value) > 256:
             return True
     _odds = leg.get("odds")
-    if _odds is not None and (
-            isinstance(_odds, bool)
-            or not isinstance(_odds, (int, float))
-            or not float(_odds) > 1.0):
-        return True
+    if _odds is not None:
+        # Safe numeric judgement, 2 Jan 2027 review: a
+        # huge integer odds crashed float conversion and
+        # infinite odds claimed while booking refuses.
+        if isinstance(_odds, bool) or not isinstance(
+                _odds, (int, float)) or (
+                type(_odds) is int
+                and abs(_odds) > 10 ** 6):
+            return True
+        import math as _math
+        if not _math.isfinite(float(_odds)) or not (
+                1.0 < float(_odds) <= 10 ** 6):
+            return True
     for _chance_name in ("p_stats", "p_stats_win"):
         if _chance_name in leg:
             _chance = leg.get(_chance_name)
             if isinstance(_chance, bool) or not isinstance(
-                    _chance, (int, float)) or not (
+                    _chance, (int, float)) or (
+                    type(_chance) is int
+                    and abs(_chance) > 1):
+                return True
+            import math as _math
+            if not _math.isfinite(float(_chance)) or not (
                     0.0 < float(_chance) <= 1.0):
                 return True
     if leg.get("story") or "chance_provenance" in leg:
@@ -351,6 +364,15 @@ def _native_row_legs(raw_legs, category):
          str(leg.get("outcome") or "")) for leg in legs]
     if len(set(identities)) != len(identities):
         return None
+    import math as _math
+    _combined = 1.0
+    for leg in legs:
+        _value = leg.get("odds")
+        if isinstance(_value, (int, float)) and not isinstance(
+                _value, bool):
+            _combined *= float(_value)
+            if not _math.isfinite(_combined):
+                return None
     return legs
 
 def _booking_eligible_refused(value):

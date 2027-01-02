@@ -832,7 +832,8 @@ def _family_leg_lawful(leg):
     odds = _num(leg.get("odds"))
     chance = _num(leg.get("p_stats"))
     win = _num(leg.get("p_stats_win"))
-    if odds is None or odds <= 1.0 or chance is None \
+    if odds is None or odds <= 1.0 or odds > 10 ** 6 \
+            or chance is None \
             or not 0.0 < chance <= 1.0 or win is None \
             or not 0.0 < win <= 1.0:
         return False
@@ -2271,6 +2272,24 @@ def project_native_entries(entries):
             for leg in legs]
         duplicate_identity = len(set(identities)) \
             != len(identities)
+        _combined = 1.0
+        _combined_finite = True
+        for _leg in legs:
+            _value = _leg.get("odds")
+            if isinstance(_value, (int, float)) \
+                    and not isinstance(_value, bool):
+                _combined *= float(_value)
+                if _combined != _combined or _combined in (
+                        float("inf"), float("-inf")):
+                    _combined_finite = False
+                    break
+        if not _combined_finite and state in (
+                "bookable", "alias"):
+            # Combined odds overflow, 2 Jan 2027 review:
+            # booking holds the row, so projection refuses
+            # it whole instead of claiming.
+            state = "named_exception"
+            legs = []
         if duplicate_identity and state in ("bookable",
                                             "alias"):
             # Fresh review, 2 Jan 2027: a duplicate

@@ -1395,3 +1395,33 @@ class AliasRestrictiveStampTest(unittest.TestCase):
         self.assertEqual(
             native.restrictive_native_state(pure_alias),
             "alias")
+
+
+class OddsBoundTest(unittest.TestCase):
+    def test_odds_bound_and_huge_values_refuse(self):
+        import math
+        for odds in (2000000, math.inf, 10 ** 400):
+            leg = native_leg(event="e9", odds=odds)
+            projected = native.project_native_entries([{
+                "category": "STATS_BTTS", "state": "bookable",
+                "booking_eligible": True, "legs": [leg]}])
+            self.assertEqual(projected[0]["legs"], [], odds)
+            slips = {"categories": {}, "emit63": {"rows": [{
+                "section": "oracle_native",
+                "source_key": "STATS_BTTS", "state": "claim",
+                "legs": [dict(leg, market="GG/NG",
+                              outcome="Yes",
+                              specifier="")]}]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], odds)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], odds)
+        huge_chance = dict(native_leg(event="e9"),
+                           market="GG/NG", outcome="Yes",
+                           specifier="", p_stats=10 ** 400)
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_BTTS", "state": "claim",
+            "legs": [huge_chance]}]}}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
