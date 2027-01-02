@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -28,6 +29,27 @@ sys.path.insert(0, HERE)
 def _src(name):
     with open(os.path.join(FILES, name), encoding="utf-8") as fh:
         return fh.read()
+
+
+# Waits and elapsed reads that a same-worker leak cannot fake.
+# Other suite tests replace time.sleep on the shared stdlib
+# module and patch time.monotonic globally. When either leaked
+# into this module in a local full-suite run, all five timing
+# tests below failed together in a fraction of a second: every
+# sleep returned at once, no deadline fired, and the prior
+# timer came back with almost its full budget. A clean run and
+# a run under 32 CPU hogs both passed, and a stopped process
+# still raised on resume, so load alone never explained the
+# two tests with no elapsed bound. Event.wait waits in real
+# time whatever time.sleep now points at, and clock_gettime
+# reads the real monotonic clock whatever time.monotonic now
+# points at.
+def _wait(seconds):
+    threading.Event().wait(seconds)
+
+
+def _now():
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
 
 
 class PhantomDropTest(unittest.TestCase):
@@ -131,7 +153,7 @@ class DeliveryDeadlineTest(unittest.TestCase):
         import delivery_deadline as dd
         with self.assertRaises(dd.DeliveryTimeout) as ctx:
             with dd.deadline(0.05, "whatsapp_jobs"):
-                time.sleep(2)
+                _wait(2)
         self.assertIn("whatsapp_jobs", str(ctx.exception))
         self.assertIn("timeout", str(ctx.exception))
 
@@ -139,38 +161,56 @@ class DeliveryDeadlineTest(unittest.TestCase):
         import delivery_deadline as dd
         # An inner budget longer than the outer remainder must
         # not replace the outer deadline.
-        started = time.monotonic()
+        # The wait is ten seconds and the bound is five: a
+        # correct outer deadline fires at 0.2 seconds with
+        # seconds of scheduling slack, while a broken inner
+        # deadline that replaced it would only surface when
+        # the ten second wait ended. A bound a few tenths
+        # above the budget failed under ordinary suite load
+        # without proving anything extra.
+        started = _now()
         with self.assertRaises(dd.DeliveryTimeout) as ctx:
             with dd.deadline(0.2, "outer_step"):
                 with dd.deadline(5, "inner_step"):
-                    time.sleep(1)
+                    _wait(10)
         self.assertIn("outer_step", str(ctx.exception))
-        self.assertLess(time.monotonic() - started, 0.8)
+        self.assertLess(_now() - started, 5)
         # Restoring the outer timer after the inner block must
         # subtract the time the inner block used, not hand the
         # outer step its full remaining budget again.
-        started = time.monotonic()
+        # Scaled up for the same reason. Correct behaviour
+        # fires the outer deadline at 3 seconds. Handing the
+        # outer step its full remaining budget again after
+        # the inner block would fire at about 4.2 seconds.
+        # The bound sits between the two, and the inner wait
+        # leaves over a second of margin before either the
+        # inner or the outer budget expires, so a scheduling
+        # delay cannot turn this into an inner timeout.
+        started = _now()
         with self.assertRaises(dd.DeliveryTimeout) as ctx:
-            with dd.deadline(0.5, "outer_step"):
-                with dd.deadline(0.4, "inner_step"):
-                    time.sleep(0.3)
-                time.sleep(0.3)
+            with dd.deadline(3, "outer_step"):
+                with dd.deadline(2.4, "inner_step"):
+                    _wait(1.2)
+                _wait(10)
         self.assertIn("outer_step", str(ctx.exception))
-        self.assertLess(time.monotonic() - started, 0.9)
+        self.assertLess(_now() - started, 3.6)
 
     def test_caught_inner_timeout_keeps_outer_deadline(self):
         import delivery_deadline as dd
-        started = time.monotonic()
+        started = _now()
         with self.assertRaises(dd.DeliveryTimeout) as ctx:
             with dd.deadline(0.45, "outer_step"):
                 try:
                     with dd.deadline(0.1, "inner_step"):
-                        time.sleep(1)
+                        _wait(10)
                 except dd.DeliveryTimeout:
                     pass
-                time.sleep(1)
+                _wait(10)
         self.assertIn("outer_step", str(ctx.exception))
-        self.assertLess(time.monotonic() - started, 0.9)
+        # Correct: outer fires at 0.45 seconds. Broken, with
+        # the caught inner timeout clearing the outer timer:
+        # only the end of the ten second wait surfaces it.
+        self.assertLess(_now() - started, 5)
 
     def test_prior_timer_restored_with_time_deducted(self):
         import signal
@@ -179,13 +219,30 @@ class DeliveryDeadlineTest(unittest.TestCase):
         previous_handler = signal.getsignal(signal.SIGALRM)
         previous_timer = signal.getitimer(signal.ITIMER_REAL)
         signal.signal(signal.SIGALRM, lambda signum, frame: None)
-        signal.setitimer(signal.ITIMER_REAL, 5.0)
+        # Bracket the remaining time between two real clock
+        # reads instead of asserting a fixed window. The
+        # relation remaining = budget - elapsed holds however
+        # long the process was delayed, while a fixed window
+        # failed whenever the delay passed a second and also
+        # when a leaked instant sleep made the elapsed time
+        # near zero. Budgets are large so the deadline itself
+        # cannot fire during the short wait under load.
+        budget = 30.0
+        armed_at = _now()
+        signal.setitimer(signal.ITIMER_REAL, budget)
         try:
-            with dd.deadline(2, "inner_step"):
-                time.sleep(0.2)
+            with dd.deadline(20, "inner_step"):
+                _wait(0.2)
+            before = _now()
             remaining = signal.getitimer(signal.ITIMER_REAL)[0]
-            self.assertGreater(remaining, 4.0)
-            self.assertLess(remaining, 4.95)
+            after = _now()
+            self.assertLessEqual(
+                remaining, budget - (before - armed_at) + 0.05)
+            self.assertGreaterEqual(
+                remaining, budget - (after - armed_at) - 0.05)
+            # The wait inside really elapsed, so the timer was
+            # not handed back in full.
+            self.assertLess(remaining, budget - 0.1)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous_handler)
@@ -193,6 +250,48 @@ class DeliveryDeadlineTest(unittest.TestCase):
                 signal.setitimer(
                     signal.ITIMER_REAL, previous_timer[0],
                     previous_timer[1])
+
+    def test_deadline_ignores_patched_sleep_and_monotonic(self):
+        # The exact local full-suite signature: a same-worker
+        # leak replaced time.sleep with an instant return and
+        # froze time.monotonic, and every timing test failed
+        # together. The deadline reads its clock directly
+        # and this wait is real, so the timeout still fires.
+        import delivery_deadline as dd
+        real_sleep = time.sleep
+        real_monotonic = time.monotonic
+        time.sleep = lambda seconds: None
+        time.monotonic = lambda: 1000.0
+        try:
+            with self.assertRaises(dd.DeliveryTimeout) as ctx:
+                with dd.deadline(0.05, "whatsapp_jobs"):
+                    _wait(2)
+        finally:
+            time.sleep = real_sleep
+            time.monotonic = real_monotonic
+        self.assertIn("whatsapp_jobs", str(ctx.exception))
+
+    def test_late_completion_raises_even_if_signal_blocked(self):
+        # A block that returns after its budget is a timeout
+        # even when the handler never ran inside it. Blocking
+        # SIGALRM proves the exit check, not the handler.
+        import signal
+
+        import delivery_deadline as dd
+        previous_handler = signal.getsignal(signal.SIGALRM)
+        signal.signal(signal.SIGALRM, lambda signum, frame: None)
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+        try:
+            with self.assertRaises(dd.DeliveryTimeout) as ctx:
+                with dd.deadline(0.05, "blocked_step"):
+                    _wait(0.2)
+            self.assertIn("blocked_step", str(ctx.exception))
+        finally:
+            # Deliver the pending signal to the harmless
+            # handler above, then restore what was there.
+            signal.pthread_sigmask(
+                signal.SIG_UNBLOCK, [signal.SIGALRM])
+            signal.signal(signal.SIGALRM, previous_handler)
 
     def test_invalid_budgets_refuse_before_ledger_intent(self):
         import delivery_ledger as dl
@@ -290,7 +389,7 @@ class DeliveryDeadlineTest(unittest.TestCase):
 
         def hanging_api(method, payload):
             calls.append(method)
-            time.sleep(5)
+            _wait(10)
             return {"message_id": 1}
 
         original = st.api_post_json

@@ -51,6 +51,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 from datetime import date, datetime, timezone
 
@@ -481,9 +482,24 @@ def resolve_run_date(run_dir, explicit=None):
             continue
     return None
 
+def _real_sleep(seconds):
+    # Event.wait waits in real time even when other code has
+    # replaced time.sleep on the shared stdlib module, which
+    # several suite tests do. An instant sleep here turned
+    # the poll below into a busy loop that read the manifest
+    # mid-write and gave up on a torn read.
+    threading.Event().wait(seconds)
+
+
+def _real_clock():
+    # The same underlying monotonic clock, read directly, so
+    # a patched time.monotonic cannot freeze the wait budget.
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
 def _wait_for_prep(manifest_path, rows_path, wait_s,
-                   poll_s=5.0, sleep=time.sleep,
-                   clock=time.monotonic):
+                   poll_s=5.0, sleep=_real_sleep,
+                   clock=_real_clock):
     """Wait bounded for a started prep to finish.
 
     The early join on 31 December 2026 raced a prep that was
@@ -492,6 +508,15 @@ def _wait_for_prep(manifest_path, rows_path, wait_s,
     Timeout returns the last read pair, so the freshness gate
     still fails closed with its named failures. Stale rows
     are never joined.
+
+    The poll interval is capped at a tenth of the wait budget.
+    A fixed five second poll against a five second wait woke
+    exactly at the deadline, so a prep that finished in a
+    fraction of a second was only seen at the boundary and
+    any scheduling delay read it as still started. The
+    production wait is long, so its poll stays five seconds;
+    a short wait now polls in proportion and returns as soon
+    as the prep finishes.
     """
     try:
         wait = float(wait_s or 0)
@@ -500,6 +525,8 @@ def _wait_for_prep(manifest_path, rows_path, wait_s,
     if not math.isfinite(wait) or wait < 0:
         wait = 0.0
     wait = min(wait, 3600.0)
+    if wait > 0:
+        poll_s = min(poll_s, max(0.05, wait / 10.0))
     deadline = clock() + wait
     while True:
         manifest = rows = None
