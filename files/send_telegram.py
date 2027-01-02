@@ -53,6 +53,7 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
+import delivery_deadline as dd
 import reader_wording
 def _load_withheld_page():
     """Load the withheld_page.py beside this file, by path.
@@ -140,6 +141,38 @@ class TelegramError(RuntimeError):
         self.http_code = http_code
         self.error_code = error_code
         self.kind = kind  # "terminal" | "rate_limited" | "api_error" | "transport" | "unparseable"
+
+
+# Whole-send deadline (2 Jan 2027): the withheld send timed out
+# twice at the caller with no ledger record, because each curl
+# call was bounded but the send as a whole was not, and an
+# outside kill left no named outcome. The send loop now runs
+# under one deadline; expiry raises a transport TelegramError,
+# which the caller records as AMBIGUOUS in the ledger, and the
+# ledger then refuses any duplicate retry. 180 seconds covers
+# the adaptive connect allowance plus a 429 wait; a caller with
+# a shorter budget passes --timeout-seconds.
+DEFAULT_SEND_TIMEOUT_SECONDS = 180.0
+
+
+def _send_deadline(args, step):
+    """Deadline context naming expiry as a transport timeout."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _ctx():
+        budget = getattr(args, "timeout_seconds", None) \
+            or DEFAULT_SEND_TIMEOUT_SECONDS
+        try:
+            with dd.deadline(budget, step):
+                yield
+        except dd.DeliveryTimeout as exc:
+            raise TelegramError(
+                "%s; the message may or may not have reached "
+                "Telegram, so the ledger records AMBIGUOUS and "
+                "no duplicate retry is allowed" % exc,
+                kind="transport") from None
+    return _ctx()
 
 
 def build_url(method, token_override=None):
@@ -888,25 +921,39 @@ def cmd_send_text(args):
                            content=proof)
     message_ids = []
     try:
-        for i, chunk in enumerate(chunks):
-            payload = {"chat_id": chat_id, "text": chunk}
-            if reply_markup is not None and i == 0:
-                # The keyboard rides the first chunk only: a split text
-                # is one message in parts, and a keyboard on every part
-                # would show the same buttons several times.
-                payload["reply_markup"] = reply_markup
-            result = api_post_json("sendMessage", payload)
-            # May be None: the ledger then records AMBIGUOUS, not SENT
-            # (and a multi-chunk send with ANY chunk missing its id is
-            # AMBIGUOUS — see delivery_ledger.record_result).
-            message_ids.append(_result_message_id(result))
-            print("sent message %d/%d (message_id %s)" % (i + 1, len(chunks), _result_message_id(result)))
-            if i + 1 < len(chunks):
-                time.sleep(PACE_SECONDS)
+        with _send_deadline(args, "telegram_send_text"):
+            for i, chunk in enumerate(chunks):
+                payload = {"chat_id": chat_id, "text": chunk}
+                if reply_markup is not None and i == 0:
+                    # The keyboard rides the first chunk only: a split text
+                    # is one message in parts, and a keyboard on every part
+                    # would show the same buttons several times.
+                    payload["reply_markup"] = reply_markup
+                result = api_post_json("sendMessage", payload)
+                # May be None: the ledger then records AMBIGUOUS, not SENT
+                # (and a multi-chunk send with ANY chunk missing its id is
+                # AMBIGUOUS — see delivery_ledger.record_result).
+                message_ids.append(_result_message_id(result))
+                print("sent message %d/%d (message_id %s)" % (i + 1, len(chunks), _result_message_id(result)))
+                if i + 1 < len(chunks):
+                    time.sleep(PACE_SECONDS)
     except TelegramError as exc:
         dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
                          error_code=exc.error_code, kind=exc.kind, error=str(exc),
                          content=proof)
+        raise
+    except BaseException as exc:
+        # Interrupted mid-send (kill, KeyboardInterrupt, a vault
+        # helper fault): the outcome is unknown, so name it
+        # AMBIGUOUS in the ledger before re-raising. An INTENDED
+        # entry left silent is what let the 2 Jan 2027 timeouts
+        # read as no record at all.
+        dl.record_result(
+            args.ledger, key, ok=False,
+            kind="delivery_interrupted_ambiguous",
+            error="send interrupted (%s); outcome ambiguous, "
+                  "never blindly retried" % type(exc).__name__,
+            content=proof)
         raise
     # The full id list goes to the ledger even when a chunk lacks one:
     # record_result keeps the ids the API DID return (chunk 1's id is
@@ -1001,11 +1048,20 @@ def cmd_send_document(args):
     if caption:
         fields += ["--form-string", "caption=%s" % caption]
     try:
-        result = api_post_multipart("sendDocument", fields)
+        with _send_deadline(args, "telegram_send_document"):
+            result = api_post_multipart("sendDocument", fields)
     except TelegramError as exc:
         dl.record_result(args.ledger, key, ok=False, http_code=exc.http_code,
                          error_code=exc.error_code, kind=exc.kind, error=str(exc),
                          content=proof)
+        raise
+    except BaseException as exc:
+        dl.record_result(
+            args.ledger, key, ok=False,
+            kind="delivery_interrupted_ambiguous",
+            error="send interrupted (%s); outcome ambiguous, "
+                  "never blindly retried" % type(exc).__name__,
+            content=proof)
         raise
     message_id = _result_message_id(result)
     status = dl.record_result(
@@ -1061,6 +1117,11 @@ def main(argv):
                    help="run folder holding checklist.json for the "
                         "blocking-FAIL withheld gate (default: beside "
                         "--file)")
+    p.add_argument("--timeout-seconds", type=float,
+                   default=DEFAULT_SEND_TIMEOUT_SECONDS,
+                   help="whole-send deadline; expiry is recorded "
+                        "AMBIGUOUS in the ledger and blocks any "
+                        "duplicate retry (default 180)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override: re-send even though "
                         "this run-date/artifact already shows SENT. The "
@@ -1084,6 +1145,11 @@ def main(argv):
                    help="run folder holding checklist.json for the "
                         "blocking-FAIL withheld gate (default: beside "
                         "--file)")
+    p.add_argument("--timeout-seconds", type=float,
+                   default=DEFAULT_SEND_TIMEOUT_SECONDS,
+                   help="whole-send deadline; expiry is recorded "
+                        "AMBIGUOUS in the ledger and blocks any "
+                        "duplicate retry (default 180)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override (see send-text): "
                         "re-send an already-SENT report, recording the "

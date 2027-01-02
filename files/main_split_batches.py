@@ -7,17 +7,15 @@ chunked evenly into six batches, matching the batch file shape the
 analysis drivers read.
 
 Placeholder fixtures follow canonical acquire, never a second rule:
-a sr:match:11111111-prefixed fixture with priced, bindable listing
-markets is a real bookable fixture and is batched, using the shared
-probe in board_presentation that acquire uses. A placeholder with
-no bindable market, and any simulated fixture, is excluded by name
-in the printed record with the same reason codes acquire writes,
-so batched plus excluded always reconciles to the fixture
-universe. The 24 Dec 2026 run-folder copy of this script excluded
-every placeholder on the stale assumption that acquire drops them,
-which left five priced fixtures with story picks and no analysis
-verdict; this repository script is the source of truth and the
-gate manifest carries it into every run folder.
+a sr:match:11111111-prefixed fixture has no Sportradar record and
+is excluded by name here, priced listing markets or not, with the
+same reason code acquire writes, so batched plus excluded always
+reconciles to the fixture universe. The bindable-market exception
+that kept such fixtures was retired on 2 Jan 2027 (R11) after
+eight sr:match:1111111142104xx placeholders reached verdicts and
+slips; acquire drops them at acquisition and this split is the
+second lock on the same door for a fixtures file written before
+acquire ran.
 """
 import json
 import math
@@ -133,7 +131,7 @@ def split_batches(fixtures, early_ids=()):
             reason_code = "early_pass"
         elif _is_simulated(row):
             reason_code = "srl_simulated"
-        elif _is_placeholder(row) and not placeholder_bindable(row):
+        elif _is_placeholder(row):
             reason_code = "phantom_11111111"
         else:
             main.append(row)

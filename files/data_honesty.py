@@ -306,6 +306,17 @@ def reconcile(v, story=None, now=None, event=None):
                         "checked_at": odds.get("retrieved_at"),
                         "odds_source": "inventory_exact"}
                     v["odds_retrieved_at"] = odds.get("retrieved_at")
+                    # The inventory price carries its acquisition
+                    # snapshot identity (R32): stamp verdict and
+                    # check together, or neither, so the two can
+                    # never name different snapshots.
+                    _snap = odds.get("snapshot_id") or \
+                        event.get("odds_snapshot_id")
+                    if _snap:
+                        v["odds_snapshot_id"] = _snap
+                        v["odds_check"]["snapshot_id"] = _snap
+                    else:
+                        v.pop("odds_snapshot_id", None)
                     break
             if (v.get("odds_check") or {}).get("odds_source") == \
                     "inventory_exact":

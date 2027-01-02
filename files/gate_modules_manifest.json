@@ -1,6 +1,7 @@
 {
   "generated_by": "gate_modules_manifest.json - hand-maintained canonical list; sync_run_folder.py and preflight.py read this file, they do not guess the set.",
   "import_closure": [
+    "delivery_deadline.py",
     "delivery_ledger.py",
     "engine/goal_verifier_evidence.py",
     "engine/goal_verifier_story.py",

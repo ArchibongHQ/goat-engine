@@ -1827,6 +1827,17 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
         retrieved = (ev.get("odds") or {}).get("retrieved_at")
         if retrieved and not v.get("odds_retrieved_at"):
             v["odds_retrieved_at"] = retrieved
+        # Snapshot identity rides with the price it priced (R32,
+        # 2 Jan 2027): stamp it only when the verdict price time
+        # is the event inventory time, never borrow a fresh
+        # snapshot stamp for an older recorded price. Slip legs
+        # already copy odds_snapshot_id from the verdict.
+        _snap = (ev.get("odds") or {}).get("snapshot_id") \
+            or ev.get("odds_snapshot_id")
+        if _snap and retrieved \
+                and v.get("odds_retrieved_at") == retrieved \
+                and not v.get("odds_snapshot_id"):
+            v["odds_snapshot_id"] = _snap
         en = (enrichment_by_id or {}).get(v.get("eventId")) or {}
         news = en.get("news") or {}
         rows = 0

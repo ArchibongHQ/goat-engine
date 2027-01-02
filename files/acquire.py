@@ -17,7 +17,7 @@ Stages: 1) S4 odds + market inventory, 2) Sportradar gismo stats,
 No bets, no logins, no invented data: a field with no source is null.
 Run: python3 acquire.py  (writes events.json, coverage.json, report.md)
 """
-import json, os, re, time, unicodedata, sys
+import json, os, re, time, unicodedata, sys, uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 import requests
@@ -57,6 +57,48 @@ RAW = os.path.join(WORK, "raw")
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
 PACE = 0.15
 TS = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+# One odds snapshot identity per acquisition run (R32, 2 Jan 2027:
+# selections carried no odds_snapshot_id and odds spanned 14.3
+# hours, because acquisition stamped only a per-fixture
+# retrieved_at). The identity is minted once here and stamped on
+# every event whose odds were fetched inside the snapshot window
+# around the mint. Cached odds older than the window get no stamp
+# and a named reason instead, so the board fails R32 by name and
+# must reprice in one fresh snapshot rather than borrow this
+# identity for a price it never took. The refresh path mints its
+# own snapshot the same way (refresh_selection_odds).
+ODDS_SNAPSHOT_WINDOW_SECONDS = 3600.0
+ODDS_SNAPSHOT_CAPTURED_AT = TS()
+ODDS_SNAPSHOT_ID = "snap-%s-%s" % (
+    ODDS_SNAPSHOT_CAPTURED_AT.replace("-", "").replace(":", ""),
+    uuid.uuid4().hex[:8])
+
+
+def _snapshot_stamp(fetched_at):
+    """Snapshot fields for odds fetched at ``fetched_at``.
+
+    Returns the identity fields when the fetch sits inside the
+    snapshot window, else a named missing reason and no identity.
+    An unreadable fetch time is never stamped: a stamp without a
+    readable time cannot prove one snapshot priced the board.
+    """
+    try:
+        fetched = datetime.fromisoformat(
+            str(fetched_at).replace("Z", "+00:00"))
+        captured = datetime.fromisoformat(
+            ODDS_SNAPSHOT_CAPTURED_AT.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return {"odds_snapshot_missing_reason":
+                "odds_fetch_time_unreadable"}
+    if fetched.tzinfo is None:
+        fetched = fetched.replace(tzinfo=timezone.utc)
+    age = (captured - fetched).total_seconds()
+    if age > ODDS_SNAPSHOT_WINDOW_SECONDS:
+        return {"odds_snapshot_missing_reason":
+                "cached_odds_outside_snapshot_window"}
+    return {"snapshot_id": ODDS_SNAPSHOT_ID,
+            "snapshot_captured_at": ODDS_SNAPSHOT_CAPTURED_AT}
 
 session = requests.Session()
 session.headers.update(UA)
@@ -402,21 +444,21 @@ for r in fixtures:
         _drop(r, "bad_event_id",
               "eventId is not a sr:match numeric id")
         continue
-    # NE6 fix 8, revised 20 Dec 2026: 11111111-prefixed eventIds
-    # have no Sportradar record, but a placeholder id with priced,
-    # active listing markets is a real bookable fixture (9 such
-    # ids with BET_GENIUS markets were silently dropped, listed
-    # 535 against reported 526). Probe the listing markets: bind
-    # means keep and stamp the proof; no bind means drop here as
-    # a named exclusion. The same probe lives in
-    # board_presentation and goat_merge.drop_phantom_fixtures,
-    # and validate_board.py fails an unproved verdict as a
-    # backstop.
-    if re.match(r"^sr:match:11111111", r["eventId"]) \
-            and not _placeholder_bindable(r):
+    # NE6 fix 8, revised 2 Jan 2027 (R11): 11111111-prefixed
+    # eventIds have no Sportradar record and can never settle, so
+    # they drop here at acquisition as a named exclusion, priced
+    # listing markets or not. The earlier bindable-market
+    # exception kept eight sr:match:1111111142104xx fixtures on
+    # the 2 Jan 2027 board and they reached verdicts and slips.
+    # Oracle rejects the same shape at its scrape boundary
+    # (oracle_full EVENT_ID_RE allows 6 to 12 digits; these ids
+    # carry 15). The exclusion record keeps the bindable count,
+    # so listed still reconciles to in-scope plus excluded.
+    if re.match(r"^sr:match:11111111", r["eventId"]):
+        _placeholder_bindable(r)
         _drop(r, "phantom_11111111",
-              "Placeholder id with no bindable market in the "
-              "listing, so there is nothing to price or book")
+              "Placeholder 11111111 id with no Sportradar record; "
+              "dropped at acquisition, never analysed or booked")
         continue
     if is_srl(r):
         _drop(r, "srl_simulated",
@@ -431,12 +473,10 @@ if survivors:
         "GUARD FAILURE: %d SRL fixture(s) survived the filter: %s"
         % (len(survivors),
            [(r.get("home"), r.get("away"), r.get("eventId")) for r in survivors]))
-# Hard verification: no placeholder fixture without bindable
-# markets may remain in scope. One with bindable markets is a
-# real fixture and stays, stamped placeholder_markets_bind.
+# Hard verification: no placeholder fixture may remain in scope,
+# bindable listing markets or not (R11, 2 Jan 2027).
 phantoms = [r for r in today
-            if re.match(r"^sr:match:11111111", r["eventId"])
-            and not r.get("placeholder_markets_bind")]
+            if re.match(r"^sr:match:11111111", r["eventId"])]
 if phantoms:
     raise SystemExit(
         "GUARD FAILURE: %d phantom 11111111 fixture(s) survived the filter: %s"
@@ -651,6 +691,7 @@ for ev in today:
             if ev.get(_k) is None and _v is not None:
                 ev[_k] = _v
         ev["odds"] = {"retrieved_at": fetched_at or TS(),
+                      **_snapshot_stamp(fetched_at or TS()),
                       "source": "bookie:event",
                       "market_count": len(flat), "markets": flat,
                       "early_payout": _early_payout_summary(mkts),
@@ -698,7 +739,20 @@ for ev in today:
                  f"Stage 1; no odds recorded")
         ev["odds"] = {"retrieved_at": TS(), "source": "bookie:event",
                       "market_count": 0, "markets": [], "market_names": [],
+                      "odds_snapshot_missing_reason":
+                          "no_odds_recorded",
                       "error": err}
+    # Event-level mirror of the snapshot identity, so merge and
+    # slip builders read it without opening the odds block. A
+    # missing stamp stays missing here too, with its named reason.
+    if ev["odds"].get("snapshot_id"):
+        ev["odds_snapshot_id"] = ev["odds"]["snapshot_id"]
+        ev["odds_snapshot_captured_at"] = ev["odds"].get(
+            "snapshot_captured_at")
+    else:
+        ev.pop("odds_snapshot_id", None)
+        ev["odds_snapshot_missing_reason"] = ev["odds"].get(
+            "odds_snapshot_missing_reason")
     if (today.index(ev) + 1) % 30 == 0:
         print(f"  odds {today.index(ev)+1}/{len(today)}", flush=True)
 
