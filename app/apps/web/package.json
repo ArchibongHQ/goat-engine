@@ -8,10 +8,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "test": "node --test test/clerk-scaffold.test.mjs"
+    "test": "node --test test/clerk-scaffold.test.mjs test/clerk-signin-routes.test.mjs test/clerk-v7-import-surface.test.mjs"
   },
   "dependencies": {
-    "@clerk/nextjs": "^6.0.0",
+    "@clerk/nextjs": "^7.15.3",
     "next": "^16.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
