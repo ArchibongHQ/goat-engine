@@ -34,8 +34,12 @@ class TestReviewerLbEdges(unittest.TestCase):
 
     def test_legacy_leg_kept_stamp_corrected_once(self):
         leg = _leg(lb_ev=-0.30)
-        lp.ensure_lb_fields(leg)  # no bound odds: stamp kept
-        self.assertNotIn("lb_basis", leg)
+        lp.ensure_lb_fields(leg)
+        # Test-change-reason: 2 Jan 2027 replay fix repairs a
+        # push-omitted stamp so shipped leg carries judged
+        # number and truthful basis, instead of dropping it.
+        self.assertEqual(leg["lb_basis"], "push_included_v2")
+        self.assertAlmostEqual(leg["lb_ev"], -0.10, places=4)
         self.assertAlmostEqual(lp.push_corrected_lb_ev(leg), -0.10,
                                places=4)
 

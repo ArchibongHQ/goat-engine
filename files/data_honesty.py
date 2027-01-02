@@ -31,12 +31,19 @@ once, at booking: a leg whose market is gone or inside the
 30-minute kickoff buffer drops there (book_slips_api), nothing
 else is re-gated on price age.
 """
+import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 DIVERGENCE_GATE_PTS = 20.0
 DATA_FLOOR = 40.0
 NEWS_ZERO_ROWS_CAP = 40.0
+# One acquisition snapshot window (R32, 2 Jan 2027). The mint
+# time is snapshot_captured_at. A retrieved time proves the
+# stamp only inside one window either side of the mint, because
+# fresh fetches follow the mint and cached fetches precede it.
+# This matches acquire.ODDS_SNAPSHOT_WINDOW_SECONDS.
+SNAPSHOT_WINDOW_SECONDS = 3600.0
 
 
 def _num(x):
@@ -63,6 +70,94 @@ def parse_ts(x):
         except ValueError:
             continue
     return None
+
+
+def stated_board_time(now=None):
+    """The clock odds age and snapshot proof are judged at.
+
+    An explicit now wins. Otherwise the regeneration driver
+    states its board time in GOAT_REGEN_TIME_WAT for every step
+    it runs, and that stated time governs, never the wall clock
+    alone. The gen1217 replay stated 12:17 Nigerian time while
+    the merge ran hours later, so wall clock age stamps made
+    fresh odds read stale and the Arbiter demanded a refresh
+    the board never owed. A live regeneration states the
+    current time, so live behaviour is unchanged. A malformed
+    stated time fails loudly by name, because a silent fall
+    back to the wall clock is the defect itself.
+    """
+    if now is not None:
+        moment = now
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment
+    stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+    if stated:
+        try:
+            moment = datetime.fromisoformat(
+                str(stated).strip().replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "GOAT_REGEN_TIME_WAT is not a valid stated board "
+                "time: %r (%s)" % (stated, exc)) from exc
+        if moment.tzinfo is None:
+            moment = moment.replace(
+                tzinfo=timezone(timedelta(hours=1)))  # WAT
+        return moment
+    return datetime.now(timezone.utc)
+
+
+def snapshot_proof(event, now=None):
+    """Proven snapshot id for an event packet, or None.
+
+    Inputs: the event record and the judging time. Output: the
+    snapshot id string when every proof holds, else None.
+    Proof means the id is non-empty text, the odds block and
+    the event mirror agree on the id and on the captured time
+    when both carry them, the captured and retrieved times
+    both parse, neither sits in the future, and the retrieved
+    time sits inside the one snapshot window around the
+    captured time. A bare string is never proof: stamping any
+    string let a forged or stale label price a board. Failure
+    returns None so callers clear the stamp instead of
+    carrying it.
+    """
+    if not isinstance(event, dict):
+        return None
+    odds = event.get("odds") if isinstance(
+        event.get("odds"), dict) else {}
+    ids = [value for value in (odds.get("snapshot_id"),
+                               event.get("odds_snapshot_id"))
+           if value is not None]
+    if not ids or any(not isinstance(value, str)
+                      or not value.strip() for value in ids):
+        return None
+    if len({value.strip() for value in ids}) != 1:
+        return None
+    captured_values = [
+        value for value in (odds.get("snapshot_captured_at"),
+                            event.get(
+                                "odds_snapshot_captured_at"))
+        if value is not None]
+    if not captured_values:
+        return None
+    captured_times = [parse_ts(value)
+                      for value in captured_values]
+    if any(moment is None for moment in captured_times):
+        return None
+    if len(set(captured_times)) != 1:
+        return None
+    captured = captured_times[0]
+    retrieved = parse_ts(odds.get("retrieved_at"))
+    if retrieved is None:
+        return None
+    moment_now = stated_board_time(now)
+    if captured > moment_now or retrieved > moment_now:
+        return None
+    if abs((retrieved - captured).total_seconds()) > \
+            SNAPSHOT_WINDOW_SECONDS:
+        return None
+    return ids[0].strip()
 
 
 def _pick_record(sp):
@@ -151,9 +246,7 @@ def odds_age_hours(v, now=None, event=None):
         ts = parse_ts(m.group(1)) if m else None
     if ts is None:
         return None
-    now = now or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
+    now = stated_board_time(now)
     return (now - ts).total_seconds() / 3600.0
 
 
@@ -306,6 +399,20 @@ def reconcile(v, story=None, now=None, event=None):
                         "checked_at": odds.get("retrieved_at"),
                         "odds_source": "inventory_exact"}
                     v["odds_retrieved_at"] = odds.get("retrieved_at")
+                    # The inventory price carries its acquisition
+                    # snapshot identity (R32) only with proof:
+                    # captured and retrieved inside one window,
+                    # neither in the future. Stamp verdict and
+                    # check together, or clear both, so an
+                    # unproven string never prices the board and
+                    # the two can never name different snapshots.
+                    _snap = snapshot_proof(event, now=now)
+                    if _snap:
+                        v["odds_snapshot_id"] = _snap
+                        v["odds_check"]["snapshot_id"] = _snap
+                    else:
+                        v.pop("odds_snapshot_id", None)
+                        v["odds_check"].pop("snapshot_id", None)
                     break
             if (v.get("odds_check") or {}).get("odds_source") == \
                     "inventory_exact":

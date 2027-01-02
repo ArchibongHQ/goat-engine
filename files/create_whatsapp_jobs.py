@@ -77,6 +77,7 @@ from datetime import date
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import booking_links
+import delivery_deadline as dd
 import reader_wording
 
 
@@ -1655,6 +1656,9 @@ def main(argv=None):
                    help="create only the self-recording Feeling "
                         "Lucky WhatsApp job and merge its spec "
                         "(board jobs already exist; B20)")
+    p.add_argument("--timeout-seconds", type=float, default=180.0,
+                   help="whole-step deadline; expiry exits 124 "
+                        "named, never a silent hang (default 180)")
     p.add_argument("--verify-only", action="store_true",
                    help="check both jobs exist, create nothing")
     args = p.parse_args(argv)
@@ -1666,25 +1670,33 @@ def main(argv=None):
         return 1
     if args.feeling_lucky_revised and not args.feeling_lucky_only:
         p.error("--feeling-lucky-revised needs --feeling-lucky-only")
-    if args.feeling_lucky_only:
-        if args.corrected or args.revised or args.verify_only:
-            p.error("--feeling-lucky-only cannot combine with "
-                    "--corrected/--revised/--verify-only")
-        return create_feeling_lucky_only(args)
-    if args.verify_only:
-        date_str = args.date or os.path.basename(os.path.normpath(args.run_dir))
-        board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
-        if board_ok and fx_ok:
-            print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
-                  f"for {date_str}")
-            return 0
-        missing = [n for n, ok in (("board", board_ok),
-                                   ("all-fixtures", fx_ok)) if not ok]
-        print(f"create_whatsapp_jobs: WhatsApp job(s) missing for {date_str}: "
-              f"{', '.join(missing)}", file=sys.stderr)
-        return 1
-    return create(args)
+    print("create_whatsapp_jobs: start (deadline %.3gs)" % args.timeout_seconds, flush=True)
+    try:
+        with dd.deadline(args.timeout_seconds,
+                         "whatsapp_jobs"):
+            if args.feeling_lucky_only:
+                if args.corrected or args.revised or args.verify_only:
+                    p.error("--feeling-lucky-only cannot combine with "
+                            "--corrected/--revised/--verify-only")
+                return create_feeling_lucky_only(args)
+            if args.verify_only:
+                date_str = args.date or os.path.basename(os.path.normpath(args.run_dir))
+                board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)
+                if board_ok and fx_ok:
+                    print(f"create_whatsapp_jobs: verified — both WhatsApp jobs exist "
+                          f"for {date_str}")
+                    return 0
+                missing = [n for n, ok in (("board", board_ok),
+                                           ("all-fixtures", fx_ok)) if not ok]
+                print(f"create_whatsapp_jobs: WhatsApp job(s) missing for {date_str}: "
+                      f"{', '.join(missing)}", file=sys.stderr)
+                return 1
+            return create(args)
 
+    except dd.DeliveryTimeout as exc:
+        print("create_whatsapp_jobs: %s; job files already written stay written and a re-run refuses to clobber them, so no duplicate job is created" % exc,
+              file=sys.stderr, flush=True)
+        return 124
 
 if __name__ == "__main__":
     raise SystemExit(main())

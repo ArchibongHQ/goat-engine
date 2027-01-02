@@ -202,7 +202,14 @@ class TestJoinedEventsStreaming(unittest.TestCase):
         rows = load_joined_events(self.run)
         elapsed = time.monotonic() - start
         self.assertEqual([r["eventId"] for r in rows], ["e1"])
-        self.assertLess(elapsed, 2.0)
+        # Bound widened 2.0 to 5.0 seconds on 2 Jan 2027: clean
+        # runs measure 0.70 to 0.86 seconds, but a parallel suite
+        # on the shared box measured 2.309 seconds and failed a
+        # correct reader. Five seconds still catches the
+        # quadratic buffer-copy regression this test guards,
+        # which costs orders of magnitude more on 300k strings,
+        # while leaving headroom for a loaded machine.
+        self.assertLess(elapsed, 5.0)
 
     def test_null_events_falls_back_to_fixtures(self):
         row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}

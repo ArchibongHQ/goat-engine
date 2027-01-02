@@ -710,6 +710,19 @@ def slip_support_composition(slips, final_picks):
     return counts
 
 
+def _signed_at_wat(now_ts):
+    """Signing time in Nigerian time, whole seconds only.
+
+    Input is epoch seconds and may carry a fraction. Output
+    is the claimed probability timestamp shape. The claim
+    validator accepts whole seconds only, so a fractional
+    isoformat stamp made every signed claim read missing.
+    """
+    return datetime.fromtimestamp(
+        now_ts, timezone(timedelta(hours=1))).isoformat(
+            timespec="seconds")
+
+
 def run_live(bundle, checker=None, routes=None):
     """Run one frozen bucket through live Arbiter. Must pick one.
 
@@ -778,7 +791,7 @@ def run_live(bundle, checker=None, routes=None):
             bucket_hash=packet.get("bucket_hash"),
             signing={
                 "board_date": _signed.date().isoformat(),
-                "signed_at_wat": _signed.isoformat(),
+                "signed_at_wat": _signed_at_wat(now_ts),
                 "generation_id": bundle.get("generation_id"),
                 "generation_binding_limit": (
                     None if bundle.get("generation_id")

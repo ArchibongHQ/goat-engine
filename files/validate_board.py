@@ -172,12 +172,12 @@ except ImportError:  # layout without goat_pricing.py alongside
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed
-# eventIds have no Sportradar record. A verdict carrying one is a
-# structural FAIL unless bindable markets were proved at
-# acquisition (20 Dec 2026: priced BET_GENIUS markets on 9 such
-# ids were silently dropped). Proof is the acquisition stamp on
-# the verdict or the event packet, or priced markets on the
-# packet itself, judged by the shared board_presentation probe.
+# eventIds have no Sportradar record. Refusal is unconditional
+# (2 Jan 2027, R11): priced markets on the verdict or the event
+# packet and any bindable stamp are ignored for this class. The
+# one lawful board shape is a named phantom no-bet exclusion
+# carrying no market, no confidence and no slip leg. Anything
+# else carrying the id is a structural FAIL.
 PHANTOM_RE = re.compile(r"^sr:match:11111111")
 try:
     import board_presentation as _bp
@@ -189,9 +189,40 @@ def _is_phantom(event_id):
     return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
 
 
+def _is_named_phantom_no_bet(x, in_slip=False):
+    """True only for the lawful phantom exclusion shape.
+
+    A placeholder row may sit on the verdict board only as a
+    named no-bet: code and reason prefix phantom_11111111, no
+    market or confidence carried, never slip eligible and in
+    no slip. A selection, an unnamed no-bet or a slip leg in
+    this id class fails R11.
+    """
+    if not isinstance(x, dict) or in_slip:
+        return False
+    if not _is_phantom(x.get("eventId")):
+        return False
+    if x.get("verdict") != "NO_BET":
+        return False
+    if x.get("no_bet_reason_code") != "phantom_11111111":
+        return False
+    reason = str(x.get("no_bet_reason") or "").strip().lower()
+    if not reason.startswith("no bet (phantom_11111111):"):
+        return False
+    if x.get("market") is not None or x.get("confidence") is not None:
+        return False
+    if x.get("slip_eligible") is True:
+        return False
+    return True
+
+
 def _placeholder_bindable(verdict, event):
-    return bool(_bp and (_bp.placeholder_markets_bind(verdict)
-                         or _bp.placeholder_markets_bind(event)))
+    """Whether a placeholder verdict may bind. Always False.
+
+    Kept as the one probe callers already use. Priced markets
+    and stamps on the verdict or the event are ignored.
+    """
+    return False
 
 
 def gate_labels_of(v):
@@ -1122,15 +1153,16 @@ def main():
             continue
         tag = f"{x.get('home')} v {x.get('away')} ({x.get('eventId')})"
         in_slip = x.get("eventId") in slip_ids
-        # NE6 fix 8 backstop: a placeholder 11111111 verdict with
-        # no bindable-market proof is a structural FAIL. It must
-        # have been dropped at acquisition as a named exclusion.
-        # With proof it is a real fixture and checks continue.
-        if _is_phantom(x.get("eventId")) and not _placeholder_bindable(
-                x, ev_by_id.get(x.get("eventId"))):
+        # NE6 fix 8 backstop: a placeholder 11111111 verdict is
+        # a structural FAIL unless it stands as the named
+        # phantom no-bet exclusion, priced markets and bindable
+        # stamps notwithstanding. It must never be a selection
+        # or a slip leg.
+        if _is_phantom(x.get("eventId")) and not \
+                _is_named_phantom_no_bet(x, in_slip=in_slip):
             fail(f"R11 {tag}: phantom 11111111 eventId (no Sportradar "
-                 f"record, no bindable markets) - drop at "
-                 f"acquisition as a named exclusion, do not book")
+                 f"record) is not a named phantom_11111111 no-bet "
+                 f"exclusion - never a selection, do not book")
             continue
         try:
             verdict = x.get("verdict")
@@ -1199,8 +1231,11 @@ def main():
                                  f"{x.get('level')!r} with Data "
                                  f"{_data} (D-42 needs non-senior "
                                  f"and Data < 40)")
+                    elif code == "phantom_11111111" and \
+                            _is_phantom(x.get("eventId")):
+                        pass  # named phantom exclusion, R11 shape
                     elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin only)")
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/phantom/D-42 nonsenior-thin only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)
@@ -1606,6 +1641,23 @@ def _check_pricing_ev(x, tag, in_slip, report):
                     report(f"R33 {tag}: DC implied_prob {implied} != "
                            f"margin-removed {fair[key] * 100.0:.2f} "
                            f"from actual DC odds", blocked)
+                # The triple must price the shipped pick. A
+                # cover priced at other odds proves the fair
+                # chance of that price, never of this pick,
+                # even when the implied matches its margin
+                # removed fair exactly. Half a cent is the
+                # odds tolerance a stamped final price is
+                # already judged by.
+                cover_odds = _num(triple.get({
+                    "p_1x": "1X", "p_12": "12",
+                    "p_x2": "X2"}.get(key))) if key else None
+                if key and odds is not None \
+                        and cover_odds is not None and abs(
+                            cover_odds - odds) > 0.005:
+                    report(f"R33 {tag}: DC triple cover odds "
+                           f"{cover_odds} != shipped odds {odds}; "
+                           f"margin-removed proof priced another "
+                           f"price", blocked)
                 priced = priced and key is not None
             except Exception:
                 priced = False
@@ -2107,6 +2159,14 @@ def _check_slip_leg(name, leg, byid, fail):
     # leg may carry, and the Arbiter stamp chosen_engine is
     # the authority. A leg chosen_engine copy that differs
     # fails and cannot select the other engine record.
+    # A printed slip name may carry its leg count, as in
+    # "Oracle only Best 40 (37 legs)". That trailing count is
+    # presentation, never part of the category, so it comes
+    # off before the lookup. The binding itself is unchanged:
+    # a leg from the wrong engine still fails below.
+    _category_name = re.sub(
+        r"\s*\(\d+\s+legs?\)\s*$", "",
+        str(name).strip().lower())
     _best40_category_engines = {
         "oracle_best_40": ("oracle",),
         "oracle only best 40": ("oracle",),
@@ -2118,7 +2178,7 @@ def _check_slip_leg(name, leg, byid, fail):
         "oracle and goat agreement 40": ("agreement",),
         "arbiter_best_40": ("arbiter",),
         "arbiter best 40": ("arbiter",),
-    }.get(str(name).strip().lower())
+    }.get(_category_name)
     best40_engine = None
     best40_record = None
     best40_category_mismatch = False

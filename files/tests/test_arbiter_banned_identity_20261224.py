@@ -314,7 +314,10 @@ class BookingIdentityCarryThrough(unittest.TestCase):
         fixture["final_pick"] = dict(
             fixture["final_pick"], market="Double Chance",
             specifier="", outcome="Draw or Away", odds=1.10,
-            market_id="10", chosen_engine="oracle")
+            market_id="10", chosen_engine="oracle",
+            claimed_probability=None,
+            claimed_probability_status="missing",
+            claimed_probability_reason="test_final_resigned")
         applied = producer.apply_to_verdicts(
             result, [verdict_row()])[0]
         self.assertEqual(applied["market"], "Double Chance")
@@ -334,7 +337,10 @@ class BookingIdentityCarryThrough(unittest.TestCase):
         fixture["final_pick"] = dict(
             fixture["final_pick"], market="Double Chance",
             specifier="", outcome="Draw or Away", odds=1.10,
-            market_id="10", chosen_engine="oracle")
+            market_id="10", chosen_engine="oracle",
+            claimed_probability=None,
+            claimed_probability_status="missing",
+            claimed_probability_reason="test_final_resigned")
         applied = producer.apply_to_verdicts(result, [row])[0]
         self.assertEqual(applied["market_id"], "10")
         self.assertEqual(applied["bookAs"]["market_id"], "10")

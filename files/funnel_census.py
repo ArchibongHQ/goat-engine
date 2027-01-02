@@ -16,12 +16,12 @@ reason recorded elsewhere never waives a funnel alarm here. The
 one lawful escape for a dead defining feed is a suspended
 category that prints the feed failure, which downgrades that
 field alarm to a recorded warning. A three odds empty whose
-structured Tier 1 pool proof shows every qualified leg was
-admitted and no lawful two to five leg combination reaches
-the 3.00 band floor is a named lawful warning, never an
-alarm, because padding or widening the standing Tier 1 fences
-to reach the band would break Peter rules. Reason text alone
-never earns that warning.
+structured Tier 1 pool proof shows the ranked prefix the
+optimizer searched cannot reach the 3.00 band floor, with
+every parity exclusion named, is a named lawful warning,
+never an alarm, because padding or widening the standing
+prefix to reach the band would break Peter rules. Reason
+text alone never earns that warning.
 """
 import math
 import re
@@ -427,22 +427,388 @@ def _qualified(slip):
     return None
 
 
+def _max_two_to_five_product(prices):
+    """Best product over two to five of the given prices.
+
+    With positive prices that maximum is a prefix product of
+    the prices sorted descending, so it recomputes exactly.
+    Fewer than two prices returns None.
+    """
+    if len(prices) < 2:
+        return None
+    running = 1.0
+    maximum = None
+    for index, price in enumerate(sorted(prices, reverse=True)[:5]):
+        running *= price
+        if index >= 1:
+            maximum = running if maximum is None \
+                else max(maximum, running)
+    return maximum
+
+
+def _valid_rank_key(key):
+    """Optimizer rank key shape, recomputed before it is judged.
+
+    Two numbers, a priority class, five identity strings and
+    the negated price. The shape check only rejects malformed
+    keys early; the lawful judgement compares the stamped key
+    with the key recomputed from the carried ranking inputs.
+    """
+    return (
+        isinstance(key, list) and len(key) == 9
+        and all(isinstance(key[i], (int, float))
+                and not isinstance(key[i], bool)
+                and math.isfinite(float(key[i]))
+                for i in (0, 1, 8))
+        and type(key[2]) is int
+        and all(isinstance(key[i], str) for i in range(3, 8)))
+
+
+# The standing configured ranked prefix for both three odds
+# categories (Peter confirmed Option A, 30 Dec 2026). A searched
+# pool proof is lawful only at exactly this prefix size.
+CONFIGURED_SEARCH_POOL = 24
+
+# Standing optimizer ranking configuration for both three odds
+# categories. A searched proof carrying different ranking
+# numbers is not the standing ranking and keeps the alarm.
+_RANKING_AGREEMENT_BONUS_PTS = 2.0
+_RANKING_COMBINED_BONUS_CAP_PTS = 2.0
+_RANKING_PRICE_GAP_MAX_PTS = 25.0
+
+_REJECT_REASONS = frozenset({
+    "no_identity", "thin_data", "gate_blocked", "audit_blocked",
+    "no_odds", "no_probability", "invalid_probability",
+    "price_gap_quarantine", "signed_final_alternative"})
+
+_PROOF_NUMERIC_FIELDS = (
+    "odds", "c_hat", "confidence", "p_model_pct", "p_model",
+    "raw_prob", "p_market_pct", "p_implied", "implied_prob",
+    "tier1_penalty_pts", "home_over15_rate",
+    "away_over15_rate", "team_over15_rate",
+    "recent_goals_per_match", "shadow_score",
+    "btts_implied", "fh_over05_implied")
+_PROOF_TEXT_FIELDS = (
+    "market", "specifier", "outcome", "kickoff_wat", "league",
+    "competition", "country", "country_name", "league_country",
+    "category_name", "level", "audit_verdict")
+_PROOF_BOOL_FIELDS = (
+    "thin_data", "gate_blocked", "audit_blocked", "signed_final")
+
+
+def _proof_number(value):
+    """A carried proof number as a float, None, or invalid.
+
+    Returns (True, float or None) for a lawful carried value
+    and (False, None) for anything else. Strings that look
+    numeric are invalid here: the honest producer stamps real
+    numbers or None.
+    """
+    if value is None:
+        return True, None
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(float(value)):
+        return False, None
+    return True, float(value)
+
+
+def _proof_leg_core(entry):
+    """Validated identity and guard inputs of one proof leg.
+
+    Returns a hashable core tuple for multiset accounting
+    against the admitted record, or None when the entry is
+    malformed. The core covers every field stamped at
+    admission, so a ranking or guard input changed after
+    admission no longer matches the admitted leg it claims
+    to be.
+    """
+    if not isinstance(entry, dict):
+        return None
+    event_id = entry.get("eventId")
+    if not isinstance(event_id, str) or not event_id:
+        return None
+    core = [event_id]
+    for field in _PROOF_TEXT_FIELDS:
+        value = entry.get(field)
+        if value is not None and not isinstance(value, str):
+            return None
+        core.append(value or "")
+    for field in _PROOF_NUMERIC_FIELDS:
+        valid, value = _proof_number(entry.get(field))
+        if not valid:
+            return None
+        if field == "tier1_penalty_pts" and value is not None \
+                and value < 0:
+            return None
+        core.append(value)
+    labels = entry.get("tier1_labels")
+    if not isinstance(labels, list) or any(
+            not isinstance(label, str) for label in labels):
+        return None
+    core.append(tuple(labels))
+    for field in _PROOF_BOOL_FIELDS:
+        if not isinstance(entry.get(field), bool):
+            return None
+        core.append(entry[field])
+    for field in ("slip_eligible", "board_slip_eligible"):
+        value = entry.get(field)
+        if value is not None and not isinstance(value, bool):
+            return None
+        core.append(value)
+    return tuple(core)
+
+
+def _proof_probability(entry, *fields):
+    """First carried probability field, mirroring the guard.
+
+    Returns (value or None, invalid). A carried value outside
+    zero to one hundred percent is invalid and never falls
+    through to an alias field.
+    """
+    for field in fields:
+        value = entry.get(field)
+        if value is not None:
+            valid, number = _proof_number(value)
+            if not valid or not 0.0 < number <= 100.0:
+                return None, True
+            return number, False
+    return None, False
+
+
+def _proof_reject_reason(entry):
+    """Optimizer guard verdict recomputed from carried inputs.
+
+    Mirrors three_odds_optimizer.leg_reject_reason on the
+    proof entry fields. The signed-final alternative verdict
+    is judged by the caller, because it depends on the other
+    admitted legs for the fixture.
+    """
+    if entry.get("thin_data"):
+        return "thin_data"
+    if entry.get("slip_eligible") is False \
+            or entry.get("board_slip_eligible") is False \
+            or entry.get("gate_blocked"):
+        return "gate_blocked"
+    if str(entry.get("audit_verdict") or "").upper() \
+            == "NOT_SUPPORTED" or entry.get("audit_blocked"):
+        return "audit_blocked"
+    valid, odds = _proof_number(entry.get("odds"))
+    if not valid or odds is None or odds <= 1.0:
+        return "no_odds"
+    c_hat, bad = _proof_probability(entry, "c_hat", "confidence")
+    if bad or c_hat is None or not 0 < c_hat < 100:
+        return "no_probability"
+    _p_model, bad = _proof_probability(
+        entry, "p_model_pct", "p_model", "raw_prob")
+    if bad:
+        return "invalid_probability"
+    p_market, bad = _proof_probability(
+        entry, "p_market_pct", "p_implied", "implied_prob")
+    if bad:
+        return "invalid_probability"
+    if p_market is not None \
+            and c_hat - p_market > _RANKING_PRICE_GAP_MAX_PTS:
+        return "price_gap_quarantine"
+    return None
+
+
+def _proof_split_form_bonus(entry):
+    """Split and form ranking bonus recomputed from inputs."""
+    bonus = 0.0
+    for field in ("home_over15_rate", "away_over15_rate",
+                  "team_over15_rate"):
+        valid, rate = _proof_number(entry.get(field))
+        if valid and rate is not None and 0 < rate <= 100.0:
+            rate = rate * 100.0 if rate <= 1 else rate
+            if rate >= 75.0:
+                bonus += 1.0
+            elif rate >= 65.0:
+                bonus += 0.5
+    valid, form = _proof_number(
+        entry.get("recent_goals_per_match"))
+    if valid and form is not None and form >= 3.0:
+        bonus += 1.0
+    elif valid and form is not None and form >= 2.7:
+        bonus += 0.5
+    return min(bonus, 2.0)
+
+
+def _proof_label_penalty(entry):
+    """Label ranking penalty recomputed from carried inputs."""
+    valid, stamped = _proof_number(
+        entry.get("tier1_penalty_pts"))
+    if valid and stamped is not None:
+        return stamped
+    labels = entry.get("tier1_labels") or []
+    penalty = 25.0 * len(labels)
+    if not labels and str(
+            entry.get("audit_verdict") or "").upper() in (
+            "WEAKLY_SUPPORTED", "UNVERIFIABLE"):
+        penalty += 25.0
+    return penalty
+
+
+def _proof_shadow_score(entry):
+    """Enhanced shadow score recomputed from carried inputs.
+
+    Mirrors three_odds_enhanced.shadow_score: a market and
+    model blend, soft boosts for the two implied rates, and
+    demotion when the model runs more than five points above
+    the market. Returns None when the blend cannot be
+    computed from the carried fields.
+    """
+    valid_pm, p_market = _proof_number(entry.get("p_market_pct"))
+    valid_ch, c_hat = _proof_number(entry.get("c_hat"))
+    if not valid_pm or not valid_ch or p_market is None \
+            or c_hat is None or not 0 < p_market <= 100 \
+            or not 0 < c_hat < 100:
+        return None
+    blend = 0.65 * p_market + 0.35 * c_hat
+    boost = 0.0
+    for field, floor in (("btts_implied", 50.0),
+                         ("fh_over05_implied", 65.0)):
+        valid, implied = _proof_number(entry.get(field))
+        if not valid or (implied is not None
+                         and not 0.0 <= implied <= 100.0):
+            return False
+        if (implied or 0.0) >= floor:
+            boost += 2.0
+    valid_pm_model, p_model = _proof_number(
+        entry.get("p_model_pct"))
+    if not valid_pm_model:
+        return False
+    excess = (p_model - p_market) if p_model is not None else 0.0
+    demoted = excess > 5.0
+    score = blend + boost - (excess - 5.0 if demoted else 0.0)
+    return round(score, 2)
+
+
+def _proof_rank_key(entry, category):
+    """Ranking key recomputed from carried inputs, or None.
+
+    Mirrors the optimizer ranking exactly: objective and
+    score descending, then priority class, kickoff, identity,
+    market, outcome, specifier and price descending. The
+    objective is the estimated chance for three odds and the
+    recomputed shadow score for three odds enhanced, falling
+    back to the estimated chance when no shadow score can be
+    computed. An entry whose carried shadow score disagrees
+    with the recomputed one returns None.
+    """
+    c_hat, bad = _proof_probability(entry, "c_hat", "confidence")
+    if bad or c_hat is None:
+        return None
+    p_market, bad = _proof_probability(
+        entry, "p_market_pct", "p_implied", "implied_prob")
+    if bad:
+        return None
+    valid, odds = _proof_number(entry.get("odds"))
+    if not valid or odds is None:
+        return None
+    valid, bonus_pts = _proof_number(entry.get("bonus_pts"))
+    priority = entry.get("priority_class")
+    if not valid or bonus_pts is None \
+            or type(priority) is not int:
+        return None
+    # The external bonus and priority class are recomputed
+    # from the carried league identity, never trusted as
+    # stamped: an invented named-tier bonus on a neutral
+    # league, or a demoted priority class on a named league,
+    # keeps the alarm. Without the league reader beside the
+    # census the ranking cannot be recomputed, so the proof
+    # is not lawful here.
+    try:
+        import goals_rich
+    except Exception:  # noqa: BLE001 fail closed on proof
+        return None
+    probe = {
+        "league": entry.get("league"),
+        "competition": entry.get("competition"),
+        "country": entry.get("country"),
+        "country_name": entry.get("country_name"),
+        "league_country": entry.get("league_country"),
+        "level": entry.get("level"),
+        "category": {"name": entry.get("category_name")},
+    }
+    try:
+        expected_bonus = goals_rich.bonus("three_odds", probe)
+        expected_priority = goals_rich.priority(probe)[0]
+    except Exception:  # noqa: BLE001 fail closed on proof
+        return None
+    if bonus_pts != expected_bonus \
+            or priority != expected_priority:
+        return None
+    if category == "three_odds_enhanced":
+        expected_shadow = _proof_shadow_score(entry)
+        if expected_shadow is False:
+            return None
+        valid, shadow = _proof_number(entry.get("shadow_score"))
+        if not valid:
+            return None
+        if expected_shadow is None:
+            if shadow is not None:
+                return None
+            objective = c_hat
+        else:
+            if shadow is None \
+                    or abs(shadow - expected_shadow) > 1e-9:
+                return None
+            objective = min(100.0, max(0.01, shadow))
+    else:
+        objective = c_hat
+    rank_bonus = _proof_split_form_bonus(entry)
+    if entry.get("agreement") is True:
+        rank_bonus += _RANKING_AGREEMENT_BONUS_PTS
+    rank_bonus = min(rank_bonus, _RANKING_COMBINED_BONUS_CAP_PTS)
+    score = c_hat + rank_bonus - _proof_label_penalty(entry)
+    score += bonus_pts
+    if p_market is not None:
+        excess = c_hat - p_market
+        if excess > 5.0:
+            score -= excess - 5.0
+    return [-objective, -score, priority,
+            str(entry.get("kickoff_wat") or ""),
+            str(entry.get("eventId") or ""),
+            str(entry.get("market") or ""),
+            str(entry.get("outcome") or ""),
+            str(entry.get("specifier") or ""),
+            -odds]
+
+
 def _lawful_band_unreachable(slip, category, reason):
     """Structured proof for a lawful three odds band empty.
 
     Returns the warning message when the slip builder proof
     shows the empty is mathematically lawful, else None and
     the oracle alarm stands. Every field is required and
-    cross-checked: the census recomputes the maximum
-    reachable combined odds from the admitted leg odds the
-    builder stamped, so neither reason text nor a stamped
-    maximum is trusted on its own. A qualified leg fenced
-    after qualification (admitted below qualified, or any
-    exclusion recorded) keeps the alarm, which preserves the
-    24 Dec 2026 defect detection. Calibrated pool exclusions
-    are the standing Tier 1 gates applied before
-    qualification; they are printed in the proof for audit
-    and never widened here.
+    cross-checked, so neither reason text nor a stamped
+    maximum is trusted on its own.
+
+    Two proof shapes are lawful. The searched pool shape
+    (2 Jan 2027) judges the ranked prefix the optimizer
+    actually searched: the prefix must match the configured
+    24, the recomputed best two to five leg product inside
+    the searched prices must sit below 3.00, and every
+    parity exclusion after qualification must be named, with
+    qualified exactly admitted plus excluded. Every admitted
+    leg is accounted by identity as searched, beyond the
+    prefix, or rejected by the optimizer guard with a named
+    reason, and the census recomputes the guard verdict and
+    the ranking from the carried inputs, so an invented rank
+    key, a swapped searched leg, or an admitted leg missing
+    from the account keeps the alarm. Legs beyond
+    the prefix reaching the band do not make the empty a
+    defect, because the standing prefix is never widened
+    here. The older whole pool shape stays lawful when every
+    qualified leg was admitted with no exclusion and even the
+    full admitted maximum is below 3.00, which also bounds
+    any searched subset. Missing or inconsistent proof, a
+    reachable searched pool, a prefix that does not match
+    the configuration, or an unnamed exclusion keeps the
+    alarm. Calibrated pool exclusions are the standing
+    Tier 1 gates applied before qualification; they ride in
+    the proof for audit and are never widened here.
     """
     if category not in ("three_odds", "three_odds_enhanced"):
         return None
@@ -465,9 +831,7 @@ def _lawful_band_unreachable(slip, category, reason):
     if slip_qualified is not None \
             and slip_qualified != qualified:
         return None
-    if admitted < 2 or admitted != qualified or excluded != 0:
-        return None
-    if proof.get("exclusion_reasons") != {}:
+    if admitted < 2:
         return None
     calibrated = proof.get("calibrated_pool_exclusions")
     if not isinstance(calibrated, dict) or any(
@@ -488,23 +852,27 @@ def _lawful_band_unreachable(slip, category, reason):
         return None
     prices = []
     for price in odds:
-        if isinstance(price, bool) \
-                or not isinstance(price, (int, float)) \
-                or not math.isfinite(float(price)) \
-                or float(price) <= 1.0:
+        valid, number = _proof_number(price)
+        if not valid:
             return None
-        prices.append(float(price))
-    # The maximum product over lawful two to five leg
-    # combinations of positive prices is a prefix product of
-    # the prices sorted descending, so recompute it exactly
-    # instead of trusting the stamped figure.
-    running = 1.0
-    maximum = None
-    for index, price in enumerate(sorted(prices, reverse=True)[:5]):
-        running *= price
-        if index >= 1:
-            maximum = running if maximum is None \
-                else max(maximum, running)
+        prices.append(number)
+
+    if "searched_pool_proof" in proof:
+        # A rejected admitted leg may carry no usable price;
+        # the searched account judges each admitted leg, so a
+        # missing price is lawful only on a leg the guard
+        # rejected for that reason.
+        return _lawful_searched_pool(
+            proof, category, qualified, admitted, excluded,
+            prices)
+    if any(price is None or price <= 1.0 for price in prices):
+        return None
+
+    if admitted != qualified or excluded != 0:
+        return None
+    if proof.get("exclusion_reasons") != {}:
+        return None
+    maximum = _max_two_to_five_product(prices)
     stamped = proof.get("max_reachable_combined_odds")
     if isinstance(stamped, bool) \
             or not isinstance(stamped, (int, float)) \
@@ -530,6 +898,236 @@ def _lawful_band_unreachable(slip, category, reason):
         "standing Tier 1 fences; no slip, no code, never "
         "padded" % (category, qualified, admitted, excluded,
                     printed))
+
+
+def _lawful_searched_pool(proof, category, qualified, admitted,
+                          excluded, admitted_prices):
+    """Lawful warning from the optimizer searched pool proof.
+
+    Any missing, inconsistent or reachable field returns None
+    and the oracle alarm stands.
+    """
+    searched = proof.get("searched_pool_proof")
+    if not isinstance(searched, dict):
+        return None
+    if proof.get("configured_search_pool") \
+            != CONFIGURED_SEARCH_POOL:
+        return None
+    if qualified != admitted + excluded:
+        return None
+    reasons = proof.get("exclusion_reasons")
+    if not isinstance(reasons, dict):
+        return None
+    if excluded == 0:
+        if reasons != {}:
+            return None
+    elif not reasons or any(
+            not isinstance(name, str) or not name.strip()
+            or type(amount) is not int or amount <= 0
+            for name, amount in reasons.items()) \
+            or sum(reasons.values()) < excluded:
+        # An unnamed parity exclusion is never lawful: every
+        # excluded leg must carry at least one named reason.
+        return None
+    for field in ("search_pool", "clean_count", "searched_count",
+                  "excluded_beyond_prefix_count",
+                  "rejected_count"):
+        if type(searched.get(field)) is not int \
+                or searched[field] < 0:
+            return None
+    if searched["search_pool"] != CONFIGURED_SEARCH_POOL:
+        return None
+    clean = searched["clean_count"]
+    searched_count = searched["searched_count"]
+    beyond = searched["excluded_beyond_prefix_count"]
+    rejected_count = searched["rejected_count"]
+    if searched_count < 2 \
+            or searched_count != min(
+                CONFIGURED_SEARCH_POOL, clean) \
+            or beyond != clean - searched_count \
+            or clean + rejected_count != admitted:
+        # Every admitted leg is clean or rejected. A clean
+        # count below the admitted count with the difference
+        # accounted nowhere is exactly the hiding shape this
+        # proof exists to refuse.
+        return None
+    ranking = searched.get("ranking")
+    if not isinstance(ranking, dict):
+        return None
+    expected_objective = (
+        "shadow_score" if category == "three_odds_enhanced"
+        else None)
+    if ranking.get("objective_key") != expected_objective:
+        return None
+    for field, expected in (
+            ("agreement_bonus_pts",
+             _RANKING_AGREEMENT_BONUS_PTS),
+            ("combined_rank_bonus_cap_pts",
+             _RANKING_COMBINED_BONUS_CAP_PTS),
+            ("price_gap_max_pts",
+             _RANKING_PRICE_GAP_MAX_PTS)):
+        valid, value = _proof_number(ranking.get(field))
+        if not valid or value != expected:
+            return None
+    agreement_ids = proof.get("agreement_event_ids")
+    if not isinstance(agreement_ids, list) or any(
+            not isinstance(event_id, str) or not event_id
+            for event_id in agreement_ids):
+        return None
+    agreement_set = set(agreement_ids)
+    admitted_legs = proof.get("admitted_legs")
+    searched_legs = searched.get("searched_legs")
+    beyond_legs = searched.get("beyond_prefix_legs")
+    rejected_legs = searched.get("rejected_legs")
+    if not isinstance(admitted_legs, list) \
+            or len(admitted_legs) != admitted \
+            or not isinstance(searched_legs, list) \
+            or len(searched_legs) != searched_count \
+            or not isinstance(beyond_legs, list) \
+            or len(beyond_legs) != beyond \
+            or not isinstance(rejected_legs, list) \
+            or len(rejected_legs) != rejected_count:
+        return None
+    admitted_cores = []
+    for entry, price in zip(admitted_legs, admitted_prices):
+        core = _proof_leg_core(entry)
+        if core is None:
+            return None
+        valid, entry_price = _proof_number(entry.get("odds"))
+        if not valid or entry_price != price:
+            return None
+        admitted_cores.append(core)
+    partition = searched_legs + beyond_legs + rejected_legs
+    partition_cores = [_proof_leg_core(entry)
+                       for entry in partition]
+    if any(core is None for core in partition_cores):
+        return None
+    # Multiset accounting against the admitted record stamped
+    # before the optimizer ran: each admitted leg appears
+    # exactly once as searched, beyond the prefix, or
+    # rejected, with the same identity and inputs. A missing,
+    # duplicated, unknown or altered leg breaks the account.
+    remaining = {}
+    for core in admitted_cores:
+        remaining[core] = remaining.get(core, 0) + 1
+    for core in partition_cores:
+        if remaining.get(core, 0) <= 0:
+            return None
+        remaining[core] -= 1
+    if any(remaining.values()):
+        return None
+    signed_fixtures = {
+        entry["eventId"] for entry in partition
+        if entry.get("signed_final") is True}
+    for entry in partition:
+        if not isinstance(entry.get("agreement"), bool) \
+                or entry["agreement"] != (
+                    entry["eventId"] in agreement_set):
+            return None
+    clean_legs = searched_legs + beyond_legs
+    clean_keys = []
+    for entry in clean_legs:
+        if entry.get("reject_reason") is not None:
+            return None
+        if _proof_reject_reason(entry) is not None:
+            return None
+        if entry["eventId"] in signed_fixtures \
+                and entry.get("signed_final") is not True:
+            return None
+        key = _proof_rank_key(entry, category)
+        if key is None:
+            return None
+        clean_keys.append(key)
+    # The searched legs must be exactly the first legs of the
+    # ranking recomputed from the carried inputs, in order.
+    ranked_order = sorted(
+        range(len(clean_legs)),
+        key=lambda index: clean_keys[index])
+    if ranked_order != list(range(len(clean_legs))):
+        return None
+    rejected_reasons = {}
+    for entry in rejected_legs:
+        reason = entry.get("reject_reason")
+        if reason not in _REJECT_REASONS \
+                or entry.get("bonus_pts") is not None \
+                or entry.get("priority_class") is not None:
+            return None
+        guard_reason = _proof_reject_reason(entry)
+        if guard_reason is not None:
+            if reason != guard_reason:
+                return None
+        elif reason != "signed_final_alternative" \
+                or entry["eventId"] not in signed_fixtures \
+                or entry.get("signed_final") is True:
+            return None
+        rejected_reasons[reason] = \
+            rejected_reasons.get(reason, 0) + 1
+    searched_odds = searched.get("searched_leg_odds")
+    if not isinstance(searched_odds, list) \
+            or len(searched_odds) != searched_count:
+        return None
+    searched_prices = []
+    for price, entry in zip(searched_odds, searched_legs):
+        valid, number = _proof_number(price)
+        valid_entry, entry_price = _proof_number(
+            entry.get("odds"))
+        if not valid or not valid_entry or number is None \
+                or number <= 1.0 or number != entry_price:
+            return None
+        searched_prices.append(number)
+    maximum = _max_two_to_five_product(searched_prices)
+    stamped = searched.get("searched_max_product")
+    if isinstance(stamped, bool) \
+            or not isinstance(stamped, (int, float)) \
+            or not math.isfinite(float(stamped)):
+        return None
+    stamped = float(stamped)
+    if maximum is None or maximum >= 3.0 or stamped >= 3.0 \
+            or abs(stamped - maximum) > 0.0001:
+        return None
+    if searched.get("no_excluded_outranked_prefix_tail") \
+            is not True:
+        return None
+    tail_key = searched.get("prefix_tail_rank_key")
+    if not _valid_rank_key(tail_key) \
+            or tail_key != clean_keys[searched_count - 1]:
+        # The stamped tail key must be the recomputed key of
+        # the last searched leg, never an invented key that
+        # merely sits below the best excluded key.
+        return None
+    best_excluded_key = searched.get("best_excluded_rank_key")
+    if beyond == 0:
+        if best_excluded_key is not None:
+            return None
+    elif not _valid_rank_key(best_excluded_key) \
+            or best_excluded_key != clean_keys[searched_count] \
+            or best_excluded_key < tail_key:
+        return None
+    printed = ("%.4f" % stamped).rstrip("0").rstrip(".")
+    named = ", ".join(
+        "%s=%d" % (name, reasons[name])
+        for name in sorted(reasons)) or "none"
+    rejected_named = ", ".join(
+        "%s=%d" % (name, rejected_reasons[name])
+        for name in sorted(rejected_reasons)) or "none"
+    return (
+        "%s ships empty and is unavailable today: lawful band "
+        "unreachable with %d qualified leg(s), %d admitted, "
+        "%d excluded after qualification with named parity "
+        "reasons (%s); every admitted leg is accounted as "
+        "%d searched, %d beyond the ranked prefix and %d "
+        "rejected by the optimizer guard with named reasons "
+        "(%s); the optimizer searched its configured ranked "
+        "prefix of %d from %d clean leg(s), no clean leg "
+        "beyond the prefix outranked the prefix tail, and "
+        "the maximum searched combined odds %s is below the "
+        "3.00 band floor, so no lawful two to five leg "
+        "combination inside the searched prefix reaches the "
+        "band without padding or widening the standing "
+        "prefix; no slip, no code, never padded"
+        % (category, qualified, admitted, excluded, named,
+           searched_count, beyond, rejected_count,
+           rejected_named, searched_count, clean, printed))
 
 
 def _oracle_families(board, cards):
@@ -829,9 +1427,9 @@ def build_funnel_census(board):
         # unreachable with a fenced qualified leg was the
         # 24 Dec 2026 defect. The one exception is a three
         # odds empty whose structured Tier 1 pool proof shows
-        # every qualified leg was admitted and the maximum
-        # reachable combined odds is below the 3.00 band
-        # floor, as on 25 Dec 2026: that empty is
+        # the searched ranked prefix cannot reach the 3.00
+        # band floor and every parity exclusion is named, as
+        # on 25 Dec 2026 and 2 Jan 2027: that empty is
         # mathematically lawful, so it records a named
         # warning and the board prints the category
         # unavailable with no code. Missing or inconsistent

@@ -768,6 +768,41 @@ def _strip_pick(v):
     v["verdict"] = "NO_BET"
 
 
+def _is_phantom(v):
+    return str((v or {}).get("eventId") or "").startswith(
+        "sr:match:11111111")
+
+
+def _convert_phantom(v):
+    """Named phantom exclusion, never a selection.
+
+    The one conversion lives in goat_merge. The fallback keeps
+    a staged board_gate beside an older goat_merge refusing
+    the same way instead of assigning a market to a fixture
+    with no Sportradar record.
+    """
+    if not _is_phantom(v):
+        return False
+    try:
+        import goat_merge as _gm
+        return bool(_gm.convert_phantom_to_no_bet(v))
+    except Exception:
+        pass
+    _strip_pick(v)
+    v["placeholder_id"] = True
+    v["placeholder_markets_bind"] = False
+    v["no_bet"] = True
+    v["no_bet_reason_code"] = "phantom_11111111"
+    v["no_bet_bucket"] = "phantom_11111111"
+    v["no_bet_reason"] = (
+        "No bet (phantom_11111111): placeholder 11111111 "
+        "eventId with no Sportradar record; excluded from "
+        "analysis, never booked.")
+    v["slip_eligible"] = False
+    v["slip_ineligible_reason"] = "phantom_11111111"
+    return True
+
+
 def reconcile_reasons(v):
     """Family reason text must name the shipped pick; no stale text."""
     # C-plus (14 Dec 2026): odds_check_gate is not a permitted
@@ -1316,7 +1351,11 @@ def _kickoff_passed(v, now=None):
 def _no_market_or_data(v, cand_record=None):
     """F-348 exceptions: only no markets / no data / kicked / SRL
     may remain NO_BET. Thin data is data (labelled, slip-ineligible);
-    no data means no published score and no story score at all."""
+    no data means no published score and no story score at all.
+    A phantom placeholder id is the same class: priced markets
+    never resurrect a fixture with no Sportradar record."""
+    if _is_phantom(v):
+        return "phantom_11111111"
     if _is_srl(v):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
@@ -1401,6 +1440,10 @@ def _cplus_no_bet_code(v, cand_record, gate_code):
     (markets + data present: the fixture must carry a labelled
     selection, so an invalid code stays loud for the validator
     instead of being papered over with a false exception)."""
+    if _is_phantom(v):
+        # Only a placeholder id earns this code, and it always
+        # earns it: no other exception label may paper over it.
+        return "phantom_11111111"
     if gate_code in ("kicked_off", "buffer"):
         # Two clocks: the named regeneration cutoff excludes,
         # the wall clock labels. A future kickoff inside the
@@ -2117,8 +2160,13 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             # acq-identity FAILed blocking once the early checklist
             # paired the right events file (19 Dec 2026).
             v["level"] = _lvl
+        # Phantom first, and again after reconcile: story
+        # propagation can re-add a story pick to the row, and
+        # no priced candidate may resurrect it below.
+        _convert_phantom(v)
         if data_honesty is not None:
             data_honesty.reconcile(v, event=event)
+        _convert_phantom(v)
         eq, pair = equal_lambda(v, cand_record)
         if eq:
             v["data_void_equal_lambda"] = True

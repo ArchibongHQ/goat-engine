@@ -1904,7 +1904,14 @@ def _bind_exact_signed_odds(leg, verdict):
             if verdict.get(field) is not None:
                 leg[field] = copy.deepcopy(verdict[field])
         leg["odds"] = odds
-    claim = verdict.get("c_hat")
+    # Signed claimed probability first: the verdict c_hat
+    # mirror can carry the other engine number on a same
+    # leg same odds final, gen1217 replay3 agreement Best
+    # 40. One claim binds the leg.
+    claim = _parity.claimed_pct(verdict) \
+        if _parity is not None else None
+    if claim is None:
+        claim = verdict.get("c_hat")
     if isinstance(claim, bool) or not isinstance(
             claim, (int, float)):
         claim = verdict.get("confidence")
@@ -1987,6 +1994,317 @@ _EXACT_CARD_PROBABILITY_FIELDS = (
     "p_push_pct", "p_lose_pct")
 
 
+def _probability_incoherence(row):
+    """Internal probability mismatches on one card or leg.
+
+    Missing fields are unproven, not incoherent, and other
+    proof gates judge them. A mismatch here means fields on
+    the same row price different probabilities, so copying
+    the row over another row would ship two truths.
+    """
+    if not isinstance(row, dict):
+        return ["probability_row_not_a_record"]
+    reasons = []
+    confidence_fields = [
+        _num(row.get(field)) for field in (
+            "confidence", "c_hat", "confidence_calibrated")]
+    present = [value for value in confidence_fields
+               if value is not None]
+    if any(value <= 0 or value > 100 for value in present):
+        reasons.append("probability_out_of_range")
+    if len(present) > 1 and max(present) - min(present) > 1.0:
+        reasons.append("confidence_field_mismatch")
+    c_hat = _num(row.get("c_hat"))
+    if c_hat is not None and c_hat <= 0:
+        reasons.append("c_hat_zero_shipped")
+    odds = _num(row.get("odds"))
+    push_pct = _parity._push_pct(row) if _parity is not None else (
+        _num(row.get("p_push_pct")) or 0.0)
+    ev = _num(row.get("ev_value"))
+    if ev is not None and c_hat is not None and odds:
+        if row.get("push_split_known") is False or abs(
+                ev - (c_hat * odds + push_pct - 100.0)) > 0.2:
+            reasons.append("ev_basis_mismatch")
+    implied = _num(row.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied = implied * 100.0
+    raw = _num(row.get("raw_prob"))
+    raw_edge = _num(row.get("raw_edge"))
+    if None not in (raw, implied, raw_edge) and abs(
+            raw_edge - (raw - implied)) > 0.2:
+        reasons.append("raw_edge_mismatch")
+    value_edge = _num(row.get("value_edge"))
+    if None not in (c_hat, implied, value_edge) and abs(
+            value_edge
+            - (c_hat + 0.5 * push_pct - implied)) > 0.2:
+        reasons.append("value_edge_mismatch")
+    lb_ev = _num(row.get("lb_ev"))
+    if lb_ev is None:
+        lb_ev = _num(row.get("lower_bound_ev"))
+    lb_chance = _num(row.get("lb_chance"))
+    if None not in (lb_ev, lb_chance, odds):
+        push_fraction = push_pct / 100.0 \
+            if row.get("lb_basis") == "push_included_v2" else 0.0
+        if abs(lb_ev - (lb_chance * odds
+                        + push_fraction - 1.0)) > 0.0011:
+            reasons.append("lb_ev_identity_mismatch")
+    p_win_pct = _num(row.get("p_win_pct"))
+    if None not in (p_win_pct, c_hat) \
+            and abs(p_win_pct - c_hat) > 1.0:
+        reasons.append("p_win_pct_mismatch")
+    split = [_num(row.get(field)) for field in (
+        "p_win_pct", "p_push_pct", "p_lose_pct")]
+    if all(value is not None for value in split) \
+            and abs(sum(split) - 100.0) > 0.6:
+        reasons.append("probability_split_mismatch")
+    return reasons
+
+
+def _recompute_odds_derived_claims(row, odds, force=False):
+    """Reprice the odds-derived claims on one row in place.
+
+    Inputs are the row, whose probability fields already
+    carry the basis to price, and the odds to price at.
+    Expected value, raw and value edges, the claimed edge
+    mirrors and the lower-bound fields move together from
+    that one basis. Fields the row does not carry stay
+    absent unless force is set, so a missing claim is still
+    judged by its own proof gate. A suppressed claim stays
+    suppressed. Returns False when no chance or no lawful
+    odds can price the row, and the caller faults by name.
+    """
+    chance = _num(row.get("c_hat"))
+    if chance is None:
+        chance = _num(row.get("confidence"))
+    if chance is None or not 0.0 < chance <= 100.0 \
+            or odds is None or odds <= 1.0:
+        return False
+    raw = _num(row.get("raw_prob"))
+    if raw is None:
+        raw = chance
+    implied = _num(row.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied = implied * 100.0
+    if implied is None or implied <= 0.0:
+        implied = 100.0 / odds
+        if force or row.get("implied_prob") is not None:
+            row["implied_prob"] = round(implied, 4)
+    # The percent push spelling is the one the probability
+    # subset binds, so the fraction spellings move with it
+    # before any claim reads the push chance.
+    push_pct_field = _num(row.get("p_push_pct"))
+    if push_pct_field is not None:
+        row["p_push"] = round(push_pct_field / 100.0, 6)
+        if row.get("p_draw") is not None:
+            row["p_draw"] = row["p_push"]
+    push_pct = _parity._push_pct(row) if _parity is not None \
+        else (push_pct_field or 0.0)
+    if row.get("p_model_pct") is not None:
+        row["p_model_pct"] = chance
+
+    def put(field, value):
+        if force or row.get(field) is not None:
+            row[field] = value
+
+    if row.get("edge_suppressed") \
+            or row.get("push_split_known") is False:
+        for field in ("ev_value", "raw_edge", "value_edge",
+                      "claimed_raw_edge_pts", "edge_live_pts",
+                      "ev_printed_pts", "lb_ev",
+                      "lower_bound_ev"):
+            put(field, None)
+        put("negative_ev", None)
+        return True
+    ev = round(chance * odds + push_pct - 100.0, 4)
+    raw_edge = round(raw - implied, 4)
+    put("ev_value", ev)
+    put("ev_printed_pts", round(ev, 1))
+    put("negative_ev", bool(ev < 0.0))
+    put("raw_edge", raw_edge)
+    put("claimed_raw_edge_pts", raw_edge)
+    put("edge_live_pts", raw_edge)
+    put("value_edge", round(
+        chance + 0.5 * push_pct - implied, 4))
+    if _parity is not None and (force or any(
+            row.get(field) is not None for field in (
+                "lb_chance", "lb_ev", "lower_bound_ev",
+                "lb_basis", "lb_sd", "lb_shrink_weight",
+                "lb_rank_score"))):
+        scored = _parity.compute_lb(row, odds=odds)
+        if scored:
+            for field, value in scored.items():
+                put(field, value)
+            put("lower_bound_ev", scored.get("lb_ev"))
+            put("live_rank_score", scored.get("lb_rank_score"))
+    if _parity is not None:
+        put("below_clean_floor",
+            bool(_parity.below_clean_floor(row)))
+        put("clean_floor_penalty_pts",
+            _parity.clean_floor_penalty_pts(row))
+    return True
+
+
+def _signed_final_repair_provenance(leg, final):
+    """Provenance for restamping an incoherent card.
+
+    Returns the signed probability in percent, the signed
+    odds, and the reasons the repair cannot proceed. The
+    signed final record must carry a lawful probability
+    and odds, the leg must already stand at the signed
+    odds, and the leg must carry a repair stamp bound to
+    that same signed record. A coherent leg with no such
+    stamp proves nothing about where its probability came
+    from, so it can never rewrite the card.
+    """
+    reasons = []
+    if not isinstance(final, dict) or not final:
+        return None, None, ["signed_final_record_missing"]
+    probability = _num(final.get("probability"))
+    if probability is None or not 0.0 < probability < 1.0:
+        reasons.append("signed_probability_missing")
+        probability_pct = None
+    else:
+        probability_pct = round(probability * 100.0, 4)
+    odds = _odds_number(final.get("odds"))
+    if odds is None:
+        reasons.append("signed_odds_missing")
+    elif _odds_number(leg.get("odds")) != odds:
+        reasons.append("signed_odds_mismatch")
+    stamped = False
+    exact_stamp = leg.get("exact_final_probability_restamped")
+    if isinstance(exact_stamp, dict) \
+            and exact_stamp.get("source") == \
+            "arbiter_final_record" \
+            and probability_pct is not None:
+        stamped_pct = _num(exact_stamp.get("probability_pct"))
+        stamped = stamped_pct is not None and abs(
+            stamped_pct - probability_pct) <= 0.1
+    odds_stamp = leg.get("signed_final_odds_restamped")
+    if not stamped and isinstance(odds_stamp, dict) \
+            and odds_stamp.get("source") == \
+            "arbiter_signed_final" and odds is not None \
+            and probability is not None:
+        stamped_probability = _num(odds_stamp.get("probability"))
+        stamped = (
+            _odds_number(odds_stamp.get("odds")) == odds
+            and stamped_probability is not None
+            and abs(stamped_probability - probability) <= 0.001)
+    if not stamped and probability_pct is not None:
+        # Hybrid category leg, gen1217 steady_5: the leg was
+        # built from the verdict row, not exact_final_leg, so
+        # it carries no repair stamp. Its confidence already
+        # equals the signed probability while c_hat still
+        # describes the other basis. That split is itself
+        # provenance bound to the signed record, and the
+        # restamp reads only the signed record, never the
+        # leg fields. A coherent invented leg fails this
+        # check because its confidence differs from signed.
+        leg_confidence = _num(leg.get("confidence"))
+        hybrid = leg_confidence is not None and abs(
+            leg_confidence - probability_pct) <= 0.1 and any(
+            _num(leg.get(key)) is not None and abs(
+                _num(leg.get(key)) - probability_pct) > 1.0
+            for key in ("c_hat", "confidence_calibrated"))
+        stamped = bool(hybrid and _probability_incoherence(leg))
+    if not stamped:
+        reasons.append("repair_provenance_missing")
+    return probability_pct, odds, reasons
+
+
+def _restamp_from_signed_final(verdict, leg, final,
+                               probability_pct, odds,
+                               card_incoherence):
+    """Restamp card and leg from the signed final record.
+
+    The leg fields are never echoed. The repaired basis is
+    rebuilt from the signed probability and signed odds,
+    with coherence recomputed on a copy first. Only a
+    coherent repaired basis binds back to the card and the
+    leg, so a fault here leaves both rows untouched. The
+    signed market, specifier and outcome never change.
+    """
+    if _parity is not None:
+        # Deep copy first: exact final restamping can touch
+        # nested records, and a fault here must leave the
+        # verdict exactly as it arrived.
+        repaired = _parity.exact_final_leg(
+            copy.deepcopy(verdict))
+    else:
+        repaired = copy.deepcopy(verdict)
+    row_odds = _odds_number(verdict.get("odds"))
+    implied = _num(repaired.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied = implied * 100.0
+    restamped = bool(
+        repaired.get("exact_final_probability_restamped")
+        or repaired.get("signed_final_odds_restamped"))
+    if not restamped and row_odds is not None \
+            and row_odds != odds and implied is not None:
+        # The copy still prices the row line. Scale its
+        # implied chance to the signed odds, preserving the
+        # margin share, or fall back to the plain implied
+        # chance when the row claim sits outside its band.
+        if 0.5 * (100.0 / row_odds) <= implied \
+                <= 1.02 * (100.0 / row_odds):
+            implied = implied * row_odds / odds
+        else:
+            implied = 100.0 / odds
+    if implied is None or implied <= 0.0:
+        implied = 100.0 / odds
+    repaired["odds"] = odds
+    repaired["implied_prob"] = round(min(99.9, implied), 4)
+    for field in ("raw_prob", "confidence", "c_hat",
+                  "confidence_calibrated", "p_win_pct"):
+        repaired[field] = probability_pct
+    if repaired.get("p_model_pct") is not None:
+        repaired["p_model_pct"] = probability_pct
+    push_pct = _num(repaired.get("p_push_pct"))
+    if push_pct is None:
+        push_pct = _num(final.get("p_push_pct"))
+    if push_pct is None and _num(final.get("p_push")) is not None:
+        push_pct = _num(final.get("p_push")) * 100.0
+    if push_pct is None:
+        push_pct = _num(verdict.get("p_push_pct")) or 0.0
+    repaired["p_push_pct"] = round(push_pct, 4)
+    repaired["p_lose_pct"] = round(
+        100.0 - probability_pct - push_pct, 4)
+    if not _recompute_odds_derived_claims(
+            repaired, odds, force=True):
+        return ["signed_final_unpriceable"]
+    repaired["below_clean_floor"] = bool(
+        _parity.below_clean_floor(repaired)) \
+        if _parity is not None else repaired.get(
+            "below_clean_floor")
+    if _parity is not None:
+        repaired["clean_floor_penalty_pts"] = \
+            _parity.clean_floor_penalty_pts(repaired)
+    incoherence = _probability_incoherence(repaired)
+    if incoherence:
+        return incoherence
+    for field in _EXACT_CARD_PROBABILITY_FIELDS + (
+            "lower_bound_ev", "p_push", "below_clean_floor",
+            "clean_floor_penalty_pts", "ev_printed_pts",
+            "negative_ev", "edge_live_pts", "p_model_pct"):
+        if repaired.get(field) is not None:
+            verdict[field] = copy.deepcopy(repaired[field])
+            leg[field] = copy.deepcopy(repaired[field])
+    verdict["odds"] = odds
+    leg["odds"] = odds
+    leg["exact_final_probability_restamped"] = {
+        "source": "arbiter_final_record",
+        "probability_pct": probability_pct,
+    }
+    repair = {
+        "source": "arbiter_signed_final",
+        "card_incoherence": card_incoherence,
+        "probability_pct": probability_pct,
+        "odds": odds,
+    }
+    leg["exact_card_probability_repaired"] = dict(repair)
+    verdict["exact_card_probability_repaired"] = dict(repair)
+    return []
+
+
 def _assert_exact_signed_odds(built, verdicts):
     """Builder defence: exact legs carry the signed row odds.
 
@@ -2011,9 +2329,29 @@ def _assert_exact_signed_odds(built, verdicts):
     signed final at 2.94 never covers an exact leg at 2.88,
     and its stale claim fields never copy over a leg already
     restamped to 2.94 (St Johnstone against Hearts,
-    30 December 2026). Only the gated probability basis
-    binds from such a row; the odds-derived fields stand as
-    restamped from the signed final.
+    30 December 2026). Only the gated probability subset
+    binds from such a row, and every odds-derived claim on
+    the leg is then recomputed from that subset at the
+    signed odds. Leaving the leg expected value and edges
+    on the leg basis faulted an honest coherent card at
+    52 percent and odds 1.8 beside a leg at 65 percent and
+    signed odds 1.9 (PR 1341 review, 2 January 2027).
+
+    An incoherent gated card never overwrites a coherent
+    exact leg after the fences, and the leg fields are
+    never echoed back over the card either. A coherent leg
+    with no repair provenance bound to the signed final
+    record could carry an invented probability, so the
+    signed odds and provenance are checked before any
+    mutation and a missing provenance faults with both
+    rows untouched. With provenance proven, card and leg
+    restamp only from the signed final record, with
+    coherence recomputed on a copy before either row
+    moves, and the signed market, specifier and outcome
+    unchanged. When both rows are incoherent, or the final
+    leg is still incoherent after binding, the fault is
+    named and the board withholds. The signed pick is
+    never dropped or swapped here.
     """
     finals = {str(v.get("eventId") or ""): v
               for v in _signed_final_rows(verdicts)}
@@ -2027,16 +2365,9 @@ def _assert_exact_signed_odds(built, verdicts):
             if final else None
         row_odds = _odds_number(verdict.get("odds"))
         sourced = str(leg.get("sourced_from") or "")
-        if not sourced.startswith("best40:"):
-            fields = _EXACT_CARD_PROBABILITY_FIELDS
-            if final_odds is not None \
-                    and final_odds != row_odds:
-                fields = ("raw_prob", "confidence", "c_hat",
-                          "confidence_calibrated", "p_win_pct",
-                          "p_push_pct", "p_lose_pct")
-            for field in fields:
-                if verdict.get(field) is not None:
-                    leg[field] = copy.deepcopy(verdict[field])
+        # Signed odds judge the leg before any binding
+        # mutation, so an odds fault can never leave a
+        # half-rewritten card behind it.
         signed = final_odds if final_odds is not None \
             else row_odds
         carried = _odds_number(leg.get("odds"))
@@ -2051,6 +2382,72 @@ def _assert_exact_signed_odds(built, verdicts):
                     ("%.2f" % carried) if carried is not None
                     else "missing",
                     "%.2f" % signed))
+        if not sourced.startswith("best40:"):
+            card_incoherence = _probability_incoherence(verdict)
+            leg_incoherence = _probability_incoherence(leg)
+            if card_incoherence:
+                # Both rows incoherent still repairs here when
+                # provenance proves the signed final record:
+                # gen1217 steady_5 card and leg both carried
+                # confidence 57.2 beside c_hat 60.4, while the
+                # signed probability was 0.572. Faulting before
+                # the restamp withheld a repairable board.
+                # Never echo the leg over the card. Provenance
+                # and signed odds are proven first, then both
+                # rows restamp from the signed final record.
+                probability_pct, repair_odds, reasons = \
+                    _signed_final_repair_provenance(leg, final)
+                if reasons:
+                    raise ValueError(
+                        "exact_signed_probability_"
+                        "provenance_missing: %s %s %s %s in %s "
+                        "card %s provenance %s" % (
+                            leg.get("eventId"), leg.get("market"),
+                            leg.get("specifier") or "",
+                            leg.get("outcome"), name,
+                            ",".join(card_incoherence),
+                            ",".join(reasons)))
+                faults = _restamp_from_signed_final(
+                    verdict, leg, final, probability_pct,
+                    repair_odds, card_incoherence)
+                if faults:
+                    raise ValueError(
+                        "exact_signed_probability_incoherent: "
+                        "%s %s %s %s in %s card %s restamped %s"
+                        % (
+                            leg.get("eventId"), leg.get("market"),
+                            leg.get("specifier") or "",
+                            leg.get("outcome"), name,
+                            ",".join(card_incoherence),
+                            ",".join(faults)))
+            else:
+                fields = _EXACT_CARD_PROBABILITY_FIELDS
+                subset = final_odds is not None \
+                    and final_odds != row_odds
+                if subset:
+                    fields = ("raw_prob", "confidence", "c_hat",
+                              "confidence_calibrated", "p_win_pct",
+                              "p_push_pct", "p_lose_pct")
+                for field in fields:
+                    if verdict.get(field) is not None:
+                        leg[field] = copy.deepcopy(verdict[field])
+                if subset:
+                    # The subset moved the probability basis
+                    # onto a leg priced at the signed odds, so
+                    # expected value, edges and the lower
+                    # bound reprice from that one basis.
+                    _recompute_odds_derived_claims(
+                        leg, final_odds)
+        if not sourced.startswith("best40:"):
+            final_incoherence = _probability_incoherence(leg)
+            if final_incoherence:
+                raise ValueError(
+                    "exact_signed_probability_incoherent: %s %s "
+                    "%s %s in %s final leg %s" % (
+                        leg.get("eventId"), leg.get("market"),
+                        leg.get("specifier") or "",
+                        leg.get("outcome"), name,
+                        ",".join(final_incoherence)))
     return True
 
 
@@ -6970,15 +7367,24 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
     full time Over 1.5 prices, named as the product of all
     admitted legs when fewer than five legs were admitted.
     A missing price stamps a null maximum, which the census
-    treats as missing proof and keeps alarming.
+    treats as missing proof and keeps alarming. Every admitted
+    leg also rides by identity with the inputs the optimizer
+    guard and ranking read, stamped before the optimizer runs,
+    so the census can account for each admitted leg as
+    searched, beyond the ranked prefix, or rejected with a
+    named reason, and can spot a ranking input invented after
+    admission.
     """
     build = build or {}
     odds = []
     for row in admitted or []:
-        price = _num(row.get("ft_over15_odds"))
-        if price is None:
-            price = _num(row.get("odds"))
+        # The price the optimizer reads, with the same fallback.
+        price = _num(row.get("ft_over15_odds")) \
+            or _num(row.get("odds"))
         odds.append(price)
+    import three_odds_optimizer as _opt
+    admitted_legs = [_opt.pool_proof_leg(row)
+                     for row in admitted or []]
     maximum = None
     if odds and all(price is not None for price in odds):
         running = 1.0
@@ -7010,6 +7416,7 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
             if isinstance(amount, (int, float))
             and not isinstance(amount, bool) and amount > 0},
         "admitted_leg_odds": odds,
+        "admitted_legs": admitted_legs,
         "max_reachable_combined_odds": maximum,
         "max_reachable_basis": (
             "all_admitted_legs_product" if len(odds) < 5
@@ -7019,6 +7426,12 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
         "min_legs": int(optimizer.get("min_legs") or 2),
         "max_legs": min(int(build.get("cap") or 5), 5),
         "parity_checked": bool(parity_checked),
+        # The configured ranked prefix the optimizer searches.
+        # The census accepts a searched pool proof only when
+        # this matches the standing configured prefix, so a
+        # narrowed or widened search can never pass as lawful.
+        "configured_search_pool": int(
+            optimizer.get("search_pool") or 24),
     }
 
 
@@ -7242,6 +7655,19 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             bonus_fn=(lambda r: _goals_rich.bonus("three_odds", r)
                       if _goals_rich is not None else 0.0))
         acc["notes"] = [label] + list(acc.get("notes") or [])
+        if tier1_proof_sink is not None and isinstance(
+                acc.get("searched_pool_proof"), dict):
+            # Stamp the pool the optimizer actually searched
+            # onto the Tier 1 proof record. The census judges a
+            # band unreachable empty from this searched prefix,
+            # never from the whole admitted pool beyond it. The
+            # agreement identities ride beside it, so an
+            # agreement ranking input invented in the searched
+            # proof alone cannot pass the census recompute.
+            tier1_proof_sink["searched_pool_proof"] = \
+                acc["searched_pool_proof"]
+            tier1_proof_sink["agreement_event_ids"] = \
+                sorted(agreement)
         return acc
 
     if cat["name"] == "three_odds_enhanced" and ranked:
@@ -7253,6 +7679,37 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
             ranked, _events_by_id(events),
             enrichment if isinstance(enrichment, dict) else None))
+        if tier1_proof_sink is not None and build.get(
+                "optimizer"):
+            # The admitted record was stamped before this
+            # enrichment attached the implied rates and shadow
+            # score the optimizer ranking reads. Carry those
+            # three inputs onto the admitted legs from the
+            # enriched pool the optimizer is about to search,
+            # in the admitted order the prices were stamped
+            # in, so the census core match judges the real
+            # ranking inputs and a tampered implied rate in
+            # the searched proof cannot pass.
+            _enriched = {}
+            for _row in _eranked:
+                _key = (str(_row.get("eventId") or ""),
+                        str(_row.get("market") or ""),
+                        str(_row.get("specifier") or ""),
+                        str(_row.get("outcome") or ""))
+                _enriched.setdefault(_key, []).append(_row)
+            for _entry in tier1_proof_sink.get(
+                    "admitted_legs") or []:
+                _key = (str(_entry.get("eventId") or ""),
+                        str(_entry.get("market") or ""),
+                        str(_entry.get("specifier") or ""),
+                        str(_entry.get("outcome") or ""))
+                _queue = _enriched.get(_key) or []
+                if not _queue:
+                    continue
+                _row = _queue.pop(0)
+                for _field in ("shadow_score", "btts_implied",
+                               "fh_over05_implied"):
+                    _entry[_field] = _num(_row.get(_field))
         if build.get("optimizer"):
             acc = _optimizer_acc(
                 _eranked,
@@ -8232,20 +8689,118 @@ def cplus_rank_key(v, category=None):
             str(v.get("eventId") or ""))
 
 
+def _best40_probability_key(v):
+    """GOAT and Arbiter Best 40 order, as best40_builder ranks.
+
+    Probability first, ties by recorded edge, kickoff, event
+    identity. A leg with no probability ranks last, never on a
+    borrowed score.
+    """
+    prob = _num(v.get("probability"))
+    if prob is None:
+        confidence = _num(v.get("confidence"))
+        prob = confidence / 100.0 if confidence is not None else None
+    edge = _num(v.get("edge"))
+    if edge is None:
+        odds = _num(v.get("odds"))
+        edge = prob * odds - 1.0 \
+            if prob is not None and odds is not None else 0.0
+    kickoff = v.get("kickoff_wat") or v.get("kickoff") or ""
+    return (-(prob if prob is not None else -1.0), -edge,
+            str(kickoff), str(v.get("eventId")
+                               or v.get("event_id") or ""),
+            str(v.get("market") or ""),
+            str(v.get("specifier") or ""),
+            str(v.get("outcome") or ""))
+
+
+def _best40_oracle_key(v):
+    """Oracle Best 40 order, as best40_builder ranks.
+
+    Data tier, story strength percentile inside its family,
+    stats chance, event identity; fallback data tier, stats
+    chance, delta. Probability is never substituted. The
+    percentile is the stamp best40_builder writes when it
+    ranks the pool, because it depends on the whole family.
+    A leg missing rank fields ranks last in its tier shape,
+    so a checklist order check fails it in place instead of
+    dressing it in the final selection score.
+    """
+    tier = _num(v.get("data_tier"))
+    pct = _num(v.get("story_strength_percentile"))
+    p_stats = _num(v.get("p_stats"))
+    delta = _num(v.get("delta_p"))
+    identity = (str(v.get("eventId") or v.get("event_id") or ""),
+                str(v.get("market") or ""),
+                str(v.get("specifier") or ""),
+                str(v.get("outcome") or ""))
+    tier = int(tier) if tier is not None else 10 ** 9
+    if pct is not None:
+        return (tier, 0, -pct,
+                -(p_stats if p_stats is not None else -1.0),
+                0.0, *identity)
+    return (tier, 1, 0.0,
+            -(p_stats if p_stats is not None else -1.0),
+            -(delta if delta is not None else -2.0),
+            *identity)
+
+
 def category_rank_key(cat, v, phase4=None):
     """The exact order a category's legs are built in (F-354).
 
     Single home for builder final sort AND checklist slip-build:
     three_odds calibrated_p, 100/1000 story_conviction, family
-    best-line penalty-then-value-edge, everything else C-plus
+    best-line penalty-then-value-edge, Best 40 rows in the order
+    best40_builder ranks them, everything else C-plus
     penalty-then-haircut-edge. The checklist previously verified
     every category against the C-plus key alone, which the
     story_conviction and family slips never claimed to follow.
+    Best 40 rank keys fell into the legacy labelled-score branch
+    until 2 Jan 2027, so the final sort destroyed the Oracle
+    rank and probability orders the builder had just built, and
+    replay2 slip-build failed all four populated Best 40 rows.
     """
     if not isinstance(v, dict):
         return None
     build = (cat or {}).get("build") or {}
     rk = _effective_rank_key(cat, phase4) if cat else "edge"
+    if rk == "oracle_rank":
+        return _best40_oracle_key(v)
+    if rk == "probability":
+        return _best40_probability_key(v)
+    if rk == "hybrid_oracle_goat":
+        # Oracle best 20 in Oracle rank order, then GOAT best
+        # 20 by probability. No cross engine number compares.
+        engine = str(v.get("engine_origin") or v.get("engine")
+                     or "")
+        if engine == "oracle":
+            return (0, _best40_oracle_key(v))
+        return (1, _best40_probability_key(v))
+    if rk == "weaker_probability":
+        goat = _num(v.get("goat_probability"))
+        oracle = _num(v.get("oracle_probability"))
+        weaker = _num(v.get("weaker_probability"))
+        if weaker is None and goat is not None \
+                and oracle is not None:
+            weaker = min(goat, oracle)
+        mean = _num(v.get("mean_probability"))
+        if mean is None and goat is not None \
+                and oracle is not None:
+            mean = (goat + oracle) / 2.0
+        edge = _num(v.get("edge"))
+        if edge is None:
+            prob, odds = _num(v.get("probability")), \
+                _num(v.get("odds"))
+            edge = prob * odds - 1.0 \
+                if prob is not None and odds is not None else 0.0
+        return (-(weaker if weaker is not None else -1.0),
+                -(mean if mean is not None else -1.0), -edge,
+                str(v.get("kickoff_wat") or v.get("kickoff")
+                    or ""),
+                str(v.get("eventId") or v.get("event_id") or ""),
+                str(v.get("market") or ""),
+                str(v.get("specifier") or ""),
+                str(v.get("outcome") or ""))
     if rk == "calibrated_p":
         # Delivered Tier 1 legs carry c_hat as confidence.
         _chat = _num(v.get("c_hat"))
@@ -9667,6 +10222,18 @@ def _exact_coverage_record(built, finals, actions,
                            refusals_by_event):
     fixture_covered, exact_covered, _cats = \
         _exact_coverage_state(built, finals)
+    # Lottery capacity proof, gen1217 replay 2 Jan 2027: the
+    # ticket leg count and how many of those legs are sole
+    # exact coverage, the only state where a below floor
+    # final passing the Lottery fence has no lawful seat.
+    _lottery_legs = [
+        leg for name, leg in _built_leg_rows(built)
+        if name == LOTTERY_CATEGORY]
+    _lottery_sole_exact = len([
+        leg for leg in _lottery_legs
+        if _cats.get(str(leg.get("eventId")
+                         or leg.get("event_id") or ""))
+        == [LOTTERY_CATEGORY]])
     signed_ids = [str(v.get("eventId") or "") for v in finals]
     uncovered = []
     named_exceptions = []
@@ -9683,6 +10250,13 @@ def _exact_coverage_record(built, finals, actions,
                 # rule-map: D37 effect=exclusion
                 _exc = _parity.signed_final_lottery_fence_exception(
                     _exact_final_leg(verdict), verdict)
+                if _exc is None:
+                    _exc = _parity \
+                        .signed_final_lottery_capacity_exception(
+                            _exact_final_leg(verdict), verdict,
+                            lottery_leg_count=len(_lottery_legs),
+                            lottery_sole_exact_leg_count=
+                            _lottery_sole_exact)
             except Exception:  # noqa: BLE001 - fault stands
                 _exc = None
         if _exc is not None:
@@ -9830,7 +10404,8 @@ def _exact_leg_refusals(name, cat, leg, verdict, cfg, regen_time):
             add("contract_fence:%s" % reason)
     if _parity is not None:
         _parity.ensure_lb_fields(leg)
-        for reason in _parity.admission_reasons(name, leg):
+        for reason in _parity.admission_reasons(
+                name, leg, verdict=verdict):
             if "odds_out_of_band" in reason:
                 add("combined_odds_shape:%s" % reason)
             elif "audit_stale" in reason:
@@ -10915,6 +11490,7 @@ def _best40_generic_leg(leg, by_event):
             _parity.signed_leg_identity(out) == \
             _parity.signed_leg_identity(_verdict_identity):
         _sources.append(v)
+    _lb_source = None
     for _src in _sources:
         _lb = _src.get("lb_ev")
         if _lb is None:
@@ -10927,6 +11503,58 @@ def _best40_generic_leg(leg, by_event):
                          "p_draw"):
                 if _src.get(_key) is not None:
                     out[_key] = _src[_key]
+            _lb_source = _src
+            break
+    # Market family, lower bound chance and the parity record
+    # carry on the same terms as the lower bound value above:
+    # from this engine leg itself, or from the verdict only
+    # where the exact identity matches. Dropping them left
+    # the shipped leg with no family for grading to resolve,
+    # no lower bound chance for the proof identity check,
+    # and no parity record for the fences that read it. A
+    # different leg on the same fixture lends none of them,
+    # and a missing field stays missing, never invented.
+    # Security review, slice G: the same verified rebuild
+    # the Best 40 cleaner applies, never a copied stamp. A
+    # family the market identity does not prove drops, and
+    # the next exact source may still supply a proven one.
+    for _src in _sources:
+        _family = _best40.verified_market_family(
+            _src.get("market_family") or _src.get("family"),
+            out["market"], out["outcome"])
+        if _family is not None:
+            out["market_family"] = _family
+            break
+    # The chance travels only when it proves the lower
+    # bound value beside it. Borrowing a verdict chance
+    # beside an engine leg value mixed two bases and broke
+    # the identity on 56 gen1217 replay2 Best 40 legs. An
+    # exact identity verdict chance that satisfies the
+    # identity at the shipped odds may carry. A missing or
+    # inconsistent chance is stamped by parity repricing.
+    for _src in _sources:
+        _raw_chance = _src.get("lb_chance")
+        if not (isinstance(_raw_chance, (int, float))
+                and not isinstance(_raw_chance, bool)
+                and 0.0 <= _raw_chance <= 1.0):
+            continue
+        _lb_value = out.get("lb_ev")
+        if isinstance(_lb_value, (int, float)):
+            _push_id = out.get("p_push") or 0.0
+            if out.get("lb_basis") != "push_included_v2":
+                _push_id = 0.0
+            if abs(float(_lb_value) - (
+                    float(_raw_chance) * out["odds"]
+                    + float(_push_id) - 1.0)) > 0.001:
+                continue
+        out["lb_chance"] = float(_raw_chance)
+        break
+    for _src in _sources:
+        _parity_record = _best40.rebuild_parity_record(
+            _src.get("parity"), out["event_id"], out["market"],
+            out["specifier"], out["outcome"])
+        if _parity_record is not None:
+            out["parity"] = _parity_record
             break
     # GP Fix 3: every Best 40 generic leg carries its own ev_value
     # from its own probability, odds and push fraction, on the same
@@ -10990,7 +11618,16 @@ def _best40_generic_leg(leg, by_event):
                          "selection_desc": leg["outcome"]}
     for key in ("goat_probability", "oracle_probability",
                 "agreement_gap", "agreement_stamped",
-                "agreement_strong", "chosen_engine"):
+                "agreement_strong", "chosen_engine",
+                # Best 40 rank proof, 2 Jan 2027: the fields
+                # the category rank order is built from ride on
+                # the generic leg, or the final sort and the
+                # checklist judge a different order than the
+                # Best 40 builder built.
+                "data_tier", "story_family", "story_strength",
+                "story_strength_percentile", "p_stats",
+                "delta_p", "edge", "weaker_probability",
+                "mean_probability"):
         if key in leg:
             out[key] = leg[key]
     # Exact-leg audit carries from the engine leg itself,
@@ -11344,8 +11981,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
-        if _parity is not None and legs and \
-                _build.get("kind") != "best40":
+        # Best 40 legs pass the same parity and proof gate.
+        # Exempting the kind shipped all 146 Best 40 legs
+        # parity absent in gen1217 replay2, with proof fields
+        # missing or on a borrowed basis, R31 board wide.
+        # Admission refill already judged the ranked pool, so
+        # a parity failure here ships the category short with
+        # the removal named, never padded.
+        if _parity is not None and legs:
             _by_id = {str(v.get("eventId")): v for v in verdicts
                       if isinstance(v, dict)}
             _kept = []
@@ -12151,7 +12794,25 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # still claims through the kept identical slip, and any
     # other loss stands named.
     _refresh_exact_final_coverage(out, verdicts, cfg)
+    # Final rank order, 2 Jan 2027 replay2: the F-354 sort runs
+    # before the overlap refill, distribution bridge, contract,
+    # fixture coverage and exact completion passes, and those
+    # passes add and remove legs after it. Lottery ticket
+    # shipped with its last two legs inverted, and slip-build
+    # failed it honestly. Sort once more on the final
+    # composition, by the same category key the checklist
+    # verifies. Composition does not change here, only order.
+    # The exact signed odds assert restamps probability and EV
+    # fields on exact legs, and those fields are rank inputs.
+    # Running it after the final sort shipped ev_plus_six and
+    # lottery_ticket with their last legs inverted on replay3
+    # gen1217, and slip-build failed both honestly. Assert
+    # first, then sort on the final stamped composition.
     _assert_exact_signed_odds(out, verdicts)
+    for _name, _info in out.items():
+        if _info.get("legs"):
+            _info["legs"] = sort_slip_legs(_name, _info["legs"],
+                                           cfg)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
                             board_type=board_type)
@@ -12401,6 +13062,12 @@ LEG_FIELDS = (
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "agreement_strong",
     "chosen_engine",
+    # Best 40 rank proof rides into slips.json, 2 Jan 2027, so
+    # slip-build verifies the named rank order from the file
+    # alone, mirroring build_report._LEG_FIELDS.
+    "probability", "data_tier", "story_family", "story_strength",
+    "story_strength_percentile", "p_stats", "delta_p", "edge",
+    "weaker_probability", "mean_probability",
     # Signed-final Lottery stamp rides into slips.json or
     # booking loads the leg without its drift proof.
     "arbiter_final", "lower_bound_ev",

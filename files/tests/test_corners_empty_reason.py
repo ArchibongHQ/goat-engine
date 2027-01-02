@@ -53,8 +53,10 @@ class TestCornersEmptyReason(unittest.TestCase):
     def test_clean_gate_drops_are_counted(self):
         vs = family_board(4)
         for v in vs:
-            # Parity passes; the clean-pool coherence quarantine
-            # drops every corners synthetic leg.
+            # Probability proof basis mismatch drops every
+            # corners synthetic leg at parity, before the
+            # clean pool. The empty reason names that exact
+            # counted gate, never a vaguer clean_gate label.
             bl = v["evaluated_families"]["corners"]["best_line"]
             bl["raw_prob"] = 1.0
             bl["confidence"] = 1.0
@@ -64,7 +66,7 @@ class TestCornersEmptyReason(unittest.TestCase):
         self.assertEqual(slip["legs"], [])
         reason = slip["empty_reason"] or ""
         self.assertNotIn("no positive-edge", reason)
-        self.assertIn("clean_gate=4", reason)
+        self.assertIn("ev_basis_mismatch=4", reason)
 
 
 if __name__ == "__main__":

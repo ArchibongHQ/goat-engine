@@ -204,6 +204,7 @@ NO_BET_REASONS = {
     "no_markets": "No markets were offered for it.",
     "srl": "It was a simulated match, which is never picked.",
     "data_void": "No usable odds data came back for it.",
+    "phantom_11111111": "It was a placeholder fixture, never picked.",
     "no_positive_edge": "No story-aligned market had positive value.",
     "d42_non_senior": "Non-senior fixture with thin data.",
     "d42_no_story": "No story for this fixture and thin data.",

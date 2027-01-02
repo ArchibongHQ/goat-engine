@@ -93,13 +93,16 @@ Fix 6 (pivots): every pivoted verdict records pivot_original_market (the
 Fix 7 (Win Either Half): p_win_h1 / p_win_h2 / p_win_match required;
     missing -> flag_for_review.
 Fix 8 (phantoms): eventIds matching ^sr:match:11111111 have no
-    Sportradar record. One with priced, active markets in the
-    listing is a real bookable fixture (20 Dec 2026: 9 such ids,
-    BET_GENIUS markets, silently dropped) and is kept, stamped
-    placeholder_markets_bind. One with no bindable market is
-    dropped at acquisition as a named exclusion
-    (drop_phantom_fixtures) and is a merge problem here;
-    validate_board.py fails it as a backstop.
+    Sportradar record and can never settle. Refusal is
+    unconditional (2 Jan 2027, R11): priced listing markets and
+    a placeholder_markets_bind stamp are ignored for this
+    class, because that exception let eight such fixtures reach
+    verdicts and slips. Every one drops at acquisition as a
+    named exclusion (drop_phantom_fixtures). A row already past
+    that boundary, as in a replay of frozen inputs, becomes a
+    named phantom no-bet exclusion on the verdict board here,
+    never a selection, and validate_board.py fails any phantom
+    row that is not in that shape as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
     combined_score. The dict carries the 17 canonical whitelist families
     (5 Dec 2026, D-b B2 as amended A2/A3; + clean_sheet, D-27, 10 Dec 2026) PLUS the 2 cut families
@@ -221,6 +224,13 @@ def _infer_family(market, outcome):
     # aligns them; the grading key halves:dc:fh already existed.)
     if ("1st half" in m or "2nd half" in m) and "double chance" in m:
         return "halves"
+    if "double chance" in m and "&" in m:
+        # Compound cover plus totals or both teams score is
+        # a result and totals market, settled in closing odds,
+        # story selection and grading. Filing it as plain
+        # double chance made validator R25 judge a compound
+        # outcome as a 1X, 12 or X2 cover in gen1217 replay2.
+        return "result_and_totals"
     if "double chance" in m:
         return "double_chance"
     if "draw no bet" in m:
@@ -504,30 +514,96 @@ def is_phantom(event_id):
 
 
 def placeholder_bindable(row):
-    """True when a placeholder row carries bindable markets.
+    """Whether a placeholder row may bind. Always False.
 
     The probe lives in board_presentation so acquisition, merge,
-    validator and checklist all judge the same evidence. Without
-    that module the old guard stands: no proof, no keep.
+    validator and checklist all refuse the same way. Priced
+    markets and stamps are ignored for this class.
     """
-    return bool(_bp and _bp.placeholder_markets_bind(row))
+    return False
+
+
+PHANTOM_NO_BET_REASON = (
+    "No bet (phantom_11111111): placeholder 11111111 eventId "
+    "with no Sportradar record; excluded from analysis, "
+    "never booked.")
+
+
+def convert_phantom_to_no_bet(v):
+    """Turn one phantom verdict row into a named exclusion.
+
+    Inputs: a verdict dict whose eventId is a placeholder id.
+    Output: True when the row was a phantom and now stands as
+    a NO_BET with code phantom_11111111, else False with the
+    row untouched. The shipped pick fields are cleared and
+    the original pick is kept only as gated_original_pick for
+    audit, so no later stage can read the row as a selection,
+    a slip leg or a signed final. Priced markets and bindable
+    stamps are ignored for this class. Idempotent.
+    """
+    if not isinstance(v, dict) or not is_phantom(v.get("eventId")):
+        return False
+    if _bp is not None:
+        _bp.stamp_placeholder(v)
+    else:
+        v["placeholder_id"] = True
+        v["placeholder_markets_bind"] = False
+    if v.get("market") is not None or v.get("confidence") is not None:
+        v["gated_original_pick"] = {
+            k: v.get(k) for k in (
+                "market", "outcome", "odds", "confidence",
+                "value_edge", "raw_edge", "market_family",
+                "bookAs", "rationale")}
+    for key in ("market", "market_family", "family", "market_id",
+                "outcome", "odds", "confidence", "value_edge",
+                "raw_edge", "implied_prob", "combined_score",
+                "combined_score_labelled", "ranking_edge",
+                "bookAs", "p_fair_live", "edge_live_pts",
+                "odds_age_hours",
+                "devig_method_live", "odds_snapshot_id",
+                "odds_snapshot_carried"):
+        v[key] = None
+    v.pop("devig_pick_key", None)
+    v.pop("needs_odds_refresh", None)
+    check = v.get("odds_check")
+    if isinstance(check, dict):
+        check.pop("snapshot_id", None)
+        check.pop("age_hours", None)
+    fams = v.get("evaluated_families")
+    if isinstance(fams, dict):
+        for rec in fams.values():
+            if isinstance(rec, dict):
+                rec["selected"] = False
+    v["specifier"] = ""
+    v["verdict"] = "NO_BET"
+    v["no_bet"] = True
+    v["no_bet_reason_code"] = "phantom_11111111"
+    v["no_bet_bucket"] = "phantom_11111111"
+    v["no_bet_reason"] = PHANTOM_NO_BET_REASON
+    v["decision_reason"] = PHANTOM_NO_BET_REASON
+    v["rationale"] = PHANTOM_NO_BET_REASON
+    v["slip_eligible"] = False
+    v["slip_ineligible_reason"] = "phantom_11111111"
+    v["gate_labels"] = []
+    v["story_pick"] = None
+    v["story_runner_up"] = None
+    v.pop("two_picks", None)
+    v.pop("arbiter", None)
+    v["arbiter_final"] = False
+    return True
 
 
 def drop_phantom_fixtures(fixtures):
     """Acquire-path guard (fix 8). Splits a fixture list into
-    (kept, dropped). A placeholder fixture with bindable
-    markets is real and kept, stamped with the probe result.
-    A placeholder fixture with none is dropped; the caller
-    records it as a named exclusion, never a silent count."""
+    (kept, dropped). Every placeholder fixture drops, priced
+    markets and stamps notwithstanding; the caller records it
+    as a named exclusion, never a silent count."""
     kept, dropped = [], []
     for r in fixtures:
         if is_phantom(r.get("eventId")):
             if _bp is not None:
                 _bp.stamp_placeholder(r)
-            if placeholder_bindable(r):
-                kept.append(r)
-            else:
-                dropped.append(r)
+            dropped.append(r)
         else:
             kept.append(r)
     return kept, dropped
@@ -1095,25 +1171,20 @@ def normalise_verdict(v, event=None, enrichment=None):
     corrections, flags, problems = [], [], []
     tag = "%s v %s (%s)" % (v.get("home"), v.get("away"), eid)
 
-    if is_phantom(eid) and not (
-            placeholder_bindable(v) or placeholder_bindable(event)):
-        problems.append("%s: phantom 11111111 eventId (no Sportradar "
-                        "record, no bindable markets) - drop at "
-                        "acquisition as a named exclusion" % tag)
-        return {"corrections": corrections, "flags": flags, "problems": problems}
     if is_phantom(eid):
-        # Real fixture, placeholder id: stamp the proof on the
-        # verdict so later gates do not need the event packet.
-        if _bp is not None:
-            _bp.stamp_placeholder(v)
-            if not v.get("placeholder_markets_bind") and event:
-                v["placeholder_bindable_markets"] = \
-                    _bp.bindable_market_count(event)
-                v["placeholder_markets_bind"] = \
-                    v["placeholder_bindable_markets"] > 0
+        # Unconditional refusal: priced markets on the verdict
+        # or the event packet, and any bindable stamp, are
+        # ignored for this class. The row becomes a named
+        # phantom no-bet exclusion on the verdict board, never
+        # a selection, so counts reconcile and no later gate
+        # can resurrect, sign or book it.
+        convert_phantom_to_no_bet(v)
         corrections.append(
-            "%s: placeholder 11111111 eventId kept, bindable "
-            "markets proved at acquisition" % tag)
+            "%s: phantom 11111111 eventId (no Sportradar record) "
+            "converted to named no-bet exclusion "
+            "phantom_11111111, priced markets and stamps "
+            "notwithstanding" % tag)
+        return {"corrections": corrections, "flags": flags, "problems": problems}
 
     if v.get("verdict") != "SELECTION":
         return {"corrections": corrections, "flags": flags, "problems": problems}
@@ -1459,7 +1530,9 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
             report["flagged"] += 1
         c = report["counts"]
         for corr in res["corrections"]:
-            if ": implied_prob " in corr:
+            if "phantom 11111111" in corr:
+                c["phantom"] += 1
+            elif ": implied_prob " in corr:
                 c["implied_corrected"] += 1
             elif ": value_edge " in corr:
                 c["value_edge_corrected"] += 1
@@ -1487,9 +1560,7 @@ def normalise_board(verdicts, events_by_id=None, enrichment_by_id=None,
             elif fl.startswith("selection ") and "outscored by" in fl:
                 c["best_pick_not_top"] += 1
         for p in res["problems"]:
-            if "phantom 11111111" in p:
-                c["phantom"] += 1
-            elif "without a combined_score" in p or "no eligible family" in p \
+            if "without a combined_score" in p or "no eligible family" in p \
                     or "evaluated_families missing" in p:
                 c["best_pick_unverifiable"] += 1
         if v.get("proxy_note_removed") is False:
@@ -1827,6 +1898,40 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
         retrieved = (ev.get("odds") or {}).get("retrieved_at")
         if retrieved and not v.get("odds_retrieved_at"):
             v["odds_retrieved_at"] = retrieved
+        # Snapshot identity rides with the price it priced (R32,
+        # 2 Jan 2027) only with proof: captured and retrieved
+        # inside one window, neither in the future, judged by
+        # the one data_honesty probe. Time equality alone
+        # stamped any string the event carried. Stamp only
+        # when the verdict price time is the event inventory
+        # time, never borrow a fresh snapshot stamp for an
+        # older recorded price. A verdict stamp claiming this
+        # event snapshot without proof, or for a different
+        # price time, clears. A different stamp for a
+        # different price time is left alone: it may carry
+        # refresh proof this seam cannot judge.
+        # Slip legs already copy odds_snapshot_id.
+        _claimed = (ev.get("odds") or {}).get("snapshot_id")
+        if _claimed is None:
+            _claimed = ev.get("odds_snapshot_id")
+        try:
+            import data_honesty as _dh
+            _snap = _dh.snapshot_proof(ev)
+        except Exception:
+            _snap = None
+        if _snap and retrieved \
+                and v.get("odds_retrieved_at") == retrieved:
+            v["odds_snapshot_id"] = _snap
+        elif ev and v.get("odds_snapshot_id") is not None and (
+                v.get("odds_snapshot_id") == _claimed
+                or (retrieved
+                    and v.get("odds_retrieved_at")
+                    == retrieved)):
+            v.pop("odds_snapshot_id", None)
+            _check = v.get("odds_check")
+            if isinstance(_check, dict) and _check.get(
+                    "snapshot_id") == _claimed:
+                _check.pop("snapshot_id", None)
         en = (enrichment_by_id or {}).get(v.get("eventId")) or {}
         news = en.get("news") or {}
         rows = 0
@@ -2537,6 +2642,37 @@ def _strip_rule17_ban_note(reason):
     return out
 
 
+def repair_probability_coherence_after_pick_change(
+        verdicts, include_early=False):
+    """Recompute probability fields for every shipped selection.
+
+    Input is the verdict list after the last pick change and
+    any de-vig reprice. Each selection is normalised in place
+    through coherence_gate, the one probability definition, so
+    calibrated chance, push chance, expected value and lower
+    bound all describe the pick that ships. Returns the count
+    of selections carrying a numeric calibrated chance after
+    repair. A selection that cannot be normalised keeps its
+    pick and reads unproven downstream. It is never dropped
+    or swapped here.
+    """
+    try:
+        import coherence_gate as _coherence_gate
+    except Exception:  # noqa: BLE001 missing gate reads unproven
+        return 0
+    repaired = 0
+    for verdict in verdicts or []:
+        if not isinstance(verdict, dict) \
+                or verdict.get("verdict") not in (None, "SELECTION") \
+                or (verdict.get("early_pass_done")
+                    and not include_early):
+            continue
+        _coherence_gate.normalise(verdict)
+        if _num(verdict.get("c_hat")) is not None:
+            repaired += 1
+    return repaired
+
+
 def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     """Replace the board pick with the story candidate (G1 AND G2
     passed). Returns True on a swap, False when a guard blocks it
@@ -2625,13 +2761,71 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     v["score_breakdown"] = breakdown
     v["combined_score"] = combined
     v["market_family"] = new_family
+    v["family"] = new_family
     v["bookAs"] = {"market_name": new_market, "specifier": specifier,
                    "selection_desc": new_outcome, "market_id": str(mid)}
     v["flag_for_oddsportal"] = bool(
         value_edge is not None and abs(value_edge) > 10)
     v["in_low_variance_set"] = bool(story_cand.get("in_set"))
-    v["p_win"] = _p_win_for_pick(ref, model) if model else None
-    v["p_draw"] = round(model["pd"], 3) if _num(model.get("pd")) is not None else None
+    # A pick change invalidates every probability field priced
+    # from the old pick. Mirror the board gate swap clearing:
+    # calibrated chance, push split, expected value, lower
+    # bound, live de-vig and ranking stamps from the old pick
+    # never stand beside the new pick. Candidate fields are
+    # stamped below, and full coherence repair after the last
+    # pick change recomputes them in one basis.
+    for stale in (
+            "raw_prob_unshrunk", "both_halves_shrunk_prob",
+            "halves_shrunk_prob", "claimed_raw_edge_pts",
+            "both_halves_rate", "both_halves_n_home",
+            "both_halves_n_away", "both_halves_source",
+            "p_win_h1", "p_win_h2", "p_win_match",
+            "p_win_dc", "p_win_pct", "p_push", "p_push_pct",
+            "p_lose_pct", "p_lose", "dc_basis",
+            "ranking_edge", "family_haircut",
+            "devig_pick_key", "devig_fallback",
+            "devig_partition", "push_split_known",
+            "push_split_source", "p_conditional_win_pct",
+            "c_hat", "c_hat_value_prob",
+            "confidence_calibrated", "ev_value",
+            "ev_printed_pts", "negative_ev", "lb_chance",
+            "lb_ev", "lower_bound_ev", "lb_basis", "lb_sd",
+            "lb_shrink_weight", "lb_rank_score",
+            "live_rank_score", "below_clean_floor",
+            "clean_floor_penalty_pts",
+            "signed_final_lottery_only",
+            "signed_final_lottery_only_analysed_lb_ev",
+            "signed_final_lottery_only_identity",
+            "signed_final_lottery_only_lb_basis",
+            "signed_final_lottery_only_p_push",
+            "goat_coherence_confidence_pct",
+            "goat_coherence_c_hat_pct", "goat_coherence_basis",
+            "goat_coherence_raw_edge_pts",
+            "goat_coherence_value_edge_pts",
+            "goat_coherence_ev_pct",
+            "goat_coherence_discount_pts",
+            "goat_coherence_p_win_pct",
+            "goat_coherence_p_push_pct",
+            "goat_coherence_p_lose_pct",
+            "confidence_source", "confidence_scale",
+            "signed_confidence_basis"):
+        v.pop(stale, None)
+    v["p_fair_live"] = None
+    v["edge_live_pts"] = None
+    v["devig_method_live"] = None
+    v["devig_stale_cleared"] = "pick changed at merge"
+    candidate_win = _num(ref.get("ev_p_win"))
+    if candidate_win is None:
+        candidate_win = _num(story_cand.get("ev_p_win"))
+    v["p_win"] = candidate_win if candidate_win is not None else (
+        _p_win_for_pick(ref, model) if model else None)
+    candidate_draw = _num(model.get("pd"))
+    if candidate_draw is None:
+        candidate_draw = _num(ref.get("ev_p_draw"))
+    if candidate_draw is None:
+        candidate_draw = _num(ref.get("p_draw"))
+    v["p_draw"] = round(candidate_draw, 3) \
+        if candidate_draw is not None else None
     if "p_win_h1" in ref:
         v["p_win_h1"] = ref["p_win_h1"]
         v["p_win_h2"] = ref["p_win_h2"]
@@ -2640,15 +2834,64 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         # D-18: the measured rate rides on the verdict so the board can
         # print it with its sample size (build_report.py). The rate comes
         # from the batch candidate (ref), the same source as the WEH
-        # triple above — the story leg's own rate is the same number.
+        # triple above, the story leg own rate is the same number.
         v["both_halves_rate"] = ref["bh_rate"]
         v["both_halves_n_home"] = ref["bh_n_home"]
         v["both_halves_n_away"] = ref["bh_n_away"]
         v["both_halves_source"] = ref["bh_source"]
-    if new_family == "asian_handicap":
-        push = ref.get("p_push", ref.get("ev_p_push"))
-        if push is not None:
-            v["p_push"] = round(push, 3)
+    push = _num(ref.get("p_push"))
+    if push is None:
+        push = _num(ref.get("ev_p_push"))
+    if push is None:
+        push = _num(story_cand.get("p_push"))
+    if push is None and new_family == "draw_no_bet" \
+            and candidate_draw is not None:
+        push = candidate_draw
+    if push is not None:
+        # Candidate push may be a fraction or a percent. The
+        # verdict convention is a fraction. A market that
+        # cannot push reads zero at coherence repair.
+        v["p_push"] = round(push / 100.0 if push > 1.0 else push, 4)
+    else:
+        try:
+            import metric_definitions as _md
+            if not _md.is_push_capable(v):
+                v["p_push"] = 0.0
+        except Exception:  # noqa: BLE001 push stays unrecorded
+            pass
+    # Stamp the candidate calibrated claim and its lower
+    # bound now, so no old pick number stands beside the new
+    # pick. Full coherence repair runs after the last pick
+    # change, before audit live and Arbiter, where raw chance
+    # and implied chance recompute the claim in one basis.
+    # Story assignment edge fields above stay as recorded
+    # until that repair, as the story record requires.
+    confidence = _num(v.get("confidence"))
+    if confidence is not None:
+        v["c_hat"] = confidence
+        v["confidence_calibrated"] = confidence
+        push_pct = (v.get("p_push") or 0.0) * 100.0
+        v["p_win_pct"] = confidence
+        v["p_push_pct"] = round(push_pct, 4)
+        v["p_lose_pct"] = round(
+            max(0.0, 100.0 - confidence - push_pct), 4)
+        v["ev_value"] = round(
+            confidence * odds + push_pct - 100.0, 4)
+        v["ev_printed_pts"] = round(v["ev_value"], 1)
+        v["negative_ev"] = bool(v["ev_value"] < 0)
+        try:
+            import leg_parity as _lp
+            scored = _lp.compute_lb(v, odds=odds)
+        except Exception:  # noqa: BLE001 lower bound unproven
+            scored = {}
+        if scored:
+            v.update(scored)
+            v["lower_bound_ev"] = v["lb_ev"]
+        else:
+            for field in ("lb_chance", "lb_ev", "lower_bound_ev",
+                          "lb_basis", "lb_sd",
+                          "lb_shrink_weight", "lb_rank_score"):
+                v[field] = None
     ef = v.get("evaluated_families")
     if isinstance(ef, dict):
         if old_family != new_family and isinstance(ef.get(old_family), dict):

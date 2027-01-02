@@ -1752,9 +1752,9 @@ class ManifestWiringTest(unittest.TestCase):
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
-        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 858 closure, 922 unique.
-        self.assertEqual(len(manifest["import_closure"]), 858)
-        self.assertEqual(len(names), 922)
+        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 859 closure, 923 unique.
+        self.assertEqual(len(manifest["import_closure"]), 859)
+        self.assertEqual(len(names), 923)
         self.assertIn("55 core plus 365 import closure equals 420",
                       joined)
 

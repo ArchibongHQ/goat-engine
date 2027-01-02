@@ -279,6 +279,246 @@ def _plain_rows(value):
     return value if type(value) in (list, tuple) else []
 
 
+# Canonical market families, the goat_merge register of
+# whitelist families plus the one cut family. A family stamp
+# outside this register is never proof, however clean its
+# text, because grading resolves the family it is handed.
+CANONICAL_MARKET_FAMILIES = frozenset((
+    "1x2", "anytime_goalscorer", "asian_handicap",
+    "asian_totals", "both_halves", "btts",
+    "cards_shots_fouls_offsides", "clean_sheet", "corners",
+    "double_chance", "draw_no_bet", "draw_or_btts",
+    "excluded_number_of_goals", "goal_bounds", "halves",
+    "handicap_3way", "result_and_totals", "second_half_goals",
+    "shots_on_target", "team_totals", "to_qualify", "totals"))
+
+
+def verified_market_family(family, market, outcome):
+    """Supplied family only where this leg proves it, else None.
+
+    The family must be a canonical register key and must
+    agree with the family the market identity itself derives
+    through the one merge inference, where that inference
+    knows the market. A totals stamp on a 1X2 leg drops here
+    instead of grading as totals. A missing family stays
+    missing: nothing is invented for a leg that carried none.
+    """
+    if type(family) is not str:
+        return None
+    family = family.strip()
+    if family not in CANONICAL_MARKET_FAMILIES:
+        return None
+    try:
+        import goat_merge
+        derived = goat_merge._infer_family(market, outcome)
+    except Exception:  # noqa: BLE001 register check still stands
+        derived = None
+    if derived is not None and derived != family:
+        return None
+    return family
+
+
+def _parity_identity(parity, event_id, market, specifier,
+                     outcome):
+    """(identity named, identity exact) for a parity record.
+
+    The signed identity in the record must name this leg:
+    same event, market, specifier and outcome, judged
+    through the one signed leg identity so alias spellings
+    and specifier formatting cannot split or fake a match.
+    """
+    named = any(
+        parity.get(key) is not None
+        and not (type(parity.get(key)) is str
+                 and not parity.get(key).strip())
+        for key in ("verdict_event_id", "verdict_market",
+                    "verdict_specifier", "verdict_outcome"))
+    if not named:
+        return False, False
+    event = _event_key(parity.get("verdict_event_id"))
+    v_market = parity.get("verdict_market")
+    v_specifier = parity.get("verdict_specifier")
+    v_outcome = parity.get("verdict_outcome")
+    if event is None \
+            or type(v_market) is not str or not v_market.strip() \
+            or len(v_market) > MAX_IDENTITY_TEXT \
+            or not _clean_text(v_market) \
+            or not (v_specifier is None
+                    or type(v_specifier) is str) \
+            or len(v_specifier or "") > MAX_IDENTITY_TEXT \
+            or not _clean_text(v_specifier or "") \
+            or type(v_outcome) is not str \
+            or not v_outcome.strip() \
+            or len(v_outcome) > MAX_IDENTITY_TEXT \
+            or not _clean_text(v_outcome):
+        return True, False
+    verdict = {"eventId": event, "market": v_market,
+               "specifier": v_specifier or "",
+               "outcome": v_outcome}
+    leg = {"eventId": event_id, "market": market,
+           "specifier": specifier or "", "outcome": outcome}
+    try:
+        import leg_parity
+        return True, (
+            leg_parity.signed_leg_identity(verdict)
+            == leg_parity.signed_leg_identity(leg))
+    except Exception:  # noqa: BLE001 plain text identity stands
+        def _norm(value):
+            return " ".join(str(value or "").split()).lower()
+        return True, (
+            event == str(event_id)
+            and _norm(v_market) == _norm(market)
+            and _norm(v_specifier) == _norm(specifier)
+            and _norm(v_outcome) == _norm(outcome))
+
+
+# Sane ranges for parity numbers. Confidence is a percent,
+# lower bound ev an expected value fraction on the same cap
+# as the leg stamp, and every odds field a real price.
+_PARITY_NUMBER_RANGES = {
+    "c_hat": (0.0, 100.0, False),
+    "lb_ev": (-1.0, MAX_ODDS, True),
+    "analysed_odds": (1.0, MAX_ODDS, False),
+    "bound_odds": (1.0, MAX_ODDS, False),
+    "audited_odds": (1.0, MAX_ODDS, False),
+}
+
+
+def rebuild_parity_record(parity, event_id, market, specifier,
+                          outcome):
+    """One parity record rebuilt field by field, or None.
+
+    Shared by leg cleaning here and the generic Best 40 leg
+    in slip_builder, so no surface deep copies a supplied
+    record. Signed provenance travels only where the stored
+    identity names this exact leg. A foreign event, another
+    market or outcome, provenance with no identity, a wild
+    number or an unreadable field fails the record closed
+    with the reason named and drops every provenance field,
+    instead of echoing a signed claim no source proved. The
+    honest legacy shape, ok and reasons with no identity and
+    no provenance claim, still carries.
+    """
+    if type(parity) is not dict:
+        return None
+    reasons = []
+    raw_reasons = parity.get("reasons")
+    if isinstance(raw_reasons, (list, tuple)):
+        reasons = [r for r in raw_reasons
+                   if type(r) is str and len(r) <= 128
+                   and _clean_text(r)][:20]
+        if len(reasons) != len(raw_reasons):
+            reasons.append("parity_reasons_unreadable")
+    elif raw_reasons is not None:
+        reasons.append("parity_reasons_unreadable")
+    ok = parity.get("ok") is True and not reasons
+    if type(parity.get("ok")) is not bool:
+        reasons.append("parity_ok_unreadable")
+        ok = False
+
+    named, exact = _parity_identity(
+        parity, event_id, market, specifier, outcome)
+    provenance = parity.get("verdict_arbiter_final")
+    if provenance is not None \
+            and type(provenance) is not bool:
+        reasons.append("parity_provenance_unreadable")
+        ok = False
+        provenance = None
+    if (named and not exact) \
+            or (provenance is True and not exact):
+        reasons.append("parity_identity_mismatch")
+        ok = False
+        exact = False
+
+    record = {"ok": ok, "reasons": reasons}
+    if exact:
+        record["verdict_event_id"] = _event_key(
+            parity.get("verdict_event_id"))
+        record["verdict_market"] = parity["verdict_market"]
+        record["verdict_specifier"] = \
+            parity.get("verdict_specifier") or ""
+        record["verdict_outcome"] = parity["verdict_outcome"]
+        if type(provenance) is bool:
+            record["verdict_arbiter_final"] = provenance
+    for key in ("direction_agree", "repriced"):
+        value = parity.get(key)
+        if value is None:
+            continue
+        if type(value) is bool and (exact or not named):
+            record[key] = value
+        elif type(value) is not bool:
+            reasons.append("parity_field_unreadable")
+            record["ok"] = False
+    for key, (low, high, low_ok) in \
+            _PARITY_NUMBER_RANGES.items():
+        if key not in parity or parity[key] is None:
+            continue
+        value = _num(parity[key])
+        inside = value is not None and (
+            low <= value <= high if low_ok
+            else low < value <= high)
+        if inside:
+            record[key] = value
+        else:
+            reasons.append("parity_number_unreadable")
+            record["ok"] = False
+    for key in ("story_outcome", "evidence_verdict",
+                "odds_retrieved_at", "odds_snapshot_id",
+                "sourced_from", "odds_binding_source"):
+        value = parity.get(key)
+        if value is None:
+            continue
+        if type(value) is not str \
+                or len(value) > MAX_IDENTITY_TEXT \
+                or not _clean_text(value):
+            reasons.append("parity_field_unreadable")
+            record["ok"] = False
+            continue
+        if key == "evidence_verdict" and value not in (
+                "SUPPORTED", "WEAKLY_SUPPORTED",
+                "UNVERIFIABLE", "NOT_SUPPORTED"):
+            reasons.append("parity_field_unreadable")
+            record["ok"] = False
+            continue
+        if key in ("odds_retrieved_at", "odds_snapshot_id",
+                   "sourced_from", "odds_binding_source") \
+                and named and not exact:
+            continue
+        if key == "odds_binding_source" and (
+                value != "refreshed_signed_verdict_row"
+                or not exact):
+            reasons.append("parity_identity_mismatch")
+            record["ok"] = False
+            continue
+        if key == "sourced_from" and value == "arbiter_final" \
+                and not (exact and provenance is True):
+            reasons.append("parity_identity_mismatch")
+            record["ok"] = False
+            continue
+        record[key] = value
+    for key in ("leg_sides", "verdict_sides", "story_sides",
+                "labels"):
+        value = parity.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, (list, tuple)):
+            reasons.append("parity_field_unreadable")
+            record["ok"] = False
+            continue
+        kept = [v for v in value
+                if type(v) is str and len(v) <= 128
+                and _clean_text(v)][:20]
+        if len(kept) != len(value):
+            reasons.append("parity_field_unreadable")
+            record["ok"] = False
+        record[key] = kept
+    if reasons and record["ok"]:
+        record["ok"] = False
+    # One reason name once, in first named order.
+    record["reasons"] = list(dict.fromkeys(reasons))
+    return record
+
+
 def _identity(leg):
     # Cleaned legs only: leg cleaning normalises the event
     # key once and requires exact bounded text for market,
@@ -693,6 +933,27 @@ def _clean_leg(leg, engine, census):
                 and audited_odds is not None \
                 and abs(audited_odds - out["odds"]) <= 1e-9:
             out["goal_verifier"] = {"evidence_audit": stamp}
+    # Market family, lower bound chance and parity travel,
+    # 2 Jan 2027: validator R31 and grading read them on
+    # shipped Best 40 legs, and dropping them here starved
+    # the generic leg builder that carries them onward.
+    # Security review, slice G: the family travels only as a
+    # canonical register key the market identity itself
+    # proves, lb_chance as a plain chance, and parity through
+    # the shared rebuild, so a totals stamp on a 1X2 leg or a
+    # forged signed parity record cannot echo into a row.
+    family = verified_market_family(
+        leg.get("market_family"), out["market"], out["outcome"])
+    if family is not None:
+        out["market_family"] = family
+    lb_chance = _num(leg.get("lb_chance"))
+    if lb_chance is not None and 0.0 <= lb_chance <= 1.0:
+        out["lb_chance"] = lb_chance
+    parity = rebuild_parity_record(
+        leg.get("parity"), out["event_id"], out["market"],
+        out["specifier"], out["outcome"])
+    if parity is not None:
+        out["parity"] = parity
     return out
 
 
@@ -810,6 +1071,13 @@ def _ranked_oracle(legs, census):
 
     def key(leg):
         pct = percentile(leg)
+        # Stamp the percentile the rank used, 2 Jan 2027: it
+        # depends on the whole story family pool, so no later
+        # reader can recompute it from the leg alone. The stamp
+        # rides into slips.json and the checklist verifies the
+        # Oracle rank order from it. The fallback shape stamps
+        # None, never an invented percentile.
+        leg["story_strength_percentile"] = pct
         if pct is not None:
             return (int(leg["data_tier"]), 0, -pct,
                     -float(leg["p_stats"]), 0.0,

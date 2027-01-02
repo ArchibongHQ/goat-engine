@@ -197,18 +197,30 @@ _LOTTERY_FENCE_REASONS = frozenset({
 
 # rule-map: D37 effect=exclusion lines=9
 def _valid_named_exception_row(row):
-    """Peter D37: only a real named exception row counts."""
+    """Peter D37: only a real named exception row counts.
+
+    The Lottery capacity exception, gen1217 replay 2 Jan
+    2027, counts only with its capacity proof recorded:
+    fifty Lottery legs, fifty sole exact, the exact reason.
+    """
     reasons = row.get("reasons") if isinstance(row, dict) else None
     ident = row.get("exact_identity") if isinstance(row, dict) else None
-    return bool(isinstance(row, dict) and row.get("event_id")
-                and row.get("exception_code") ==
+    if not (isinstance(row, dict) and row.get("event_id")
+            and isinstance(ident, dict)
+            and str(ident.get("event_id") or "")
+            == str(row["event_id"])):
+        return False
+    if row.get("exception_code") == \
+            "signed_final_lottery_capacity_exception":
+        return bool(
+            reasons == ["lottery_capacity_full_sole_exact"]
+            and row.get("lottery_leg_count") == 50
+            and row.get("lottery_sole_exact_leg_count") == 50)
+    return bool(row.get("exception_code") ==
                 "signed_final_lottery_fence_exception"
                 and isinstance(reasons, list) and reasons
                 and all(isinstance(r, str) for r in reasons)
-                and set(reasons) <= _LOTTERY_FENCE_REASONS
-                and isinstance(ident, dict)
-                and str(ident.get("event_id") or "")
-                == str(row["event_id"]))
+                and set(reasons) <= _LOTTERY_FENCE_REASONS)
 
 
 def _d37_exception_valid(row, *probe_sources):
@@ -284,6 +296,12 @@ def _d37_exception_valid(row, *probe_sources):
         # confidence or lower bound on a hybrid row restamps
         # identically on every surface.
         leg = leg_parity.exact_final_leg(verdict)
+        if row.get("exception_code") == \
+                "signed_final_lottery_capacity_exception":
+            return leg_parity \
+                .signed_final_lottery_capacity_exception(
+                    leg, verdict, lottery_leg_count=50,
+                    lottery_sole_exact_leg_count=50) is not None
         # rule-map: D37 effect=exclusion
         recomputed = leg_parity.signed_final_lottery_fence_exception(
             leg, verdict)
@@ -936,6 +954,10 @@ def restore_missing_kicked_off(rows, listed, now, wall_now=None,
         event_id = str(fixture.get("eventId") or "")
         if not event_id or event_id in have:
             continue
+        if event_id.startswith("sr:match:11111111"):
+            # Phantom placeholder: excluded by name at
+            # acquisition, never restored as a board row.
+            continue
         kickoff = _kickoff({
             "kickoff_wat": fixture.get("kickoff_wat")
             or fixture.get("ko") or fixture.get("kickoff")})
@@ -1383,6 +1405,108 @@ def _infer_family(market, outcome):
         return goat_merge._infer_family(market, outcome)
     except Exception:
         return None
+
+
+def _dc_cover_odds_match(row):
+    """Whether the DC triple cover odds are the shipped odds.
+
+    True only when the margin removed method stands, the
+    triple carries the shipped cover, and its odds match the
+    shipped odds within half a cent, the odds tolerance the
+    validator already uses for a stamped final price. False
+    only on a proven mismatch. None when the row carries no
+    margin removed claim or no triple cover to judge, so a
+    leftover triple beside another method is never judged.
+    A triple priced at another cover price proves the fair
+    chance of that price, never of the shipped pick.
+    """
+    if not isinstance(row, dict) or row.get(
+            "devig_method_live") != "dc_margin_removed":
+        return None
+    triple = row.get("dc_odds")
+    if not isinstance(triple, dict):
+        return None
+    cover = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+             "home or away": "12", "12": "12", "1 or 2": "12",
+             "draw or away": "X2", "x2": "X2",
+             "x or 2": "X2"}.get(
+                 str(row.get("outcome") or "").strip().lower())
+    if cover is None or cover not in triple:
+        return None
+    shipped = row.get("odds")
+    cover_odds = triple.get(cover)
+    if isinstance(shipped, bool) or isinstance(cover_odds, bool) \
+            or not isinstance(shipped, (int, float)) \
+            or not isinstance(cover_odds, (int, float)):
+        return False
+    return abs(float(cover_odds) - float(shipped)) <= 0.005
+
+
+def _clear_stale_devig(row):
+    """Clear de-vig proof that names a different pick.
+
+    The de-vig key binds market, outcome, market identifier,
+    specifier and odds. When the Arbiter final replaces the
+    board leg, or restamps its odds or identifier, the board
+    leg key and method describe a superseded pick. Fifty one
+    gen1217 replay2 verdicts shipped that stale key beside
+    the final and failed validator R33. Cleared is honest.
+    A later reprice may stamp proof for the shipped pick.
+    Returns True when stale proof was cleared.
+    """
+    key = row.get("devig_pick_key") if isinstance(row, dict) \
+        else None
+    if not isinstance(key, (list, tuple)) or len(key) != 5:
+        return False
+    want = [str(row.get(field) or "") for field in
+            ("market", "outcome", "market_id",
+             "specifier")] + [row.get("odds")]
+    if list(key) == want \
+            and _dc_cover_odds_match(row) is not False:
+        return False
+    # A Double Chance claim already priced from the actual
+    # triple margin removed is proven proof for the shipped
+    # cover, even when the key still names the superseded
+    # board leg: the repair priced the final before the
+    # market identifier restamp below. Fifteen gen1217
+    # replay3 covers carried dc_odds and the exact margin
+    # removed implied, and clearing the method failed R33
+    # on a priced claim. Restamp the key to the shipped
+    # pick only when the triple proves the implied within
+    # the validator tolerance and its cover odds are the
+    # shipped odds within half a cent. A triple priced at
+    # another cover price proves that price, not this pick.
+    # Anything else clears below,
+    # exactly as before. Oracle slipPolicy carries the
+    # de-vigged fair chance when known and null when not;
+    # proven fair proof stands, unproven never does.
+    if row.get("devig_method_live") == "dc_margin_removed":
+        try:
+            import goat_pricing as _gp
+            _triple = row.get("dc_odds") or {}
+            _fair = _gp.dc_margin_removed_implied(
+                _triple["1X"], _triple["12"], _triple["X2"])
+            _cover = _gp._DC_OUTCOME_KEY.get(
+                str(row.get("outcome") or "").strip().lower())
+            _implied = row.get("implied_prob")
+            if _cover and _dc_cover_odds_match(row) is True \
+                    and isinstance(_implied, (int, float)) \
+                    and not isinstance(_implied, bool) and abs(
+                        float(_implied)
+                        - _fair[_cover] * 100.0) <= 0.15:
+                row["devig_pick_key"] = want
+                row.pop("devig_stale_cleared", None)
+                row.pop("devig_fallback", None)
+                row.pop("devig_partition", None)
+                return False
+        except Exception:
+            pass
+    row.pop("devig_pick_key", None)
+    row.pop("devig_fallback", None)
+    row.pop("devig_partition", None)
+    row["devig_method_live"] = None
+    row["devig_stale_cleared"] = "pick changed at Arbiter final"
+    return True
 
 
 def _event_dc_triple(event):
@@ -2257,12 +2381,24 @@ def build(run_dir, now=None, future_only=True, checker=None,
     # excluded here and recorded below as srl_simulated skips.
     real_selected = [
         row for row in selected
-        if not (is_simulated_fixture(row) or is_simulated_fixture(
+        if not str(row.get("eventId") or "").startswith(
+            "sr:match:11111111")
+        and not (is_simulated_fixture(row) or is_simulated_fixture(
             events.get(str(row["eventId"]), {})))]
     odds_refresh_preflight(real_selected, now=now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
         event = events.get(str(row["eventId"]), {})
+        if str(row.get("eventId") or "").startswith(
+                "sr:match:11111111"):
+            # Phantom placeholder: no Sportradar record, never
+            # signed, priced markets and stamps notwithstanding.
+            skipped.append({
+                "event_id": str(row["eventId"]),
+                "reason": "phantom_11111111: Placeholder "
+                          "11111111 eventId with no Sportradar "
+                          "record, excluded from Arbiter"})
+            continue
         if is_simulated_fixture(row) or is_simulated_fixture(event):
             # Peter: Simulated Reality fixtures are not real and
             # are banned. Arbiter never chooses a pick for one.
@@ -2888,6 +3024,133 @@ def _stamp_engine_leg_proof(engine_legs):
     return engine_legs
 
 
+def _restamp_same_leg_claimed(new, final):
+    """Bind same leg mirrors to the signed claimed probability.
+
+    Both engines can pick the exact same leg at the exact
+    same odds while the Arbiter signs the other engine
+    probability. The odds restamp then returns early and
+    the board mirrors keep the board engine number beside
+    the signed claim: gen1217 replay3 Qilwah, Billericay
+    and Braintree failed validator R27 claimed mirror
+    mismatch, and the Braintree agreement Best 40 leg
+    split from its Oracle record at release. The signed
+    claim is the one probability. Mirrors, raw probability,
+    edges, expected value and lower bound proof restamp
+    from it together, the difference is disclosed as a
+    conflict, and edge gate labels restamp from the new
+    values. A suppressed edge claim stays suppressed.
+    Returns True when mirrors moved.
+    """
+    stamp = new.get("arbiter") \
+        if isinstance(new.get("arbiter"), dict) else {}
+    obj = final.get("claimed_probability")
+    if not isinstance(obj, dict):
+        obj = stamp.get("claimed_probability")
+    if not isinstance(obj, dict):
+        return False
+    identity = {
+        "event_id": new.get("eventId") or new.get("event_id"),
+        "market": new.get("market"),
+        "specifier": new.get("specifier") or "",
+        "outcome": new.get("outcome"),
+    }
+    try:
+        status, _reason = \
+            claimed_probability.validate_claimed_probability(
+                obj, identity,
+                final.get("chosen_engine")
+                or stamp.get("chosen_engine"))
+    except Exception:
+        return False
+    if status != "present":
+        return False
+    pct = obj.get("confidence_pct")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) \
+            or not 0.0 < float(pct) < 100.0:
+        return False
+    pct = float(pct)
+    old = new.get("confidence")
+    mirrors = [new.get(key) for key in (
+        "confidence", "c_hat", "confidence_calibrated",
+        "p_win_pct", "raw_prob")]
+    if all(isinstance(value, (int, float))
+           and not isinstance(value, bool)
+           and abs(float(value) - pct) <= 0.051
+           for value in mirrors):
+        return False
+    if isinstance(old, (int, float)) \
+            and not isinstance(old, bool):
+        new["claimed_probability_conflict"] = \
+            claimed_probability.conflict_disclosure(
+                pct, float(old))
+    for key in ("confidence", "c_hat", "confidence_calibrated",
+                "p_win_pct", "raw_prob"):
+        new[key] = pct
+    if new.get("p_model_pct") is not None:
+        new["p_model_pct"] = pct
+    # p_win restamps only where it is the selection chance
+    # itself. On a plain Double Chance or Draw No Bet leg
+    # p_win is the selected side win split beside p_draw:
+    # the cover chance is p_win plus p_draw, and the Draw No
+    # Bet claim is conditional on no draw. Writing the
+    # signed cover or conditional claim into p_win corrupted
+    # that split, so the recorded split stands untouched and
+    # no p_win is created where the split is absent. Family
+    # is inferred from the shipped market first, so a
+    # compound Double Chance and Total leg, whose p_win is
+    # the compound selection chance, still restamps. A half
+    # Double Chance market infers as halves, so the plain
+    # market name is judged too, compound names excluded.
+    _family = _infer_family(new.get("market"),
+                            new.get("outcome")) or str(
+        new.get("market_family") or new.get("family")
+        or "").strip().lower()
+    _market_text = str(new.get("market") or "").strip().lower()
+    _split_p_win = _family in ("double_chance", "draw_no_bet") \
+        or ("double chance" in _market_text
+            and "&" not in _market_text) \
+        or "draw no bet" in _market_text
+    if not _split_p_win:
+        new["p_win"] = pct / 100.0
+    new["confidence_source"] = "arbiter_signed_final"
+    new["confidence_scale"] = obj.get("scale")
+    new["signed_confidence_basis"] = obj.get("basis")
+    new["claimed_probability_status"] = "present"
+    new["claimed_probability_reason"] = None
+    for stale in ("raw_prob_unshrunk", "halves_shrunk_prob",
+                  "both_halves_shrunk_prob", "lb_chance",
+                  "lb_ev", "lower_bound_ev", "lb_sd",
+                  "lb_shrink_weight", "lb_basis",
+                  "lb_rank_score", "live_rank_score"):
+        new.pop(stale, None)
+    if not new.get("edge_suppressed"):
+        try:
+            import goat_pricing
+            triple = new.get("dc_odds") \
+                if new.get("market_family") == "double_chance" \
+                else None
+            new.update(goat_pricing.repair_verdict_pricing(
+                new, dc_odds=triple))
+        except Exception:
+            pass
+        try:
+            scored = leg_parity.compute_lb(new)
+        except Exception:
+            scored = {}
+        for key, value in (scored or {}).items():
+            new[key] = value
+        if scored:
+            new["lower_bound_ev"] = scored["lb_ev"]
+            new["live_rank_score"] = scored.get("lb_rank_score")
+    try:
+        import board_gate
+        board_gate.restamp_edge_gate_labels([new])
+    except Exception:
+        pass
+    return True
+
+
 def apply_to_verdicts(result, rows, now=None):
     """Apply Arbiter finals to verdict rows as one final record.
 
@@ -2923,7 +3186,14 @@ def apply_to_verdicts(result, rows, now=None):
     for row in rows:
         new = copy.deepcopy(row)
         fixture = by_id.get(str(row.get("eventId")))
-        has_final = bool(fixture and fixture.get("final_pick"))
+        # Unconditional phantom refusal: a sr:match:11111111
+        # row is never signed, priced markets and bindable
+        # stamps notwithstanding. It falls through the no
+        # final path, which strips any stale Arbiter stamp.
+        _phantom = str(row.get("eventId") or "").startswith(
+            "sr:match:11111111")
+        has_final = bool(fixture and fixture.get("final_pick")
+                         and not _phantom)
         preserve_stamp = False
         if has_final:
             _candidate_final = fixture["final_pick"]
@@ -3197,6 +3467,22 @@ def apply_to_verdicts(result, rows, now=None):
                                 restamp_edge_gate_labels([new])
                         except Exception:
                             pass
+                    # Same leg, signed claim may still name
+                    # the other engine probability at the
+                    # same odds. Bind mirrors to it, and
+                    # reconcile the family stamp to the
+                    # market identity: four gen1217 replay3
+                    # Double Chance and Total finals kept
+                    # double_chance on this path and R33
+                    # judged a compound outcome as a plain
+                    # cover. Family is a function of the
+                    # shipped market, never a leftover stamp.
+                    _restamp_same_leg_claimed(new, final)
+                    try:
+                        import board_gate
+                        board_gate.reconcile_reasons(new)
+                    except Exception:
+                        pass
                     if not isinstance(new.get("thin_data"), bool):
                         new["thin_data"] = bool(
                             final.get("thin_data"))
@@ -3553,6 +3839,7 @@ def apply_to_verdicts(result, rows, now=None):
                 new["booking_identity_fault"] = (
                     None if bound_id
                     else final.get("booking_identity_fault"))
+                _clear_stale_devig(new)
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
                 existing_audit = ((new.get("goal_verifier") or {})
@@ -4093,6 +4380,14 @@ def _repository_leg_projection(leg, finals_by_id=None):
         "speculative_labels": leg.get("speculative_labels"),
         "lottery_booking_safety_only": leg.get(
             "lottery_booking_safety_only"),
+        # The builder exact identity stamp rides the
+        # projection, as it rides the canonical slips
+        # document. Dropping it left every seated Lottery
+        # leg unproven to the board verifier and census
+        # gate sole exact count, so lawful capacity
+        # exceptions blocked promotion, replay2 2 Jan 2027.
+        "exact_final_identity": copy.deepcopy(
+            leg.get("exact_final_identity")),
     }
 
 
@@ -4137,7 +4432,7 @@ def stamp_board_provenance(rows, now=None, early=False):
     carried no early_pass_done (Overnight pool empty), a swapped
     pick lost odds_age_hours, no selection carried an odds
     snapshot identity or checked-at time, and a bindable
-    placeholder fixture lost its acquisition proof. Inputs are
+    placeholder fixture carries a bindable stamp. Inputs are
     applied verdict rows and the build time. Snapshot identity
     is stamped only when every selection was retrieved in one
     acquisition sweep within ten minutes and none needs a
@@ -4260,13 +4555,56 @@ def stamp_board_provenance(rows, now=None, early=False):
              False),
             (_h(r.get("odds_binding")), "snapshot_id", False),
         ]
+        # A valid signed claimed probability is never a
+        # snapshot surface. Its snapshot identity was hashed
+        # at signing, so stamping the acquisition identity
+        # into it, or clearing it on provenance refusal,
+        # broke the hash on every signed selection in
+        # gen1217 replay2 and R27 read
+        # claimed_probability_invalid board wide. The valid
+        # claim stands byte identical and its signing time
+        # bucket identity never counts as a second board
+        # snapshot. Valid means valid for this row: the
+        # claim is judged against the row identity and the
+        # chosen engine the row records, never against
+        # itself, so a claim signed for another leg or
+        # another engine earns no exemption. Holders that
+        # name different chosen engines, or none, prove no
+        # chosen engine and earn no exemption either. An
+        # unsigned or invalid claimed holder is not signed
+        # proof, so its variant labels still join collection,
+        # stamping and clearing like every other surface and
+        # a forged label cannot survive.
+        _identity = {
+            "event_id": r.get("eventId") or r.get("event_id"),
+            "market": r.get("market"),
+            "specifier": r.get("specifier") or "",
+            "outcome": r.get("outcome"),
+        }
+        _engines = {
+            str(_holder.get("chosen_engine")).strip()
+            for _holder in (r, _arb, _fin, _rfin, _rafin)
+            if isinstance(_holder, dict)
+            and isinstance(_holder.get("chosen_engine"), str)
+            and _holder.get("chosen_engine").strip()}
+        _chosen_engine = next(iter(_engines)) \
+            if len(_engines) == 1 else None
         for _holder in (r, _arb, _fin, _rfin, _rafin):
-            _out.append((_h((_holder or {}).get(
-                            "claimed_probability")),
-                         "odds_snapshot_id", False))
-            _out.append((_h((_holder or {}).get(
-                            "claimed_probability")),
-                         "snapshot_id", False))
+            _claimed = _h((_holder or {}).get(
+                "claimed_probability"))
+            if _claimed is None:
+                continue
+            try:
+                _status, _reason = (
+                    claimed_probability
+                    .validate_claimed_probability(
+                        _claimed, _identity, _chosen_engine))
+            except Exception:
+                _status = "invalid"
+            if _status == "present":
+                continue
+            _out.append((_claimed, "odds_snapshot_id", False))
+            _out.append((_claimed, "snapshot_id", False))
         return [(h, k, create) for h, k, create in _out
                 if h is not None]
     _existing = set()
@@ -4316,44 +4654,50 @@ def stamp_board_provenance(rows, now=None, early=False):
         import board_presentation as _bp
     except ImportError:
         _bp = None
-    if _bp is not None:
-        for row in rows:
-            if str(row.get("eventId") or "").startswith(
-                    "sr:match:11111111"):
+    for row in rows:
+        if not str(row.get("eventId") or "").startswith(
+                "sr:match:11111111"):
+            continue
+        # Unconditional refusal stamp: any forged or priced
+        # bind proof is rewritten to False. The count stays
+        # factual only when a nested event names this exact
+        # fixture; a nested event naming another fixture, or
+        # none, mints no count for the row.
+        for _k in ("placeholder_id",
+                   "placeholder_bindable_markets",
+                   "placeholder_markets_bind"):
+            row.pop(_k, None)
+            if isinstance(row.get("event"), dict):
+                row["event"].pop(_k, None)
+        if _bp is not None:
+            _bp.stamp_placeholder(row)
+        else:
+            row["placeholder_id"] = True
+            row["placeholder_bindable_markets"] = 0
+            row["placeholder_markets_bind"] = False
+        if isinstance(row.get("event"), dict):
+            _ids = [row["event"].get(k) for k in
+                    ("eventId", "event_id", "id")]
+            if any(v and str(v) != str(row.get("eventId"))
+                   for v in _ids) or str(
+                    row["event"].get("eventId") or "") != str(
+                    row.get("eventId")):
+                row["placeholder_bindable_markets"] = 0
+            elif _bp is not None:
+                probe = dict(row["event"])
+                probe["eventId"] = row.get("eventId")
                 for _k in ("placeholder_id",
                            "placeholder_bindable_markets",
                            "placeholder_markets_bind"):
-                    row.pop(_k, None)
-                    if isinstance(row.get("event"), dict):
-                        row["event"].pop(_k, None)
-                _bp.stamp_placeholder(row)
-                _ids = [row["event"].get(k) for k in
-                        ("eventId", "event_id", "id")
-                        ] if isinstance(row.get("event"),
-                                        dict) else []
-                if any(v and str(v) != str(row.get("eventId"))
-                       for v in _ids) or (
-                        isinstance(row.get("event"), dict)
-                        and str(row["event"].get("eventId") or "")
-                        != str(row.get("eventId"))):
-                    # A nested event that does not name this
-                    # fixture, missing eventId included, mints
-                    # no bind proof for the row.
-                    row["placeholder_markets_bind"] = False
-                    row["placeholder_bindable_markets"] = 0
-                elif isinstance(row.get("event"), dict):
-                    probe = dict(row["event"])
-                    probe["eventId"] = row.get("eventId")
-                    for _k in ("placeholder_id",
-                               "placeholder_bindable_markets",
-                               "placeholder_markets_bind"):
-                        probe.pop(_k, None)
-                    _bp.stamp_placeholder(probe)
-                    for key in ("placeholder_id",
-                                "placeholder_bindable_markets",
-                                "placeholder_markets_bind"):
-                        if key in probe:
-                            row[key] = probe[key]
+                    probe.pop(_k, None)
+                _bp.stamp_placeholder(probe)
+                row["placeholder_bindable_markets"] = max(
+                    row.get("placeholder_bindable_markets") or 0,
+                    probe.get("placeholder_bindable_markets")
+                    or 0)
+            row["event"]["placeholder_id"] = True
+            row["event"]["placeholder_markets_bind"] = False
+        row["placeholder_markets_bind"] = False
     return rows
 
 

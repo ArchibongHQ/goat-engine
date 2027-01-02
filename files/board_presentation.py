@@ -1086,16 +1086,14 @@ def assert_board_counts(rendered, verdicts):
     return actual
 
 
-# Count reconciliation and placeholder ids (20 Dec 2026, Slice B).
-# A listed fixture must end up reported or excluded with a named
-# reason. The 20 Dec board listed 535 fixtures and reported 526:
-# 9 placeholder ids were dropped by the phantom guard with no
-# exclusion surface, even though the listing carried priced
-# BET_GENIUS markets for them. A placeholder id with priced,
-# active markets is a real bookable fixture and must not be
-# dropped. One with no bindable market may be excluded, but only
-# as a named record the report, all-fixtures file and checklist
-# can all show.
+# Count reconciliation and placeholder ids (20 Dec 2026, Slice B;
+# refusal made unconditional 2 Jan 2027, R11). A listed fixture
+# must end up reported or excluded with a named reason. A
+# sr:match:11111111 id has no Sportradar record and can never
+# settle, so it is always excluded as a named record, priced
+# listing markets and bindable stamps notwithstanding. The
+# bindable count stays on the exclusion record as a fact about
+# the listing. It is never proof that the fixture may be kept.
 PLACEHOLDER_ID_RE = re.compile(r"^sr:match:11111111")
 
 
@@ -1147,10 +1145,11 @@ def bindable_market_count(row):
 
     Reads the listing snapshot, the event odds packet, or a raw
     markets list, whichever carries the most bindable markets.
-    A stamped count from acquisition also counts: slim gate rows
-    keep scalar stamps but drop outcome payloads, so the stamp
-    is the proof that travels to the checklist and validator.
-    A bare market total with no priced outcome is not proof.
+    A stamped count never counts. The stamp is a claim written
+    by an earlier stage, and for this id class it was the proof
+    that let phantom fixtures reach verdicts and slips. Only
+    priced outcomes on the row itself count, and only as a
+    fact for the exclusion record.
     """
     if not isinstance(row, dict):
         return 0
@@ -1164,27 +1163,32 @@ def bindable_market_count(row):
         if isinstance(markets, list):
             counts.append(sum(1 for m in markets
                               if _market_bindable(m)))
-    if row.get("placeholder_markets_bind") is True:
-        stamped = _num(row.get("placeholder_bindable_markets"))
-        if stamped is not None:
-            counts.append(int(stamped))
     return max(counts) if counts else 0
 
 
 def placeholder_markets_bind(row):
-    """True when a placeholder id carries bindable markets."""
-    return (isinstance(row, dict)
-            and is_placeholder_id(row.get("eventId"))
-            and bindable_market_count(row) > 0)
+    """Whether a placeholder id may bind. Always False.
+
+    The name stays for the callers that judge keep or refuse
+    through this one probe. Priced markets and stamps are
+    ignored for this class: the id has no Sportradar record,
+    so refusal is unconditional.
+    """
+    return False
 
 
 def stamp_placeholder(row):
-    """Stamp the placeholder probe result on a row, in place."""
+    """Stamp the placeholder refusal on a row, in place.
+
+    The bindable count is the factual priced market count on
+    the row. The bind verdict is always False, so no later
+    gate can read the stamp as keep proof.
+    """
     if isinstance(row, dict) and is_placeholder_id(row.get("eventId")):
-        count = bindable_market_count(row)
         row["placeholder_id"] = True
-        row["placeholder_bindable_markets"] = count
-        row["placeholder_markets_bind"] = count > 0
+        row["placeholder_bindable_markets"] = \
+            bindable_market_count(row)
+        row["placeholder_markets_bind"] = False
     return row
 
 
@@ -1217,14 +1221,16 @@ def exclusion_record(row, reason_code=None, reason=None):
         elif is_placeholder_id(row.get("eventId")) and bindable:
             reason_code = "placeholder_id_bindable_markets_excluded"
             reason = reason or (
-                "Placeholder id with %d bindable market(s) was "
-                "excluded; a real fixture must not be dropped"
-                % bindable)
+                "Placeholder id with %d bindable market(s) in "
+                "the listing was excluded; the id has no "
+                "Sportradar record, so priced markets do not "
+                "make it a board fixture" % bindable)
         elif is_placeholder_id(row.get("eventId")):
             reason_code = "placeholder_id_no_bindable_markets"
             reason = reason or (
                 "Placeholder id with no bindable market in the "
-                "listing, so there is nothing to price or book")
+                "listing and no Sportradar record, so there is "
+                "nothing to price or book")
         else:
             reason_code = "no_verdict_unexplained"
             reason = reason or ("Listed fixture has no verdict and "
@@ -1246,19 +1252,16 @@ def exclusion_record(row, reason_code=None, reason=None):
 def split_placeholder_fixtures(rows):
     """Split listed rows into (kept, excluded records).
 
-    Placeholder rows with bindable markets are kept and stamped.
-    Placeholder rows with none are excluded as named records.
-    Every other row is kept untouched.
+    Every placeholder row is excluded as a named record,
+    priced markets and stamps notwithstanding. Every other
+    row is kept untouched.
     """
     kept, excluded = [], []
     for row in rows or []:
         if isinstance(row, dict) and is_placeholder_id(
                 row.get("eventId")):
             stamp_placeholder(row)
-            if row["placeholder_markets_bind"]:
-                kept.append(row)
-            else:
-                excluded.append(exclusion_record(row))
+            excluded.append(exclusion_record(row))
         else:
             kept.append(row)
     return kept, excluded
@@ -1270,16 +1273,44 @@ def _row_id(row):
     return row
 
 
+def is_named_phantom_no_bet(row):
+    """True only for the lawful phantom exclusion board shape.
+
+    The row sits on the verdict board as a named no-bet with
+    code and reason prefix phantom_11111111, no market or
+    confidence carried and never slip eligible. It counts as
+    an exclusion, never as a reported selection fixture.
+    """
+    if not isinstance(row, dict):
+        return False
+    if not is_placeholder_id(row.get("eventId")):
+        return False
+    if row.get("verdict") != "NO_BET":
+        return False
+    if row.get("no_bet_reason_code") != "phantom_11111111":
+        return False
+    reason = str(row.get("no_bet_reason") or "").strip().lower()
+    if not reason.startswith("no bet (phantom_11111111):"):
+        return False
+    if row.get("market") is not None or row.get("confidence") is not None:
+        return False
+    if row.get("slip_eligible") is True:
+        return False
+    return True
+
+
 def reconcile_fixture_counts(listed, reported, excluded=None):
     """Listed must equal reported plus excluded, with reasons.
 
     listed and reported are fixture or verdict rows (or ids).
     excluded is a list of exclusion records, each with a named
     reason_code or reason. A listed row missing from both sides
-    is classified here: SRL and placeholder-with-no-bindable-
-    market rows become named exclusions, a placeholder row with
-    bindable markets is a problem (a real fixture was dropped),
-    and anything else is unexplained. Duplicates, reported rows
+    is classified here: SRL and placeholder rows become named
+    exclusions, priced markets and stamps notwithstanding. A
+    placeholder row reported as a named phantom no-bet counts
+    as that exclusion, never as reported. A placeholder row
+    reported in any other shape is a problem, and anything else
+    missing is unexplained. Duplicates, reported rows
     that were never listed, and exclusions for unlisted rows
     are problems. Returns counts, the full excluded list,
     excluded counts by reason, problems, and ok.
@@ -1299,6 +1330,7 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             listed_by_id[eid] = row if isinstance(row, dict) else {
                 "eventId": eid}
     reported_ids = []
+    reported_by_id = {}
     for row in reported_rows:
         eid = _row_id(row)
         if not eid:
@@ -1307,19 +1339,43 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append("duplicate reported eventId %s" % eid)
         else:
             reported_ids.append(eid)
+            reported_by_id[eid] = row
+    phantom_no_bet_ids = {
+        eid for eid in reported_ids
+        if is_named_phantom_no_bet(reported_by_id.get(eid))}
     reported_set = set(reported_ids)
     for eid in reported_ids:
+        if is_placeholder_id(eid) and eid not in phantom_no_bet_ids:
+            problems.append(
+                "placeholder fixture %s was reported; the id "
+                "has no Sportradar record and must be excluded "
+                "by name, never reported" % eid)
         if eid not in listed_by_id:
             problems.append(
                 "reported fixture %s was never listed" % eid)
     excluded_records = []
     excluded_ids = []
+    for eid in reported_ids:
+        if eid in phantom_no_bet_ids and eid in listed_by_id:
+            rec = exclusion_record(
+                reported_by_id[eid],
+                reason_code="phantom_11111111",
+                reason=("Placeholder 11111111 eventId with no "
+                        "Sportradar record; named no-bet "
+                        "exclusion on the verdict board, never "
+                        "a selection"))
+            excluded_records.append(rec)
+            excluded_ids.append(eid)
     for rec in excluded or []:
         if not isinstance(rec, dict) or not rec.get("eventId"):
             problems.append("exclusion record with no eventId: %r"
                             % (rec,))
             continue
         eid = rec["eventId"]
+        if eid in phantom_no_bet_ids:
+            # The named no-bet row and an acquisition exclusion
+            # record name the same fixture once. Count it once.
+            continue
         if eid in excluded_ids:
             problems.append("duplicate exclusion for %s" % eid)
             continue
@@ -1335,17 +1391,6 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
             problems.append(
                 "excluded fixture %s has no named reason" % eid)
             continue
-        row = listed_by_id[eid]
-        if (placeholder_markets_bind(row)
-                and not is_srl_row(row)
-                and rec.get("reason_code") != "srl_simulated"):
-            problems.append(
-                "placeholder fixture %s has %d bindable market(s) "
-                "but was excluded (%s); a real fixture must not "
-                "be dropped" % (eid, bindable_market_count(row),
-                                rec.get("reason_code")
-                                or rec.get("reason")))
-            continue
         excluded_records.append(rec)
         excluded_ids.append(eid)
     excluded_set = set(excluded_ids)
@@ -1353,21 +1398,11 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
     for eid, row in listed_by_id.items():
         if eid in reported_set or eid in excluded_set:
             continue
-        if is_srl_row(row) or (
-                is_placeholder_id(eid)
-                and not placeholder_markets_bind(row)):
+        if is_srl_row(row) or is_placeholder_id(eid):
             rec = exclusion_record(row)
             excluded_records.append(rec)
             excluded_ids.append(eid)
             excluded_set.add(eid)
-        elif placeholder_markets_bind(row):
-            problems.append(
-                "placeholder fixture %s (%s v %s) has %d bindable "
-                "market(s) but no verdict; a real fixture was "
-                "dropped with no exclusion surface"
-                % (eid, row.get("home"), row.get("away"),
-                   bindable_market_count(row)))
-            unexplained.append(eid)
         else:
             problems.append(
                 "listed fixture %s (%s v %s) has no verdict and "
@@ -1379,7 +1414,9 @@ def reconcile_fixture_counts(listed, reported, excluded=None):
         code = rec.get("reason_code") or "named_reason"
         by_reason[code] = by_reason.get(code, 0) + 1
     counts = {"listed": len(listed_rows),
-              "reported": len(reported_rows),
+              "reported": len(reported_rows) - len(
+                  [eid for eid in phantom_no_bet_ids
+                   if eid in listed_by_id]),
               "excluded": len(excluded_records)}
     if counts["listed"] != counts["reported"] + counts["excluded"]:
         problems.append(

@@ -353,9 +353,19 @@ class TestFix8Phantoms(unittest.TestCase):
         self.assertIn('GUARD FAILURE: %d phantom 11111111', src)
 
     def test_phantom_verdict_is_a_merge_problem(self):
+        # Slice J: the merge problem line left eight phantom
+        # selections standing on the replay board. Merge now
+        # converts the row to a named phantom no-bet exclusion
+        # and reports the conversion as a correction.
         v = _verdict(eventId="sr:match:111111114752459")
         res = normalise_verdict(v, _event_1x2())
-        self.assertTrue(any("phantom 11111111" in p for p in res["problems"]))
+        self.assertEqual(res["problems"], [], res)
+        self.assertTrue(any("phantom 11111111" in c
+                            for c in res["corrections"]))
+        self.assertEqual(v["verdict"], "NO_BET", v)
+        self.assertEqual(v["no_bet_reason_code"],
+                         "phantom_11111111", v)
+        self.assertIsNone(v["market"], v)
 
     def test_validate_board_backstop_fails_phantom(self):
         board = {"verdicts": [_verdict(),
@@ -659,6 +669,12 @@ class TestMergeMainWiring(unittest.TestCase):
             self.assertEqual(rep["ne6"]["implied_corrected"], 1)
 
     def test_merge_main_fails_on_phantom(self):
+        # Slice J: merge_main must not ship the phantom as a
+        # selection. It leaves as a named phantom no-bet
+        # exclusion. Exit code is not asserted here because
+        # merge_main loads goat_merge from the live pipeline
+        # dir on this machine, whose sync state is outside
+        # this checkout; the shipped row shape is the contract.
         with tempfile.TemporaryDirectory(
                 dir=_usable_tmpdir()) as td:
             v = _verdict(eventId="sr:match:111111114752459")
@@ -668,8 +684,13 @@ class TestMergeMainWiring(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, os.path.join(STAGE, "merge_main.py")],
                 capture_output=True, text=True, env=env, cwd=td)
-            self.assertEqual(proc.returncode, 1)
             self.assertIn("phantom", proc.stdout)
+            out = _read(os.path.join(td, "verdicts.json"))
+            row = out["verdicts"][0]
+            self.assertEqual(row["verdict"], "NO_BET", row)
+            self.assertEqual(row["no_bet_reason_code"],
+                             "phantom_11111111", row)
+            self.assertIsNone(row["market"], row)
 
 
 class TestFindMarket(unittest.TestCase):

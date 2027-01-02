@@ -7,17 +7,15 @@ chunked evenly into six batches, matching the batch file shape the
 analysis drivers read.
 
 Placeholder fixtures follow canonical acquire, never a second rule:
-a sr:match:11111111-prefixed fixture with priced, bindable listing
-markets is a real bookable fixture and is batched, using the shared
-probe in board_presentation that acquire uses. A placeholder with
-no bindable market, and any simulated fixture, is excluded by name
-in the printed record with the same reason codes acquire writes,
-so batched plus excluded always reconciles to the fixture
-universe. The 24 Dec 2026 run-folder copy of this script excluded
-every placeholder on the stale assumption that acquire drops them,
-which left five priced fixtures with story picks and no analysis
-verdict; this repository script is the source of truth and the
-gate manifest carries it into every run folder.
+a sr:match:11111111-prefixed fixture has no Sportradar record and
+is excluded by name here, priced listing markets or not, with the
+same reason code acquire writes, so batched plus excluded always
+reconciles to the fixture universe. The bindable-market exception
+that kept such fixtures was retired on 2 Jan 2027 (R11) after
+eight sr:match:1111111142104xx placeholders reached verdicts and
+slips; acquire drops them at acquisition and this split is the
+second lock on the same door for a fixtures file written before
+acquire ran.
 """
 import json
 import math
@@ -79,10 +77,8 @@ def _fallback_bindable_count(row):
                        for o in outcomes):
                     count += 1
         counts.append(count)
-    if row.get("placeholder_markets_bind") is True:
-        stamped = _odds_num(row.get("placeholder_bindable_markets"))
-        if stamped is not None:
-            counts.append(int(stamped))
+    # A stamped count never counts: the stamp is a claim, and
+    # for this id class it let phantom fixtures through.
     return max(counts) if counts else 0
 
 
@@ -104,17 +100,13 @@ def _is_simulated(row):
 
 
 def placeholder_bindable(row):
-    """True when a placeholder fixture carries bindable markets.
+    """Whether a placeholder fixture may bind. Always False.
 
-    This is the canonical acquire rule: the shared probe in
-    board_presentation decides, and the fallback mirror above only
-    stands in when that module is absent.
+    This is the canonical acquire rule: refusal is
+    unconditional, priced markets and stamps notwithstanding.
+    The fallback count above stays factual for records only.
     """
-    if not isinstance(row, dict) or not _is_placeholder(row):
-        return False
-    if _bp is not None:
-        return _bp.placeholder_markets_bind(row)
-    return _fallback_bindable_count(row) > 0
+    return False
 
 
 def split_batches(fixtures, early_ids=()):
@@ -133,7 +125,7 @@ def split_batches(fixtures, early_ids=()):
             reason_code = "early_pass"
         elif _is_simulated(row):
             reason_code = "srl_simulated"
-        elif _is_placeholder(row) and not placeholder_bindable(row):
+        elif _is_placeholder(row):
             reason_code = "phantom_11111111"
         else:
             main.append(row)

@@ -1204,6 +1204,12 @@ _LEG_FIELDS = (
     "sourced_from", "specifier", "thin_data",
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "chosen_engine",
+    # Best 40 rank proof rides into slips.json, 2 Jan 2027, so
+    # slip-build verifies the named rank order from the file
+    # alone, mirroring slip_builder.LEG_FIELDS.
+    "probability", "data_tier", "story_family", "story_strength",
+    "story_strength_percentile", "p_stats", "delta_p", "edge",
+    "weaker_probability", "mean_probability",
     # Rank verification fields (11 Dec fresh-board checklist): the
     # leg's OWN calibrated edge / c_hat / bookAs must ride into
     # slips.json — family best-line and Tier 1 synthetic legs are
@@ -1540,6 +1546,33 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         if hit_override is not _NA:
             hit = hit_override
         projected_legs = [_leg_object(v) for v in legs]
+        # Printed order is the rank order slip-build verifies
+        # (F-354). The builder sorts full verdict objects, then
+        # this projection restamps ranking fields and drops
+        # others, so the shipped legs can sit inverted against
+        # the key the checklist recomputes from the file plus
+        # the verdict fill. Sort the projected legs by that
+        # exact key here. Composition does not change, only
+        # order. Replay3 gen1217 failed ev_plus_six and
+        # lottery_ticket on this inversion.
+        _cat_name = category or ""
+        _cat = next((c for c in cfg.get("categories") or []
+                     if c.get("name") == _cat_name), None)
+        if _cat is not None and len(projected_legs) > 1:
+            try:
+                import run_checklist as _rc
+                _pairs = list(zip(legs, projected_legs))
+                _keys = [_rc.category_rank_key(
+                    _cat, proj, byid.get(proj.get("eventId")))
+                    for _leg, proj in _pairs]
+                if all(k is not None for k in _keys):
+                    _pairs = [pair for _k, pair in
+                              sorted(zip(_keys, _pairs),
+                                     key=lambda item: item[0])]
+                    legs = [pair[0] for pair in _pairs]
+                    projected_legs = [pair[1] for pair in _pairs]
+            except Exception:
+                pass
         slips.append({
             "name": name,
             "category": category,

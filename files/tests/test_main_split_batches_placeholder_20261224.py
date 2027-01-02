@@ -1,17 +1,13 @@
 """Batch split must follow canonical acquire on placeholder ids.
 
-Defect, 24 Dec 2026: the run-folder split script excluded every
-sr:match:11111111-prefixed fixture on the stale assumption that
-acquire drops them. Canonical acquire keeps a placeholder fixture
-when its listing markets are priced and bindable (the shared probe
-in board_presentation), so five Israel State Cup fixtures reached
-story picks with no analysis verdict and the envelope held 51
-verdicts against a 56 fixture universe. The split script had no
-repository source, so this pins the repository script that replaces
-it: priced bindable placeholders are batched, unpriced or
-unbindable placeholders are excluded by name, simulated fixtures
-stay excluded, early fixtures stay excluded for merge to add back,
-and every fixture is accounted for exactly once.
+Test-change-reason, 2 Jan 2027 (R11): the rule reversed. A priced
+bindable placeholder used to be batched as a real bookable fixture;
+eight sr:match:1111111142104xx placeholders then reached verdicts
+and slips on the 2 Jan 2027 board. Acquire now drops every
+11111111-prefixed id at acquisition as a named exclusion, and the
+split excludes them by the same name, priced or not. Simulated
+fixtures stay excluded, early fixtures stay excluded for merge to
+add back, and every fixture is accounted for exactly once.
 """
 import json
 import os
@@ -47,16 +43,17 @@ def placeholder(suffix, markets, **kw):
 
 
 class PlaceholderSplitTest(unittest.TestCase):
-    def test_five_priced_placeholders_are_batched(self):
+    def test_five_priced_placeholders_are_excluded_named(self):
         fixtures = [placeholder(str(4634667 + i), PRICED)
                     for i in range(5)]
         fixtures.append(fixture("sr:match:9001"))
         batches, excluded = msb.split_batches(fixtures)
         batched = [f["eventId"] for batch in batches for f in batch]
         self.assertEqual(len(batches), 6)
-        self.assertEqual(sorted(batched),
-                         sorted(f["eventId"] for f in fixtures))
-        self.assertEqual(excluded, [])
+        self.assertEqual(batched, ["sr:match:9001"])
+        self.assertEqual(
+            [e["reason_code"] for e in excluded],
+            ["phantom_11111111"] * 5)
 
     def test_unpriced_placeholder_excluded_named(self):
         fixtures = [placeholder("1", UNPRICED),
@@ -110,9 +107,10 @@ class PlaceholderSplitTest(unittest.TestCase):
             {e["eventId"]: e["reason_code"] for e in excluded},
             {"sr:match:9200": "early_pass",
              "sr:match:9201": "early_pass",
+             "sr:match:111111117": "phantom_11111111",
              "sr:match:111111118": "phantom_11111111",
              "sr:match:9299": "srl_simulated"})
-        self.assertIn("sr:match:111111117", batched)
+        self.assertNotIn("sr:match:111111117", batched)
 
     def test_sorted_kickoff_then_event_id_chunked_six(self):
         fixtures = [
@@ -142,7 +140,11 @@ class PlaceholderSplitTest(unittest.TestCase):
                              repr(markets))
         stamped = placeholder("6", [], placeholder_markets_bind=True,
                               placeholder_bindable_markets=4)
-        self.assertTrue(msb.placeholder_bindable(stamped))
+        # Test change reason, 2 Jan 2027 R11: a stamp is never
+        # proof for this class, so bindable stays False and
+        # the stamped count does not count.
+        self.assertFalse(msb.placeholder_bindable(stamped))
+        self.assertEqual(msb._fallback_bindable_count(stamped), 0)
         self.assertEqual(msb._fallback_bindable_count(stamped),
                          bp.bindable_market_count(stamped))
 
@@ -167,8 +169,8 @@ class PlaceholderSplitTest(unittest.TestCase):
             summary = msb.main(run)
             self.assertEqual(summary["fixtures"], 56)
             self.assertEqual(summary["early_excluded"], 2)
-            self.assertEqual(summary["main_batched"], 54)
-            self.assertEqual(summary["excluded_named"], 0)
+            self.assertEqual(summary["main_batched"], 49)
+            self.assertEqual(summary["excluded_named"], 5)
             sizes = []
             seen = []
             for i in range(1, 7):
@@ -182,11 +184,11 @@ class PlaceholderSplitTest(unittest.TestCase):
                                   for r in payload["fixtures"]])
                 sizes.append(len(payload["eventIds"]))
                 seen += payload["eventIds"]
-            self.assertEqual(sizes, [9, 9, 9, 9, 9, 9])
+            self.assertEqual(sizes, [9, 9, 9, 9, 9, 4])
             self.assertEqual(len(seen), len(set(seen)))
             for i in range(5):
-                self.assertIn("sr:match:11111111%d" % (4634667 + i),
-                              seen)
+                self.assertNotIn(
+                    "sr:match:11111111%d" % (4634667 + i), seen)
 
     def test_manifest_carries_split_script_and_probe(self):
         here = os.path.dirname(os.path.abspath(__file__))

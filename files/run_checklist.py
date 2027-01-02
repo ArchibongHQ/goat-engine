@@ -122,6 +122,7 @@ import postbooking_quality  # booked and rendered board quality gate
 import booking_links  # one proven market alias table
 import empty_majority_gate
 import board_generation
+import delivery_deadline as dd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -560,6 +561,15 @@ def category_rank_key(cat, leg, verdict=None, phase4=None):
     if not isinstance(leg, dict):
         return None
     x = dict(verdict) if isinstance(verdict, dict) else {}
+    if str(leg.get("sourced_from") or "").startswith("best40:"):
+        # A Best 40 leg is one engine's own leg. The verdict row
+        # is the Arbiter final selection for the fixture, often
+        # the other engine's market, with its own gate labels,
+        # penalty and score. Borrowing any of it ranked the leg
+        # on numbers it never carried and failed four correctly
+        # built Best 40 rows on 2 Jan 2027 replay2. The leg's
+        # own rank fields ride into slips.json, so judge those.
+        x = {}
     if str(leg.get("sourced_from") or "").startswith(
             ("family_", "tier1_")):
         # Alternative-market leg: no selection-specific verdict field
@@ -1671,6 +1681,38 @@ def preview_retry_note(vs):
 _YOUTH_RE = re.compile(r"\b(U1[789]|U2[13]|Reserves?)\b", re.IGNORECASE)
 
 
+ALLOWED_NO_BET_CODES = ("kicked_off", "buffer", "no_markets",
+                        "no_data", "srl", "data_void",
+                        "nonsenior_thin")
+
+
+def bad_no_bet_ids(vs):
+    """NO_BET eventIds outside the lawful no-bet classes.
+
+    The phantom placeholder exclusion is lawful only in its
+    exact named shape on a sr:match:11111111 id, the same shape
+    board_presentation.is_named_phantom_no_bet proves: code and
+    reason prefix phantom_11111111, no market, no confidence,
+    never slip eligible. Replay2, 2 Jan 2027: the eight lawful
+    phantom rows failed an-rule21 because the allowed list never
+    named that class. A real fixture carrying the phantom code,
+    or a placeholder row in any other shape, stays a failure, so
+    the reason can never be borrowed to drop a real fixture.
+    """
+    bad = []
+    for x in vs or []:
+        if not isinstance(x, dict) or x.get("verdict") != "NO_BET":
+            continue
+        code = x.get("no_bet_reason_code") or ""
+        if code in ALLOWED_NO_BET_CODES:
+            continue
+        if code == "phantom_11111111" and \
+                board_presentation.is_named_phantom_no_bet(x):
+            continue
+        bad.append(x.get("eventId"))
+    return bad
+
+
 def no_bet_breakdown(vs):
     """Honest no-bet classes for an-rule21 evidence (audit D2/D3).
 
@@ -2695,6 +2737,19 @@ def fixture_coverage_check(sdata):
     before the census cannot prove coverage either way."""
     record = (sdata or {}).get("fixture_coverage") \
         if isinstance(sdata, dict) else None
+    if not isinstance(record, dict) and isinstance(sdata, dict):
+        # The census is computed on the lottery row and the
+        # report writer copies it to the top level. A slips
+        # document built without that copy still carries the
+        # same census on the row, so read it there and judge it
+        # with the same silent drop rules below. Replay3
+        # gen1217 failed slip-build on the missing copy alone
+        # while the row census accounted for every fixture.
+        for _row in sdata.get("slips") or []:
+            if isinstance(_row, dict) and isinstance(
+                    _row.get("fixture_coverage"), dict):
+                record = _row["fixture_coverage"]
+                break
     if not isinstance(record, dict) and isinstance(sdata, dict) \
             and not isinstance(sdata.get("slips"), list):
         # Legacy partial record shape has nowhere to carry the
@@ -3043,13 +3098,14 @@ def empty_slip_gate(slip_rows):
     return fail_problems, warn_problems, proven_notes
 
 
-def main():
+def _main_inner():
     args = sys.argv[1:]
     if not args:
         print("usage: run_checklist.py <run_dir> [--verdicts f] [--slips f] [--booking f] "
               "[--codes f] [--report f] [--delivered evidence] [--final] "
               "[--closeout] "
-              "[--verifier f] [--verifier-blocking]")
+              "[--verifier f] [--verifier-blocking] "
+              "[--timeout-seconds N]")
         print("  --verifier f: engine self-check result file "
               "(engine_selfcheck_result_<date>.json; "
               "verifier_result_<date>.json is accepted for the flag-OFF "
@@ -3900,10 +3956,9 @@ def main():
         # kicked-off / no-markets / no-data / SRL may remain NO_BET.
         # nonsenior_thin is the D-42 hard gate (thin non-senior
         # fixtures must stay NO_BET; validator R21 cross-checks
-        # level/Data and R32 FAILs them shipped).
-        _allowed_nobet = ("kicked_off", "buffer", "no_markets",
-                          "no_data", "srl", "data_void",
-                          "nonsenior_thin")
+        # level/Data and R32 FAILs them shipped). A lawful
+        # phantom placeholder named no-bet is allowed only in
+        # its exact named shape, see bad_no_bet_ids.
         _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
         _lab = [x for x in _sel if x.get("gate_labels")]
         _problems21 = []
@@ -3914,15 +3969,14 @@ def main():
             _problems21.append(
                 f"{len(_no_market)} selection(s) without market/outcome: "
                 f"{_no_market[:3]}")
-        _bad_nobet = [x.get("eventId") for x in vs
-                      if x.get("verdict") == "NO_BET"
-                      and (x.get("no_bet_reason_code") or "")
-                      not in _allowed_nobet]
+        _bad_nobet = bad_no_bet_ids(vs)
         if _bad_nobet:
             _problems21.append(
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
-                f"no-markets/no-data/SRL/D-42 (gate failures must ship "
-                f"labelled with a market): {_bad_nobet[:3]}")
+                f"no-markets/no-data/SRL/D-42/phantom-placeholder "
+                f"(gate failures must ship labelled with a market; "
+                f"the phantom reason binds only to a placeholder id "
+                f"in its exact named shape): {_bad_nobet[:3]}")
         # Edge suppressed selections must stay slip ineligible:
         # the validator fails an edge suppressed pick stamped
         # slip eligible, because its edge claim is unpriced.
@@ -6139,6 +6193,43 @@ def main():
               + note)
     return 1 if blocked_bad or _stamp_failed \
         or _validator_write_failed else 0
+
+
+
+def main():
+    """Checklist under one named deadline (2 Jan 2027).
+
+    A checklist restart hung with an empty log and no outcome.
+    The start line flushes at once, so a log is never empty, and
+    expiry exits 124 naming the deadline instead of hanging
+    until an outside caller kills the process. The default
+    budget covers the bounded subprocesses inside (validator,
+    fixtures verifier, all-fixtures rebuild); a caller with a
+    shorter budget passes --timeout-seconds. No checklist file
+    is written on expiry, so a stale checklist can never read
+    as this run passing.
+    """
+    budget = 1800.0
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == "--timeout-seconds" and i + 1 < len(argv):
+            try:
+                budget = float(argv[i + 1])
+            except ValueError:
+                print("run_checklist: --timeout-seconds %r is "
+                      "not a number" % argv[i + 1],
+                      file=sys.stderr, flush=True)
+                return 2
+    print("run_checklist: start (deadline %.3gs)" % budget,
+          flush=True)
+    try:
+        with dd.deadline(budget, "run_checklist"):
+            return _main_inner()
+    except dd.DeliveryTimeout as exc:
+        print("run_checklist: %s; no checklist written by this "
+              "run, restart it rather than reading a stale one"
+              % exc, file=sys.stderr, flush=True)
+        return 124
 
 
 if __name__ == "__main__":

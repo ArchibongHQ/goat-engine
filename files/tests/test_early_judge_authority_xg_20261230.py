@@ -134,7 +134,11 @@ class XgJoinWaitTests(unittest.TestCase):
                 json.dump([], f)
 
             def finish():
-                time.sleep(0.3)
+                # Event.wait, not time.sleep: other suite
+                # tests replace time.sleep on the shared
+                # stdlib module, and this thread must wait
+                # in real time whatever it now points at.
+                threading.Event().wait(0.3)
                 manifest["status"] = "ok"
                 with open(os.path.join(
                         run_dir, "xg_prep_%s.json" % date),
@@ -146,14 +150,59 @@ class XgJoinWaitTests(unittest.TestCase):
                     json.dump({"rows": []}, f)
 
             threading.Thread(target=finish).start()
+            # The wait budget used to equal the five second
+            # poll interval, so the join woke exactly at its
+            # deadline and any scheduling delay read a prep
+            # that finished at 0.3 seconds as still started.
+            # The poll is now a tenth of the budget and the
+            # budget leaves seconds of margin on both sides:
+            # correct behaviour returns in about a second,
+            # the old boundary behaviour took the full five.
+            started = time.clock_gettime(time.CLOCK_MONOTONIC)
             code, report = xg_join.run(
-                run_dir, date, wait_seconds=5)
+                run_dir, date, wait_seconds=10)
+            elapsed = (time.clock_gettime(time.CLOCK_MONOTONIC)
+                       - started)
+            self.assertLess(elapsed, 5)
             self.assertEqual(report["freshness"]["manifest_status"],
                              "ok")
             self.assertNotIn(
                 "prep status 'started' is not fresh data "
                 "(expected ok/partial)",
                 report["freshness"]["failures"])
+
+    def test_wait_poll_is_a_tenth_of_the_budget(self):
+        # Deterministic form of the boundary defect above:
+        # with a fake clock, a five second wait must poll
+        # after half a second, not sleep the whole budget
+        # and wake at the deadline.
+        with tempfile.TemporaryDirectory() as run_dir:
+            date = "2026-12-31"
+            manifest_path = os.path.join(
+                run_dir, "xg_prep_%s.json" % date)
+            rows_path = os.path.join(
+                run_dir, "xg_rows_%s.json" % date)
+            with open(manifest_path, "w") as f:
+                json.dump({"run_date": date,
+                           "status": "started"}, f)
+            now = [1000.0]
+            sleeps = []
+
+            def fake_sleep(seconds):
+                sleeps.append(seconds)
+                now[0] += seconds
+                with open(manifest_path, "w") as f:
+                    json.dump({"run_date": date,
+                               "status": "ok"}, f)
+                with open(rows_path, "w") as f:
+                    json.dump({"rows": []}, f)
+
+            manifest, rows = xg_join._wait_for_prep(
+                manifest_path, rows_path, 5,
+                sleep=fake_sleep, clock=lambda: now[0])
+            self.assertEqual(sleeps, [0.5])
+            self.assertEqual(manifest["status"], "ok")
+            self.assertEqual(rows, [])
 
 
 if __name__ == "__main__":

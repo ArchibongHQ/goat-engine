@@ -646,6 +646,52 @@ def main():
           % (_p0_rep["live"], _p0_rep["swapped"], _p0_rep["under_live"],
              _p0_rep["devig_repriced"], _p0_rep["story_exact_rate"]))
 
+    # Probability coherence repair after the last pick change.
+    # Normalise ran before board gate and p0 argmax, and p0
+    # swaps plus de-vig repricing move market, odds and implied
+    # chance after that normalise. Repair every main selection
+    # here, before audit live stamps ranking inputs and before
+    # Arbiter reads the cards, so calibrated chance, push
+    # chance, expected value and lower bound describe the
+    # shipped pick in one basis. Early pass rows are already
+    # booked and stay untouched. A repair failure is a merge
+    # problem, never a silent stale board.
+    try:
+        try:
+            from goat_merge import (
+                repair_probability_coherence_after_pick_change)
+        except ImportError:
+            # Staged merge_main beside an older goat_merge:
+            # repair through coherence_gate directly, the
+            # same definition the helper calls.
+            import coherence_gate as _coherence_gate
+
+            def repair_probability_coherence_after_pick_change(
+                    rows):
+                repaired = 0
+                for row in rows or []:
+                    if not isinstance(row, dict) \
+                            or row.get("verdict") != "SELECTION" \
+                            or row.get("early_pass_done"):
+                        continue
+                    _coherence_gate.normalise(row)
+                    if isinstance(row.get("c_hat"), (int, float)):
+                        repaired += 1
+                return repaired
+        _coherence_repaired = \
+            repair_probability_coherence_after_pick_change(verdicts)
+        corrections.append((
+            'probability_coherence',
+            'repaired after last pick change',
+            _coherence_repaired))
+        print("probability_coherence: repaired=%d"
+              % _coherence_repaired)
+    except Exception as _coherence_e:  # noqa: BLE001 fail closed
+        problems.append(
+            "probability coherence repair failed (%s) - "
+            "board probability fields unproven, do not book"
+            % type(_coherence_e).__name__)
+
     # Audit shadow->live (14 Dec 2026, owner order): lower-bound
     # ranking input, weights scores, calibration ladder rung/identity,
     # xG-fallback bucket + widened sd, news delta, ledger chain
