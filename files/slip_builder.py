@@ -1987,6 +1987,72 @@ _EXACT_CARD_PROBABILITY_FIELDS = (
     "p_push_pct", "p_lose_pct")
 
 
+def _probability_incoherence(row):
+    """Internal probability mismatches on one card or leg.
+
+    Missing fields are unproven, not incoherent, and other
+    proof gates judge them. A mismatch here means fields on
+    the same row price different probabilities, so copying
+    the row over another row would ship two truths.
+    """
+    if not isinstance(row, dict):
+        return ["probability_row_not_a_record"]
+    reasons = []
+    confidence_fields = [
+        _num(row.get(field)) for field in (
+            "confidence", "c_hat", "confidence_calibrated")]
+    present = [value for value in confidence_fields
+               if value is not None]
+    if any(value <= 0 or value > 100 for value in present):
+        reasons.append("probability_out_of_range")
+    if len(present) > 1 and max(present) - min(present) > 1.0:
+        reasons.append("confidence_field_mismatch")
+    c_hat = _num(row.get("c_hat"))
+    if c_hat is not None and c_hat <= 0:
+        reasons.append("c_hat_zero_shipped")
+    odds = _num(row.get("odds"))
+    push_pct = _parity._push_pct(row) if _parity is not None else (
+        _num(row.get("p_push_pct")) or 0.0)
+    ev = _num(row.get("ev_value"))
+    if ev is not None and c_hat is not None and odds:
+        if row.get("push_split_known") is False or abs(
+                ev - (c_hat * odds + push_pct - 100.0)) > 0.2:
+            reasons.append("ev_basis_mismatch")
+    implied = _num(row.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied = implied * 100.0
+    raw = _num(row.get("raw_prob"))
+    raw_edge = _num(row.get("raw_edge"))
+    if None not in (raw, implied, raw_edge) and abs(
+            raw_edge - (raw - implied)) > 0.2:
+        reasons.append("raw_edge_mismatch")
+    value_edge = _num(row.get("value_edge"))
+    if None not in (c_hat, implied, value_edge) and abs(
+            value_edge
+            - (c_hat + 0.5 * push_pct - implied)) > 0.2:
+        reasons.append("value_edge_mismatch")
+    lb_ev = _num(row.get("lb_ev"))
+    if lb_ev is None:
+        lb_ev = _num(row.get("lower_bound_ev"))
+    lb_chance = _num(row.get("lb_chance"))
+    if None not in (lb_ev, lb_chance, odds):
+        push_fraction = push_pct / 100.0 \
+            if row.get("lb_basis") == "push_included_v2" else 0.0
+        if abs(lb_ev - (lb_chance * odds
+                        + push_fraction - 1.0)) > 0.0011:
+            reasons.append("lb_ev_identity_mismatch")
+    p_win_pct = _num(row.get("p_win_pct"))
+    if None not in (p_win_pct, c_hat) \
+            and abs(p_win_pct - c_hat) > 1.0:
+        reasons.append("p_win_pct_mismatch")
+    split = [_num(row.get(field)) for field in (
+        "p_win_pct", "p_push_pct", "p_lose_pct")]
+    if all(value is not None for value in split) \
+            and abs(sum(split) - 100.0) > 0.6:
+        reasons.append("probability_split_mismatch")
+    return reasons
+
+
 def _assert_exact_signed_odds(built, verdicts):
     """Builder defence: exact legs carry the signed row odds.
 
@@ -2014,6 +2080,15 @@ def _assert_exact_signed_odds(built, verdicts):
     30 December 2026). Only the gated probability basis
     binds from such a row; the odds-derived fields stand as
     restamped from the signed final.
+
+    An incoherent gated card never overwrites a coherent
+    repaired exact leg after the fences. The repaired fields
+    bind back to the card instead, with the signed market,
+    specifier, outcome and odds unchanged, so pool, verifier
+    and shipped leg read one basis. When both rows are
+    incoherent, or the final leg is still incoherent after
+    binding, the fault is named and the board withholds.
+    The signed pick is never dropped or swapped here.
     """
     finals = {str(v.get("eventId") or ""): v
               for v in _signed_final_rows(verdicts)}
@@ -2028,15 +2103,46 @@ def _assert_exact_signed_odds(built, verdicts):
         row_odds = _odds_number(verdict.get("odds"))
         sourced = str(leg.get("sourced_from") or "")
         if not sourced.startswith("best40:"):
-            fields = _EXACT_CARD_PROBABILITY_FIELDS
-            if final_odds is not None \
-                    and final_odds != row_odds:
-                fields = ("raw_prob", "confidence", "c_hat",
-                          "confidence_calibrated", "p_win_pct",
-                          "p_push_pct", "p_lose_pct")
-            for field in fields:
-                if verdict.get(field) is not None:
-                    leg[field] = copy.deepcopy(verdict[field])
+            card_incoherence = _probability_incoherence(verdict)
+            leg_incoherence = _probability_incoherence(leg)
+            if card_incoherence and leg_incoherence:
+                raise ValueError(
+                    "exact_signed_probability_incoherent: %s %s "
+                    "%s %s in %s card %s leg %s" % (
+                        leg.get("eventId"), leg.get("market"),
+                        leg.get("specifier") or "",
+                        leg.get("outcome"), name,
+                        ",".join(card_incoherence),
+                        ",".join(leg_incoherence)))
+            if card_incoherence:
+                # Repaired exact leg stands. Bind its fields
+                # back to the gated card rather than copying
+                # the incoherent card over it after fences.
+                for field in _EXACT_CARD_PROBABILITY_FIELDS + (
+                        "lower_bound_ev", "p_push",
+                        "below_clean_floor",
+                        "clean_floor_penalty_pts"):
+                    if leg.get(field) is not None:
+                        verdict[field] = copy.deepcopy(leg[field])
+                if _odds_number(leg.get("odds")) is not None:
+                    verdict["odds"] = leg["odds"]
+                repair = {
+                    "source": "exact_signed_leg",
+                    "card_incoherence": card_incoherence,
+                }
+                leg["exact_card_probability_repaired"] = repair
+                verdict["exact_card_probability_repaired"] = \
+                    dict(repair)
+            else:
+                fields = _EXACT_CARD_PROBABILITY_FIELDS
+                if final_odds is not None \
+                        and final_odds != row_odds:
+                    fields = ("raw_prob", "confidence", "c_hat",
+                              "confidence_calibrated", "p_win_pct",
+                              "p_push_pct", "p_lose_pct")
+                for field in fields:
+                    if verdict.get(field) is not None:
+                        leg[field] = copy.deepcopy(verdict[field])
         signed = final_odds if final_odds is not None \
             else row_odds
         carried = _odds_number(leg.get("odds"))
@@ -2051,6 +2157,16 @@ def _assert_exact_signed_odds(built, verdicts):
                     ("%.2f" % carried) if carried is not None
                     else "missing",
                     "%.2f" % signed))
+        if not sourced.startswith("best40:"):
+            final_incoherence = _probability_incoherence(leg)
+            if final_incoherence:
+                raise ValueError(
+                    "exact_signed_probability_incoherent: %s %s "
+                    "%s %s in %s final leg %s" % (
+                        leg.get("eventId"), leg.get("market"),
+                        leg.get("specifier") or "",
+                        leg.get("outcome"), name,
+                        ",".join(final_incoherence)))
     return True
 
 
@@ -9830,7 +9946,8 @@ def _exact_leg_refusals(name, cat, leg, verdict, cfg, regen_time):
             add("contract_fence:%s" % reason)
     if _parity is not None:
         _parity.ensure_lb_fields(leg)
-        for reason in _parity.admission_reasons(name, leg):
+        for reason in _parity.admission_reasons(
+                name, leg, verdict=verdict):
             if "odds_out_of_band" in reason:
                 add("combined_odds_shape:%s" % reason)
             elif "audit_stale" in reason:

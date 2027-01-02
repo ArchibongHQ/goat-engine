@@ -279,14 +279,25 @@ def _is_corners(market, family=None):
 
 
 def _restamp_ev(v):
-    """ev_value/negative_ev describe the SHIPPED pick: recompute
-    after any swap, never carry the displaced pick's EV."""
+    """Probability fields describe the shipped pick.
+
+    Called after the last pick change and de-vig reprice in
+    this module. Coherence repair recomputes calibrated
+    chance, push chance, expected value and lower bound in
+    one basis, so no field from a displaced pick or a stale
+    implied chance stands beside the shipped pick.
+    """
+    try:
+        import goat_merge as _gm
+        _gm.repair_probability_coherence_after_pick_change([v])
+    except Exception:  # noqa: BLE001 labels judge the result
+        pass
     try:
         import coherence_gate as _cg
         ev = _cg.candidate_ev(v)
     except Exception:  # noqa: BLE001
         ev = None
-    if ev is not None:
+    if ev is not None and not v.get("edge_suppressed"):
         v["ev_value"] = ev
         v["negative_ev"] = bool(ev < 0)
     return v

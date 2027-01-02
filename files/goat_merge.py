@@ -2537,6 +2537,37 @@ def _strip_rule17_ban_note(reason):
     return out
 
 
+def repair_probability_coherence_after_pick_change(
+        verdicts, include_early=False):
+    """Recompute probability fields for every shipped selection.
+
+    Input is the verdict list after the last pick change and
+    any de-vig reprice. Each selection is normalised in place
+    through coherence_gate, the one probability definition, so
+    calibrated chance, push chance, expected value and lower
+    bound all describe the pick that ships. Returns the count
+    of selections carrying a numeric calibrated chance after
+    repair. A selection that cannot be normalised keeps its
+    pick and reads unproven downstream. It is never dropped
+    or swapped here.
+    """
+    try:
+        import coherence_gate as _coherence_gate
+    except Exception:  # noqa: BLE001 missing gate reads unproven
+        return 0
+    repaired = 0
+    for verdict in verdicts or []:
+        if not isinstance(verdict, dict) \
+                or verdict.get("verdict") not in (None, "SELECTION") \
+                or (verdict.get("early_pass_done")
+                    and not include_early):
+            continue
+        _coherence_gate.normalise(verdict)
+        if _num(verdict.get("c_hat")) is not None:
+            repaired += 1
+    return repaired
+
+
 def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     """Replace the board pick with the story candidate (G1 AND G2
     passed). Returns True on a swap, False when a guard blocks it
@@ -2625,13 +2656,71 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
     v["score_breakdown"] = breakdown
     v["combined_score"] = combined
     v["market_family"] = new_family
+    v["family"] = new_family
     v["bookAs"] = {"market_name": new_market, "specifier": specifier,
                    "selection_desc": new_outcome, "market_id": str(mid)}
     v["flag_for_oddsportal"] = bool(
         value_edge is not None and abs(value_edge) > 10)
     v["in_low_variance_set"] = bool(story_cand.get("in_set"))
-    v["p_win"] = _p_win_for_pick(ref, model) if model else None
-    v["p_draw"] = round(model["pd"], 3) if _num(model.get("pd")) is not None else None
+    # A pick change invalidates every probability field priced
+    # from the old pick. Mirror the board gate swap clearing:
+    # calibrated chance, push split, expected value, lower
+    # bound, live de-vig and ranking stamps from the old pick
+    # never stand beside the new pick. Candidate fields are
+    # stamped below, and full coherence repair after the last
+    # pick change recomputes them in one basis.
+    for stale in (
+            "raw_prob_unshrunk", "both_halves_shrunk_prob",
+            "halves_shrunk_prob", "claimed_raw_edge_pts",
+            "both_halves_rate", "both_halves_n_home",
+            "both_halves_n_away", "both_halves_source",
+            "p_win_h1", "p_win_h2", "p_win_match",
+            "p_win_dc", "p_win_pct", "p_push", "p_push_pct",
+            "p_lose_pct", "p_lose", "dc_basis",
+            "ranking_edge", "family_haircut",
+            "devig_pick_key", "devig_fallback",
+            "devig_partition", "push_split_known",
+            "push_split_source", "p_conditional_win_pct",
+            "c_hat", "c_hat_value_prob",
+            "confidence_calibrated", "ev_value",
+            "ev_printed_pts", "negative_ev", "lb_chance",
+            "lb_ev", "lower_bound_ev", "lb_basis", "lb_sd",
+            "lb_shrink_weight", "lb_rank_score",
+            "live_rank_score", "below_clean_floor",
+            "clean_floor_penalty_pts",
+            "signed_final_lottery_only",
+            "signed_final_lottery_only_analysed_lb_ev",
+            "signed_final_lottery_only_identity",
+            "signed_final_lottery_only_lb_basis",
+            "signed_final_lottery_only_p_push",
+            "goat_coherence_confidence_pct",
+            "goat_coherence_c_hat_pct", "goat_coherence_basis",
+            "goat_coherence_raw_edge_pts",
+            "goat_coherence_value_edge_pts",
+            "goat_coherence_ev_pct",
+            "goat_coherence_discount_pts",
+            "goat_coherence_p_win_pct",
+            "goat_coherence_p_push_pct",
+            "goat_coherence_p_lose_pct",
+            "confidence_source", "confidence_scale",
+            "signed_confidence_basis"):
+        v.pop(stale, None)
+    v["p_fair_live"] = None
+    v["edge_live_pts"] = None
+    v["devig_method_live"] = None
+    v["devig_stale_cleared"] = "pick changed at merge"
+    candidate_win = _num(ref.get("ev_p_win"))
+    if candidate_win is None:
+        candidate_win = _num(story_cand.get("ev_p_win"))
+    v["p_win"] = candidate_win if candidate_win is not None else (
+        _p_win_for_pick(ref, model) if model else None)
+    candidate_draw = _num(model.get("pd"))
+    if candidate_draw is None:
+        candidate_draw = _num(ref.get("ev_p_draw"))
+    if candidate_draw is None:
+        candidate_draw = _num(ref.get("p_draw"))
+    v["p_draw"] = round(candidate_draw, 3) \
+        if candidate_draw is not None else None
     if "p_win_h1" in ref:
         v["p_win_h1"] = ref["p_win_h1"]
         v["p_win_h2"] = ref["p_win_h2"]
@@ -2640,15 +2729,64 @@ def _swap_pick(v, story_cand, model, event, decision_reason, counts):
         # D-18: the measured rate rides on the verdict so the board can
         # print it with its sample size (build_report.py). The rate comes
         # from the batch candidate (ref), the same source as the WEH
-        # triple above — the story leg's own rate is the same number.
+        # triple above, the story leg own rate is the same number.
         v["both_halves_rate"] = ref["bh_rate"]
         v["both_halves_n_home"] = ref["bh_n_home"]
         v["both_halves_n_away"] = ref["bh_n_away"]
         v["both_halves_source"] = ref["bh_source"]
-    if new_family == "asian_handicap":
-        push = ref.get("p_push", ref.get("ev_p_push"))
-        if push is not None:
-            v["p_push"] = round(push, 3)
+    push = _num(ref.get("p_push"))
+    if push is None:
+        push = _num(ref.get("ev_p_push"))
+    if push is None:
+        push = _num(story_cand.get("p_push"))
+    if push is None and new_family == "draw_no_bet" \
+            and candidate_draw is not None:
+        push = candidate_draw
+    if push is not None:
+        # Candidate push may be a fraction or a percent. The
+        # verdict convention is a fraction. A market that
+        # cannot push reads zero at coherence repair.
+        v["p_push"] = round(push / 100.0 if push > 1.0 else push, 4)
+    else:
+        try:
+            import metric_definitions as _md
+            if not _md.is_push_capable(v):
+                v["p_push"] = 0.0
+        except Exception:  # noqa: BLE001 push stays unrecorded
+            pass
+    # Stamp the candidate calibrated claim and its lower
+    # bound now, so no old pick number stands beside the new
+    # pick. Full coherence repair runs after the last pick
+    # change, before audit live and Arbiter, where raw chance
+    # and implied chance recompute the claim in one basis.
+    # Story assignment edge fields above stay as recorded
+    # until that repair, as the story record requires.
+    confidence = _num(v.get("confidence"))
+    if confidence is not None:
+        v["c_hat"] = confidence
+        v["confidence_calibrated"] = confidence
+        push_pct = (v.get("p_push") or 0.0) * 100.0
+        v["p_win_pct"] = confidence
+        v["p_push_pct"] = round(push_pct, 4)
+        v["p_lose_pct"] = round(
+            max(0.0, 100.0 - confidence - push_pct), 4)
+        v["ev_value"] = round(
+            confidence * odds + push_pct - 100.0, 4)
+        v["ev_printed_pts"] = round(v["ev_value"], 1)
+        v["negative_ev"] = bool(v["ev_value"] < 0)
+        try:
+            import leg_parity as _lp
+            scored = _lp.compute_lb(v, odds=odds)
+        except Exception:  # noqa: BLE001 lower bound unproven
+            scored = {}
+        if scored:
+            v.update(scored)
+            v["lower_bound_ev"] = v["lb_ev"]
+        else:
+            for field in ("lb_chance", "lb_ev", "lower_bound_ev",
+                          "lb_basis", "lb_sd",
+                          "lb_shrink_weight", "lb_rank_score"):
+                v[field] = None
     ef = v.get("evaluated_families")
     if isinstance(ef, dict):
         if old_family != new_family and isinstance(ef.get(old_family), dict):

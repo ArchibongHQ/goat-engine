@@ -1325,6 +1325,109 @@ def clean_floor_penalty_pts(leg):
     return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
 
 
+def _card_probability_coherent(row):
+    """True when card probability fields price one basis.
+
+    Missing fields are unproven, not incoherent. A coherent
+    gated card is the basis the category pool judged, so
+    exact completion must judge that basis beside the signed
+    final probability basis. An incoherent card is repaired
+    from the exact leg instead and never governs admission.
+    """
+    if not isinstance(row, dict):
+        return False
+    fields = [_num(row.get(field)) for field in (
+        "confidence", "c_hat", "confidence_calibrated")]
+    present = [value for value in fields if value is not None]
+    if any(value <= 0 or value > 100 for value in present):
+        return False
+    if len(present) > 1 and max(present) - min(present) > 1.0:
+        return False
+    c_hat = _num(row.get("c_hat"))
+    odds = _num(row.get("odds"))
+    push_pct = _push_pct(row)
+    ev = _num(row.get("ev_value"))
+    if ev is not None and c_hat is not None and odds:
+        if row.get("push_split_known") is False or abs(
+                ev - (c_hat * odds + push_pct - 100.0)) > 0.2:
+            return False
+    implied = _num(row.get("implied_prob"))
+    if implied is not None and implied <= 1.0:
+        implied = implied * 100.0
+    raw = _num(row.get("raw_prob"))
+    raw_edge = _num(row.get("raw_edge"))
+    if None not in (raw, implied, raw_edge) and abs(
+            raw_edge - (raw - implied)) > 0.2:
+        return False
+    value_edge = _num(row.get("value_edge"))
+    if None not in (c_hat, implied, value_edge) and abs(
+            value_edge
+            - (c_hat + 0.5 * push_pct - implied)) > 0.2:
+        return False
+    lb_ev = _num(row.get("lb_ev"))
+    if lb_ev is None:
+        lb_ev = _num(row.get("lower_bound_ev"))
+    lb_chance = _num(row.get("lb_chance"))
+    if None not in (lb_ev, lb_chance, odds):
+        push_fraction = push_pct / 100.0 \
+            if row.get("lb_basis") == LB_BASIS else 0.0
+        if abs(lb_ev - (lb_chance * odds
+                        + push_fraction - 1.0)) > 0.0011:
+            return False
+    return True
+
+
+def pool_basis_probe(leg, verdict):
+    """Exact leg priced on the gated card probability basis.
+
+    Returns None when there is no coherent gated card for
+    this exact identity. The signed market, specifier,
+    outcome and odds stay on the leg. Probability, push and
+    lower bound fields come from the card the category pool
+    judged, recomputed at the signed odds when the card
+    price or lower bound cannot price that basis.
+    """
+    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return None
+    if verdict is leg:
+        return None
+    if not _identity_matches(leg, verdict):
+        return None
+    if not _card_probability_coherent(verdict):
+        return None
+    probe = dict(leg)
+    for field in (
+            "raw_prob", "confidence", "c_hat",
+            "confidence_calibrated", "ev_value", "raw_edge",
+            "value_edge", "claimed_raw_edge_pts",
+            "implied_prob", "lb_chance", "lb_ev",
+            "lower_bound_ev", "lb_basis", "lb_sd",
+            "lb_shrink_weight", "lb_rank_score", "p_win_pct",
+            "p_push_pct", "p_lose_pct", "p_push", "thin_data"):
+        if verdict.get(field) is not None:
+            probe[field] = verdict[field]
+    if _num(probe.get("c_hat")) is None \
+            and _num(probe.get("confidence")) is not None:
+        probe["c_hat"] = probe["confidence"]
+    if _num(probe.get("confidence")) is None \
+            and _num(probe.get("c_hat")) is not None:
+        probe["confidence"] = probe["c_hat"]
+    leg_odds = _num(leg.get("odds"))
+    verdict_odds = _num(verdict.get("odds"))
+    if leg_odds is not None and (
+            _num(probe.get("lb_ev")) is None
+            and _num(probe.get("lower_bound_ev")) is None
+            or verdict_odds != leg_odds):
+        scored = compute_lb(probe, odds=leg_odds)
+        if scored:
+            probe.update(scored)
+            probe["lower_bound_ev"] = probe["lb_ev"]
+        else:
+            probe["lb_ev"] = None
+            probe["lower_bound_ev"] = None
+    return probe
+
+
 def exact_final_leg(verdict):
     """The signed final as itself, with its own probability.
 
@@ -1638,6 +1741,14 @@ def signed_final_lottery_only(leg, verdict=None):
             return False
     if below_clean_floor(leg):
         return True
+    # Exact completion recomputes lower bound from the signed
+    # final probability. The category pool judged the gated
+    # card calibrated chance. Judge the same basis here, so
+    # that recomputation cannot walk a below floor final
+    # onto a clean slip.
+    probe = pool_basis_probe(leg, verdict)
+    if probe is not None and below_clean_floor(probe):
+        return True
     # Bound-price reprice must not switch the exception off:
     # favourable drift raising lb_ev above the floor at
     # booking still books the signed final on Lottery,
@@ -1691,14 +1802,23 @@ def stamp_signed_final_lottery_only(leg, verdict=None):
             clean_floor_penalty_pts(leg)
         return True
     analysed = push_corrected_lb_ev(leg)
+    basis_row = leg
+    probe = pool_basis_probe(leg, verdict)
+    if probe is not None:
+        probe_lb = push_corrected_lb_ev(probe)
+        if probe_lb is not None and (
+                analysed is None or probe_lb < analysed):
+            analysed = probe_lb
+            basis_row = probe
     leg["signed_final_lottery_only"] = True
     leg["signed_final_lottery_only_analysed_lb_ev"] = analysed
     leg["signed_final_lottery_only_identity"] = identity
-    leg["signed_final_lottery_only_lb_basis"] = leg.get(
+    leg["signed_final_lottery_only_lb_basis"] = basis_row.get(
         "lb_basis")
-    leg["signed_final_lottery_only_p_push"] = _push_frac(leg)
+    leg["signed_final_lottery_only_p_push"] = _push_frac(basis_row)
     leg["below_clean_floor"] = True
-    leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(leg)
+    leg["clean_floor_penalty_pts"] = clean_floor_penalty_pts(
+        basis_row)
     return True
 
 
@@ -1785,14 +1905,26 @@ def lottery_fence(leg, odds=None, verdict=None):
     if price is None or not (LOTTERY_ODDS_MIN <= price
                              <= LOTTERY_ODDS_MAX):
         reasons.append("lottery_odds_out_of_band")
-    conf = _conf_pct(leg)
+    # Judge the gated card basis beside the signed final
+    # basis. The pool read the card calibrated chance, so a
+    # final probability recomputation cannot pass a fence
+    # the card basis fails.
+    probe = pool_basis_probe(leg, verdict)
+    conf_values = [_conf_pct(leg)]
+    lb_values = [push_corrected_lb_ev(leg)]
+    if probe is not None:
+        conf_values.append(_conf_pct(probe))
+        lb_values.append(push_corrected_lb_ev(probe))
+    conf = min(conf_values) \
+        if all(value is not None for value in conf_values) else None
     if conf is None or conf < LOTTERY_CONF_MIN:
         reasons.append("lottery_confidence_below_50")
     # Story disagreement is a printed speculative label on the
     # Lottery (Peter, 23 Dec 2026), not a pool drain: the ticket
     # fills toward forty eligible selections second, after
     # 3 odds, and ranking already puts aligned legs first.
-    lb_pc = push_corrected_lb_ev(leg)
+    lb_pc = min(lb_values) \
+        if all(value is not None for value in lb_values) else None
     if lb_pc is None or lb_pc < LOTTERY_LB_FLOOR:
         reasons.append("lottery_lb_ev_below_floor")
     # Thin data excluded like every clean category (17 Dec 2026:
@@ -1946,7 +2078,7 @@ def _thin_fences(leg):
         and not exact_signed_leg(leg)
 
 
-def slip_admission_ok(category, leg, odds=None):
+def slip_admission_ok(category, leg, odds=None, verdict=None):
     """True when a leg may sit on this slip at this price: the
     clean lb_ev gate, the coherence quarantine on every slip,
     and the Lottery fence on the Lottery. The already-booked
@@ -1969,26 +2101,38 @@ def slip_admission_ok(category, leg, odds=None):
         return False
     if _coherence_blocks(leg):
         return False
+    probe = pool_basis_probe(leg, verdict)
+    if probe is not None and _coherence_blocks(probe):
+        return False
     if _cat(category) in LOTTERY_CATEGORIES:
-        return lottery_fence(leg, odds=odds)[0]
+        return lottery_fence(
+            leg, odds=odds, verdict=verdict)[0]
     # Peter, 29 Dec 2026: below minus 21.8 percent routes to
     # Lottery only. Fresh Overnight is a clean category here;
-    # only the already-booked record above is exempt.
-    return clean_lb_ok(category, leg)
+    # only the already-booked record above is exempt. The
+    # gated card basis the pool judged must clear the same
+    # floor beside the signed final basis.
+    return clean_lb_ok(category, leg) and (
+        probe is None or clean_lb_ok(category, probe))
 
 
-def admission_reasons(category, leg, odds=None):
+def admission_reasons(category, leg, odds=None, verdict=None):
     """Named admission failures for reports and drop records."""
     if overnight_record_exempt(category, leg):
         return []
     reasons = list(audit_block_reasons(leg, category))
     if _thin_fences(leg):
         reasons.append("thin_data")
-    if _coherence_blocks(leg):
+    probe = pool_basis_probe(leg, verdict)
+    if _coherence_blocks(leg) or (
+            probe is not None and _coherence_blocks(probe)):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
-        reasons.extend(lottery_fence(leg, odds=odds)[1])
-    elif not clean_lb_ok(category, leg):
+        reasons.extend(lottery_fence(
+            leg, odds=odds, verdict=verdict)[1])
+    elif not clean_lb_ok(category, leg) or (
+            probe is not None
+            and not clean_lb_ok(category, probe)):
         # Named so drop records say where the leg may go instead
         # of silently vanishing from the clean pool.
         reasons.append("below_clean_floor_lottery_only")
