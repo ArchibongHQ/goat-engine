@@ -2010,12 +2010,18 @@ def restrictive_native_state(entry):
     if status in ("named_exception", "print_only",
                   "census_only", "exception"):
         exception_flag = True
+    if "chance_provenance" in entry and entry.get(
+            "chance_provenance") != NATIVE_CHANCE_PROVENANCE:
+        # Entry level mapped provenance wins over a
+        # bookable label, 2 Jan 2027 security review.
+        exception_flag = True
     if not labels and not exception_flag \
-            and status not in ("held", "mapped"):
+            and status not in ("held", "mapped",
+                               "lawful_empty"):
         return None
     if exception_flag or "named_exception" in labels:
         return "named_exception"
-    if "lawful_empty" in labels:
+    if "lawful_empty" in labels or status == "lawful_empty":
         return "lawful_empty"
     for label in labels:
         if label not in ("bookable", "alias", "claim"):
@@ -2078,6 +2084,18 @@ def project_native_entries(entries):
         if not key:
             continue
         state = restrictive_native_state(entry) or ""
+        if not entry.get("category"):
+            # Key only entry, 2 Jan 2027 security review:
+            # booking reads the category field, so a claim
+            # projected here would never mint.
+            state = "named_exception"
+        _raw_count = entry.get("legs")
+        if isinstance(_raw_count, (list, tuple)) \
+                and len(_raw_count) > 50:
+            # Over the 50 leg cap the booking resolver
+            # holds the whole row; projecting the first
+            # 50 as a claim disagreed with booking.
+            state = "named_exception"
         if _key_counts.get(str(key), 0) > 1:
             # Duplicate native category is corruption,
             # 2 Jan 2027 security review: every duplicate

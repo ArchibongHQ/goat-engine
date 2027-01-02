@@ -603,11 +603,29 @@ def _clean_leg(leg, engine, census):
     holder = leg.get("goal_verifier")
     audit = holder.get("evidence_audit") \
         if isinstance(holder, dict) else None
+    # Malformed restrictive labels fail closed, 2 Jan
+    # 2027 security review: a stale flag in any truthy
+    # shape, a leg level restrictive verdict, or a
+    # selfcheck restrictive audit drops the stamp
+    # instead of vanishing in the allowlist rebuild.
+    _selfcheck = leg.get("engine_selfcheck")
+    _self_audit = _selfcheck.get("evidence_audit") \
+        if isinstance(_selfcheck, dict) else None
+    _restrictive_leg = (
+        str(leg.get("evidence_verdict") or "").strip().upper()
+        in ("NOT_SUPPORTED", "UNVERIFIABLE",
+            "WEAKLY_SUPPORTED")
+        or bool(leg.get("evidence_audit_stale"))
+        or (isinstance(_self_audit, dict)
+            and str(_self_audit.get("verdict") or "")
+            .strip().upper() in (
+                "NOT_SUPPORTED", "UNVERIFIABLE",
+                "WEAKLY_SUPPORTED")))
     if isinstance(audit, dict) and audit.get("verdict") in (
             "SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE",
-            "NOT_SUPPORTED") and not (
-                audit.get("stale") is True
-                or audit.get("evidence_stale") is True):
+            "NOT_SUPPORTED") and not _restrictive_leg and not (
+                audit.get("stale")
+                or audit.get("evidence_stale")):
         def _audit_text(name):
             value = audit.get(name)
             if type(value) is str and len(value) \
@@ -630,6 +648,18 @@ def _clean_leg(leg, engine, census):
         if downgrade in ("WEAKLY_SUPPORTED", "UNVERIFIABLE",
                          "NOT_SUPPORTED"):
             verdict = downgrade
+        elif "verdict_before_downgrade" in audit \
+                and downgrade not in (None, "", "SUPPORTED"):
+            # Unknown or lowercase downgrade label: fail
+            # closed by name instead of ignoring it.
+            verdict = "NOT_SUPPORTED"
+            faults = faults + ["downgrade_label_unreadable"]
+        if "faults" in audit and (
+                not isinstance(raw_faults, (list, tuple))
+                or len(faults) != len(raw_faults or [])):
+            # Malformed faults shape: fail closed.
+            verdict = "NOT_SUPPORTED"
+            faults = faults + ["faults_unreadable"]
         if faults and verdict in ("SUPPORTED",
                                   "WEAKLY_SUPPORTED"):
             verdict = "NOT_SUPPORTED"

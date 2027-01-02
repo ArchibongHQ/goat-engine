@@ -7656,6 +7656,26 @@ def main(argv=None):
         # stale date (the 9 Dec slips.json said 2026-12-02).
         _slips_date = (verdicts_data.get("date")
                        or os.path.basename(os.getcwd()))
+        # Preserve the producer recorded native fields,
+        # 2 Jan 2027 review: this rewrite used to drop
+        # native_artefact_sha256, native_categories and
+        # native_status, so artefact reuse worked once
+        # and the next report reran the native producer
+        # and could replace the promoted population.
+        _prior_native = {}
+        try:
+            with open(os.path.join(BASE, "slips.json"),
+                      encoding="utf-8") as _prior_fh:
+                _prior_doc = json.load(_prior_fh)
+            if isinstance(_prior_doc, dict):
+                for _field in ("native_categories",
+                               "native_status",
+                               "native_artefact_sha256"):
+                    if _field in _prior_doc:
+                        _prior_native[_field] = \
+                            _prior_doc[_field]
+        except Exception:
+            _prior_native = {}
         # Promoted finals keep their top level stamps and
         # a true rebuild time. See _slips_envelope_flags.
         _slips_doc = {"date": _slips_date,
@@ -7677,6 +7697,7 @@ def main(argv=None):
                    "empty_majority_gate":
                        LAST_EMPTY_MAJORITY_GATE,
                    "fixture_coverage": LAST_FIXTURE_COVERAGE,
+                   **_prior_native,
                    "empty_slips": LAST_EMPTY_SLIPS,
                    "fixture_appearances":
                        LAST_FIXTURE_APPEARANCES,

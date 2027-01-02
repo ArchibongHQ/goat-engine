@@ -10809,13 +10809,46 @@ def _best40_generic_leg(leg, by_event):
             _verdict = _downgrade
         _raw_faults = _audit.get("faults")
         _fault_list = [f[:128] for f in _raw_faults
-                       if type(f) is str][:20] \
+                       if type(f) is str and len(f) <= 128
+                       and all(32 <= ord(c) < 127
+                               for c in f)][:20] \
             if isinstance(_raw_faults, (list, tuple)) else []
+        # Malformed restrictive labels fail closed, 2 Jan
+        # 2027 security review, same rule as the cleaner.
+        if "verdict_before_downgrade" in _audit \
+                and _downgrade not in (
+                    None, "", "SUPPORTED",
+                    "WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                    "NOT_SUPPORTED"):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + [
+                "downgrade_label_unreadable"]
+        if "faults" in _audit and (
+                not isinstance(_raw_faults, (list, tuple))
+                or len(_fault_list) != len(_raw_faults or [])):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + ["faults_unreadable"]
+        _selfcheck = leg.get("engine_selfcheck")
+        _self_audit = _selfcheck.get("evidence_audit") \
+            if isinstance(_selfcheck, dict) else None
+        if (str(leg.get("evidence_verdict") or "")
+                .strip().upper() in (
+                    "NOT_SUPPORTED", "UNVERIFIABLE",
+                    "WEAKLY_SUPPORTED") \
+                or leg.get("evidence_audit_stale") \
+                or (isinstance(_self_audit, dict)
+                    and str(_self_audit.get("verdict") or "")
+                    .strip().upper() in (
+                        "NOT_SUPPORTED", "UNVERIFIABLE",
+                        "WEAKLY_SUPPORTED"))):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + [
+                "restrictive_label_on_leg"]
         if _fault_list and _verdict in ("SUPPORTED",
                                         "WEAKLY_SUPPORTED"):
             _verdict = "NOT_SUPPORTED"
-        if _audit.get("stale") is True \
-                or _audit.get("evidence_stale") is True:
+        if _audit.get("stale") \
+                or _audit.get("evidence_stale"):
             _verdict = "NOT_SUPPORTED"
             if "audit_stale" not in _fault_list:
                 _fault_list = _fault_list + ["audit_stale"]

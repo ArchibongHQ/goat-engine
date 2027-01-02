@@ -901,3 +901,102 @@ class ReviewRoundFiveTest(unittest.TestCase):
         if btts["state"] != "alias":
             self.assertEqual(btts["census"]["bookable"],
                              len(btts["legs"]), btts)
+
+
+class ReviewRoundSixTest(unittest.TestCase):
+    def test_counters_refuse_marked_unlawful_legs(self):
+        base = {"eventId": "e9", "event_id": "e9",
+                "market": "GG/NG", "specifier": "",
+                "outcome": "Yes", "odds": 1.9}
+        marked = [
+            dict(base, chance_provenance="mapped"),
+            dict(base, gate_fail=True),
+            dict(base, market="Both Halves Under 1.5",
+                 specifier="total=1.5", outcome="Yes"),
+            dict(base, outcome="NG"),
+            dict(base, market="Correct Score",
+                 outcome="0:0"),
+            dict(base, story="PLAYER_SHOTS"),
+        ]
+        for leg in marked:
+            slips = {"categories": {}, "emit63": {"rows": [{
+                "section": "oracle_native",
+                "source_key": "STATS_BTTS",
+                "state": "claim", "legs": [leg]}]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], leg)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], leg)
+            fallback = {"categories": {},
+                        "native_categories": [{
+                            "key": "STATS_BTTS",
+                            "category": "STATS_BTTS",
+                            "state": "bookable",
+                            "legs": [leg]}]}
+            self.assertEqual(
+                verifier._native_claim_legs(fallback), [], leg)
+            self.assertEqual(
+                list(acr._slip_legs(fallback)), [], leg)
+        # The one lawful exception still counts.
+        lawful = dict(base, market="Both Halves Under 1.5",
+                      specifier="total=1.5", outcome="No")
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_HALVES",
+            "state": "claim", "legs": [lawful]}]}}
+        self.assertEqual(
+            len(verifier._native_claim_legs(slips)), 1)
+        self.assertEqual(len(list(acr._slip_legs(slips))), 1)
+
+    def test_audit_malformed_restrictive_fields_fail_closed(self):
+        for extra in ({"faults": "evidence_missing"},
+                      {"faults": {"a": 1}},
+                      {"faults": [7]},
+                      {"faults": ["x" * 500]},
+                      {"verdict_before_downgrade": "unknown"},
+                      {"verdict_before_downgrade":
+                       "not_supported"},
+                      {"stale": "true"}, {"stale": 1}):
+            leg = persisted()
+            leg["goal_verifier"]["evidence_audit"].update(extra)
+            cleaned = best40_builder._clean_leg(
+                leg, "goat",
+                {"unknown_origin": 0, "identity_fault": 0,
+                 "malformed": 0})
+            stamp = (cleaned.get("goal_verifier") or {}).get(
+                "evidence_audit") or {}
+            self.assertNotEqual(stamp.get("verdict"),
+                                "SUPPORTED", extra)
+        leg = persisted()
+        leg["evidence_verdict"] = "NOT_SUPPORTED"
+        cleaned = best40_builder._clean_leg(
+            leg, "goat",
+            {"unknown_origin": 0, "identity_fault": 0,
+             "malformed": 0})
+        stamp = (cleaned.get("goal_verifier") or {}).get(
+            "evidence_audit") or {}
+        self.assertNotEqual(stamp.get("verdict"), "SUPPORTED")
+
+    def test_conflicting_entry_labels_refuse(self):
+        import oracle_native_booking as booking
+        cases = [
+            {"category": "STATS_BTTS", "state": "bookable",
+             "status": "lawful_empty",
+             "legs": [native_leg(event="e9")]},
+            {"category": "STATS_BTTS", "state": "bookable",
+             "chance_provenance": "mapped",
+             "legs": [native_leg(event="e9")]},
+            {"key": "STATS_BTTS", "state": "bookable",
+             "legs": [native_leg(event="e9")]},
+            {"category": "STATS_BTTS", "state": "bookable",
+             "legs": [native_leg(event="e%d" % i)
+                      for i in range(51)]},
+        ]
+        for entry in cases:
+            projected = native.project_native_entries([entry])
+            self.assertEqual(projected[0]["legs"], [],
+                             (entry.get("status"), projected))
+            rows = booking.resolve_native_booking(
+                [dict(entry)], {"slips": {}})
+            self.assertNotEqual(rows[0]["state"],
+                                "ready_to_book", entry)

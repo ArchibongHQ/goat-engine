@@ -383,8 +383,14 @@ def _persisted_engine_leg(clean, core, fixture):
             str(audit_leg.get("outcome") or ""))
         _raw_faults = audit.get("faults")
         faults = [str(f)[:128] for f in _raw_faults
-                  if type(f) is str][:20] \
+                  if type(f) is str and len(f) <= 128][:20] \
             if isinstance(_raw_faults, (list, tuple)) else []
+        if "faults" in audit and (
+                not isinstance(_raw_faults, (list, tuple))
+                or len(faults) != len(_raw_faults or [])):
+            # Malformed faults shape fails closed, 2 Jan
+            # 2027 security review.
+            faults.append("faults_unreadable")
         audit_event = audit_leg.get("eventId") \
             or audit_leg.get("event_id") \
             or audit.get("eventId") or audit.get("event_id")
