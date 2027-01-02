@@ -401,6 +401,40 @@ def _native_leg_refused_checked(raw):
                         market.strip(), outcome.strip(),
                         specifier.strip(), story):
                 return True
+    # Canonical identity whenever native origin evidence
+    # is present, 2 Jan 2027 security review: a story
+    # stamped leg with book_as removed, a malformed blank
+    # book_as, or a book_as identity with the story
+    # removed escaped the allowlist and booked a banned
+    # identity the narrower rule misses.
+    _story = raw.get("story")
+    _has_story = type(_story) is str and bool(_story.strip())
+    if _has_story or "chance_provenance" in raw or type(
+            raw.get("book_as")) is dict:
+        if type(book) is dict and not (
+                type(book.get("market_name")) is str
+                and book.get("market_name").strip()
+                and type(book.get("selection_desc")) is str
+                and book.get("selection_desc").strip()):
+            return True
+        if type(book) is dict:
+            _market = book["market_name"].strip()
+            _outcome = book["selection_desc"].strip()
+            _spec = str(book.get("specifier") or "").strip()
+        else:
+            _market = str(raw.get("market") or "").strip()
+            _outcome = str(raw.get("outcome") or "").strip()
+            _spec = str(raw.get("specifier") or "").strip()
+        if _has_story:
+            if not _identity_allowlisted(
+                    _market, _outcome, _spec, _story):
+                return True
+        else:
+            from oracle_native_slips import STORIES
+            if not any(_identity_allowlisted(
+                    _market, _outcome, _spec, _candidate)
+                    for _candidate in STORIES):
+                return True
     if "chance_provenance" in raw and raw.get(
             "chance_provenance") != NATIVE_CHANCE_PROVENANCE:
         return True

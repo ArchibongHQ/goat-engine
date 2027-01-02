@@ -1339,3 +1339,37 @@ class IdentityBoundTest(unittest.TestCase):
             "legs": projected[0]["legs"]}]}}
         self.assertEqual(
             len(verifier._native_claim_legs(slips)), 1)
+
+
+class NativeMarkerAllowlistTest(unittest.TestCase):
+    def test_story_only_unlawful_identity_refuses(self):
+        import oracle_native_booking as booking
+        leg = {"eventId": "sr:match:1", "event_id": "sr:match:1",
+               "market": "Exact Goals", "specifier": "",
+               "outcome": "0-1", "odds": 2.0, "story": "GOALS"}
+        entry = {"category": "STATS_GOALS", "state": "bookable",
+                 "booking_eligible": True, "legs": [leg]}
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_GOALS", "state": "claim",
+            "legs": [leg]}]}}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+        prov = dict(leg)
+        del prov["story"]
+        prov["chance_provenance"] = \
+            native.NATIVE_CHANCE_PROVENANCE
+        slips["emit63"]["rows"][0]["legs"] = [prov]
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        book_only = dict(prov)
+        del book_only["chance_provenance"]
+        book_only["book_as"] = {
+            "market_name": "Exact Goals", "specifier": "",
+            "selection_desc": "0-1"}
+        entry["legs"] = [book_only]
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")

@@ -345,15 +345,23 @@ def _native_leg_refused(leg):
                     _chance, (int, float)) or not (
                     0.0 < float(_chance) <= 1.0):
                 return True
-    if leg.get("story"):
+    if leg.get("story") or "chance_provenance" in leg:
         try:
             from oracle_native_slips import (
-                _identity_allowlisted)
-            if not _identity_allowlisted(
+                STORIES, _identity_allowlisted)
+            if leg.get("story"):
+                _lawful = _identity_allowlisted(
                     leg.get("market") or "",
                     leg.get("outcome") or "",
                     leg.get("specifier") or "",
-                    leg.get("story")):
+                    leg.get("story"))
+            else:
+                _lawful = any(_identity_allowlisted(
+                    leg.get("market") or "",
+                    leg.get("outcome") or "",
+                    leg.get("specifier") or "", _candidate)
+                    for _candidate in STORIES)
+            if not _lawful:
                 return True
         except Exception:
             return True
