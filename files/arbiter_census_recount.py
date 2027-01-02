@@ -1502,13 +1502,29 @@ def fresh_census_result_reasons(result,
             appearances = {}
             if isinstance(categories, dict):
                 for cat_name, info in categories.items():
-                    for leg in (info or {}).get("legs") or []:
+                    info = info if isinstance(info, dict) else {}
+                    # Singles Basket sub-entries and alias legs
+                    # are exact coverage homes too: a seated
+                    # Lottery leg carried there is not sole
+                    # exact, lane C recount proof 2 Jan 2027.
+                    category_legs = list(info.get("legs") or [])
+                    for single in info.get("singles") or []:
+                        if isinstance(single, dict):
+                            category_legs.extend(
+                                single.get("legs") or [])
+                    for aliased in info.get("aliased_legs") or []:
+                        if isinstance(aliased, dict) and isinstance(
+                                aliased.get("leg"), dict):
+                            category_legs.append(aliased["leg"])
+                    seated_count = len(info.get("legs") or [])
+                    for index, leg in enumerate(category_legs):
                         if not isinstance(leg, dict):
                             continue
                         key = identity_tuple(leg)
                         appearances.setdefault(key, []).append(
                             cat_name)
-                        if cat_name == "lottery_ticket":
+                        if cat_name == "lottery_ticket" \
+                                and index < seated_count:
                             lottery_legs.append(leg)
             signed_final_identities = {
                 identity_tuple(final) for final in finals}

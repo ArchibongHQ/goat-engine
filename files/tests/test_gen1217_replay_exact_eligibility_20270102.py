@@ -357,6 +357,55 @@ class TestLotteryCapacityException(unittest.TestCase):
             arbiter_census_recount.fresh_census_result_reasons(
                 result), [])
 
+    def test_census_capacity_basket_single_breaks_sole_exact(self):
+        # A seated Lottery leg also carried as a Singles
+        # Basket single is exact covered outside Lottery, so
+        # it is not sole exact and the capacity proof must
+        # refuse. The basket sub-entry shape carries legs
+        # under singles, not the category legs list.
+        seated = [below_floor("sr:match:seated%d" % i)
+                  for i in range(50)]
+        overflow = below_floor("sr:match:overflow")
+        record = self._capacity_record(overflow)
+        finals = [self._final_record(row)
+                  for row in seated + [overflow]]
+        lottery_legs = [
+            arbiter_producer._repository_leg_projection(
+                self._stamped_leg(row), {row["eventId"]: row})
+            for row in seated]
+        slips = {"categories": {
+            "lottery_ticket": {"legs": lottery_legs},
+            "singles_basket": {"legs": [], "singles": [
+                {"legs": [dict(lottery_legs[0])]}]},
+        }}
+        rows = arbiter_census_recount.derive_rows(finals, slips)
+        rows[-1]["exception"] = record
+        hashes = {
+            "verdicts": arbiter_census_recount.artefact_hash(
+                seated + [overflow]),
+            "slips": arbiter_census_recount.slips_artefact_hash(
+                slips),
+            "signed_finals": arbiter_census_recount.artefact_hash(
+                finals),
+        }
+        census = arbiter_census_recount.fresh_census(
+            rows, "gen-capacity", hashes,
+            booking_allowed=True, canonical_promoted=True)
+        result = {
+            "generation_id": "gen-capacity",
+            "fixtures": [{
+                "event_id": final["event_id"],
+                "final_pick": final,
+            } for final in finals],
+            "applied": seated + [overflow],
+            "repository_slips": slips,
+            "arbiter_fresh_census": census,
+        }
+        self.assertIn(
+            "exception_unproven:sr:match:overflow",
+            arbiter_census_recount.fresh_census_result_reasons(
+                result))
+
 
 if __name__ == "__main__":
     unittest.main()

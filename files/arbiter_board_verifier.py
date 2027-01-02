@@ -856,12 +856,26 @@ def _lottery_capacity_counts(slips,
     lottery = []
     appearances = {}
     for name, info in categories.items():
-        for leg in _legs(info):
+        info = info if isinstance(info, dict) else {}
+        # Basket singles and alias legs are exact homes too,
+        # mirroring the census recount proof, lane C
+        # 2 Jan 2027.
+        category_legs = list(_legs(info))
+        for single in info.get("singles") or []:
+            if isinstance(single, dict):
+                category_legs.extend(single.get("legs") or [])
+        for aliased in info.get("aliased_legs") or []:
+            if isinstance(aliased, dict) and isinstance(
+                    aliased.get("leg"), dict):
+                category_legs.append(aliased["leg"])
+        seated_count = len(_legs(info))
+        for index, leg in enumerate(category_legs):
             if not isinstance(leg, dict):
                 continue
             key = _leg_key(leg)
             appearances.setdefault(key, []).append(name)
-            if _canonical_name(name) == "lottery_ticket":
+            if _canonical_name(name) == "lottery_ticket" \
+                    and index < seated_count:
                 lottery.append(leg)
     sole = 0
     counted = set()
