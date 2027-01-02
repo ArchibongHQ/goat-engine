@@ -2030,11 +2030,15 @@ def restrictive_native_state(entry):
         return status
     if "alias" in labels:
         return "alias"
-    if entry.get("booking_eligible") is False and labels:
-        # Bookable beside booking_eligible false, 2 Jan
-        # 2027 review: restrictive stamp wins. Alias
-        # returned above, because an alias lawfully
-        # carries false.
+    if entry.get("booking_eligible") is False \
+            and entry.get("state") in ("bookable", "claim"):
+        # Explicit bookable state beside booking_eligible
+        # false, 2 Jan 2027 review: restrictive stamp
+        # wins. Alias returned above, because an alias
+        # lawfully carries false. Family 3 to 5 rows carry
+        # primary_state bookable with no state field and
+        # booking_eligible false by producer shape, so a
+        # primary only row is never refused on this stamp.
         return "named_exception"
     if labels:
         return "bookable"
@@ -2074,6 +2078,30 @@ def project_native_entries(entries):
             # object through the projection.
             return None
         return value[:limit]
+    def _bounded_basis(basis):
+        if not isinstance(basis, dict):
+            return None
+        out = {}
+        for name in ("proven", "opponent_adjusted"):
+            if basis.get(name) is True:
+                out[name] = True
+        for name in ("sample_home", "sample_away"):
+            value = basis.get(name)
+            if type(value) is int and 1 <= value <= 10000:
+                out[name] = value
+        for name in ("rate_home", "rate_away"):
+            value = basis.get(name)
+            if type(value) in (int, float) \
+                    and 0.0 < float(value) <= 1000.0:
+                out[name] = float(value)
+        for name in ("story", "eventId",
+                     "provenance_home", "provenance_away",
+                     "referee_basis"):
+            value = basis.get(name)
+            if type(value) is str and len(value) <= 200 \
+                    and value.isprintable():
+                out[name] = value
+        return out or None
     entries = list(entries or [])[:25] \
         if isinstance(entries, (list, tuple)) else []
     _key_counts = {}
@@ -2093,8 +2121,8 @@ def project_native_entries(entries):
         if not key:
             continue
         state = restrictive_native_state(entry) or ""
-        if state == "bookable" and entry.get(
-                "booking_eligible") is False:
+        if entry.get("state") in ("bookable", "claim") \
+                and entry.get("booking_eligible") is False:
             # Bookable beside booking_eligible false, 2 Jan
             # 2027 review: the restrictive stamp wins. An
             # alias row lawfully carries false and keeps
@@ -2178,6 +2206,13 @@ def project_native_entries(entries):
                 or leg.get("kickoff_wat"),
                 "p_stats": leg.get("p_stats"),
                 "story": leg.get("story"),
+                # Pricing basis proof travels bounded, 2 Jan
+                # 2027 review: counters judge the bookable
+                # pool gate on projected legs, so dropping
+                # the basis refused honest cards, fouls and
+                # offsides rows after projection.
+                "pricing_basis": _bounded_basis(
+                    leg.get("pricing_basis")),
                 "chance_provenance":
                     leg.get("chance_provenance"),
                 "sourced_from": "oracle_native:%s" % key,
@@ -2236,8 +2271,7 @@ def project_native_entries(entries):
                                or entry.get("empty_reason")),
             "notes": _bounded(entry.get("notes")),
             "alias_of": _bounded(entry.get("alias_of")),
-            "booking_eligible":
-                entry.get("booking_eligible") is True,
+            "booking_eligible": state == "bookable",
         }
         if excluded_unlawful:
             out["excluded_unlawful_legs"] = excluded_unlawful

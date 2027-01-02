@@ -1189,3 +1189,44 @@ class CounterBookingEligibleTest(unittest.TestCase):
         self.assertEqual(
             len(verifier._native_claim_legs(alias)), 1)
         self.assertEqual(len(list(acr._slip_legs(alias))), 1)
+
+
+class HonestRowRefusalTest(unittest.TestCase):
+    def test_family345_primary_bookable_row_claims(self):
+        import oracle_native_booking as booking
+        entry = {"category": "NONSENIOR",
+                 "primary_state": "bookable",
+                 "booking_eligible": False,
+                 "legs": [native_leg(event="e9")]}
+        projected = native.project_native_entries([dict(entry)])
+        self.assertEqual(projected[0]["state"], "bookable")
+        self.assertEqual(len(projected[0]["legs"]), 1)
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertEqual(rows[0]["state"], "ready_to_book")
+
+    def test_basis_proven_cards_leg_counts_after_projection(self):
+        leg = native_leg(event="e9", market="Cards",
+                         outcome="Over 3.5",
+                         specifier="total=3.5")
+        leg["story"] = "CARDS"
+        leg["pricing_basis"] = {
+            "proven": True, "sample_home": 20,
+            "sample_away": 18, "rate_home": 2.1,
+            "rate_away": 1.9, "opponent_adjusted": True,
+            "story": "CARDS", "eventId": "e9",
+            "provenance_home": "home cards sample source",
+            "provenance_away": "away cards sample source",
+            "referee_basis": "referee cards record source"}
+        entry = {"category": "STATS_CARDS",
+                 "state": "bookable",
+                 "booking_eligible": True, "legs": [leg]}
+        projected = native.project_native_entries([entry])
+        self.assertEqual(len(projected[0]["legs"]), 1)
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_CARDS", "state": "claim",
+            "legs": projected[0]["legs"]}]}}
+        self.assertEqual(
+            len(verifier._native_claim_legs(slips)), 1)
+        self.assertEqual(len(list(acr._slip_legs(slips))), 1)
