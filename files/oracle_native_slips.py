@@ -2099,7 +2099,8 @@ def project_native_entries(entries):
         if not isinstance(basis, dict):
             return None
         out = {}
-        for name in ("proven", "opponent_adjusted"):
+        for name in ("proven", "opponent_adjusted",
+                         "referee_not_used"):
             if basis.get(name) is True:
                 out[name] = True
         for name in ("sample_home", "sample_away"):
@@ -2192,8 +2193,21 @@ def project_native_entries(entries):
                            "STATS_FOULS": "FOULS",
                            "STATS_OFFSIDES": "OFFSIDES"}.get(
                                str(key))
-            if (_kind_story and str(leg.get("story") or "")
-                    .strip().upper() != _kind_story) \
+            _book0 = leg.get("book_as") \
+                if isinstance(leg.get("book_as"), dict) else {}
+            _identity_text = (
+                _book0.get("market_name") or leg.get("market"),
+                _book0.get("specifier")
+                if _book0.get("specifier") is not None
+                else leg.get("specifier"),
+                _book0.get("selection_desc")
+                or leg.get("outcome"),
+                leg.get("eventId") or leg.get("event_id"))
+            if any(type(t) is str and len(t) > 256
+                   for t in _identity_text) \
+                    or (_kind_story and str(leg.get("story")
+                        or "").strip().upper()
+                        != _kind_story) \
                     or not _family_leg_lawful(leg) \
                     or not _bookable_leg(leg) \
                     or ("chance_provenance" in leg
@@ -2217,11 +2231,12 @@ def project_native_entries(entries):
                 "event_id": str(event_id) if event_id else None,
                 "market": market, "specifier": specifier or "",
                 "outcome": outcome, "odds": leg.get("odds"),
-                "home": leg.get("home"), "away": leg.get("away"),
-                "league": leg.get("league"),
-                "kickoff": leg.get("ko") or leg.get("kickoff"),
-                "kickoff_wat": leg.get("ko")
-                or leg.get("kickoff_wat"),
+                "home": _bounded(leg.get("home")), "away": _bounded(leg.get("away")),
+                "league": _bounded(leg.get("league")),
+                "kickoff": _bounded(leg.get("ko")
+                                      or leg.get("kickoff")),
+                "kickoff_wat": _bounded(
+                    leg.get("ko") or leg.get("kickoff_wat")),
                 "p_stats": leg.get("p_stats"),
                 "p_stats_win": leg.get("p_stats_win"),
                 "story": leg.get("story"),

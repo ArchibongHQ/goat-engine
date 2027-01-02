@@ -1291,3 +1291,51 @@ class BookingEligibleShapeTest(unittest.TestCase):
             self.assertEqual(
                 verifier._native_claim_legs(fallback), [],
                 value)
+
+
+class IdentityBoundTest(unittest.TestCase):
+    def test_long_identity_and_unlawful_identity_refuse(self):
+        long_market = "Total Goals " + "goals " * 100
+        leg = native_leg(event="e9", market=long_market,
+                         outcome="Over 2.5",
+                         specifier="total=2.5")
+        leg["story"] = "GOALS"
+        projected = native.project_native_entries([{
+            "category": "STATS_GOALS", "state": "bookable",
+            "booking_eligible": True, "legs": [leg]}])
+        self.assertEqual(projected[0]["legs"], [])
+        bad = {"eventId": "e9", "event_id": "e9",
+               "market": "Total Goals", "specifier": "total=2.5",
+               "outcome": "Yes", "odds": 2.0, "story": "GOALS",
+               "chance_provenance":
+                   native.NATIVE_CHANCE_PROVENANCE}
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_GOALS", "state": "claim",
+            "legs": [bad]}]}}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+
+    def test_referee_not_used_basis_travels(self):
+        leg = native_leg(event="e9", market="Cards",
+                         outcome="Over 3.5",
+                         specifier="total=3.5")
+        leg["story"] = "CARDS"
+        leg["pricing_basis"] = {
+            "proven": True, "sample_home": 20,
+            "sample_away": 18, "rate_home": 2.1,
+            "rate_away": 1.9, "opponent_adjusted": True,
+            "story": "CARDS", "eventId": "e9",
+            "provenance_home": "home cards sample source",
+            "provenance_away": "away cards sample source",
+            "referee_not_used": True}
+        projected = native.project_native_entries([{
+            "category": "STATS_CARDS", "state": "bookable",
+            "booking_eligible": True, "legs": [leg]}])
+        self.assertEqual(len(projected[0]["legs"]), 1)
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_CARDS", "state": "claim",
+            "legs": projected[0]["legs"]}]}}
+        self.assertEqual(
+            len(verifier._native_claim_legs(slips)), 1)

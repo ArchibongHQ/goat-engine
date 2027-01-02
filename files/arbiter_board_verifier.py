@@ -323,6 +323,40 @@ def _native_leg_refused(leg):
     """
     if leg.get("gate_fail"):
         return True
+    # Bounded identity text and lawful identity, 2 Jan
+    # 2027 review: booking bounds identity at 256
+    # characters and judges the canonical allowlist for
+    # the stamped story.
+    for _field in ("market", "specifier", "outcome",
+                   "eventId", "event_id"):
+        _value = leg.get(_field)
+        if type(_value) is str and len(_value) > 256:
+            return True
+    _odds = leg.get("odds")
+    if _odds is not None and (
+            isinstance(_odds, bool)
+            or not isinstance(_odds, (int, float))
+            or not float(_odds) > 1.0):
+        return True
+    for _chance_name in ("p_stats", "p_stats_win"):
+        if _chance_name in leg:
+            _chance = leg.get(_chance_name)
+            if isinstance(_chance, bool) or not isinstance(
+                    _chance, (int, float)) or not (
+                    0.0 < float(_chance) <= 1.0):
+                return True
+    if leg.get("story"):
+        try:
+            from oracle_native_slips import (
+                _identity_allowlisted)
+            if not _identity_allowlisted(
+                    leg.get("market") or "",
+                    leg.get("outcome") or "",
+                    leg.get("specifier") or "",
+                    leg.get("story")):
+                return True
+        except Exception:
+            return True
     # Identity line disagreement, 2 Jan 2027 review: a
     # specifier total beside a different outcome line
     # names two selections and booking refuses it.
