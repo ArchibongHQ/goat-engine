@@ -131,7 +131,11 @@ class AllowlistTest(unittest.TestCase):
             {"engine", "event_id", "market", "specifier",
              "outcome", "odds", "probability", "market_id",
              "kickoff", "source", "chosen_engine",
-             "lower_bound_ev", "lb_ev"})
+             "lower_bound_ev", "lb_ev",
+             # market_family travels since 2 Jan 2027:
+             # validator R31 and grading read it on shipped
+             # Best 40 legs.
+             "market_family"})
         self.assertEqual(item["source"], "arbiter_final")
         self.assertEqual(item["chosen_engine"], "oracle")
         self.assertEqual(item["lower_bound_ev"], -0.05)

@@ -17,6 +17,7 @@ import unittest
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 
+import best40_builder  # noqa: E402
 import grading  # noqa: E402
 import slip_builder  # noqa: E402
 import validate_board  # noqa: E402
@@ -121,6 +122,34 @@ class Best40GenericCarryTest(unittest.TestCase):
         self.assertNotIn("market_family", out)
         self.assertNotIn("lb_chance", out)
         self.assertNotIn("parity", out)
+
+
+class Best40CleanerCarryTest(unittest.TestCase):
+    def test_clean_leg_keeps_family_lb_chance_parity(self):
+        # The cleaner rebuilds from an allowlist. Dropping
+        # these three there starved the generic leg builder
+        # even after it learned to carry them.
+        leg = {"engine": "oracle", "event_id": "e1",
+               "market": "Goal Bounds - Home", "specifier": "",
+               "outcome": "1-3+", "odds": 1.50,
+               "probability": 0.80, "implied_prob": 0.75,
+               "lower_bound_ev": -0.05,
+               "lb_basis": "push_included_v2", "p_push": 0.0,
+               "market_family": "goal_bounds",
+               "lb_chance": 0.6333,
+               "parity": {"ok": True, "reasons": [],
+                          "lb_ev": -0.05,
+                          "hostile_extra": "x" * 500}}
+        out = best40_builder._clean_leg(
+            leg, "oracle",
+            {"unknown_origin": 0, "identity_fault": 0,
+             "malformed": 0})
+        self.assertIsNotNone(out)
+        self.assertEqual(out["market_family"], "goal_bounds")
+        self.assertEqual(out["lb_chance"], 0.6333)
+        self.assertEqual(out["parity"]["ok"], True)
+        self.assertEqual(out["parity"]["reasons"], [])
+        self.assertNotIn("hostile_extra", out["parity"])
 
 
 class GradingRoutingTest(unittest.TestCase):

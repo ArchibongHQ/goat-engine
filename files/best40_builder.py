@@ -693,6 +693,65 @@ def _clean_leg(leg, engine, census):
                 and audited_odds is not None \
                 and abs(audited_odds - out["odds"]) <= 1e-9:
             out["goal_verifier"] = {"evidence_audit": stamp}
+    # Market family, lower bound chance and parity travel,
+    # 2 Jan 2027: validator R31 and grading read them on
+    # shipped Best 40 legs, and dropping them here starved
+    # the generic leg builder that carries them onward.
+    # Family is clean bounded text, lb_chance a plain
+    # chance, parity rebuilt from known keys only so a
+    # hostile extra cannot echo into a category row.
+    family = leg.get("market_family")
+    if type(family) is str and family.strip() \
+            and len(family) <= MAX_IDENTITY_TEXT \
+            and _clean_text(family):
+        out["market_family"] = family.strip()
+    lb_chance = _num(leg.get("lb_chance"))
+    if lb_chance is not None and 0.0 <= lb_chance <= 1.0:
+        out["lb_chance"] = lb_chance
+    parity = leg.get("parity")
+    if isinstance(parity, dict) \
+            and type(parity.get("ok")) is bool:
+        record = {"ok": parity["ok"]}
+        reasons = parity.get("reasons")
+        record["reasons"] = [
+            r for r in reasons
+            if type(r) is str and len(r) <= 128
+            and _clean_text(r)][:20] \
+            if isinstance(reasons, (list, tuple)) else []
+        if isinstance(reasons, (list, tuple)) \
+                and len(record["reasons"]) != len(reasons):
+            record["ok"] = False
+            record["reasons"] = record["reasons"] + [
+                "parity_reasons_unreadable"]
+        for _key in ("direction_agree",
+                     "verdict_arbiter_final", "repriced"):
+            if type(parity.get(_key)) is bool:
+                record[_key] = parity[_key]
+        for _key in ("verdict_market", "verdict_specifier",
+                     "verdict_outcome", "verdict_event_id",
+                     "story_outcome", "evidence_verdict",
+                     "odds_binding_source",
+                     "odds_retrieved_at", "odds_snapshot_id",
+                     "sourced_from"):
+            _value = parity.get(_key)
+            if type(_value) is str and len(_value) \
+                    <= MAX_IDENTITY_TEXT \
+                    and _clean_text(_value):
+                record[_key] = _value
+        for _key in ("c_hat", "lb_ev", "analysed_odds",
+                     "bound_odds", "audited_odds"):
+            _value = _num(parity.get(_key))
+            if _value is not None:
+                record[_key] = _value
+        for _key in ("leg_sides", "verdict_sides",
+                     "story_sides", "labels"):
+            _value = parity.get(_key)
+            if isinstance(_value, (list, tuple)):
+                record[_key] = [
+                    v for v in _value
+                    if type(v) is str and len(v) <= 128
+                    and _clean_text(v)][:20]
+        out["parity"] = record
     return out
 
 
