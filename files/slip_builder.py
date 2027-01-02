@@ -12788,11 +12788,17 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # failed it honestly. Sort once more on the final
     # composition, by the same category key the checklist
     # verifies. Composition does not change here, only order.
+    # The exact signed odds assert restamps probability and EV
+    # fields on exact legs, and those fields are rank inputs.
+    # Running it after the final sort shipped ev_plus_six and
+    # lottery_ticket with their last legs inverted on replay3
+    # gen1217, and slip-build failed both honestly. Assert
+    # first, then sort on the final stamped composition.
+    _assert_exact_signed_odds(out, verdicts)
     for _name, _info in out.items():
         if _info.get("legs"):
             _info["legs"] = sort_slip_legs(_name, _info["legs"],
                                            cfg)
-    _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
                             board_type=board_type)

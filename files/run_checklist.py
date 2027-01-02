@@ -2737,6 +2737,19 @@ def fixture_coverage_check(sdata):
     before the census cannot prove coverage either way."""
     record = (sdata or {}).get("fixture_coverage") \
         if isinstance(sdata, dict) else None
+    if not isinstance(record, dict) and isinstance(sdata, dict):
+        # The census is computed on the lottery row and the
+        # report writer copies it to the top level. A slips
+        # document built without that copy still carries the
+        # same census on the row, so read it there and judge it
+        # with the same silent drop rules below. Replay3
+        # gen1217 failed slip-build on the missing copy alone
+        # while the row census accounted for every fixture.
+        for _row in sdata.get("slips") or []:
+            if isinstance(_row, dict) and isinstance(
+                    _row.get("fixture_coverage"), dict):
+                record = _row["fixture_coverage"]
+                break
     if not isinstance(record, dict) and isinstance(sdata, dict) \
             and not isinstance(sdata.get("slips"), list):
         # Legacy partial record shape has nowhere to carry the

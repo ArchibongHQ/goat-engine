@@ -438,13 +438,50 @@ _MARKET_TO_FAMILY = {
     "Double Chance & Total": "result_and_totals",
     "1X2 & GG/NG": "result_and_totals",
     "Double Chance & GG/NG": "result_and_totals",
+    # Replay3 gen1217 (2 Jan 2027): clean sheet, win to nil and
+    # Multiscores picks carried no audit arm, so 36 of the 43
+    # unjudged legs audited UNVERIFIABLE although their lambdas
+    # resolved. Oracle prices these from its score grid
+    # (marketsV3 shape and half engines); the audit arms below
+    # recompute them the same way.
+    "Home Team Clean Sheet": "clean_sheet",
+    "Away Team Clean Sheet": "clean_sheet",
+    "1st Half - Home Clean Sheet": "clean_sheet",
+    "1st Half - Away Clean Sheet": "clean_sheet",
+    "2nd Half - Home Clean Sheet": "clean_sheet",
+    "2nd Half - Away Clean Sheet": "clean_sheet",
+    "Home Team Win To Nil": "clean_sheet",
+    "Away Team Win To Nil": "clean_sheet",
+    "Multiscores": "multiscores",
+    "1st Half - Double Chance": "halves",
+    "1st Half - 1X2": "halves",
+    "2nd Half - 1X2": "halves",
 }
 
 
 def normalise_family(verdict):
     """Map a verdict to an audit family key."""
     fam = (verdict.get("market_family") or "").strip().lower()
+    market_name = verdict.get("market", "")
+    # A joint market is a result and totals joint whatever family
+    # key the producer stamped. Double Chance and Total keyed as
+    # double_chance sent the audit to the plain DC arm, which
+    # cannot parse the joint outcome, and four gen1217 legs
+    # audited UNVERIFIABLE (replay3, 2 Jan 2027).
+    if " & " in market_name and fam in ("double_chance", "1x2",
+                                        "draw_no_bet"):
+        return "result_and_totals"
+    # The same for Or unions keyed clean_sheet: Draw Or Any
+    # Clean Sheet is the result-or-clean-sheet union the
+    # result_and_totals arm already prices, never a plain
+    # clean sheet pick.
+    if " Or " in market_name and ("Over" in market_name
+                                  or "Under" in market_name
+                                  or "GG" in market_name
+                                  or "Clean Sheet" in market_name):
+        return "result_and_totals"
     if fam in ("1x2", "totals", "team_totals", "corners", "draw_no_bet",
+               "clean_sheet", "multiscores",
                "double_chance", "asian_handicap", "goal_bounds",
                "both_halves", "halves", "btts", "result_and_totals",
                "handicap_3way",
@@ -1401,7 +1438,31 @@ def recompute_half_1x2(verdict, enrichment, lam_h, lam_a):
     block = _halves_block(enrichment)
     res = _half_win_prob_from_lambdas(block, lam_h, lam_a, half)
     if res is None:
-        return None, "half 1X2: no halves data in packet", ["NO_BASIS"]
+        # Season split fallback, the same last resort the half
+        # Double Chance arm uses and the split Oracle's half
+        # engine prices from when no half rates exist. Without
+        # it a half 1X2 pick on a packet with no halves block
+        # audited UNVERIFIABLE although its lambdas resolved
+        # (replay3 gen1217, 2 Jan 2027).
+        if lam_h is None or lam_a is None:
+            return None, "half 1X2: no halves data in packet", ["NO_BASIS"]
+        share = (SEASON_FIRST_HALF_SHARE if half == "1"
+                 else 1.0 - SEASON_FIRST_HALF_SHARE)
+        lh, la = lam_h * share, lam_a * share
+        p_home = _skellam_home_win(lh, la)
+        p_away = _skellam_home_win(la, lh)
+        p_draw = 1.0 - p_home - p_away
+        side = _selected_side(verdict)
+        basis = ("half 1X2 %s %sH: fallback, season-split half "
+                 "lambdas H %.2f / A %.2f (full-match %.2f/%.2f x "
+                 "share %.3f), Skellam H %.1f%% / D %.1f%% / "
+                 "A %.1f%%"
+                 % (side, half, lh, la, lam_h, lam_a, share,
+                    p_home * 100, p_draw * 100, p_away * 100))
+        probs = {"home": p_home, "draw": p_draw, "away": p_away}
+        if side in probs:
+            return probs[side] * 100.0, basis, []
+        return None, "half 1X2: cannot tell side from outcome", ["NO_BASIS"]
     p_home, p_away, n = res
     p_draw = 1.0 - p_home - p_away
     side = _selected_side(verdict)
@@ -1954,20 +2015,26 @@ _STATED_2H_SPLIT_RE = re.compile(
     r"2H lambdas H\s*(\d+\.?\d*)\s*/\s*A\s*(\d+\.?\d*)")
 
 
-def _is_2h_double_chance(verdict):
-    """True only for a 2nd Half Double Chance pick itself.
+def _is_half_double_chance(verdict):
+    """True only for a half Double Chance pick itself.
 
     Identified by market name AND outcome, never by the family key
     alone: the `halves` key is also the canonical key for 1H/2H
     totals, half team totals, Win Either Half and Both Halves, so a
-    key-only test would hijack those markets. A 1st Half Double
-    Chance (not offered on this board) does not match either — the
-    arm below is second-half only.
+    key-only test would hijack those markets. Both halves match:
+    first half Double Chance picks shipped on the gen1217 board
+    and audited UNVERIFIABLE because the arm was second-half
+    only (replay3, 2 Jan 2027).
     """
     market = (verdict.get("market") or "").strip().lower()
     outcome = (verdict.get("outcome") or "").strip().lower()
-    return ("2nd half" in market and "double chance" in market
+    return (("1st half" in market or "2nd half" in market)
+            and "double chance" in market
             and outcome in _DC_LEG)
+
+
+def _is_2h_double_chance(verdict):
+    return _is_half_double_chance(verdict)
 
 
 def _parse_stated_2h_split(verdict):
@@ -1991,6 +2058,133 @@ def _dc_union_from_half_probs(p_home, p_draw, p_away, leg):
     if leg == "X2":
         return p_draw + p_away
     return 1.0 - p_draw  # 12
+
+
+def _half_lambdas(block, lam_h, lam_a, half):
+    """Shrunk half lambdas from the packet, or None.
+
+    Same shrink and quarantine _half_win_prob_from_lambdas uses:
+    observed half rates shrunk to the season half-lambdas with
+    the k=6 pseudo-count weight, season lambdas outright when
+    n < 3. Returns (lam_h_half, lam_a_half, n).
+    """
+    if block is None or lam_h is None or lam_a is None:
+        return None
+    mh, h1, h2 = _halves_side(block, "home")
+    ma, a1, a2 = _halves_side(block, "away")
+    if None in (mh, ma, h1, h2, a1, a2):
+        return None
+    share = (SEASON_FIRST_HALF_SHARE if half == "1"
+             else 1.0 - SEASON_FIRST_HALF_SHARE)
+    obs_h, obs_a = (h1, a1) if half == "1" else (h2, a2)
+    season_h, season_a = lam_h * share, lam_a * share
+    n = min(mh, ma)
+    if n < 3:
+        return season_h, season_a, n
+    w = HALVES_K / (n + HALVES_K)
+    return ((1 - w) * obs_h + w * season_h,
+            (1 - w) * obs_a + w * season_a, n)
+
+
+def recompute_clean_sheet(verdict, enrichment, lam_h, lam_a):
+    """Clean sheet and win to nil, full time and half.
+
+    Oracle prices these from its score grid: a home clean sheet
+    is the grid mass where away goals are zero, win to nil adds
+    the win condition, and the half markets price the same grid
+    on half lambdas (marketsV3 shape and half engines). This arm
+    does the same on the exact 0-12 grid the other arms use.
+    Half lambdas come from the packet shrink when present, else
+    the season split of the full-match lambdas, named as a
+    fallback. NO_BASIS only when no lambdas resolve or the
+    side or outcome cannot be read.
+    """
+    if lam_h is None or lam_a is None:
+        return None, "clean sheet: no lambdas cited", ["NO_BASIS"]
+    market = (verdict.get("market") or "")
+    low = market.lower()
+    outcome = (verdict.get("outcome") or "").strip().lower()
+    side = ("home" if "home" in low else
+            "away" if "away" in low else None)
+    if side is None:
+        return None, ("clean sheet: cannot tell side from market %r"
+                      % market), ["NO_BASIS"]
+    if outcome not in ("yes", "no", "y", "n"):
+        return None, ("clean sheet: unparseable outcome %r"
+                      % verdict.get("outcome")), ["NO_BASIS"]
+    half = ("1" if "1st half" in low else
+            "2" if "2nd half" in low else None)
+    flags = []
+    if half is None:
+        lh, la = lam_h, lam_a
+        basis_lam = "lambdas H %.2f / A %.2f" % (lh, la)
+    else:
+        packet = _half_lambdas(_halves_block(enrichment),
+                               lam_h, lam_a, half)
+        if packet is not None:
+            lh, la, n = packet
+            if n < 3:
+                flags.append("HALVES_QUARANTINED")
+            basis_lam = ("%sH lambdas H %.2f / A %.2f (halves n=%d%s)"
+                         % (half, lh, la, n,
+                            ", quarantined" if n < 3 else ""))
+        else:
+            share = (SEASON_FIRST_HALF_SHARE if half == "1"
+                     else 1.0 - SEASON_FIRST_HALF_SHARE)
+            lh, la = lam_h * share, lam_a * share
+            basis_lam = ("fallback, season-split %sH lambdas "
+                         "H %.2f / A %.2f (full-match %.2f/%.2f x "
+                         "share %.3f)"
+                         % (half, lh, la, lam_h, lam_a, share))
+    win_to_nil = "win to nil" in low
+    pmf_h = [_poisson_pmf(k, lh) for k in range(13)]
+    pmf_a = [_poisson_pmf(k, la) for k in range(13)]
+    p_yes = 0.0
+    for gh in range(13):
+        for ga in range(13):
+            if side == "home":
+                hit = ga == 0 and (gh > ga if win_to_nil else True)
+            else:
+                hit = gh == 0 and (ga > gh if win_to_nil else True)
+            if hit:
+                p_yes += pmf_h[gh] * pmf_a[ga]
+    value = p_yes if outcome in ("yes", "y") else 1.0 - p_yes
+    basis = ("%s %s %s: %s, exact grid -> %.1f%%"
+             % (market, side, outcome, basis_lam, value * 100))
+    return value * 100.0, basis, flags
+
+
+def recompute_multiscores(verdict, lam_h, lam_a):
+    """Multiscores: a named set of scorelines, or the draw.
+
+    The outcome names the set, for example "1:0, 2:0 or 3:0" or
+    "Draw". The probability is the exact grid mass of the named
+    scorelines on the cited lambdas, the same grid Oracle's
+    shape engine sums over. An outcome naming neither is
+    NO_BASIS, never guessed.
+    """
+    if lam_h is None or lam_a is None:
+        return None, "multiscores: no lambdas cited", ["NO_BASIS"]
+    outcome = (verdict.get("outcome") or "").strip()
+    pmf_h = [_poisson_pmf(k, lam_h) for k in range(13)]
+    pmf_a = [_poisson_pmf(k, lam_a) for k in range(13)]
+    if outcome.lower() == "draw":
+        value = sum(pmf_h[k] * pmf_a[k] for k in range(13))
+        basis = ("multiscores Draw: lambdas H %.2f / A %.2f, "
+                 "exact grid -> %.1f%%"
+                 % (lam_h, lam_a, value * 100))
+        return value * 100.0, basis, []
+    scores = [(int(a), int(b)) for a, b in
+              re.findall(r"(\d+)\s*:\s*(\d+)", outcome)]
+    if not scores:
+        return None, ("multiscores: unparseable outcome %r"
+                      % outcome), ["NO_BASIS"]
+    value = sum(pmf_h[h] * pmf_a[a] for h, a in scores
+                if h < 13 and a < 13)
+    basis = ("multiscores %s: lambdas H %.2f / A %.2f, exact "
+             "grid -> %.1f%%"
+             % (outcome, lam_h, lam_a, value * 100))
+    return value * 100.0, basis, []
 
 
 def recompute_halves_double_chance(verdict, enrichment, lam_h, lam_a):
@@ -2024,24 +2218,27 @@ def recompute_halves_double_chance(verdict, enrichment, lam_h, lam_a):
     """
     outcome = (verdict.get("outcome") or "").strip().lower()
     leg = _DC_LEG.get(outcome)
+    market = (verdict.get("market") or "").lower()
+    half = "1" if "1st half" in market else "2"
     if leg is None:
-        return None, ("2H double chance: unparseable outcome %r"
-                      % verdict.get("outcome")), ["NO_BASIS"]
+        return None, ("%sH double chance: unparseable outcome %r"
+                      % (half, verdict.get("outcome"))), ["NO_BASIS"]
     flags = []
     block = _halves_block(enrichment)
-    res = _half_win_prob_from_lambdas(block, lam_h, lam_a, "2")
-    stated = _parse_stated_2h_split(verdict)
+    res = _half_win_prob_from_lambdas(block, lam_h, lam_a, half)
+    stated = _parse_stated_2h_split(verdict) if half == "2" else None
     if res is not None:
         p_home, p_away, n = res
         p_draw = 1.0 - p_home - p_away
         value = _dc_union_from_half_probs(p_home, p_draw, p_away, leg)
         if n < 3:
             flags.append("HALVES_QUARANTINED")
-        basis = ("2H double chance %s (%s): halves lambdas give P(home "
-                 "wins 2H) %.1f%% / P(draw 2H) %.1f%% / P(away wins 2H) "
+        basis = ("%sH double chance %s (%s): halves lambdas give P(home "
+                 "wins %sH) %.1f%% / P(draw %sH) %.1f%% / P(away wins %sH) "
                  "%.1f%% (n=%d%s) -> %.1f%%"
-                 % (leg, verdict.get("outcome"), p_home * 100,
-                    p_draw * 100, p_away * 100, n,
+                 % (half, leg, verdict.get("outcome"), half, p_home * 100,
+                    half,
+                    p_draw * 100, half, p_away * 100, n,
                     ", quarantined" if n < 3 else "", value * 100))
         if stated is not None:
             sk_home = _skellam_home_win(stated[0], stated[1])
@@ -2067,22 +2264,24 @@ def recompute_halves_double_chance(verdict, enrichment, lam_h, lam_a):
                     value * 100))
         return value * 100.0, basis, []
     if lam_h is not None and lam_a is not None:
-        share = 1.0 - SEASON_FIRST_HALF_SHARE
+        share = (SEASON_FIRST_HALF_SHARE if half == "1"
+                 else 1.0 - SEASON_FIRST_HALF_SHARE)
         lh, la = lam_h * share, lam_a * share
         sk_home = _skellam_home_win(lh, la)
         sk_draw = _skellam_draw(lh, la)
         sk_away = 1.0 - sk_home - sk_draw
         value = _dc_union_from_half_probs(sk_home, sk_draw, sk_away, leg)
-        basis = ("2H double chance %s (%s): fallback, season-split 2H "
-                 "lambdas H %.2f / A %.2f (full-match %.2f/%.2f x 2H "
-                 "share %.3f) -> P(home wins 2H) %.1f%% / P(draw 2H) "
-                 "%.1f%% / P(away wins 2H) %.1f%% -> %.1f%%"
-                 % (leg, verdict.get("outcome"), lh, la, lam_h, lam_a,
-                    share, sk_home * 100, sk_draw * 100, sk_away * 100,
+        basis = ("%sH double chance %s (%s): fallback, season-split %sH "
+                 "lambdas H %.2f / A %.2f (full-match %.2f/%.2f x %sH "
+                 "share %.3f) -> P(home wins %sH) %.1f%% / P(draw %sH) "
+                 "%.1f%% / P(away wins %sH) %.1f%% -> %.1f%%"
+                 % (half, leg, verdict.get("outcome"), half, lh, la,
+                    lam_h, lam_a, half, share, half, sk_home * 100,
+                    half, sk_draw * 100, half, sk_away * 100,
                     value * 100))
         return value * 100.0, basis, []
-    return None, ("2H double chance: no halves data, no stated 2H "
-                  "lambdas, no full-match lambdas to split"), ["NO_BASIS"]
+    return None, ("%sH double chance: no halves data, no stated "
+                  "lambdas, no full-match lambdas to split" % half), ["NO_BASIS"]
 
 
 def recompute_halves(verdict, enrichment, lam_h, lam_a, lam_total):
@@ -2099,9 +2298,11 @@ def recompute_halves(verdict, enrichment, lam_h, lam_a, lam_total):
     # the halves-totals path below (it has no line to price). The
     # test is market + outcome, never the key alone — see
     # _is_2h_double_chance.
-    if _is_2h_double_chance(verdict):
+    if _is_half_double_chance(verdict):
         return recompute_halves_double_chance(verdict, enrichment,
                                               lam_h, lam_a)
+    if "1x2" in market.lower():
+        return recompute_half_1x2(verdict, enrichment, lam_h, lam_a)
     block = _halves_block(enrichment)
     flags = []
     is_either_half = "Either Half" in market
@@ -3142,6 +3343,10 @@ def _recompute(verdict, enrichment, family, lam_h, lam_a, lam_total,
                                           event=event)
     if family == "handicap_3way":
         return recompute_handicap_3way(verdict, lam_h, lam_a)
+    if family == "clean_sheet":
+        return recompute_clean_sheet(verdict, enrichment, lam_h, lam_a)
+    if family == "multiscores":
+        return recompute_multiscores(verdict, lam_h, lam_a)
     if family == "result_and_totals":
         # C-Fix 2 (3 Dec 2026 audit): independent R&T recompute from
         # the cited lambdas (exact Poisson grid) -- these picks no
