@@ -11504,18 +11504,30 @@ def _best40_generic_leg(leg, by_event):
         if _family is not None:
             out["market_family"] = _family
             break
-    _chance_sources = []
-    for _src in ([_lb_source] if _lb_source is not None
-                 else []) + _sources:
-        if all(_src is not _seen for _seen in _chance_sources):
-            _chance_sources.append(_src)
-    for _src in _chance_sources:
+    # The chance travels only when it proves the lower
+    # bound value beside it. Borrowing a verdict chance
+    # beside an engine leg value mixed two bases and broke
+    # the identity on 56 gen1217 replay2 Best 40 legs. An
+    # exact identity verdict chance that satisfies the
+    # identity at the shipped odds may carry. A missing or
+    # inconsistent chance is stamped by parity repricing.
+    for _src in _sources:
         _raw_chance = _src.get("lb_chance")
-        if isinstance(_raw_chance, (int, float)) \
-                and not isinstance(_raw_chance, bool) \
-                and 0.0 <= _raw_chance <= 1.0:
-            out["lb_chance"] = float(_raw_chance)
-            break
+        if not (isinstance(_raw_chance, (int, float))
+                and not isinstance(_raw_chance, bool)
+                and 0.0 <= _raw_chance <= 1.0):
+            continue
+        _lb_value = out.get("lb_ev")
+        if isinstance(_lb_value, (int, float)):
+            _push_id = out.get("p_push") or 0.0
+            if out.get("lb_basis") != "push_included_v2":
+                _push_id = 0.0
+            if abs(float(_lb_value) - (
+                    float(_raw_chance) * out["odds"]
+                    + float(_push_id) - 1.0)) > 0.001:
+                continue
+        out["lb_chance"] = float(_raw_chance)
+        break
     for _src in _sources:
         _parity_record = _best40.rebuild_parity_record(
             _src.get("parity"), out["event_id"], out["market"],
@@ -11948,8 +11960,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
-        if _parity is not None and legs and \
-                _build.get("kind") != "best40":
+        # Best 40 legs pass the same parity and proof gate.
+        # Exempting the kind shipped all 146 Best 40 legs
+        # parity absent in gen1217 replay2, with proof fields
+        # missing or on a borrowed basis, R31 board wide.
+        # Admission refill already judged the ranked pool, so
+        # a parity failure here ships the category short with
+        # the removal named, never padded.
+        if _parity is not None and legs:
             _by_id = {str(v.get("eventId")): v for v in verdicts
                       if isinstance(v, dict)}
             _kept = []

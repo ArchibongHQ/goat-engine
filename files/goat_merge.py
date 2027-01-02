@@ -224,6 +224,13 @@ def _infer_family(market, outcome):
     # aligns them; the grading key halves:dc:fh already existed.)
     if ("1st half" in m or "2nd half" in m) and "double chance" in m:
         return "halves"
+    if "double chance" in m and "&" in m:
+        # Compound cover plus totals or both teams score is
+        # a result and totals market, settled in closing odds,
+        # story selection and grading. Filing it as plain
+        # double chance made validator R25 judge a compound
+        # outcome as a 1X, 12 or X2 cover in gen1217 replay2.
+        return "result_and_totals"
     if "double chance" in m:
         return "double_chance"
     if "draw no bet" in m:

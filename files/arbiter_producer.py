@@ -1407,6 +1407,35 @@ def _infer_family(market, outcome):
         return None
 
 
+def _clear_stale_devig(row):
+    """Clear de-vig proof that names a different pick.
+
+    The de-vig key binds market, outcome, market identifier,
+    specifier and odds. When the Arbiter final replaces the
+    board leg, or restamps its odds or identifier, the board
+    leg key and method describe a superseded pick. Fifty one
+    gen1217 replay2 verdicts shipped that stale key beside
+    the final and failed validator R33. Cleared is honest.
+    A later reprice may stamp proof for the shipped pick.
+    Returns True when stale proof was cleared.
+    """
+    key = row.get("devig_pick_key") if isinstance(row, dict) \
+        else None
+    if not isinstance(key, (list, tuple)) or len(key) != 5:
+        return False
+    want = [str(row.get(field) or "") for field in
+            ("market", "outcome", "market_id",
+             "specifier")] + [row.get("odds")]
+    if list(key) == want:
+        return False
+    row.pop("devig_pick_key", None)
+    row.pop("devig_fallback", None)
+    row.pop("devig_partition", None)
+    row["devig_method_live"] = None
+    row["devig_stale_cleared"] = "pick changed at Arbiter final"
+    return True
+
+
 def _event_dc_triple(event):
     """Actual Double Chance odds triple from the event markets."""
     markets = ((event or {}).get("odds") or {}).get("markets") or []
@@ -3594,6 +3623,7 @@ def apply_to_verdicts(result, rows, now=None):
                 new["booking_identity_fault"] = (
                     None if bound_id
                     else final.get("booking_identity_fault"))
+                _clear_stale_devig(new)
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
                 existing_audit = ((new.get("goal_verifier") or {})
@@ -4309,13 +4339,36 @@ def stamp_board_provenance(rows, now=None, early=False):
              False),
             (_h(r.get("odds_binding")), "snapshot_id", False),
         ]
+        # A valid signed claimed probability is never a
+        # snapshot surface. Its snapshot identity was hashed
+        # at signing, so stamping the acquisition identity
+        # into it, or clearing it on provenance refusal,
+        # broke the hash on every signed selection in
+        # gen1217 replay2 and R27 read
+        # claimed_probability_invalid board wide. The valid
+        # claim stands byte identical and its signing time
+        # bucket identity never counts as a second board
+        # snapshot. An unsigned or invalid claimed holder is
+        # not signed proof, so its variant labels still join
+        # collection, stamping and clearing like every other
+        # surface and a forged label cannot survive.
         for _holder in (r, _arb, _fin, _rfin, _rafin):
-            _out.append((_h((_holder or {}).get(
-                            "claimed_probability")),
-                         "odds_snapshot_id", False))
-            _out.append((_h((_holder or {}).get(
-                            "claimed_probability")),
-                         "snapshot_id", False))
+            _claimed = _h((_holder or {}).get(
+                "claimed_probability"))
+            if _claimed is None:
+                continue
+            try:
+                _status, _reason = (
+                    claimed_probability
+                    .validate_claimed_probability(
+                        _claimed, _claimed,
+                        _claimed.get("chosen_engine")))
+            except Exception:
+                _status = "invalid"
+            if _status == "present":
+                continue
+            _out.append((_claimed, "odds_snapshot_id", False))
+            _out.append((_claimed, "snapshot_id", False))
         return [(h, k, create) for h, k, create in _out
                 if h is not None]
     _existing = set()

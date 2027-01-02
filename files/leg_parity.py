@@ -698,13 +698,34 @@ def stamp_lb_proof(leg):
             and not _stale_push \
             and push is not None and 0.0 <= push <= 1.0:
         value = float(recorded[0])
-        leg["lb_ev"] = value
-        leg["lower_bound_ev"] = value
-        leg["lb_basis"] = basis.strip()
-        leg["p_push"] = float(push)
-        leg["p_push_pct"] = round(float(push) * 100.0, 4)
-        leg.pop("lb_proof_fault", None)
-        return None
+        # Atomic proof needs the lower bound chance beside
+        # the value. Engine and final legs carried the value
+        # alone in gen1217 replay2, so Best 40 legs shipped
+        # proof missing or borrowed a verdict chance on a
+        # different basis. Recover the chance the recorded
+        # value implies on its stated basis, the same
+        # recovery Oracle slipPolicy applies to push share
+        # from a shipped probability and EV pair. A chance
+        # outside the leg probability is inconsistent proof
+        # and recomputes below instead of standing.
+        _push_id = float(push) if basis.strip() == LB_BASIS \
+            else 0.0
+        _chance = _num(leg.get("lb_chance"))
+        if _chance is None or abs(
+                value - (_chance * price + _push_id - 1.0)) > 0.001:
+            _chance = (value - _push_id + 1.0) / price
+        if 0.0 <= _chance <= 1.0 \
+                and _chance <= chance + 0.001:
+            leg["lb_ev"] = value
+            leg["lower_bound_ev"] = value
+            leg["lb_basis"] = basis.strip()
+            leg["p_push"] = float(push)
+            leg["p_push_pct"] = round(float(push) * 100.0, 4)
+            leg["lb_chance"] = round(float(_chance), 6)
+            if _num(leg.get("lb_rank_score")) is None:
+                leg["lb_rank_score"] = leg["lb_chance"]
+            leg.pop("lb_proof_fault", None)
+            return None
     probe = {"market": market, "c_hat": chance, "odds": price,
              "market_family": leg.get("market_family"),
              "family": leg.get("family"),
@@ -1139,6 +1160,13 @@ def stamp_parity(leg, verdict, bound_odds=None):
     ensure_lb_fields(leg, odds=price)
     if _num(leg.get("lb_ev")) is None:
         reasons.append("lb_ev_missing")
+    # Parity ok must mean probability proof ok. A leg whose
+    # win chance plus push chance passes 100 percent mixes
+    # bases, and a missing proof field shipped Best 40 legs
+    # the validator then failed R31 in gen1217 replay2.
+    for _viol in leg_probability_truth_violations(leg):
+        if _viol not in reasons:
+            reasons.append(_viol)
     agree, detail = direction_agrees(leg, verdict)
     # Direction against the fixture verdict or story is a printed
     # ranking label for a family alternative leg, not a parity
