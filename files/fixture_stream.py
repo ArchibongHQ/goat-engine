@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 _CHUNK = 1 << 20
 _OVERLAP = 8192
 _ID_RE = re.compile(r'"eventId"\s*:\s*"([^"]+)"')
+_STRING_END_RE = re.compile(r'["\\\x00-\x1f]')
 _FIELD_RES = {
     name: re.compile(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % name)
     for name in ("home", "away", "league", "kickoff_wat", "kickoff_utc",
@@ -551,27 +552,27 @@ def _load_transformed_strict(path, transform):
                 # Bulk-consume plain text up to the next quote,
                 # escape or control character, so skipping a
                 # large string is not a character loop.
-                nonlocal_pos = pos
-                match = re.search(
-                    r'["\\\x00-\x1f]', buf[nonlocal_pos:])
+                # Search from pos in place: slicing the buffer
+                # remainder per segment made many small strings
+                # or dense escapes quadratic in buffer size.
+                match = _STRING_END_RE.search(buf, pos)
                 if match is None:
-                    segment = buf[nonlocal_pos:]
-                    if segment:
-                        total += len(segment)
+                    segment_len = len(buf) - pos
+                    if segment_len:
+                        total += segment_len
                         if total <= keep:
-                            kept.append(segment)
-                        advance_bulk(len(segment))
+                            kept.append(buf[pos:])
+                        advance_bulk(segment_len)
                     if eof or not fill():
                         raise ValueError(
                             "truncated string in %s" % path)
                     continue
-                if match.start():
-                    segment = buf[nonlocal_pos:
-                                  nonlocal_pos + match.start()]
-                    total += len(segment)
+                plain = match.start() - pos
+                if plain:
+                    total += plain
                     if total <= keep:
-                        kept.append(segment)
-                    advance_bulk(match.start())
+                        kept.append(buf[pos:match.start()])
+                    advance_bulk(plain)
                 char = advance()
                 if not char:
                     raise ValueError(
