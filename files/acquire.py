@@ -75,13 +75,19 @@ ODDS_SNAPSHOT_ID = "snap-%s-%s" % (
     uuid.uuid4().hex[:8])
 
 
-def _snapshot_stamp(fetched_at):
+def _snapshot_stamp(fetched_at, now=None):
     """Snapshot fields for odds fetched at ``fetched_at``.
 
-    Returns the identity fields when the fetch sits inside the
-    snapshot window, else a named missing reason and no identity.
-    An unreadable fetch time is never stamped: a stamp without a
-    readable time cannot prove one snapshot priced the board.
+    Inputs: the fetch time and the judging time, which defaults
+    to the real clock. Output: the identity fields when the
+    fetch proves the stamp, else a named missing reason and no
+    identity. Proof means the fetch time parses, sits inside
+    the one snapshot window either side of the mint time
+    (fresh fetches follow the mint, cached fetches precede
+    it), and is not in the future. A future fetch and a fetch
+    after the window end both refuse: the old one sided age
+    check stamped both, so a forged future time priced a
+    board under this snapshot identity.
     """
     try:
         fetched = datetime.fromisoformat(
@@ -93,10 +99,19 @@ def _snapshot_stamp(fetched_at):
                 "odds_fetch_time_unreadable"}
     if fetched.tzinfo is None:
         fetched = fetched.replace(tzinfo=timezone.utc)
-    age = (captured - fetched).total_seconds()
-    if age > ODDS_SNAPSHOT_WINDOW_SECONDS:
+    moment_now = now or datetime.now(timezone.utc)
+    if moment_now.tzinfo is None:
+        moment_now = moment_now.replace(tzinfo=timezone.utc)
+    if fetched > moment_now or captured > moment_now:
+        return {"odds_snapshot_missing_reason":
+                "odds_fetch_time_future"}
+    offset = (fetched - captured).total_seconds()
+    if offset < -ODDS_SNAPSHOT_WINDOW_SECONDS:
         return {"odds_snapshot_missing_reason":
                 "cached_odds_outside_snapshot_window"}
+    if offset > ODDS_SNAPSHOT_WINDOW_SECONDS:
+        return {"odds_snapshot_missing_reason":
+                "odds_fetch_after_snapshot_window"}
     return {"snapshot_id": ODDS_SNAPSHOT_ID,
             "snapshot_captured_at": ODDS_SNAPSHOT_CAPTURED_AT}
 
@@ -390,8 +405,10 @@ def _placeholder_bindable(r):
             count += 1
     r["placeholder_id"] = True
     r["placeholder_bindable_markets"] = count
-    r["placeholder_markets_bind"] = count > 0
-    return count > 0
+    # Refusal is unconditional for this class. The count is a
+    # fact for the exclusion record, never keep proof.
+    r["placeholder_markets_bind"] = False
+    return False
 
 
 def _exclusion_record(r, reason_code, reason):
@@ -751,6 +768,7 @@ for ev in today:
             "snapshot_captured_at")
     else:
         ev.pop("odds_snapshot_id", None)
+        ev.pop("odds_snapshot_captured_at", None)
         ev["odds_snapshot_missing_reason"] = ev["odds"].get(
             "odds_snapshot_missing_reason")
     if (today.index(ev) + 1) % 30 == 0:

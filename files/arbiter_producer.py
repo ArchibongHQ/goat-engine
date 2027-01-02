@@ -936,6 +936,10 @@ def restore_missing_kicked_off(rows, listed, now, wall_now=None,
         event_id = str(fixture.get("eventId") or "")
         if not event_id or event_id in have:
             continue
+        if event_id.startswith("sr:match:11111111"):
+            # Phantom placeholder: excluded by name at
+            # acquisition, never restored as a board row.
+            continue
         kickoff = _kickoff({
             "kickoff_wat": fixture.get("kickoff_wat")
             or fixture.get("ko") or fixture.get("kickoff")})
@@ -2257,12 +2261,24 @@ def build(run_dir, now=None, future_only=True, checker=None,
     # excluded here and recorded below as srl_simulated skips.
     real_selected = [
         row for row in selected
-        if not (is_simulated_fixture(row) or is_simulated_fixture(
+        if not str(row.get("eventId") or "").startswith(
+            "sr:match:11111111")
+        and not (is_simulated_fixture(row) or is_simulated_fixture(
             events.get(str(row["eventId"]), {})))]
     odds_refresh_preflight(real_selected, now=now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
         event = events.get(str(row["eventId"]), {})
+        if str(row.get("eventId") or "").startswith(
+                "sr:match:11111111"):
+            # Phantom placeholder: no Sportradar record, never
+            # signed, priced markets and stamps notwithstanding.
+            skipped.append({
+                "event_id": str(row["eventId"]),
+                "reason": "phantom_11111111: Placeholder "
+                          "11111111 eventId with no Sportradar "
+                          "record, excluded from Arbiter"})
+            continue
         if is_simulated_fixture(row) or is_simulated_fixture(event):
             # Peter: Simulated Reality fixtures are not real and
             # are banned. Arbiter never chooses a pick for one.
@@ -2923,7 +2939,14 @@ def apply_to_verdicts(result, rows, now=None):
     for row in rows:
         new = copy.deepcopy(row)
         fixture = by_id.get(str(row.get("eventId")))
-        has_final = bool(fixture and fixture.get("final_pick"))
+        # Unconditional phantom refusal: a sr:match:11111111
+        # row is never signed, priced markets and bindable
+        # stamps notwithstanding. It falls through the no
+        # final path, which strips any stale Arbiter stamp.
+        _phantom = str(row.get("eventId") or "").startswith(
+            "sr:match:11111111")
+        has_final = bool(fixture and fixture.get("final_pick")
+                         and not _phantom)
         preserve_stamp = False
         if has_final:
             _candidate_final = fixture["final_pick"]
@@ -4137,7 +4160,7 @@ def stamp_board_provenance(rows, now=None, early=False):
     carried no early_pass_done (Overnight pool empty), a swapped
     pick lost odds_age_hours, no selection carried an odds
     snapshot identity or checked-at time, and a bindable
-    placeholder fixture lost its acquisition proof. Inputs are
+    placeholder fixture carries a bindable stamp. Inputs are
     applied verdict rows and the build time. Snapshot identity
     is stamped only when every selection was retrieved in one
     acquisition sweep within ten minutes and none needs a
@@ -4316,44 +4339,50 @@ def stamp_board_provenance(rows, now=None, early=False):
         import board_presentation as _bp
     except ImportError:
         _bp = None
-    if _bp is not None:
-        for row in rows:
-            if str(row.get("eventId") or "").startswith(
-                    "sr:match:11111111"):
+    for row in rows:
+        if not str(row.get("eventId") or "").startswith(
+                "sr:match:11111111"):
+            continue
+        # Unconditional refusal stamp: any forged or priced
+        # bind proof is rewritten to False. The count stays
+        # factual only when a nested event names this exact
+        # fixture; a nested event naming another fixture, or
+        # none, mints no count for the row.
+        for _k in ("placeholder_id",
+                   "placeholder_bindable_markets",
+                   "placeholder_markets_bind"):
+            row.pop(_k, None)
+            if isinstance(row.get("event"), dict):
+                row["event"].pop(_k, None)
+        if _bp is not None:
+            _bp.stamp_placeholder(row)
+        else:
+            row["placeholder_id"] = True
+            row["placeholder_bindable_markets"] = 0
+            row["placeholder_markets_bind"] = False
+        if isinstance(row.get("event"), dict):
+            _ids = [row["event"].get(k) for k in
+                    ("eventId", "event_id", "id")]
+            if any(v and str(v) != str(row.get("eventId"))
+                   for v in _ids) or str(
+                    row["event"].get("eventId") or "") != str(
+                    row.get("eventId")):
+                row["placeholder_bindable_markets"] = 0
+            elif _bp is not None:
+                probe = dict(row["event"])
+                probe["eventId"] = row.get("eventId")
                 for _k in ("placeholder_id",
                            "placeholder_bindable_markets",
                            "placeholder_markets_bind"):
-                    row.pop(_k, None)
-                    if isinstance(row.get("event"), dict):
-                        row["event"].pop(_k, None)
-                _bp.stamp_placeholder(row)
-                _ids = [row["event"].get(k) for k in
-                        ("eventId", "event_id", "id")
-                        ] if isinstance(row.get("event"),
-                                        dict) else []
-                if any(v and str(v) != str(row.get("eventId"))
-                       for v in _ids) or (
-                        isinstance(row.get("event"), dict)
-                        and str(row["event"].get("eventId") or "")
-                        != str(row.get("eventId"))):
-                    # A nested event that does not name this
-                    # fixture, missing eventId included, mints
-                    # no bind proof for the row.
-                    row["placeholder_markets_bind"] = False
-                    row["placeholder_bindable_markets"] = 0
-                elif isinstance(row.get("event"), dict):
-                    probe = dict(row["event"])
-                    probe["eventId"] = row.get("eventId")
-                    for _k in ("placeholder_id",
-                               "placeholder_bindable_markets",
-                               "placeholder_markets_bind"):
-                        probe.pop(_k, None)
-                    _bp.stamp_placeholder(probe)
-                    for key in ("placeholder_id",
-                                "placeholder_bindable_markets",
-                                "placeholder_markets_bind"):
-                        if key in probe:
-                            row[key] = probe[key]
+                    probe.pop(_k, None)
+                _bp.stamp_placeholder(probe)
+                row["placeholder_bindable_markets"] = max(
+                    row.get("placeholder_bindable_markets") or 0,
+                    probe.get("placeholder_bindable_markets")
+                    or 0)
+            row["event"]["placeholder_id"] = True
+            row["event"]["placeholder_markets_bind"] = False
+        row["placeholder_markets_bind"] = False
     return rows
 
 

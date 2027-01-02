@@ -6046,6 +6046,32 @@ def _select_fixture_impl(event, fd_row=None, last5=None, enrichment=None,
                "selector_version": SELECTOR_VERSION,
                "mode": mode, "fallback": False, "thin_data": False,
                "pivoted": False, "no_bet": False, "no_bet_reason_code": None}
+    if str(event_id or "").startswith("sr:match:11111111"):
+        # Unconditional refusal (2 Jan 2027, R11): the id has
+        # no Sportradar record. Priced markets and a bindable
+        # stamp on the event are ignored, and no selector
+        # analysis runs on a phantom fixture.
+        verdict.update({
+            "no_bet": True,
+            "no_bet_reason_code": "phantom_11111111",
+            "no_bet_reason": (
+                "No bet (phantom_11111111): placeholder "
+                "11111111 eventId with no Sportradar record; "
+                "excluded from analysis, never booked."),
+            "story": None, "selection": None, "legs": [],
+            "evaluated_not_selected": [], "central": None,
+            "adjustments": [], "story_scores": {},
+            "arbitration_order": [], "runner_up": None,
+            "placeholder_id": True,
+            "placeholder_markets_bind": False})
+        verdict["market_coverage"] = market_coverage_counts(
+            event, [], [])
+        attach_priced_legs(verdict, event)
+        verdict["odds_check"] = verify_story_odds(event, verdict)
+        verdict["story_verdict"] = emit_story_verdict(
+            verdict, engine_candidates, engine_final_pick)
+        stamp_story_flags(verdict)
+        return _stamp_preview_status(verdict, enrichment)
     try:
         result = _select_fixture_inner(
             event, verdict, fd_row, last5, enrichment,
@@ -7799,20 +7825,29 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
     allowed = None
     if allowed_ids is not None:
         allowed = {str(x) for x in allowed_ids}
+    # Unconditional phantom refusal in both passes: a priced,
+    # stamped sr:match:11111111 verdict is excluded by name,
+    # never merged and never kept from the main file either.
+    excluded = [v["eventId"] for v in main_verdicts
+                if isinstance(v, dict)
+                and str(v.get("eventId") or "").startswith(
+                    "sr:match:11111111")]
+    main_verdicts = [v for v in main_verdicts
+                     if not (isinstance(v, dict)
+                             and str(v.get("eventId") or "")
+                             .startswith("sr:match:11111111"))]
     main_ids = {v.get("eventId") for v in main_verdicts
                 if isinstance(v, dict)}
-    added, overlap, excluded = [], [], []
+    added, overlap = [], []
     for v in early_verdicts:
         if not isinstance(v, dict) or not v.get("eventId"):
             continue
         if v["eventId"] in main_ids:
             overlap.append(v["eventId"])
-        elif str(v["eventId"]).startswith("sr:match:11111111") and \
-                not v.get("market") and not v.get("odds"):
-            # Placeholder fixture with no bindable market: a named
-            # exclusion at merge, never a board record. Merging it
-            # would carry a problem manifest that no proof can
-            # reconcile, and it can never enter a slip.
+        elif str(v["eventId"]).startswith("sr:match:11111111"):
+            # Placeholder fixture: a named exclusion at merge,
+            # never a board record, priced market and bindable
+            # stamp notwithstanding. It can never enter a slip.
             excluded.append(v["eventId"])
         elif allowed is not None and str(v["eventId"]) not in allowed:
             # An identity outside the lawful early universe is named

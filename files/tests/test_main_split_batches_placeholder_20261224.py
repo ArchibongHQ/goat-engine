@@ -140,7 +140,11 @@ class PlaceholderSplitTest(unittest.TestCase):
                              repr(markets))
         stamped = placeholder("6", [], placeholder_markets_bind=True,
                               placeholder_bindable_markets=4)
-        self.assertTrue(msb.placeholder_bindable(stamped))
+        # Test change reason, 2 Jan 2027 R11: a stamp is never
+        # proof for this class, so bindable stays False and
+        # the stamped count does not count.
+        self.assertFalse(msb.placeholder_bindable(stamped))
+        self.assertEqual(msb._fallback_bindable_count(stamped), 0)
         self.assertEqual(msb._fallback_bindable_count(stamped),
                          bp.bindable_market_count(stamped))
 

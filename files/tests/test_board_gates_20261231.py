@@ -61,10 +61,12 @@ class BoardGatesTest(unittest.TestCase):
         self.assertIsNotNone(rows[1]["odds_age_hours"])
 
     def test_phantom_bindable_nested_event_stamps_true(self):
-        # Test-change-reason: a nested event that does not name
-        # the row fixture, missing eventId included, mints no
-        # bind proof (security review 1 Jan 2027). The same
-        # event naming the fixture still stamps true.
+        # Test-change-reason: refusal is unconditional from
+        # 2 Jan 2027 R11. A nested event naming the fixture
+        # keeps the factual count, but the bind stamp is
+        # always False. A nested event that does not name the
+        # row fixture, missing eventId included, mints no
+        # count either (security review 1 Jan 2027).
         import arbiter_producer as ap
         market = {"name": "1X2", "outcomes": {"Home": 2.0}}
         rows = [{"eventId": "sr:match:111111114846458",
@@ -75,7 +77,7 @@ class BoardGatesTest(unittest.TestCase):
         self.assertEqual(rows[0]["placeholder_bindable_markets"], 0)
         rows[0]["event"]["eventId"] = rows[0]["eventId"]
         ap.stamp_board_provenance(rows)
-        self.assertTrue(rows[0]["placeholder_markets_bind"])
+        self.assertFalse(rows[0]["placeholder_markets_bind"])
         self.assertEqual(rows[0]["placeholder_bindable_markets"], 2)
         self.assertEqual(len(rows), 1)
 

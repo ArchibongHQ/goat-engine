@@ -339,11 +339,10 @@ class Recurrence20261222Test(unittest.TestCase):
             run_checklist.report_fixture_card_count(html), 65)
 
     def test_bindable_placeholder_is_not_phantom_excluded(self):
-        # 22 Dec shape: two placeholder identifier fixtures with
-        # priced bindable markets were phantom excluded by the
-        # completeness check while the checklist correctly
-        # failed them as real fixtures dropped with no verdict.
-        # Both seams must judge the same evidence.
+        # Test change reason, 2 Jan 2027 R11: refusal is
+        # unconditional, so a priced placeholder is phantom
+        # excluded at both seams. Both seams must still judge
+        # the same evidence and agree.
         with tempfile.TemporaryDirectory() as tmp:
             placeholder = {
                 "eventId": "sr:match:111111114467035",
@@ -371,16 +370,15 @@ class Recurrence20261222Test(unittest.TestCase):
                           encoding="utf-8") as fh:
                     json.dump(doc, fh)
             record = completeness_coverage.check_completeness(tmp)
-            self.assertEqual(record["acquired_fixture_count"], 2)
-            self.assertEqual(record["missing_fixture_count"], 1)
-            self.assertTrue(record["problems"])
+            self.assertEqual(record["acquired_fixture_count"], 1)
+            self.assertEqual(record["missing_fixture_count"], 0)
 
     def test_missing_kicked_off_fixture_restored_no_bet(self):
-        # A listed fixture dropped before analysis whose
-        # kickoff has passed is restored as a truthful No bet
-        # with the kicked off reason, never as an invented
-        # pick, and a future missing fixture is never restored
-        # because its analysis cannot be invented.
+        # Test change reason, 2 Jan 2027 R11: a phantom
+        # placeholder is never restored as a board row, even
+        # kicked off and priced. A future missing fixture is
+        # never restored either, because its analysis cannot
+        # be invented.
         from datetime import datetime, timedelta, timezone
         wat = timezone(timedelta(hours=1))
         now = datetime(2026, 12, 22, 15, 41, tzinfo=wat)
@@ -398,11 +396,7 @@ class Recurrence20261222Test(unittest.TestCase):
              "ko": "2026-12-22 20:00:00+01:00"}]
         restored = arbiter_producer.restore_missing_kicked_off(
             [], listed, now)
-        self.assertEqual(len(restored), 1)
-        self.assertEqual(restored[0]["verdict"], "NO_BET")
-        self.assertEqual(
-            restored[0]["no_bet_reason_code"], "kicked_off")
-        self.assertTrue(restored[0]["placeholder_markets_bind"])
+        self.assertEqual(restored, [])
 
 
     def test_booked_code_verify_achieved_names_and_empty(self):

@@ -93,13 +93,13 @@ Fix 6 (pivots): every pivoted verdict records pivot_original_market (the
 Fix 7 (Win Either Half): p_win_h1 / p_win_h2 / p_win_match required;
     missing -> flag_for_review.
 Fix 8 (phantoms): eventIds matching ^sr:match:11111111 have no
-    Sportradar record. One with priced, active markets in the
-    listing is a real bookable fixture (20 Dec 2026: 9 such ids,
-    BET_GENIUS markets, silently dropped) and is kept, stamped
-    placeholder_markets_bind. One with no bindable market is
-    dropped at acquisition as a named exclusion
-    (drop_phantom_fixtures) and is a merge problem here;
-    validate_board.py fails it as a backstop.
+    Sportradar record and can never settle. Refusal is
+    unconditional (2 Jan 2027, R11): priced listing markets and
+    a placeholder_markets_bind stamp are ignored for this
+    class, because that exception let eight such fixtures reach
+    verdicts and slips. Every one drops at acquisition as a
+    named exclusion (drop_phantom_fixtures), is a merge problem
+    here, and validate_board.py fails it as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
     combined_score. The dict carries the 17 canonical whitelist families
     (5 Dec 2026, D-b B2 as amended A2/A3; + clean_sheet, D-27, 10 Dec 2026) PLUS the 2 cut families
@@ -504,30 +504,26 @@ def is_phantom(event_id):
 
 
 def placeholder_bindable(row):
-    """True when a placeholder row carries bindable markets.
+    """Whether a placeholder row may bind. Always False.
 
     The probe lives in board_presentation so acquisition, merge,
-    validator and checklist all judge the same evidence. Without
-    that module the old guard stands: no proof, no keep.
+    validator and checklist all refuse the same way. Priced
+    markets and stamps are ignored for this class.
     """
-    return bool(_bp and _bp.placeholder_markets_bind(row))
+    return False
 
 
 def drop_phantom_fixtures(fixtures):
     """Acquire-path guard (fix 8). Splits a fixture list into
-    (kept, dropped). A placeholder fixture with bindable
-    markets is real and kept, stamped with the probe result.
-    A placeholder fixture with none is dropped; the caller
-    records it as a named exclusion, never a silent count."""
+    (kept, dropped). Every placeholder fixture drops, priced
+    markets and stamps notwithstanding; the caller records it
+    as a named exclusion, never a silent count."""
     kept, dropped = [], []
     for r in fixtures:
         if is_phantom(r.get("eventId")):
             if _bp is not None:
                 _bp.stamp_placeholder(r)
-            if placeholder_bindable(r):
-                kept.append(r)
-            else:
-                dropped.append(r)
+            dropped.append(r)
         else:
             kept.append(r)
     return kept, dropped
@@ -1095,25 +1091,21 @@ def normalise_verdict(v, event=None, enrichment=None):
     corrections, flags, problems = [], [], []
     tag = "%s v %s (%s)" % (v.get("home"), v.get("away"), eid)
 
-    if is_phantom(eid) and not (
-            placeholder_bindable(v) or placeholder_bindable(event)):
-        problems.append("%s: phantom 11111111 eventId (no Sportradar "
-                        "record, no bindable markets) - drop at "
-                        "acquisition as a named exclusion" % tag)
-        return {"corrections": corrections, "flags": flags, "problems": problems}
     if is_phantom(eid):
-        # Real fixture, placeholder id: stamp the proof on the
-        # verdict so later gates do not need the event packet.
+        # Unconditional refusal: priced markets on the verdict
+        # or the event packet, and any bindable stamp, are
+        # ignored for this class. The stamp is rewritten to
+        # the refusal so no later gate reads it as keep proof.
         if _bp is not None:
             _bp.stamp_placeholder(v)
-            if not v.get("placeholder_markets_bind") and event:
-                v["placeholder_bindable_markets"] = \
-                    _bp.bindable_market_count(event)
-                v["placeholder_markets_bind"] = \
-                    v["placeholder_bindable_markets"] > 0
-        corrections.append(
-            "%s: placeholder 11111111 eventId kept, bindable "
-            "markets proved at acquisition" % tag)
+        else:
+            v["placeholder_id"] = True
+            v["placeholder_markets_bind"] = False
+        problems.append("%s: phantom 11111111 eventId (no Sportradar "
+                        "record) - drop at acquisition as a named "
+                        "exclusion, priced markets and stamps "
+                        "notwithstanding" % tag)
+        return {"corrections": corrections, "flags": flags, "problems": problems}
 
     if v.get("verdict") != "SELECTION":
         return {"corrections": corrections, "flags": flags, "problems": problems}
@@ -1828,16 +1820,39 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
         if retrieved and not v.get("odds_retrieved_at"):
             v["odds_retrieved_at"] = retrieved
         # Snapshot identity rides with the price it priced (R32,
-        # 2 Jan 2027): stamp it only when the verdict price time
-        # is the event inventory time, never borrow a fresh
-        # snapshot stamp for an older recorded price. Slip legs
-        # already copy odds_snapshot_id from the verdict.
-        _snap = (ev.get("odds") or {}).get("snapshot_id") \
-            or ev.get("odds_snapshot_id")
+        # 2 Jan 2027) only with proof: captured and retrieved
+        # inside one window, neither in the future, judged by
+        # the one data_honesty probe. Time equality alone
+        # stamped any string the event carried. Stamp only
+        # when the verdict price time is the event inventory
+        # time, never borrow a fresh snapshot stamp for an
+        # older recorded price. A verdict stamp claiming this
+        # event snapshot without proof, or for a different
+        # price time, clears. A different stamp for a
+        # different price time is left alone: it may carry
+        # refresh proof this seam cannot judge.
+        # Slip legs already copy odds_snapshot_id.
+        _claimed = (ev.get("odds") or {}).get("snapshot_id")
+        if _claimed is None:
+            _claimed = ev.get("odds_snapshot_id")
+        try:
+            import data_honesty as _dh
+            _snap = _dh.snapshot_proof(ev)
+        except Exception:
+            _snap = None
         if _snap and retrieved \
-                and v.get("odds_retrieved_at") == retrieved \
-                and not v.get("odds_snapshot_id"):
+                and v.get("odds_retrieved_at") == retrieved:
             v["odds_snapshot_id"] = _snap
+        elif ev and v.get("odds_snapshot_id") is not None and (
+                v.get("odds_snapshot_id") == _claimed
+                or (retrieved
+                    and v.get("odds_retrieved_at")
+                    == retrieved)):
+            v.pop("odds_snapshot_id", None)
+            _check = v.get("odds_check")
+            if isinstance(_check, dict) and _check.get(
+                    "snapshot_id") == _claimed:
+                _check.pop("snapshot_id", None)
         en = (enrichment_by_id or {}).get(v.get("eventId")) or {}
         news = en.get("news") or {}
         rows = 0

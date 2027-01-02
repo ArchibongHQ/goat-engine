@@ -6,6 +6,12 @@ The board that forced this listed 535 fixtures and reported
 BET_GENIUS markets were dropped by the phantom guard with no
 exclusion surface. A late board also buried 71 future fixtures
 under 455 started ones.
+
+Test change reason, 2 Jan 2027 R11: refusal is unconditional.
+Priced markets and bindable stamps no longer keep a phantom
+fixture at any gate, so the tests below pin named exclusion
+instead of the old bindable exception that let eight such
+fixtures reach verdicts and slips.
 """
 import json
 import os
@@ -52,10 +58,11 @@ class PlaceholderProbeTest(unittest.TestCase):
     def test_bet_genius_markets_bind(self):
         row = placeholder()
         self.assertTrue(bp.is_placeholder_id(row["eventId"]))
+        # The count stays factual. The bind verdict refuses.
         self.assertEqual(bp.bindable_market_count(row), 8)
-        self.assertTrue(bp.placeholder_markets_bind(row))
+        self.assertFalse(bp.placeholder_markets_bind(row))
         bp.stamp_placeholder(row)
-        self.assertTrue(row["placeholder_markets_bind"])
+        self.assertFalse(row["placeholder_markets_bind"])
         self.assertEqual(row["placeholder_bindable_markets"], 8)
 
     def test_suspended_and_inactive_markets_do_not_bind(self):
@@ -82,13 +89,17 @@ class PlaceholderProbeTest(unittest.TestCase):
         kept, excluded = bp.split_placeholder_fixtures(
             [real, dead, normal])
         self.assertEqual([r["eventId"] for r in kept],
-                         [real["eventId"], "sr:match:123"])
-        self.assertEqual(len(excluded), 1)
-        self.assertEqual(excluded[0]["eventId"], dead["eventId"])
+                         ["sr:match:123"])
+        self.assertEqual(len(excluded), 2)
+        self.assertEqual(excluded[0]["eventId"], real["eventId"])
         self.assertEqual(
             excluded[0]["reason_code"],
+            "placeholder_id_bindable_markets_excluded")
+        self.assertEqual(excluded[1]["eventId"], dead["eventId"])
+        self.assertEqual(
+            excluded[1]["reason_code"],
             "placeholder_id_no_bindable_markets")
-        self.assertEqual(excluded[0]["event_source"], "BET_GENIUS")
+        self.assertEqual(excluded[1]["event_source"], "BET_GENIUS")
 
 
 class ReconciliationTest(unittest.TestCase):
@@ -102,16 +113,19 @@ class ReconciliationTest(unittest.TestCase):
         return rows
 
     def test_535_listed_526_reported_bindable_dropped_fails(self):
+        # Priced phantoms reconcile as named exclusions now.
+        # Nothing vanishes and no phantom is reported.
         listed = self.listed()
         reported = listed[:526]
         record = bp.reconcile_fixture_counts(listed, reported)
-        self.assertFalse(record["ok"])
+        self.assertTrue(record["ok"], record["problems"])
         self.assertEqual(record["counts"],
                          {"listed": 535, "reported": 526,
-                          "excluded": 0})
-        self.assertEqual(len(record["unexplained_ids"]), 9)
-        self.assertTrue(any("bindable" in p
-                            for p in record["problems"]))
+                          "excluded": 9})
+        self.assertEqual(record["unexplained_ids"], [])
+        self.assertEqual(
+            record["excluded_by_reason"],
+            {"placeholder_id_bindable_markets_excluded": 9})
 
     def test_535_equals_526_plus_9_named_exclusions(self):
         listed = self.listed(markets=0)
@@ -128,9 +142,12 @@ class ReconciliationTest(unittest.TestCase):
             {"placeholder_id_no_bindable_markets": 9})
 
     def test_bindable_placeholder_reported_reconciles(self):
+        # A reported phantom is a problem, priced or not.
         listed = self.listed()
         record = bp.reconcile_fixture_counts(listed, listed)
-        self.assertTrue(record["ok"], record["problems"])
+        self.assertFalse(record["ok"])
+        self.assertTrue(any("was reported" in p
+                            for p in record["problems"]))
 
     def test_unexplained_and_unnamed_exclusion_fail(self):
         listed = [{"eventId": "sr:match:1", "home": "A",
@@ -195,11 +212,10 @@ class MergeAndValidatorTest(unittest.TestCase):
         dead = placeholder("sr:match:111111114700002", markets=0)
         kept, dropped = goat_merge.drop_phantom_fixtures(
             [real, dead])
-        self.assertEqual([r["eventId"] for r in kept],
-                         [real["eventId"]])
+        self.assertEqual(kept, [])
         self.assertEqual([r["eventId"] for r in dropped],
-                         [dead["eventId"]])
-        self.assertTrue(real["placeholder_markets_bind"])
+                         [real["eventId"], dead["eventId"]])
+        self.assertFalse(real["placeholder_markets_bind"])
 
     def test_normalise_placeholder_needs_proof(self):
         import goat_merge
@@ -207,7 +223,8 @@ class MergeAndValidatorTest(unittest.TestCase):
         v = verdict(row["eventId"], row["ko"], kind="NO_BET",
                     market=None, outcome=None)
         res = goat_merge.normalise_verdict(dict(v), event=row)
-        self.assertEqual(res["problems"], [])
+        self.assertTrue(any("phantom 11111111" in p
+                            for p in res["problems"]))
         res = goat_merge.normalise_verdict(dict(v), event=None)
         self.assertTrue(any("phantom 11111111" in p
                             for p in res["problems"]))
@@ -218,7 +235,7 @@ class MergeAndValidatorTest(unittest.TestCase):
         bp.stamp_placeholder(row)
         v = verdict(row["eventId"], row["ko"])
         self.assertTrue(validate_board._is_phantom(row["eventId"]))
-        self.assertTrue(
+        self.assertFalse(
             validate_board._placeholder_bindable(v, row))
         self.assertFalse(
             validate_board._placeholder_bindable(v, None))
@@ -236,11 +253,13 @@ class ChecklistReconciliationTest(unittest.TestCase):
                 run, listed, verdicts, coverage)
 
     def test_checklist_fails_bindable_drop(self):
+        # The priced phantom is a named exclusion, so counts
+        # reconcile and the checklist passes the count gate.
         listed = [placeholder()]
         status, evidence, record = self.run_recon(listed, [])
-        self.assertEqual(status, "FAIL")
-        self.assertIn("bindable", evidence)
-        self.assertFalse(record["ok"])
+        self.assertEqual(status, "PASS", evidence)
+        self.assertIn("placeholder_id_bindable", evidence)
+        self.assertTrue(record["ok"], record["problems"])
 
     def test_checklist_passes_named_exclusion(self):
         listed = [placeholder(markets=0),

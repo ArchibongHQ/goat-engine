@@ -79,7 +79,9 @@ class SnapshotStampTest(unittest.TestCase):
                    "verdict": "SELECTION"}
         event = {"eventId": "sr:match:73062486",
                  "odds": {"retrieved_at": "2027-01-02T11:20:15Z",
-                          "snapshot_id": "snap-test-1"}}
+                          "snapshot_id": "snap-test-1",
+                          "snapshot_captured_at":
+                              "2027-01-02T11:00:00Z"}}
         goat_merge.propagate_story_data(
             [verdict], {}, {"sr:match:73062486": event})
         self.assertEqual(verdict.get("odds_snapshot_id"),
@@ -94,7 +96,9 @@ class SnapshotStampTest(unittest.TestCase):
                    "odds_retrieved_at": "2027-01-01T21:00:58Z"}
         event = {"eventId": "sr:match:73062486",
                  "odds": {"retrieved_at": "2027-01-02T11:20:15Z",
-                          "snapshot_id": "snap-test-1"}}
+                          "snapshot_id": "snap-test-1",
+                          "snapshot_captured_at":
+                              "2027-01-02T11:00:00Z"}}
         goat_merge.propagate_story_data(
             [verdict], {}, {"sr:match:73062486": event})
         self.assertNotEqual(verdict.get("odds_snapshot_id"),
@@ -109,6 +113,8 @@ class SnapshotStampTest(unittest.TestCase):
         event = {"eventId": "sr:match:73062486",
                  "odds": {"retrieved_at": "2027-01-02T11:20:15Z",
                           "snapshot_id": "snap-test-1",
+                          "snapshot_captured_at":
+                              "2027-01-02T11:00:00Z",
                           "markets": [{"name": "1X2",
                                        "specifier": "",
                                        "outcomes": {"Home": 2.75}}]}}

@@ -77,10 +77,8 @@ def _fallback_bindable_count(row):
                        for o in outcomes):
                     count += 1
         counts.append(count)
-    if row.get("placeholder_markets_bind") is True:
-        stamped = _odds_num(row.get("placeholder_bindable_markets"))
-        if stamped is not None:
-            counts.append(int(stamped))
+    # A stamped count never counts: the stamp is a claim, and
+    # for this id class it let phantom fixtures through.
     return max(counts) if counts else 0
 
 
@@ -102,17 +100,13 @@ def _is_simulated(row):
 
 
 def placeholder_bindable(row):
-    """True when a placeholder fixture carries bindable markets.
+    """Whether a placeholder fixture may bind. Always False.
 
-    This is the canonical acquire rule: the shared probe in
-    board_presentation decides, and the fallback mirror above only
-    stands in when that module is absent.
+    This is the canonical acquire rule: refusal is
+    unconditional, priced markets and stamps notwithstanding.
+    The fallback count above stays factual for records only.
     """
-    if not isinstance(row, dict) or not _is_placeholder(row):
-        return False
-    if _bp is not None:
-        return _bp.placeholder_markets_bind(row)
-    return _fallback_bindable_count(row) > 0
+    return False
 
 
 def split_batches(fixtures, early_ids=()):

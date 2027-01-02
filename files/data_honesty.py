@@ -37,6 +37,12 @@ from datetime import datetime, timezone
 DIVERGENCE_GATE_PTS = 20.0
 DATA_FLOOR = 40.0
 NEWS_ZERO_ROWS_CAP = 40.0
+# One acquisition snapshot window (R32, 2 Jan 2027). The mint
+# time is snapshot_captured_at. A retrieved time proves the
+# stamp only inside one window either side of the mint, because
+# fresh fetches follow the mint and cached fetches precede it.
+# This matches acquire.ODDS_SNAPSHOT_WINDOW_SECONDS.
+SNAPSHOT_WINDOW_SECONDS = 3600.0
 
 
 def _num(x):
@@ -63,6 +69,61 @@ def parse_ts(x):
         except ValueError:
             continue
     return None
+
+
+def snapshot_proof(event, now=None):
+    """Proven snapshot id for an event packet, or None.
+
+    Inputs: the event record and the judging time. Output: the
+    snapshot id string when every proof holds, else None.
+    Proof means the id is non-empty text, the odds block and
+    the event mirror agree on the id and on the captured time
+    when both carry them, the captured and retrieved times
+    both parse, neither sits in the future, and the retrieved
+    time sits inside the one snapshot window around the
+    captured time. A bare string is never proof: stamping any
+    string let a forged or stale label price a board. Failure
+    returns None so callers clear the stamp instead of
+    carrying it.
+    """
+    if not isinstance(event, dict):
+        return None
+    odds = event.get("odds") if isinstance(
+        event.get("odds"), dict) else {}
+    ids = [value for value in (odds.get("snapshot_id"),
+                               event.get("odds_snapshot_id"))
+           if value is not None]
+    if not ids or any(not isinstance(value, str)
+                      or not value.strip() for value in ids):
+        return None
+    if len({value.strip() for value in ids}) != 1:
+        return None
+    captured_values = [
+        value for value in (odds.get("snapshot_captured_at"),
+                            event.get(
+                                "odds_snapshot_captured_at"))
+        if value is not None]
+    if not captured_values:
+        return None
+    captured_times = [parse_ts(value)
+                      for value in captured_values]
+    if any(moment is None for moment in captured_times):
+        return None
+    if len(set(captured_times)) != 1:
+        return None
+    captured = captured_times[0]
+    retrieved = parse_ts(odds.get("retrieved_at"))
+    if retrieved is None:
+        return None
+    moment_now = now or datetime.now(timezone.utc)
+    if moment_now.tzinfo is None:
+        moment_now = moment_now.replace(tzinfo=timezone.utc)
+    if captured > moment_now or retrieved > moment_now:
+        return None
+    if abs((retrieved - captured).total_seconds()) > \
+            SNAPSHOT_WINDOW_SECONDS:
+        return None
+    return ids[0].strip()
 
 
 def _pick_record(sp):
@@ -307,16 +368,19 @@ def reconcile(v, story=None, now=None, event=None):
                         "odds_source": "inventory_exact"}
                     v["odds_retrieved_at"] = odds.get("retrieved_at")
                     # The inventory price carries its acquisition
-                    # snapshot identity (R32): stamp verdict and
-                    # check together, or neither, so the two can
-                    # never name different snapshots.
-                    _snap = odds.get("snapshot_id") or \
-                        event.get("odds_snapshot_id")
+                    # snapshot identity (R32) only with proof:
+                    # captured and retrieved inside one window,
+                    # neither in the future. Stamp verdict and
+                    # check together, or clear both, so an
+                    # unproven string never prices the board and
+                    # the two can never name different snapshots.
+                    _snap = snapshot_proof(event, now=now)
                     if _snap:
                         v["odds_snapshot_id"] = _snap
                         v["odds_check"]["snapshot_id"] = _snap
                     else:
                         v.pop("odds_snapshot_id", None)
+                        v["odds_check"].pop("snapshot_id", None)
                     break
             if (v.get("odds_check") or {}).get("odds_source") == \
                     "inventory_exact":

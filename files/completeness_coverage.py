@@ -56,14 +56,11 @@ def check_completeness(run_dir):
             run_dir, "phantom_exclusions.json")):
         phantom = _load(run_dir, "phantom_exclusions.json").get(
             "excluded_phantom_fixtures", [])
-    # A placeholder fixture with priced bindable markets is a
-    # real fixture and must not be phantom excluded. The
-    # checklist judges the same evidence through
-    # board_presentation, so this check uses that probe too.
-    # On 22 Dec 2026 this check excluded two such fixtures
-    # while the checklist failed them as dropped, and the
-    # board withheld at the final checklist instead of at
-    # the completeness seam where the drop happened.
+    # A placeholder fixture is phantom excluded, priced
+    # markets and bindable stamps notwithstanding (2 Jan
+    # 2027, R11). The checklist judges the same refusal
+    # through board_presentation, so this check uses that
+    # probe too and the two seams cannot disagree.
     try:
         import board_presentation as _bp
     except Exception:

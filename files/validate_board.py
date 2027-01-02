@@ -172,12 +172,10 @@ except ImportError:  # layout without goat_pricing.py alongside
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed
-# eventIds have no Sportradar record. A verdict carrying one is a
-# structural FAIL unless bindable markets were proved at
-# acquisition (20 Dec 2026: priced BET_GENIUS markets on 9 such
-# ids were silently dropped). Proof is the acquisition stamp on
-# the verdict or the event packet, or priced markets on the
-# packet itself, judged by the shared board_presentation probe.
+# eventIds have no Sportradar record. A verdict carrying one is
+# a structural FAIL, unconditionally (2 Jan 2027, R11). Priced
+# markets on the verdict or the event packet and any bindable
+# stamp are ignored for this class.
 PHANTOM_RE = re.compile(r"^sr:match:11111111")
 try:
     import board_presentation as _bp
@@ -190,8 +188,12 @@ def _is_phantom(event_id):
 
 
 def _placeholder_bindable(verdict, event):
-    return bool(_bp and (_bp.placeholder_markets_bind(verdict)
-                         or _bp.placeholder_markets_bind(event)))
+    """Whether a placeholder verdict may bind. Always False.
+
+    Kept as the one probe callers already use. Priced markets
+    and stamps on the verdict or the event are ignored.
+    """
+    return False
 
 
 def gate_labels_of(v):
@@ -1122,15 +1124,14 @@ def main():
             continue
         tag = f"{x.get('home')} v {x.get('away')} ({x.get('eventId')})"
         in_slip = x.get("eventId") in slip_ids
-        # NE6 fix 8 backstop: a placeholder 11111111 verdict with
-        # no bindable-market proof is a structural FAIL. It must
-        # have been dropped at acquisition as a named exclusion.
-        # With proof it is a real fixture and checks continue.
-        if _is_phantom(x.get("eventId")) and not _placeholder_bindable(
-                x, ev_by_id.get(x.get("eventId"))):
+        # NE6 fix 8 backstop: a placeholder 11111111 verdict is
+        # a structural FAIL, priced markets and bindable stamps
+        # notwithstanding. It must have been dropped at
+        # acquisition as a named exclusion.
+        if _is_phantom(x.get("eventId")):
             fail(f"R11 {tag}: phantom 11111111 eventId (no Sportradar "
-                 f"record, no bindable markets) - drop at "
-                 f"acquisition as a named exclusion, do not book")
+                 f"record) - drop at acquisition as a named "
+                 f"exclusion, do not book")
             continue
         try:
             verdict = x.get("verdict")
