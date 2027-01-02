@@ -28,7 +28,9 @@ def leg(event="E1", odds=1.9):
 
 
 def entry(kind, legs):
+    # Genuine native entries always carry a state label.
     return {"category": kind, "name": native.DISPLAY.get(kind, kind),
+            "state": "bookable",
             "legs": legs, "empty_reason": None,
             "booked_surface": False, "booking_eligible": False}
 

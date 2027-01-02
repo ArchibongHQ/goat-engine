@@ -99,7 +99,9 @@ def oracle_leg(i=1, market="Draw No Bet", spec="", outcome="Home",
 
 
 def oracle_entry(category, legs, name=None):
+    # Genuine native entries always carry a state label.
     return {"category": category, "name": name or category,
+            "state": "bookable",
             "legs": list(legs), "combined_odds": None,
             "empty_reason": None, "booked_surface": False,
             "booking_eligible": False}
