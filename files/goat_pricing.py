@@ -821,6 +821,18 @@ def repair_verdict_pricing(verdict, dc_odds=None):
             v["devig_method_live"] = "dc_margin_removed"
             v["dc_odds"] = {"1X": triple[0], "12": triple[1],
                             "X2": triple[2]}
+            # The de-vig proof names the shipped pick it just
+            # priced. Leaving the board leg key in place made
+            # the Arbiter stale key clearer wipe this fresh
+            # dc_margin_removed stamp on fifteen gen1217
+            # replay3 covers whose implied was already exact.
+            v["devig_pick_key"] = [
+                str(v.get(field) or "") for field in
+                ("market", "outcome", "market_id",
+                 "specifier")] + [v.get("odds")]
+            v.pop("devig_stale_cleared", None)
+            v.pop("devig_fallback", None)
+            v.pop("devig_partition", None)
     if reasons:
         v["edge_suppressed"] = True
         v["edge_suppressed_reason"] = ";".join(reasons)

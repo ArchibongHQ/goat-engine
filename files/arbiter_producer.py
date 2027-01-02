@@ -1428,6 +1428,39 @@ def _clear_stale_devig(row):
              "specifier")] + [row.get("odds")]
     if list(key) == want:
         return False
+    # A Double Chance claim already priced from the actual
+    # triple margin removed is proven proof for the shipped
+    # cover, even when the key still names the superseded
+    # board leg: the repair priced the final before the
+    # market identifier restamp below. Fifteen gen1217
+    # replay3 covers carried dc_odds and the exact margin
+    # removed implied, and clearing the method failed R33
+    # on a priced claim. Restamp the key to the shipped
+    # pick only when the triple proves the implied within
+    # the validator tolerance. Anything else clears below,
+    # exactly as before. Oracle slipPolicy carries the
+    # de-vigged fair chance when known and null when not;
+    # proven fair proof stands, unproven never does.
+    if row.get("devig_method_live") == "dc_margin_removed":
+        try:
+            import goat_pricing as _gp
+            _triple = row.get("dc_odds") or {}
+            _fair = _gp.dc_margin_removed_implied(
+                _triple["1X"], _triple["12"], _triple["X2"])
+            _cover = _gp._DC_OUTCOME_KEY.get(
+                str(row.get("outcome") or "").strip().lower())
+            _implied = row.get("implied_prob")
+            if _cover and isinstance(_implied, (int, float)) \
+                    and not isinstance(_implied, bool) and abs(
+                        float(_implied)
+                        - _fair[_cover] * 100.0) <= 0.15:
+                row["devig_pick_key"] = want
+                row.pop("devig_stale_cleared", None)
+                row.pop("devig_fallback", None)
+                row.pop("devig_partition", None)
+                return False
+        except Exception:
+            pass
     row.pop("devig_pick_key", None)
     row.pop("devig_fallback", None)
     row.pop("devig_partition", None)
@@ -2951,6 +2984,110 @@ def _stamp_engine_leg_proof(engine_legs):
     return engine_legs
 
 
+def _restamp_same_leg_claimed(new, final):
+    """Bind same leg mirrors to the signed claimed probability.
+
+    Both engines can pick the exact same leg at the exact
+    same odds while the Arbiter signs the other engine
+    probability. The odds restamp then returns early and
+    the board mirrors keep the board engine number beside
+    the signed claim: gen1217 replay3 Qilwah, Billericay
+    and Braintree failed validator R27 claimed mirror
+    mismatch, and the Braintree agreement Best 40 leg
+    split from its Oracle record at release. The signed
+    claim is the one probability. Mirrors, raw probability,
+    edges, expected value and lower bound proof restamp
+    from it together, the difference is disclosed as a
+    conflict, and edge gate labels restamp from the new
+    values. A suppressed edge claim stays suppressed.
+    Returns True when mirrors moved.
+    """
+    stamp = new.get("arbiter") \
+        if isinstance(new.get("arbiter"), dict) else {}
+    obj = final.get("claimed_probability")
+    if not isinstance(obj, dict):
+        obj = stamp.get("claimed_probability")
+    if not isinstance(obj, dict):
+        return False
+    identity = {
+        "event_id": new.get("eventId") or new.get("event_id"),
+        "market": new.get("market"),
+        "specifier": new.get("specifier") or "",
+        "outcome": new.get("outcome"),
+    }
+    try:
+        status, _reason = \
+            claimed_probability.validate_claimed_probability(
+                obj, identity,
+                final.get("chosen_engine")
+                or stamp.get("chosen_engine"))
+    except Exception:
+        return False
+    if status != "present":
+        return False
+    pct = obj.get("confidence_pct")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) \
+            or not 0.0 < float(pct) < 100.0:
+        return False
+    pct = float(pct)
+    old = new.get("confidence")
+    mirrors = [new.get(key) for key in (
+        "confidence", "c_hat", "confidence_calibrated",
+        "p_win_pct", "raw_prob")]
+    if all(isinstance(value, (int, float))
+           and not isinstance(value, bool)
+           and abs(float(value) - pct) <= 0.051
+           for value in mirrors):
+        return False
+    if isinstance(old, (int, float)) \
+            and not isinstance(old, bool):
+        new["claimed_probability_conflict"] = \
+            claimed_probability.conflict_disclosure(
+                pct, float(old))
+    for key in ("confidence", "c_hat", "confidence_calibrated",
+                "p_win_pct", "raw_prob"):
+        new[key] = pct
+    if new.get("p_model_pct") is not None:
+        new["p_model_pct"] = pct
+    new["p_win"] = pct / 100.0
+    new["confidence_source"] = "arbiter_signed_final"
+    new["confidence_scale"] = obj.get("scale")
+    new["signed_confidence_basis"] = obj.get("basis")
+    new["claimed_probability_status"] = "present"
+    new["claimed_probability_reason"] = None
+    for stale in ("raw_prob_unshrunk", "halves_shrunk_prob",
+                  "both_halves_shrunk_prob", "lb_chance",
+                  "lb_ev", "lower_bound_ev", "lb_sd",
+                  "lb_shrink_weight", "lb_basis",
+                  "lb_rank_score", "live_rank_score"):
+        new.pop(stale, None)
+    if not new.get("edge_suppressed"):
+        try:
+            import goat_pricing
+            triple = new.get("dc_odds") \
+                if new.get("market_family") == "double_chance" \
+                else None
+            new.update(goat_pricing.repair_verdict_pricing(
+                new, dc_odds=triple))
+        except Exception:
+            pass
+        try:
+            scored = leg_parity.compute_lb(new)
+        except Exception:
+            scored = {}
+        for key, value in (scored or {}).items():
+            new[key] = value
+        if scored:
+            new["lower_bound_ev"] = scored["lb_ev"]
+            new["live_rank_score"] = scored.get("lb_rank_score")
+    try:
+        import board_gate
+        board_gate.restamp_edge_gate_labels([new])
+    except Exception:
+        pass
+    return True
+
+
 def apply_to_verdicts(result, rows, now=None):
     """Apply Arbiter finals to verdict rows as one final record.
 
@@ -3267,6 +3404,22 @@ def apply_to_verdicts(result, rows, now=None):
                                 restamp_edge_gate_labels([new])
                         except Exception:
                             pass
+                    # Same leg, signed claim may still name
+                    # the other engine probability at the
+                    # same odds. Bind mirrors to it, and
+                    # reconcile the family stamp to the
+                    # market identity: four gen1217 replay3
+                    # Double Chance and Total finals kept
+                    # double_chance on this path and R33
+                    # judged a compound outcome as a plain
+                    # cover. Family is a function of the
+                    # shipped market, never a leftover stamp.
+                    _restamp_same_leg_claimed(new, final)
+                    try:
+                        import board_gate
+                        board_gate.reconcile_reasons(new)
+                    except Exception:
+                        pass
                     if not isinstance(new.get("thin_data"), bool):
                         new["thin_data"] = bool(
                             final.get("thin_data"))

@@ -759,6 +759,50 @@ def _real_number(value):
     return number if math.isfinite(number) else None
 
 
+def claimed_pct(row):
+    """Signed claimed confidence percent for this exact row.
+
+    The claimed probability object is the one signed claim.
+    A verdict c_hat beside it can still carry the other
+    engine number when both engines picked the same leg at
+    the same odds, gen1217 replay3 Braintree: verdict 86.9
+    GOAT beside the signed Oracle 85.5428. Binding parity
+    and slip legs to the verdict number split the agreement
+    Best 40 leg from its engine record and release
+    reconciliation failed best40_probability_mismatch.
+    Identity must match the row exactly, engine must match
+    the stamp, and the object must validate. Anything else
+    returns None and the caller keeps its recorded claim.
+    """
+    if not isinstance(row, dict):
+        return None
+    stamp = row.get("arbiter") \
+        if isinstance(row.get("arbiter"), dict) else {}
+    obj = row.get("claimed_probability")
+    if not isinstance(obj, dict):
+        obj = stamp.get("claimed_probability")
+    if not isinstance(obj, dict):
+        return None
+    identity = {
+        "event_id": row.get("eventId") or row.get("event_id"),
+        "market": row.get("market"),
+        "specifier": row.get("specifier") or "",
+        "outcome": row.get("outcome"),
+    }
+    try:
+        import claimed_probability as _claimed
+        status, _reason = _claimed.validate_claimed_probability(
+            obj, identity, stamp.get("chosen_engine"))
+    except Exception:
+        return None
+    if status != "present":
+        return None
+    pct = _real_number(obj.get("confidence_pct"))
+    if pct is None or not 0.0 < pct < 100.0:
+        return None
+    return pct
+
+
 def signed_final_pick(row):
     """The signed final pick bound to this exact row, or None.
 
@@ -1073,7 +1117,12 @@ def stamp_parity(leg, verdict, bound_odds=None):
     # Exact signed identity: calibration claim binds to the
     # refreshed signed row before any repricing reads it.
     if exact_signed_leg(leg, verdict):
-        _claim = _num(verdict.get("c_hat"))
+        # The signed claimed probability outranks the verdict
+        # c_hat mirror, which can lag the signed engine on a
+        # same leg same odds final. See claimed_pct.
+        _claim = claimed_pct(verdict)
+        if _claim is None:
+            _claim = _num(verdict.get("c_hat"))
         if _claim is None:
             _claim = _num(verdict.get("confidence"))
         if _claim is not None:

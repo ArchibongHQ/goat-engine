@@ -1904,7 +1904,14 @@ def _bind_exact_signed_odds(leg, verdict):
             if verdict.get(field) is not None:
                 leg[field] = copy.deepcopy(verdict[field])
         leg["odds"] = odds
-    claim = verdict.get("c_hat")
+    # Signed claimed probability first: the verdict c_hat
+    # mirror can carry the other engine number on a same
+    # leg same odds final, gen1217 replay3 agreement Best
+    # 40. One claim binds the leg.
+    claim = _parity.claimed_pct(verdict) \
+        if _parity is not None else None
+    if claim is None:
+        claim = verdict.get("c_hat")
     if isinstance(claim, bool) or not isinstance(
             claim, (int, float)):
         claim = verdict.get("confidence")
