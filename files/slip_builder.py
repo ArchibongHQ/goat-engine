@@ -9946,7 +9946,7 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
     refresh only named the fault), re-adding an exact leg
     lawfully wherever headroom or a swap opened. Search order is
     deterministic: same-fixture synthetic replacement first, then
-    add where target and cap headroom allow, then swap the
+    add where leg cap headroom allows, then swap the
     lowest-ranked leg that is not sole exact coverage, whether
     unsigned, synthetic, or an exact leg already covered
     elsewhere. Sole exact coverage is never
@@ -10106,7 +10106,8 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                           verdict, leg, refusals)
                     placed = True
                     break
-            # Phase 2: add only where target and cap headroom allow.
+            # Phase 2: add only where leg cap headroom allows. A
+            # combined odds target never refuses placement.
             if not placed:
                 for name in order:
                     legs = list((built[name] or {}).get("legs") or [])

@@ -1689,16 +1689,17 @@ class TestExactFinalCompletionCommit3(unittest.TestCase):
             "steady_5": built_info([low, dict(g), filler]),
         }
         record = self.complete(built, [a, f, g])
+        # Test change reason, 2 Jan 2027: a combined odds target
+        # no longer refuses placement into leg cap headroom, so
+        # the final adds to Steady 5 and no leg is displaced at
+        # all. Sole exact coverage is preserved by construction.
         self.assertEqual(record["actions"][0]["action"],
-                         "swap_non_exact")
+                         "add_headroom")
         self.assertEqual(record["actions"][0]["category"], "steady_5")
-        self.assertEqual(
-            record["actions"][0]["replaced_leg_identity"]["event_id"],
-            "sr:match:f")
         steady_ids = [leg["eventId"] for leg in built["steady_5"]["legs"]]
         self.assertIn("sr:match:a", steady_ids)
         self.assertIn("sr:match:g", steady_ids)
-        self.assertNotIn("sr:match:f", steady_ids)
+        self.assertIn("sr:match:f", steady_ids)
         self.assertEqual(record["exact_covered"], 3)
         self.assertEqual(record["exact_uncovered"], [])
 
