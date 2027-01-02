@@ -11330,10 +11330,16 @@ def _best40_generic_leg(leg, by_event):
     # and no parity record for the fences that read it. A
     # different leg on the same fixture lends none of them,
     # and a missing field stays missing, never invented.
+    # Security review, slice G: the same verified rebuild
+    # the Best 40 cleaner applies, never a copied stamp. A
+    # family the market identity does not prove drops, and
+    # the next exact source may still supply a proven one.
     for _src in _sources:
-        _family = _src.get("market_family") or _src.get("family")
-        if isinstance(_family, str) and _family.strip():
-            out["market_family"] = _family.strip()
+        _family = _best40.verified_market_family(
+            _src.get("market_family") or _src.get("family"),
+            out["market"], out["outcome"])
+        if _family is not None:
+            out["market_family"] = _family
             break
     _chance_sources = []
     for _src in ([_lb_source] if _lb_source is not None
@@ -11348,8 +11354,11 @@ def _best40_generic_leg(leg, by_event):
             out["lb_chance"] = float(_raw_chance)
             break
     for _src in _sources:
-        if isinstance(_src.get("parity"), dict):
-            out["parity"] = copy.deepcopy(_src["parity"])
+        _parity_record = _best40.rebuild_parity_record(
+            _src.get("parity"), out["event_id"], out["market"],
+            out["specifier"], out["outcome"])
+        if _parity_record is not None:
+            out["parity"] = _parity_record
             break
     # GP Fix 3: every Best 40 generic leg carries its own ev_value
     # from its own probability, odds and push fraction, on the same

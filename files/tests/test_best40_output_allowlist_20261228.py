@@ -113,7 +113,7 @@ class AllowlistTest(unittest.TestCase):
                     lower_bound_ev=-0.05, slip_score=99,
                     tags=["x"], taxonomy="t", thin_data=False,
                     data_tier="full", evidence_source="e",
-                    market_family="result", support_label="s",
+                    market_family="1x2", support_label="s",
                     evidence_confidence=0.9, slip_eligible=True,
                     booking_allowed=True, agreement=True,
                     claimed_probability={"probability_fraction": 0.6},
