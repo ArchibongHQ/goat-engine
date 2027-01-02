@@ -10783,6 +10783,52 @@ def _best40_generic_leg(leg, by_event):
                 "agreement_strong", "chosen_engine"):
         if key in leg:
             out[key] = leg[key]
+    # Exact-leg audit carries from the engine leg itself,
+    # 2 Jan 2027, never from the verdict row: the signed
+    # final audit judged a different leg whenever Arbiter
+    # chose the other engine, and borrowing it would dress
+    # this leg in evidence it never earned. Without the
+    # carry the slip contract excluded every Best 40 leg as
+    # audit_missing. A leg with no stamp stays unstamped
+    # and the contract names that honestly.
+    holder = leg.get("goal_verifier")
+    if isinstance(holder, dict) and isinstance(
+            holder.get("evidence_audit"), dict):
+        out["goal_verifier"] = {
+            "evidence_audit": dict(holder["evidence_audit"])}
+    # Alternative leg proof, 2 Jan 2027: a Best 40 leg from
+    # the engine Arbiter did not choose sits beside a
+    # different signed final by design, and the board
+    # verifier refused every such leg as
+    # booked_leg_alt_proof_missing once Best 40 shipped.
+    # Stamp the same proof triple the family categories
+    # carry: board pick from the verdict row, slip leg from
+    # this exact leg, reason naming the Best 40 engine pool.
+    # The signed final itself is never moved or renamed.
+    _board = {"market": v.get("market")
+              or v.get("market_name"),
+              "specifier": v.get("specifier") or "",
+              "outcome": v.get("outcome")
+              or v.get("selection_desc"),
+              "odds": _num(v.get("odds"))}
+    out["board_pick"] = _board
+    out["slip_leg"] = {"market": out["market"],
+                       "specifier": out["specifier"],
+                       "outcome": out["outcome"],
+                       "odds": out["odds"]}
+    out["is_alt"] = (
+        str(_board["market"] or "") != str(out["market"])
+        or str(_board["specifier"] or "")
+        != str(out["specifier"])
+        or str(_board["outcome"] or "") != str(out["outcome"]))
+    out["alt_reason"] = (
+        "Best 40 %s engine pool leg; board pick is %s %s, "
+        "slip leg is %s %s"
+        % (leg["engine"], _board["market"], _board["outcome"],
+           out["market"], out["outcome"])
+        if out["is_alt"] else
+        "Best 40 %s engine pool leg matches the board pick"
+        % leg["engine"])
     return out
 
 

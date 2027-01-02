@@ -746,13 +746,25 @@ def withholding_reasons(document):
 
 
 
-def _d37_recomputes(row, final):
+def _d37_recomputes(row, final, applied=None):
     """True only when the D37 fence recomputes from the final.
 
-    Inputs: census row with exception record, fixture final.
-    Output: bool. Failure: missing odds, probability or
-    lower-bound value, or reasons that do not recompute
-    exactly through leg_parity, returns False.
+    Inputs: census row with exception record, fixture final,
+    and the hash bound applied verdict row when the gate
+    holds one. Output: bool. Failure: missing odds,
+    probability or lower-bound value, or reasons that do not
+    recompute exactly through leg_parity, returns False.
+
+    With an applied row the probe mirrors the producer and
+    board verifier probe exactly, 2 Jan 2027: the applied
+    hybrid row carries stale confidence and lower bound
+    claims beside the signed final, and exact_final_leg
+    restamps from those claims, so a clean synthetic probe
+    recomputed two fence reasons where the producer lawfully
+    recorded three and the gate withheld on
+    exception_unproven. One probe everywhere, exact reason
+    set equality, closed code and exact identity still
+    required, so a forged exception still refuses.
     """
     record = row.get("exception_record") \
         if isinstance(row, dict) else None
@@ -775,6 +787,66 @@ def _d37_recomputes(row, final):
     fence_inputs = {key: final[key] for key in (
         "lb_basis", "p_push", "p_push_pct", "thin_data",
         "lb_chance", "lb_sd") if key in final}
+    if isinstance(applied, dict):
+        # Mirror the producer probe: start from the applied
+        # row, force the signed identity from the final,
+        # refuse a stamp that disagrees with the final, then
+        # judge the canonical builder leg.
+        if record.get("exception_code") not in CLOSED_EXCEPTIONS:
+            return False
+        event_id = str(row.get("event_id") or "")
+        probe_event = str(applied.get("eventId")
+                          or applied.get("event_id") or "").strip()
+        if not event_id or (probe_event
+                            and probe_event != event_id):
+            return False
+        signed = {
+            "eventId": event_id,
+            "market": final.get("market") or row.get("market"),
+            "specifier": final.get("specifier")
+            if final.get("specifier") is not None
+            else row.get("specifier") or "",
+            "outcome": final.get("outcome") or row.get("outcome"),
+        }
+        if not str(signed["market"] or "").strip() \
+                or not str(signed["outcome"] or "").strip():
+            return False
+        ident = record.get("exact_identity")
+        if isinstance(ident, dict) and ident:
+            recorded = (
+                str(ident.get("event_id")
+                    or ident.get("eventId") or ""),
+                str(ident.get("market") or ""),
+                str(ident.get("specifier") or ""),
+                str(ident.get("outcome") or ""))
+            if recorded != (event_id, str(signed["market"]),
+                            str(signed["specifier"] or ""),
+                            str(signed["outcome"])):
+                return False
+        verdict = dict(applied)
+        verdict.update(signed)
+        arbiter = verdict.get("arbiter") \
+            if isinstance(verdict.get("arbiter"), dict) else {}
+        stamp = arbiter.get("final_pick") \
+            if isinstance(arbiter.get("final_pick"), dict) else {}
+        try:
+            import leg_parity
+            if stamp and leg_parity.final_stamp_disagrees(
+                    stamp, final):
+                return False
+            if not stamp:
+                stamp = dict(final, event_id=event_id)
+            verdict["arbiter"] = dict(arbiter, final_pick=stamp)
+            verdict["arbiter_final"] = True
+            leg = leg_parity.exact_final_leg(verdict)
+            recomputed = \
+                leg_parity.signed_final_lottery_fence_exception(
+                    leg, verdict)
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        return bool(recomputed
+                    and set(recomputed.get("reasons") or [])
+                    == set(record.get("reasons") or []))
     verdict = {
         "eventId": row.get("event_id"),
         "market": final.get("market") or row.get("market"),
@@ -1029,7 +1101,9 @@ def fresh_census_result_reasons(result,
                     or row.get("exception") not in CLOSED_EXCEPTIONS:
                 continue
             final = finals_by_id.get(row.get("event_id")) or {}
-            if not _d37_recomputes(row, final):
+            if not _d37_recomputes(
+                    row, final,
+                    applied=verdicts.get(row.get("event_id"))):
                 add("exception_unproven:%s" % row.get("event_id"))
     census_generation = census.get("generation_id")
     if not isinstance(census_generation, str) \

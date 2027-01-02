@@ -146,6 +146,14 @@ FAMILY_ALT_CATEGORIES = frozenset({
     "goal_rush", "corners_10", "corners_rush_10",
     "halves_10", "clean_sheet", "ev_plus_six",
     "lottery_ticket", "value_picks"})
+# The five Best 40 rows draw from the persisted engine pools,
+# so a leg from the engine Arbiter did not choose is an
+# alternative leg beside the signed final by design. It
+# proves itself with the same board pick, slip leg and
+# reason triple, never by category name alone.
+BEST40_ALT_CATEGORIES = frozenset({
+    "oracle_best_40", "goat_best_40", "oracle_goat_best_40",
+    "agreement_best_40", "arbiter_best_40"})
 # Claim fields the shared Lottery admission definition reads.
 # The board row is the final record for the same leg identity,
 # so a claim field the row carries always wins over the leg
@@ -1395,9 +1403,23 @@ def verify_board(rows, arbiter_record=None, slips=None,
                 sourced_from.startswith(("family_best_line:",
                                          "family_priced_line:"))
                 and bool(sourced_from.split(":", 1)[1].strip()))
+            # Best 40 engine pool legs sit beside a different
+            # signed final by design, 2 Jan 2027. The same
+            # proof triple judges them: category must be one
+            # of the five Best 40 rows, source must name the
+            # engine pool, and board pick, slip leg, reason
+            # and odds must all bind exactly below. A self
+            # stamped leg on any other category proves
+            # nothing here.
+            best40_source = (
+                name in BEST40_ALT_CATEGORIES
+                and sourced_from.startswith("best40:")
+                and sourced_from.split(":", 1)[1].strip()
+                in ("goat", "oracle", "agreement",
+                    "arbiter_final"))
             alt_proof = (
-                name in FAMILY_ALT_CATEGORIES
-                and family_source
+                ((name in FAMILY_ALT_CATEGORIES
+                  and family_source) or best40_source)
                 and odds_match
                 and leg.get("is_alt") is True
                 and bool(leg.get("alt_reason"))

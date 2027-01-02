@@ -4610,6 +4610,33 @@ def _artefact_hash(value):
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def _early_carryover_row(row, fixture_ids, early_generation):
+    """True only for the one lawful early carryover row.
+
+    Inputs: applied verdict row, main fixture event ids, and
+    the early pass generation from its manifest. Output:
+    bool. The early pass fixture is appended as-is into the
+    main envelope by merge_main, carrying the early
+    generation as provenance. That row is not a main fixture
+    and its stamp proves early promotion only, the same
+    reading _source_envelope already applies. Anything else,
+    a wrong early generation, an early flagged main fixture,
+    or a stale row with no early flag, returns False and
+    still mismatches by name at the census gate.
+    """
+    if not isinstance(row, dict) \
+            or row.get("early_pass_done") is not True:
+        return False
+    if not isinstance(early_generation, str) \
+            or not early_generation.strip():
+        return False
+    if row.get("generation_id") != early_generation.strip():
+        return False
+    event_id = str(row.get("eventId")
+                   or row.get("event_id") or "").strip()
+    return bool(event_id) and event_id not in fixture_ids
+
+
 def fresh_census_from_result(result, applied=None, now=None,
                              artefact_hashes=None, early=False):
     """Build the fresh Arbiter coverage census from production rows.
@@ -4806,8 +4833,32 @@ def fresh_census_from_result(result, applied=None, now=None,
             value = source.get("generation_id")
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
+    # One lawful early carryover row rides in the main
+    # envelope with the early generation as provenance,
+    # 2 Jan 2027. Counting it as a main generation source
+    # made the census generation None and withheld the board
+    # on generation_missing and generation_mismatch beside
+    # the real blockers. Skip only that exact row, proven
+    # against the early manifest, never a main fixture and
+    # never a stale unflagged row.
+    _fixture_ids = {
+        str(fixture.get("event_id")
+            or fixture.get("eventId") or "").strip()
+        for fixture in result.get("fixtures") or []
+        if isinstance(fixture, dict)}
+    _early_generation = None
+    if not early and result.get("run_dir"):
+        try:
+            import board_generation as _bg
+            _early_generation = _bg.current_generation(
+                result["run_dir"], early=True)
+        except Exception:  # noqa: BLE001 - no exemption then
+            _early_generation = None
     for row in applied:
         if isinstance(row, dict):
+            if _early_carryover_row(
+                    row, _fixture_ids, _early_generation):
+                continue
             value = row.get("generation_id")
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
@@ -5203,8 +5254,28 @@ def main(argv=None):
     # identity, so agreement judges the board bytes the producer
     # actually wrote instead of a fixture-only shape.
     if generation_id:
+        # The lawful early carryover row keeps its early
+        # generation as provenance, 2 Jan 2027. Restamping it
+        # with the main generation would erase where that
+        # fixture was decided and make the next census read a
+        # main row that no main fixture backs.
+        _main_fixture_ids = {
+            str(fixture.get("event_id")
+                or fixture.get("eventId") or "").strip()
+            for fixture in result.get("fixtures") or []
+            if isinstance(fixture, dict)}
+        _early_gen = None
+        if not args.early:
+            try:
+                _early_gen = board_generation.current_generation(
+                    args.run_dir, early=True)
+            except Exception:  # noqa: BLE001 - no exemption then
+                _early_gen = None
         for applied_row in applied:
-            if isinstance(applied_row, dict):
+            if isinstance(applied_row, dict) and not (
+                    _early_carryover_row(
+                        applied_row, _main_fixture_ids,
+                        _early_gen)):
                 applied_row["generation_id"] = generation_id
         # The nested Double Chance cover stamps bind the same
         # promoted generation in the same write, so no final

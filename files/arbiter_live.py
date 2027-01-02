@@ -359,6 +359,66 @@ def _persisted_engine_leg(clean, core, fixture):
         "lb_basis": (core or {}).get("lb_basis"),
         "p_push": (core or {}).get("p_push"),
     }
+    # Exact-leg audit and odds age carry, 2 Jan 2027: the card
+    # core holds a fresh audit re-derived for this exact leg,
+    # but the persisted leg dropped it, so the slip contract
+    # judged every Best 40 leg audit_missing and all five
+    # categories shipped empty. Stamp the bound audit in the
+    # shape the release gate reads, naming the audited event,
+    # market, specifier, outcome and odds from the audit
+    # itself. A failed re-derivation stays NOT_SUPPORTED with
+    # its faults named, an audit of a different leg or price
+    # is never dressed as supported, and no leg borrows the
+    # signed final audit. Odds age rides from the same core
+    # so the next exclusion is not odds_age_missing.
+    core = core or {}
+    audit = core.get("audit")
+    if isinstance(audit, dict) and audit:
+        audit_leg = audit.get("leg") \
+            if isinstance(audit.get("leg"), dict) else {}
+        audited = (
+            str(audit_leg.get("market_name")
+                or audit_leg.get("market") or ""),
+            str(audit_leg.get("specifier") or ""),
+            str(audit_leg.get("outcome") or ""))
+        faults = [str(f) for f in audit.get("faults") or []]
+        identity_ok = audited == (
+            str(out["market"]), str(out["specifier"]),
+            str(out["outcome"]))
+        odds_ok = _is_number(audit.get("odds")) \
+            and _is_number(out.get("odds")) \
+            and abs(float(audit["odds"])
+                    - float(out["odds"])) <= 1e-9
+        if not identity_ok and \
+                "audit_identity_mismatch" not in faults:
+            faults.append("audit_identity_mismatch")
+        if not odds_ok and "audit_odds_mismatch" not in faults:
+            faults.append("audit_odds_mismatch")
+        supported = audit.get("status") == "SUPPORTED" \
+            and identity_ok and odds_ok and not faults
+        out["goal_verifier"] = {"evidence_audit": {
+            "verdict": "SUPPORTED" if supported
+            else "NOT_SUPPORTED",
+            "faults": faults,
+            "audited_eventId": out["event_id"],
+            "audited_market": audited[0] or None,
+            "audited_specifier": audited[1],
+            "audited_outcome": audited[2] or None,
+            "audited_odds": audit.get("odds"),
+            "method": audit.get("method"),
+            "evidence_ids": list(
+                audit.get("evidence_ids") or []),
+            "audited_at_ts": audit.get("ts"),
+            "evidence_key": {
+                "eventId": out["event_id"],
+                "market": audited[0] or None,
+                "specifier": audited[1],
+                "outcome": audited[2] or None,
+                "odds": audit.get("odds")},
+        }}
+    age_s = core.get("odds_age_s")
+    if _is_number(age_s) and float(age_s) >= 0:
+        out["odds_age_hours"] = round(float(age_s) / 3600.0, 6)
     if clean.get("engine") == "oracle":
         core = core or {}
         rank = {

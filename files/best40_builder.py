@@ -588,6 +588,51 @@ def _clean_leg(leg, engine, census):
     # the basis. The value is the same recorded number.
     if "lower_bound_ev" in out:
         out["lb_ev"] = out["lower_bound_ev"]
+    # Exact-leg audit and odds age travel, 2 Jan 2027: the
+    # persisted engine leg now carries its own bound audit,
+    # and dropping it here emptied every Best 40 category as
+    # audit_missing at the slip contract. Carry only the
+    # bounded stamp fields the release gate reads, rebuilt
+    # field by field like the rest of this allowlist, so a
+    # hostile extra cannot echo into a category row. A stamp
+    # whose verdict is not a known audit verdict drops, and
+    # the contract then names audit_missing honestly.
+    age = _num(leg.get("odds_age_hours"))
+    if age is not None and 0.0 <= age <= 24.0 * 365.0:
+        out["odds_age_hours"] = age
+    holder = leg.get("goal_verifier")
+    audit = holder.get("evidence_audit") \
+        if isinstance(holder, dict) else None
+    if isinstance(audit, dict) and audit.get("verdict") in (
+            "SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE",
+            "NOT_SUPPORTED"):
+        def _audit_text(name):
+            value = audit.get(name)
+            if type(value) is str and len(value) \
+                    <= MAX_IDENTITY_TEXT and _clean_text(value):
+                return value
+            return None
+        audited_odds = _num(audit.get("audited_odds"))
+        faults = [f for f in audit.get("faults") or []
+                  if type(f) is str and len(f) <= 128
+                  and _clean_text(f)][:20]
+        stamp = {
+            "verdict": audit["verdict"], "faults": faults,
+            "audited_eventId": _audit_text("audited_eventId"),
+            "audited_market": _audit_text("audited_market"),
+            "audited_specifier":
+                _audit_text("audited_specifier") or "",
+            "audited_outcome": _audit_text("audited_outcome"),
+            "audited_odds": audited_odds,
+            "method": _audit_text("method"),
+        }
+        stamp["evidence_key"] = {
+            "eventId": stamp["audited_eventId"],
+            "market": stamp["audited_market"],
+            "specifier": stamp["audited_specifier"],
+            "outcome": stamp["audited_outcome"],
+            "odds": audited_odds}
+        out["goal_verifier"] = {"evidence_audit": stamp}
     return out
 
 
