@@ -171,8 +171,14 @@ class TestMutationHarness(unittest.TestCase):
         report = mutation_harness.run(seed=0)
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["survived"], [])
+        self.assertEqual(report["harness_errors"], 0)
+        self.assertEqual(report["retired"], 0)
+        self.assertEqual(report["killed"] + report["survived_count"]
+                         + report["harness_errors"] + report["retired"],
+                         report["specified"])
         self.assertEqual(report["kill_rate"], 1.0)
-        self.assertGreaterEqual(report["mutants"], 12)
+        self.assertEqual(report["exit_code"], 0)
+        self.assertGreaterEqual(report["specified"], 12)
 
 
 def _telegram_build(codes, slips, verdicts=None):
