@@ -236,6 +236,42 @@ def _native_leg_refused(leg):
         return True
 
 
+
+def _native_row_legs(raw_legs, category):
+    """Claim legs of one native row, or None refusing whole.
+
+    Security review, 2 Jan 2027: filtering a refused leg
+    and claiming the lawful remainder counted coverage
+    for a row booking holds whole. Any refused,
+    malformed, over cap or duplicate leg refuses the
+    whole row, exactly as projection and booking treat
+    it. A category and story mismatch refuses too.
+    """
+    if not isinstance(raw_legs, (list, tuple)) \
+            or len(raw_legs) > 50:
+        return None
+    kind_story = {"STATS_CARDS": "CARDS",
+                  "STATS_FOULS": "FOULS",
+                  "STATS_OFFSIDES": "OFFSIDES"}.get(category)
+    legs = []
+    for leg in raw_legs:
+        if not isinstance(leg, dict):
+            return None
+        if kind_story and str(leg.get("story") or "") \
+                .strip().upper() != kind_story:
+            return None
+        if _native_leg_refused(leg):
+            return None
+        legs.append(leg)
+    identities = [
+        (str(leg.get("event_id") or leg.get("eventId") or ""),
+         str(leg.get("market") or ""),
+         str(leg.get("specifier") or ""),
+         str(leg.get("outcome") or "")) for leg in legs]
+    if len(set(identities)) != len(identities):
+        return None
+    return legs
+
 def _native_keys():
     try:
         from oracle_native_slips import DISPLAY
@@ -264,10 +300,12 @@ def _slip_legs(slips):
         rows = emit.get("rows") if isinstance(emit, dict) else None
         if not isinstance(rows, (list, tuple)):
             rows = [] if emit is not None else None
-        _row_keys = [str(row.get("source_key") or "")
-                     for row in rows or []
-                     if isinstance(row, dict)
-                     and row.get("section") == "oracle_native"]
+        _row_counts = {}
+        for row in rows or []:
+            if isinstance(row, dict) \
+                    and row.get("section") == "oracle_native":
+                _k = str(row.get("source_key") or "")
+                _row_counts[_k] = _row_counts.get(_k, 0) + 1
         _known = _native_keys()
         for row in rows or []:
             if not isinstance(row, dict) \
@@ -277,25 +315,16 @@ def _slip_legs(slips):
                     == "STATS_PLAYER_SHOTS" \
                     or str(row.get("source_key") or "") \
                     not in _known \
-                    or _row_keys.count(
-                        str(row.get("source_key") or "")) > 1:
+                    or _row_counts.get(
+                        str(row.get("source_key") or ""),
+                        0) > 1:
                 # Player shots never claims on any path,
                 # 2 Jan 2027 security review.
                 continue
-            row_legs = [
-                leg for leg in row.get("legs") or []
-                if isinstance(leg, dict)
-                and "player" not in str(
-                    leg.get("market") or "").lower()
-                and not _native_leg_refused(leg)]
-            identities = [
-                (str(leg.get("event_id")
-                     or leg.get("eventId") or ""),
-                 str(leg.get("market") or ""),
-                 str(leg.get("specifier") or ""),
-                 str(leg.get("outcome") or ""))
-                for leg in row_legs]
-            if len(set(identities)) != len(identities):
+            row_legs = _native_row_legs(
+                row.get("legs"),
+                str(row.get("source_key") or ""))
+            if row_legs is None:
                 continue
             for leg in row_legs:
                 yield str(row.get("source_key") or ""), leg
@@ -308,9 +337,13 @@ def _slip_legs(slips):
             _entries = slips.get("native_categories")
             _entries = _entries if isinstance(
                 _entries, (list, tuple)) else []
-            _entry_keys = [
-                str(e.get("category") or e.get("key") or "")
-                for e in _entries if isinstance(e, dict)]
+            _entry_counts = {}
+            for e in _entries:
+                if isinstance(e, dict):
+                    _k = str(e.get("category")
+                             or e.get("key") or "")
+                    _entry_counts[_k] = \
+                        _entry_counts.get(_k, 0) + 1
             for entry in _entries:
                 if not isinstance(entry, dict) \
                         or entry.get("state") not in (
@@ -333,7 +366,7 @@ def _slip_legs(slips):
                 key = str(entry.get("category") or "")
                 if not key or key not in _known \
                         or key == "STATS_PLAYER_SHOTS" \
-                        or _entry_keys.count(key) > 1 \
+                        or _entry_counts.get(key, 0) > 1 \
                         or (entry.get("key")
                             and str(entry.get("key")) != key):
                     continue
@@ -347,16 +380,9 @@ def _slip_legs(slips):
                     if entry.get("chance_provenance") \
                             != _native_prov:
                         continue
-                _legs = [leg for leg in entry.get("legs") or []
-                         if isinstance(leg, dict)
-                         and not _native_leg_refused(leg)]
-                _ids = [(str(l.get("event_id")
-                             or l.get("eventId") or ""),
-                         str(l.get("market") or ""),
-                         str(l.get("specifier") or ""),
-                         str(l.get("outcome") or ""))
-                        for l in _legs]
-                if len(set(_ids)) != len(_ids):
+                _legs = _native_row_legs(
+                    entry.get("legs"), key)
+                if _legs is None:
                     continue
                 for leg in _legs:
                     yield key, leg

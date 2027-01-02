@@ -1077,3 +1077,41 @@ class ReviewRoundEightTest(unittest.TestCase):
         self.assertTrue(projected[0]["notes"] is None
                         or isinstance(projected[0]["notes"],
                                       str))
+
+
+class CounterMixedRowTest(unittest.TestCase):
+    def test_counter_mixed_row_claims_nothing(self):
+        lawful = {"eventId": "e9", "event_id": "e9",
+                  "market": "GG/NG", "specifier": "",
+                  "outcome": "Yes", "odds": 1.9,
+                  "story": "BTTS"}
+        banned = dict(lawful, eventId="e10", event_id="e10",
+                      outcome="No")
+        shapes = [[lawful, banned], [lawful, "junk"],
+                  [dict(lawful, eventId="e%d" % i,
+                        event_id="e%d" % i)
+                   for i in range(51)]]
+        for legs in shapes:
+            slips = {"categories": {}, "emit63": {"rows": [{
+                "section": "oracle_native",
+                "source_key": "STATS_BTTS",
+                "state": "claim", "legs": legs}]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [])
+            self.assertEqual(list(acr._slip_legs(slips)), [])
+            fallback = {"categories": {},
+                        "native_categories": [{
+                            "category": "STATS_BTTS",
+                            "state": "bookable",
+                            "legs": legs}]}
+            self.assertEqual(
+                verifier._native_claim_legs(fallback), [])
+            self.assertEqual(
+                list(acr._slip_legs(fallback)), [])
+        cards_row = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_CARDS",
+            "state": "claim", "legs": [lawful]}]}}
+        self.assertEqual(
+            verifier._native_claim_legs(cards_row), [])
+        self.assertEqual(list(acr._slip_legs(cards_row)), [])
