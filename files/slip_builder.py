@@ -7135,6 +7135,12 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
         "min_legs": int(optimizer.get("min_legs") or 2),
         "max_legs": min(int(build.get("cap") or 5), 5),
         "parity_checked": bool(parity_checked),
+        # The configured ranked prefix the optimizer searches.
+        # The census accepts a searched pool proof only when
+        # this matches the standing configured prefix, so a
+        # narrowed or widened search can never pass as lawful.
+        "configured_search_pool": int(
+            optimizer.get("search_pool") or 24),
     }
 
 
@@ -7358,6 +7364,14 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             bonus_fn=(lambda r: _goals_rich.bonus("three_odds", r)
                       if _goals_rich is not None else 0.0))
         acc["notes"] = [label] + list(acc.get("notes") or [])
+        if tier1_proof_sink is not None and isinstance(
+                acc.get("searched_pool_proof"), dict):
+            # Stamp the pool the optimizer actually searched
+            # onto the Tier 1 proof record. The census judges a
+            # band unreachable empty from this searched prefix,
+            # never from the whole admitted pool beyond it.
+            tier1_proof_sink["searched_pool_proof"] = \
+                acc["searched_pool_proof"]
         return acc
 
     if cat["name"] == "three_odds_enhanced" and ranked:

@@ -16,12 +16,12 @@ reason recorded elsewhere never waives a funnel alarm here. The
 one lawful escape for a dead defining feed is a suspended
 category that prints the feed failure, which downgrades that
 field alarm to a recorded warning. A three odds empty whose
-structured Tier 1 pool proof shows every qualified leg was
-admitted and no lawful two to five leg combination reaches
-the 3.00 band floor is a named lawful warning, never an
-alarm, because padding or widening the standing Tier 1 fences
-to reach the band would break Peter rules. Reason text alone
-never earns that warning.
+structured Tier 1 pool proof shows the ranked prefix the
+optimizer searched cannot reach the 3.00 band floor, with
+every parity exclusion named, is a named lawful warning,
+never an alarm, because padding or widening the standing
+prefix to reach the band would break Peter rules. Reason
+text alone never earns that warning.
 """
 import math
 import re
@@ -427,22 +427,71 @@ def _qualified(slip):
     return None
 
 
+def _max_two_to_five_product(prices):
+    """Best product over two to five of the given prices.
+
+    With positive prices that maximum is a prefix product of
+    the prices sorted descending, so it recomputes exactly.
+    Fewer than two prices returns None.
+    """
+    if len(prices) < 2:
+        return None
+    running = 1.0
+    maximum = None
+    for index, price in enumerate(sorted(prices, reverse=True)[:5]):
+        running *= price
+        if index >= 1:
+            maximum = running if maximum is None \
+                else max(maximum, running)
+    return maximum
+
+
+def _valid_rank_key(key):
+    """Optimizer rank key shape: two numbers, a class, strings."""
+    return (
+        isinstance(key, list) and len(key) == 7
+        and all(isinstance(key[i], (int, float))
+                and not isinstance(key[i], bool)
+                and math.isfinite(float(key[i]))
+                for i in (0, 1))
+        and type(key[2]) is int
+        and all(isinstance(key[i], str) for i in range(3, 7)))
+
+
+# The standing configured ranked prefix for both three odds
+# categories (Peter confirmed Option A, 30 Dec 2026). A searched
+# pool proof is lawful only at exactly this prefix size.
+CONFIGURED_SEARCH_POOL = 24
+
+
 def _lawful_band_unreachable(slip, category, reason):
     """Structured proof for a lawful three odds band empty.
 
     Returns the warning message when the slip builder proof
     shows the empty is mathematically lawful, else None and
     the oracle alarm stands. Every field is required and
-    cross-checked: the census recomputes the maximum
-    reachable combined odds from the admitted leg odds the
-    builder stamped, so neither reason text nor a stamped
-    maximum is trusted on its own. A qualified leg fenced
-    after qualification (admitted below qualified, or any
-    exclusion recorded) keeps the alarm, which preserves the
-    24 Dec 2026 defect detection. Calibrated pool exclusions
-    are the standing Tier 1 gates applied before
-    qualification; they are printed in the proof for audit
-    and never widened here.
+    cross-checked, so neither reason text nor a stamped
+    maximum is trusted on its own.
+
+    Two proof shapes are lawful. The searched pool shape
+    (2 Jan 2027) judges the ranked prefix the optimizer
+    actually searched: the prefix must match the configured
+    24, the recomputed best two to five leg product inside
+    the searched prices must sit below 3.00, no clean leg
+    beyond the prefix may outrank the prefix tail, and every
+    parity exclusion after qualification must be named, with
+    qualified exactly admitted plus excluded. Legs beyond
+    the prefix reaching the band do not make the empty a
+    defect, because the standing prefix is never widened
+    here. The older whole pool shape stays lawful when every
+    qualified leg was admitted with no exclusion and even the
+    full admitted maximum is below 3.00, which also bounds
+    any searched subset. Missing or inconsistent proof, a
+    reachable searched pool, a prefix that does not match
+    the configuration, or an unnamed exclusion keeps the
+    alarm. Calibrated pool exclusions are the standing
+    Tier 1 gates applied before qualification; they ride in
+    the proof for audit and are never widened here.
     """
     if category not in ("three_odds", "three_odds_enhanced"):
         return None
@@ -465,9 +514,7 @@ def _lawful_band_unreachable(slip, category, reason):
     if slip_qualified is not None \
             and slip_qualified != qualified:
         return None
-    if admitted < 2 or admitted != qualified or excluded != 0:
-        return None
-    if proof.get("exclusion_reasons") != {}:
+    if admitted < 2:
         return None
     calibrated = proof.get("calibrated_pool_exclusions")
     if not isinstance(calibrated, dict) or any(
@@ -494,17 +541,17 @@ def _lawful_band_unreachable(slip, category, reason):
                 or float(price) <= 1.0:
             return None
         prices.append(float(price))
-    # The maximum product over lawful two to five leg
-    # combinations of positive prices is a prefix product of
-    # the prices sorted descending, so recompute it exactly
-    # instead of trusting the stamped figure.
-    running = 1.0
-    maximum = None
-    for index, price in enumerate(sorted(prices, reverse=True)[:5]):
-        running *= price
-        if index >= 1:
-            maximum = running if maximum is None \
-                else max(maximum, running)
+
+    if "searched_pool_proof" in proof:
+        return _lawful_searched_pool(
+            proof, category, qualified, admitted, excluded,
+            prices)
+
+    if admitted != qualified or excluded != 0:
+        return None
+    if proof.get("exclusion_reasons") != {}:
+        return None
+    maximum = _max_two_to_five_product(prices)
     stamped = proof.get("max_reachable_combined_odds")
     if isinstance(stamped, bool) \
             or not isinstance(stamped, (int, float)) \
@@ -530,6 +577,114 @@ def _lawful_band_unreachable(slip, category, reason):
         "standing Tier 1 fences; no slip, no code, never "
         "padded" % (category, qualified, admitted, excluded,
                     printed))
+
+
+def _lawful_searched_pool(proof, category, qualified, admitted,
+                          excluded, admitted_prices):
+    """Lawful warning from the optimizer searched pool proof.
+
+    Any missing, inconsistent or reachable field returns None
+    and the oracle alarm stands.
+    """
+    searched = proof.get("searched_pool_proof")
+    if not isinstance(searched, dict):
+        return None
+    if proof.get("configured_search_pool") \
+            != CONFIGURED_SEARCH_POOL:
+        return None
+    if qualified != admitted + excluded:
+        return None
+    reasons = proof.get("exclusion_reasons")
+    if not isinstance(reasons, dict):
+        return None
+    if excluded == 0:
+        if reasons != {}:
+            return None
+    elif not reasons or any(
+            not isinstance(name, str) or not name.strip()
+            or type(amount) is not int or amount <= 0
+            for name, amount in reasons.items()) \
+            or sum(reasons.values()) < excluded:
+        # An unnamed parity exclusion is never lawful: every
+        # excluded leg must carry at least one named reason.
+        return None
+    for field in ("search_pool", "clean_count", "searched_count",
+                  "excluded_beyond_prefix_count"):
+        if type(searched.get(field)) is not int \
+                or searched[field] < 0:
+            return None
+    if searched["search_pool"] != CONFIGURED_SEARCH_POOL:
+        return None
+    clean = searched["clean_count"]
+    searched_count = searched["searched_count"]
+    beyond = searched["excluded_beyond_prefix_count"]
+    if clean > admitted or searched_count < 2 \
+            or searched_count != min(
+                CONFIGURED_SEARCH_POOL, clean) \
+            or beyond != clean - searched_count:
+        return None
+    searched_odds = searched.get("searched_leg_odds")
+    if not isinstance(searched_odds, list) \
+            or len(searched_odds) != searched_count:
+        return None
+    searched_prices = []
+    for price in searched_odds:
+        if isinstance(price, bool) \
+                or not isinstance(price, (int, float)) \
+                or not math.isfinite(float(price)) \
+                or float(price) <= 1.0:
+            return None
+        searched_prices.append(float(price))
+    # Every searched price must come from the admitted pool,
+    # counted with multiplicity.
+    remaining = {}
+    for price in admitted_prices:
+        remaining[price] = remaining.get(price, 0) + 1
+    for price in searched_prices:
+        if remaining.get(price, 0) <= 0:
+            return None
+        remaining[price] -= 1
+    maximum = _max_two_to_five_product(searched_prices)
+    stamped = searched.get("searched_max_product")
+    if isinstance(stamped, bool) \
+            or not isinstance(stamped, (int, float)) \
+            or not math.isfinite(float(stamped)):
+        return None
+    stamped = float(stamped)
+    if maximum is None or maximum >= 3.0 or stamped >= 3.0 \
+            or abs(stamped - maximum) > 0.0001:
+        return None
+    if searched.get("no_excluded_outranked_prefix_tail") \
+            is not True:
+        return None
+    tail_key = searched.get("prefix_tail_rank_key")
+    if not _valid_rank_key(tail_key):
+        return None
+    best_excluded_key = searched.get("best_excluded_rank_key")
+    if beyond == 0:
+        if best_excluded_key is not None:
+            return None
+    elif not _valid_rank_key(best_excluded_key) \
+            or best_excluded_key < tail_key:
+        return None
+    printed = ("%.4f" % stamped).rstrip("0").rstrip(".")
+    named = ", ".join(
+        "%s=%d" % (name, reasons[name])
+        for name in sorted(reasons)) or "none"
+    return (
+        "%s ships empty and is unavailable today: lawful band "
+        "unreachable with %d qualified leg(s), %d admitted, "
+        "%d excluded after qualification with named parity "
+        "reasons (%s); the optimizer searched its configured "
+        "ranked prefix of %d from %d clean leg(s), no clean "
+        "leg beyond the prefix outranked the prefix tail, and "
+        "the maximum searched combined odds %s is below the "
+        "3.00 band floor, so no lawful two to five leg "
+        "combination inside the searched prefix reaches the "
+        "band without padding or widening the standing "
+        "prefix; no slip, no code, never padded"
+        % (category, qualified, admitted, excluded, named,
+           searched_count, clean, printed))
 
 
 def _oracle_families(board, cards):
@@ -829,9 +984,9 @@ def build_funnel_census(board):
         # unreachable with a fenced qualified leg was the
         # 24 Dec 2026 defect. The one exception is a three
         # odds empty whose structured Tier 1 pool proof shows
-        # every qualified leg was admitted and the maximum
-        # reachable combined odds is below the 3.00 band
-        # floor, as on 25 Dec 2026: that empty is
+        # the searched ranked prefix cannot reach the 3.00
+        # band floor and every parity exclusion is named, as
+        # on 25 Dec 2026 and 2 Jan 2027: that empty is
         # mathematically lawful, so it records a named
         # warning and the board prints the category
         # unavailable with no code. Missing or inconsistent

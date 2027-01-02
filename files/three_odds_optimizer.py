@@ -406,6 +406,57 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         fifth = _pct(leg, fifth_key)
         leg["_opt_fifth"] = fifth if fifth is not None else 0.0
 
+    # Searched pool proof (2 Jan 2027): the funnel census must
+    # judge the ranked prefix actually searched, not the whole
+    # admitted pool beyond it. The proof carries the configured
+    # prefix size, the clean pool size, every searched price,
+    # the best two to five leg product inside the prefix, and
+    # the rank keys of the prefix tail and the best leg beyond
+    # the prefix, so the census can recompute that no excluded
+    # clean leg outranked the tail. Rank keys sort ascending in
+    # the same order clean was sorted: objective and score
+    # descending, then priority class, kickoff, identity, market
+    # and outcome. Nothing here widens the prefix.
+    def _rank_key(leg):
+        return [-leg["_opt_objective"], -leg["_opt_score"],
+                leg["_opt_pclass"],
+                str(leg.get("kickoff_wat") or ""),
+                str(leg["eventId"]),
+                str(leg.get("market") or ""),
+                str(leg.get("outcome") or "")]
+
+    searched_prices = [leg["_opt_odds"] for leg in search]
+    searched_maximum = None
+    if searched_prices:
+        running = 1.0
+        for index, price in enumerate(
+                sorted(searched_prices, reverse=True)[:5]):
+            running *= price
+            if index >= 1:
+                searched_maximum = (
+                    running if searched_maximum is None
+                    else max(searched_maximum, running))
+        if len(searched_prices) == 1:
+            searched_maximum = running
+        searched_maximum = round(searched_maximum, 4)
+    tail_key = _rank_key(search[-1]) if search else None
+    beyond = clean[len(search):]
+    best_excluded_key = _rank_key(beyond[0]) if beyond else None
+    searched_pool_proof = {
+        "search_pool": search_pool,
+        "clean_count": len(clean),
+        "searched_count": len(search),
+        "searched_leg_odds": searched_prices,
+        "searched_max_product": searched_maximum,
+        "excluded_beyond_prefix_count": len(beyond),
+        "prefix_tail_rank_key": tail_key,
+        "best_excluded_rank_key": best_excluded_key,
+        "no_excluded_outranked_prefix_tail": bool(
+            tail_key is not None
+            and (best_excluded_key is None
+                 or best_excluded_key >= tail_key)),
+    }
+
     # Suffix bounds for exact branch-and-bound pruning. For the
     # legs from index i on, each list holds, for k additions, the
     # best achievable product or sum ignoring fixture duplicates.
@@ -786,7 +837,8 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
                 "implied": None, "ev": None, "one_in_n": None,
                 "leg_count": 0, "overlap": 0,
                 "failed_tests": failed, "notes": notes,
-                "rejected": rejected, "optimizer": True}
+                "rejected": rejected, "optimizer": True,
+                "searched_pool_proof": searched_pool_proof}
     legs = [{k: v for k, v in leg.items()
              if not k.startswith("_opt_")}
             for leg in chosen["legs"]]
@@ -829,6 +881,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         "notes": notes,
         "rejected": rejected,
         "optimizer": True,
+        "searched_pool_proof": searched_pool_proof,
     }
 
 
