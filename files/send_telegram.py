@@ -155,18 +155,47 @@ class TelegramError(RuntimeError):
 DEFAULT_SEND_TIMEOUT_SECONDS = 180.0
 
 
+def _validated_send_budget(args):
+    """Whole-send budget in seconds, validated before any send.
+
+    Only a missing or None budget earns the default. Zero,
+    negative, non-finite and non-number budgets refuse by name:
+    zero used to fall through to the default, and a negative
+    budget used to reach the deadline only after the ledger
+    intent was recorded, so a purely local argument error was
+    written up as an ambiguous send and blocked the corrected
+    retry. Callers validate before recording any ledger intent,
+    so an invalid budget leaves no ledger trace at all.
+    """
+    budget = getattr(args, "timeout_seconds", None)
+    if budget is None:
+        return DEFAULT_SEND_TIMEOUT_SECONDS
+    if isinstance(budget, bool) \
+            or not isinstance(budget, (int, float)) \
+            or not math.isfinite(float(budget)) \
+            or float(budget) <= 0:
+        raise TelegramError(
+            "invalid send timeout %r: --timeout-seconds must be "
+            "a positive number of seconds; nothing was sent and "
+            "no ledger intent was recorded" % (budget,))
+    return float(budget)
+
+
 def _send_deadline(args, step):
     """Deadline context naming expiry as a transport timeout."""
     from contextlib import contextmanager
 
     @contextmanager
     def _ctx():
-        budget = getattr(args, "timeout_seconds", None) \
-            or DEFAULT_SEND_TIMEOUT_SECONDS
+        budget = _validated_send_budget(args)
         try:
             with dd.deadline(budget, step):
                 yield
         except dd.DeliveryTimeout as exc:
+            if str(exc).startswith("delivery_timeout_invalid"):
+                # A local argument error, not a send outcome:
+                # never dress it up as an ambiguous delivery.
+                raise TelegramError(str(exc)) from None
             raise TelegramError(
                 "%s; the message may or may not have reached "
                 "Telegram, so the ledger records AMBIGUOUS and "
@@ -816,6 +845,9 @@ def is_exact_watchdog_alert(artifact, filename):
 
 
 def cmd_send_text(args):
+    # Budget first, before the ledger intent below: an invalid
+    # budget is a local error and must leave no ledger trace.
+    _validated_send_budget(args)
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     artifact = resolve_artifact(getattr(args, "artifact", None),
@@ -986,6 +1018,9 @@ def cmd_send_text(args):
 
 
 def cmd_send_document(args):
+    # Budget first, before the ledger intent below: an invalid
+    # budget is a local error and must leave no ledger trace.
+    _validated_send_budget(args)
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     # Local validation BEFORE the ledger intent (see cmd_send_text):

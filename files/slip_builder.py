@@ -7346,15 +7346,24 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
     full time Over 1.5 prices, named as the product of all
     admitted legs when fewer than five legs were admitted.
     A missing price stamps a null maximum, which the census
-    treats as missing proof and keeps alarming.
+    treats as missing proof and keeps alarming. Every admitted
+    leg also rides by identity with the inputs the optimizer
+    guard and ranking read, stamped before the optimizer runs,
+    so the census can account for each admitted leg as
+    searched, beyond the ranked prefix, or rejected with a
+    named reason, and can spot a ranking input invented after
+    admission.
     """
     build = build or {}
     odds = []
     for row in admitted or []:
-        price = _num(row.get("ft_over15_odds"))
-        if price is None:
-            price = _num(row.get("odds"))
+        # The price the optimizer reads, with the same fallback.
+        price = _num(row.get("ft_over15_odds")) \
+            or _num(row.get("odds"))
         odds.append(price)
+    import three_odds_optimizer as _opt
+    admitted_legs = [_opt.pool_proof_leg(row)
+                     for row in admitted or []]
     maximum = None
     if odds and all(price is not None for price in odds):
         running = 1.0
@@ -7386,6 +7395,7 @@ def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
             if isinstance(amount, (int, float))
             and not isinstance(amount, bool) and amount > 0},
         "admitted_leg_odds": odds,
+        "admitted_legs": admitted_legs,
         "max_reachable_combined_odds": maximum,
         "max_reachable_basis": (
             "all_admitted_legs_product" if len(odds) < 5
@@ -7629,9 +7639,14 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             # Stamp the pool the optimizer actually searched
             # onto the Tier 1 proof record. The census judges a
             # band unreachable empty from this searched prefix,
-            # never from the whole admitted pool beyond it.
+            # never from the whole admitted pool beyond it. The
+            # agreement identities ride beside it, so an
+            # agreement ranking input invented in the searched
+            # proof alone cannot pass the census recompute.
             tier1_proof_sink["searched_pool_proof"] = \
                 acc["searched_pool_proof"]
+            tier1_proof_sink["agreement_event_ids"] = \
+                sorted(agreement)
         return acc
 
     if cat["name"] == "three_odds_enhanced" and ranked:

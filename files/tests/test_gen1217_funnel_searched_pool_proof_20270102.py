@@ -14,6 +14,7 @@ the configured 24, a parity exclusion is unnamed, or a leg
 beyond the prefix outranked the prefix tail.
 """
 import copy
+import json
 import os
 import sys
 import unittest
@@ -23,6 +24,7 @@ STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 
 import funnel_census as fc  # noqa: E402
+import goals_rich  # noqa: E402
 import slip_builder as sb  # noqa: E402
 import three_odds_optimizer as opt  # noqa: E402
 
@@ -58,16 +60,31 @@ def admitted_pool():
     return pool
 
 
-def gen_proof():
+def gen_proof(category="three_odds"):
     pool = admitted_pool()
-    result = opt.optimize(pool, BUILD)
+    build = CATS[category]["build"]
+    if category == "three_odds_enhanced":
+        import three_odds_enhanced as enhanced
+        for row in pool:
+            row["btts_implied"] = None
+            row["fh_over05_implied"] = None
+            row["shadow_score"] = enhanced.shadow_score(
+                row)["shadow_score"]
+        build = dict(build)
+        build["optimizer"] = dict(
+            build.get("optimizer") or {},
+            objective_key="shadow_score")
+    result = opt.optimize(
+        pool, build, priority_fn=goals_rich.priority,
+        bonus_fn=lambda row: goals_rich.bonus("three_odds", row))
     assert not result["book"], result
     excluded = {"x1": ["verdict_r25"],
                 "x2": ["slip_contract:release_gate:audit_blocked"],
                 "x3": ["verdict_r25"]}
     proof = sb._tier1_pool_proof(
-        pool, excluded, {}, BUILD, qualified=135,
+        pool, excluded, {}, build, qualified=135,
         parity_checked=True)
+    proof["agreement_event_ids"] = []
     searched = result.get("searched_pool_proof")
     if searched is not None:
         proof["searched_pool_proof"] = searched
@@ -86,10 +103,11 @@ def cards(count=20):
     } for i in range(count)]
 
 
-def census_for(proof, category="three_odds"):
+def census_for(proof, category="three_odds", qualified=135):
     slip = {"category": category, "legs": [],
-            "qualified": 135, "empty_reason": BAND_REASON,
-            "pool_counts": {"eligible": 140, "qualified": 135,
+            "qualified": qualified, "empty_reason": BAND_REASON,
+            "pool_counts": {"eligible": qualified + 5,
+                            "qualified": qualified,
                             "legs": 0}}
     if proof is not None:
         slip["tier1_pool_proof"] = proof
@@ -137,7 +155,12 @@ class SearchedPoolProofTests(unittest.TestCase):
         self.assertGreaterEqual(
             proof["max_reachable_combined_odds"], 3.00)
         for category in ("three_odds", "three_odds_enhanced"):
-            census = census_for(copy.deepcopy(proof), category)
+            category_proof, _result = gen_proof(category)
+            # The proof reaches the census through slips.json,
+            # so the lawful shape must survive a JSON round trip.
+            category_proof = json.loads(
+                json.dumps(category_proof))
+            census = census_for(category_proof, category)
             self.assertEqual(oracle_alarms(census), [], category)
             warnings = [entry for entry in census["warnings"]
                         if entry["code"]
@@ -225,40 +248,198 @@ class SearchedPoolProofTests(unittest.TestCase):
         census = census_for(proof)
         self.assertEqual(len(oracle_alarms(census)), 1)
 
-    def test_slip_builder_stamps_searched_proof(self):
+    def test_proof_carries_every_admitted_leg_identity(self):
+        proof, _result = gen_proof()
+        searched = proof["searched_pool_proof"]
+        self.assertEqual(len(proof["admitted_legs"]), 132)
+        self.assertEqual(len(searched["searched_legs"]), 24)
+        self.assertEqual(
+            len(searched["beyond_prefix_legs"]), 108)
+        self.assertEqual(searched["rejected_legs"], [])
+        identities = [
+            row["eventId"] for row in
+            searched["searched_legs"]
+            + searched["beyond_prefix_legs"]]
+        self.assertEqual(
+            sorted(identities),
+            sorted(row["eventId"]
+                   for row in proof["admitted_legs"]))
+        self.assertEqual(
+            [row["eventId"]
+             for row in searched["searched_legs"]],
+            ["top%03d" % i for i in range(24)])
+
+    def test_clean_count_hiding_admitted_legs_keeps_alarm(self):
+        # Internal consistency alone used to pass this shape:
+        # clean 24, searched 24, beyond 0, although 108 of the
+        # 132 admitted legs were accounted nowhere.
+        proof, _result = gen_proof()
+        searched = proof["searched_pool_proof"]
+        searched["clean_count"] = 24
+        searched["excluded_beyond_prefix_count"] = 0
+        searched["best_excluded_rank_key"] = None
+        census = census_for(proof)
+        self.assertEqual(len(oracle_alarms(census)), 1)
+
+    def test_invented_rank_keys_keep_alarm(self):
+        proof, _result = gen_proof()
+        searched = proof["searched_pool_proof"]
+        tail = list(searched["prefix_tail_rank_key"])
+        tail[0] = -999.0
+        searched["prefix_tail_rank_key"] = tail
+        best = list(searched["best_excluded_rank_key"])
+        best[0] = -998.0
+        searched["best_excluded_rank_key"] = best
+        census = census_for(proof)
+        self.assertEqual(len(oracle_alarms(census)), 1)
+
+    def test_swapped_searched_and_beyond_leg_keeps_alarm(self):
+        proof, _result = gen_proof()
+        searched = proof["searched_pool_proof"]
+        searched["searched_legs"][0], \
+            searched["beyond_prefix_legs"][0] = \
+            searched["beyond_prefix_legs"][0], \
+            searched["searched_legs"][0]
+        census = census_for(proof)
+        self.assertEqual(len(oracle_alarms(census)), 1)
+
+    def test_missing_or_unknown_leg_identity_keeps_alarm(self):
+        proof, _result = gen_proof()
+        proof["searched_pool_proof"][
+            "beyond_prefix_legs"].pop()
+        self.assertEqual(
+            len(oracle_alarms(census_for(proof))), 1)
+        proof, _result = gen_proof()
+        proof["searched_pool_proof"]["searched_legs"][0][
+            "eventId"] = "invented001"
+        self.assertEqual(
+            len(oracle_alarms(census_for(proof))), 1)
+        proof, _result = gen_proof()
+        proof["searched_pool_proof"]["searched_legs"][1] = \
+            copy.deepcopy(
+                proof["searched_pool_proof"]["searched_legs"][0])
+        self.assertEqual(
+            len(oracle_alarms(census_for(proof))), 1)
+
+    def test_invented_ranking_input_keeps_alarm(self):
+        # A beyond leg quietly demoted in the searched proof,
+        # while the admitted record still carries its real
+        # estimated chance, must not earn the lawful warning.
+        for field, value in (("c_hat", 1.0),
+                             ("odds", 1.01),
+                             ("agreement", True),
+                             ("bonus_pts", 1.5),
+                             ("priority_class", 0),
+                             ("tier1_penalty_pts", 500.0)):
+            proof, _result = gen_proof()
+            proof["searched_pool_proof"][
+                "beyond_prefix_legs"][0][field] = value
+            census = census_for(proof)
+            self.assertEqual(
+                len(oracle_alarms(census)), 1, field)
+        # A consistent invented named-tier pair on a neutral
+        # league is still invented: the census recomputes the
+        # bonus and priority class from the league identity.
+        proof, _result = gen_proof()
+        beyond = proof["searched_pool_proof"][
+            "beyond_prefix_legs"][0]
+        beyond["bonus_pts"] = 1.5
+        beyond["priority_class"] = 0
+        self.assertEqual(
+            len(oracle_alarms(census_for(proof))), 1)
+
+    def test_rejected_admitted_leg_named_and_accounted(self):
         pool = admitted_pool()
-        ranked = pool + [leg("x%d" % i, 1.30, 50.0)
-                         for i in range(1, 4)]
-        verdicts = {row["eventId"]: {
-            "eventId": row["eventId"], "verdict": "SELECTION"}
-            for row in ranked}
+        pool[0] = dict(pool[0], arbiter_final=True)
+        rejected_leg = leg("rej001", 1.45, 60.0)
+        rejected_leg["thin_data"] = True
+        alternative = leg("top000", 1.45, 60.0)
+        alternative["outcome"] = "Over 2.5"
+        alternative["specifier"] = "total=2.5"
+        unpriced = leg("rej002", 1.45, 60.0)
+        unpriced["ft_over15_odds"] = None
+        unpriced["odds"] = None
+        pool = pool + [rejected_leg, alternative, unpriced]
+        result = opt.optimize(
+            pool, BUILD, priority_fn=goals_rich.priority,
+            bonus_fn=lambda row: goals_rich.bonus(
+                "three_odds", row))
         excluded = {"x1": ["verdict_r25"],
                     "x2": ["verdict_r25"],
                     "x3": ["verdict_r25"]}
-        proof_sink = {}
-        with mock.patch.object(
-                sb, "_tier1_rate_board",
-                return_value=([], list(ranked), {}, [], verdicts)), \
-                mock.patch.object(
-                    sb, "_tier1_parity_admitted",
-                    return_value=(list(pool), dict(excluded))):
-            legs, qualified, shortfall, _notes = \
-                sb._build_tier1_calibrated_pool(
-                    copy.deepcopy(CATS["three_odds"]), [], CFG,
-                    events=[{"eventId": "top000"}],
-                    tier1_proof_sink=proof_sink)
-        self.assertEqual(legs, [])
-        self.assertEqual(qualified, 135)
-        self.assertIn("band unreachable", shortfall)
-        self.assertEqual(proof_sink["configured_search_pool"], 24)
-        searched = proof_sink.get("searched_pool_proof")
-        self.assertIsInstance(searched, dict, proof_sink.keys())
-        self.assertEqual(searched["search_pool"], 24)
-        self.assertEqual(searched["clean_count"], 132)
-        self.assertEqual(searched["searched_count"], 24)
-        self.assertLess(searched["searched_max_product"], 3.00)
-        census = census_for(copy.deepcopy(proof_sink))
+        proof = sb._tier1_pool_proof(
+            pool, excluded, {}, BUILD, qualified=138,
+            parity_checked=True)
+        proof["agreement_event_ids"] = []
+        proof["searched_pool_proof"] = \
+            result["searched_pool_proof"]
+        rejected = proof["searched_pool_proof"]["rejected_legs"]
+        self.assertEqual(
+            [(row["eventId"], row["reject_reason"])
+             for row in rejected],
+            [("rej001", "thin_data"),
+             ("top000", "signed_final_alternative"),
+             ("rej002", "no_odds")])
+        census = census_for(
+            copy.deepcopy(proof), qualified=138)
         self.assertEqual(oracle_alarms(census), [])
+        for mutate in (
+                lambda rows: rows.clear(),
+                lambda rows: rows[0].update(
+                    reject_reason="made_up_reason"),
+                lambda rows: rows[0].update(
+                    eventId="invented001"),
+                lambda rows: rows[0].update(thin_data=False)):
+            hostile = copy.deepcopy(proof)
+            mutate(hostile["searched_pool_proof"]
+                   ["rejected_legs"])
+            census = census_for(hostile, qualified=138)
+            self.assertEqual(len(oracle_alarms(census)), 1)
+
+    def test_slip_builder_stamps_searched_proof(self):
+        for category in ("three_odds", "three_odds_enhanced"):
+            pool = admitted_pool()
+            ranked = pool + [leg("x%d" % i, 1.30, 50.0)
+                             for i in range(1, 4)]
+            verdicts = {row["eventId"]: {
+                "eventId": row["eventId"], "verdict": "SELECTION"}
+                for row in ranked}
+            excluded = {"x1": ["verdict_r25"],
+                        "x2": ["verdict_r25"],
+                        "x3": ["verdict_r25"]}
+            proof_sink = {}
+            with mock.patch.object(
+                    sb, "_tier1_rate_board",
+                    return_value=([], list(ranked), {}, [],
+                                  verdicts)), \
+                    mock.patch.object(
+                        sb, "_tier1_parity_admitted",
+                        return_value=(list(pool),
+                                      dict(excluded))):
+                legs, qualified, shortfall, _notes = \
+                    sb._build_tier1_calibrated_pool(
+                        copy.deepcopy(CATS[category]), [], CFG,
+                        events=[{"eventId": "top000"}],
+                        tier1_proof_sink=proof_sink)
+            self.assertEqual(legs, [], category)
+            self.assertEqual(qualified, 135, category)
+            self.assertIn("band unreachable", shortfall, category)
+            self.assertEqual(
+                proof_sink["configured_search_pool"], 24, category)
+            self.assertEqual(
+                proof_sink["agreement_event_ids"], [], category)
+            searched = proof_sink.get("searched_pool_proof")
+            self.assertIsInstance(
+                searched, dict, proof_sink.keys())
+            self.assertEqual(searched["search_pool"], 24, category)
+            self.assertEqual(searched["clean_count"], 132, category)
+            self.assertEqual(
+                searched["searched_count"], 24, category)
+            self.assertLess(
+                searched["searched_max_product"], 3.00, category)
+            census = census_for(
+                json.loads(json.dumps(proof_sink)), category)
+            self.assertEqual(oracle_alarms(census), [], category)
 
 
 if __name__ == "__main__":

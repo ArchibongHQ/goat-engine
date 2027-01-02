@@ -135,6 +135,144 @@ class DeliveryDeadlineTest(unittest.TestCase):
         self.assertIn("whatsapp_jobs", str(ctx.exception))
         self.assertIn("timeout", str(ctx.exception))
 
+    def test_nested_deadline_cannot_extend_outer(self):
+        import delivery_deadline as dd
+        # An inner budget longer than the outer remainder must
+        # not replace the outer deadline.
+        started = time.monotonic()
+        with self.assertRaises(dd.DeliveryTimeout) as ctx:
+            with dd.deadline(0.2, "outer_step"):
+                with dd.deadline(5, "inner_step"):
+                    time.sleep(1)
+        self.assertIn("outer_step", str(ctx.exception))
+        self.assertLess(time.monotonic() - started, 0.8)
+        # Restoring the outer timer after the inner block must
+        # subtract the time the inner block used, not hand the
+        # outer step its full remaining budget again.
+        started = time.monotonic()
+        with self.assertRaises(dd.DeliveryTimeout) as ctx:
+            with dd.deadline(0.5, "outer_step"):
+                with dd.deadline(0.4, "inner_step"):
+                    time.sleep(0.3)
+                time.sleep(0.3)
+        self.assertIn("outer_step", str(ctx.exception))
+        self.assertLess(time.monotonic() - started, 0.9)
+
+    def test_caught_inner_timeout_keeps_outer_deadline(self):
+        import delivery_deadline as dd
+        started = time.monotonic()
+        with self.assertRaises(dd.DeliveryTimeout) as ctx:
+            with dd.deadline(0.45, "outer_step"):
+                try:
+                    with dd.deadline(0.1, "inner_step"):
+                        time.sleep(1)
+                except dd.DeliveryTimeout:
+                    pass
+                time.sleep(1)
+        self.assertIn("outer_step", str(ctx.exception))
+        self.assertLess(time.monotonic() - started, 0.9)
+
+    def test_prior_timer_restored_with_time_deducted(self):
+        import signal
+
+        import delivery_deadline as dd
+        previous_handler = signal.getsignal(signal.SIGALRM)
+        previous_timer = signal.getitimer(signal.ITIMER_REAL)
+        signal.signal(signal.SIGALRM, lambda signum, frame: None)
+        signal.setitimer(signal.ITIMER_REAL, 5.0)
+        try:
+            with dd.deadline(2, "inner_step"):
+                time.sleep(0.2)
+            remaining = signal.getitimer(signal.ITIMER_REAL)[0]
+            self.assertGreater(remaining, 4.0)
+            self.assertLess(remaining, 4.95)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
+            if previous_timer[0] > 0:
+                signal.setitimer(
+                    signal.ITIMER_REAL, previous_timer[0],
+                    previous_timer[1])
+
+    def test_invalid_budgets_refuse_before_ledger_intent(self):
+        import delivery_ledger as dl
+        import send_telegram as st
+        calls = []
+
+        def ok_api(method, payload):
+            calls.append(method)
+            return {"message_id": 7}
+
+        original = st.api_post_json
+        st.api_post_json = ok_api
+        try:
+            for budget in (0, -1, float("nan"), float("inf"),
+                           True, "soon"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    ledger = os.path.join(tmp, "ledger.json")
+                    with open(ledger, "w", encoding="utf-8") as fh:
+                        json.dump({"version": 1, "entries": {},
+                                   "notices": []}, fh)
+                    text_path = os.path.join(
+                        tmp, "telegram_withheld_message.txt")
+                    with open(text_path, "w",
+                              encoding="utf-8") as fh:
+                        fh.write("WITHHELD: board withheld, fix "
+                                 "underway.\n")
+                    args = types.SimpleNamespace(
+                        chat_id="123", run_date="2027-01-02",
+                        artifact="withheld_text", file=text_path,
+                        allow_picks_text=False, ledger=ledger,
+                        ledger_override=None,
+                        reply_markup_file=None, run_dir=tmp,
+                        cosmetic_disclosure=None,
+                        timeout_seconds=budget)
+                    with self.assertRaises(
+                            st.TelegramError, msg=repr(budget)):
+                        st.cmd_send_text(args)
+                    # Nothing was sent and no intent or ambiguous
+                    # entry may block a corrected retry. Zero in
+                    # particular must never become the default.
+                    self.assertEqual(
+                        dl.load_ledger(ledger)["entries"], {},
+                        repr(budget))
+            self.assertEqual(calls, [])
+        finally:
+            st.api_post_json = original
+
+    def test_invalid_document_budget_refuses_before_intent(self):
+        import delivery_ledger as dl
+        import send_telegram as st
+        calls = []
+        original = st.api_post_multipart
+        st.api_post_multipart = lambda method, fields: \
+            calls.append(method) or {"message_id": 7}
+        try:
+            for budget in (0, -2):
+                with tempfile.TemporaryDirectory() as tmp:
+                    ledger = os.path.join(tmp, "ledger.json")
+                    with open(ledger, "w", encoding="utf-8") as fh:
+                        json.dump({"version": 1, "entries": {},
+                                   "notices": []}, fh)
+                    doc_path = os.path.join(tmp, "report.html")
+                    with open(doc_path, "w",
+                              encoding="utf-8") as fh:
+                        fh.write("<p>board</p>\n")
+                    args = types.SimpleNamespace(
+                        chat_id="123", run_date="2027-01-02",
+                        artifact="report.html", file=doc_path,
+                        caption="", ledger=ledger,
+                        ledger_override=None, run_dir=tmp,
+                        cosmetic_disclosure=None,
+                        timeout_seconds=budget)
+                    with self.assertRaises(st.TelegramError):
+                        st.cmd_send_document(args)
+                    self.assertEqual(
+                        dl.load_ledger(ledger)["entries"], {})
+            self.assertEqual(calls, [])
+        finally:
+            st.api_post_multipart = original
+
     def test_whatsapp_and_checklist_carry_deadlines(self):
         self.assertIn("delivery_deadline",
                       _src("create_whatsapp_jobs.py"))

@@ -15,10 +15,21 @@ work starts. The deadline uses SIGALRM, so it only arms on the
 main thread of a Unix process; off the main thread it is a no-op
 and the step keeps its own inner timeouts (curl caps, subprocess
 timeouts), never a silent unbounded wait added here.
+
+Nested deadlines share one stack and one timer armed at the
+earliest expiry on the stack. An inner deadline can never
+replace or extend an outer one: when the inner block ends, the
+timer is rearmed for whatever time the outer deadline actually
+has left, and when the outer deadline is the earliest expiry
+the timeout names the outer step even inside the inner block.
+A timer that was already armed before the outermost deadline
+is restored with its remaining time reduced by the time spent
+inside, never handed back in full.
 """
 import math
 import signal
 import threading
+import time
 from contextlib import contextmanager
 
 
@@ -26,15 +37,93 @@ class DeliveryTimeout(TimeoutError):
     """Named deadline expiry for one delivery step."""
 
 
+# Frames for the deadlines active on the main thread, outermost
+# first. Each frame is a dict with the step name, its budget,
+# its monotonic expiry, and whether it has already fired. The
+# outermost frame also carries the handler and timer that were
+# in place before it, so they can be restored on exit.
+_STACK = []
+
+
+def _arm_timer():
+    """Arm SIGALRM at the earliest live expiry, or disarm.
+
+    The earliest expiry wins across every nested frame and any
+    timer that predated the outermost frame. A frame that has
+    already fired is excluded, so unwinding from its timeout
+    never rearms it and fires it a second time.
+    """
+    expiries = [frame["expiry"] for frame in _STACK
+                if not frame["fired"]]
+    if _STACK and _STACK[0]["external_expiry"] is not None \
+            and not _STACK[0]["external_fired"]:
+        expiries.append(_STACK[0]["external_expiry"])
+    if not expiries:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        return
+    remaining = min(expiries) - time.monotonic()
+    # An expiry already due fires at once rather than being
+    # dropped, for example when an inner block ends just after
+    # the outer deadline passed.
+    signal.setitimer(signal.ITIMER_REAL, max(remaining, 0.001))
+
+
+def _fire(signum, frame):
+    """Raise for the earliest expiry that is now due."""
+    now = time.monotonic()
+    due = [entry for entry in _STACK
+           if not entry["fired"] and entry["expiry"] <= now + 0.002]
+    if due:
+        entry = min(due, key=lambda item: item["expiry"])
+        entry["fired"] = True
+        raise DeliveryTimeout(
+            "delivery_timeout: %s exceeded its %.3gs deadline; "
+            "the outcome is ambiguous and must be recorded, "
+            "never blindly retried"
+            % (entry["step"], entry["budget"]))
+    if _STACK and _STACK[0]["external_expiry"] is not None \
+            and _STACK[0]["external_expiry"] <= now + 0.002:
+        # The timer that predated our deadlines is due. Hand it
+        # to its own handler instead of naming one of our steps.
+        outer = _STACK[0]
+        if outer["previous_interval"] > 0:
+            while outer["external_expiry"] <= now:
+                outer["external_expiry"] += \
+                    outer["previous_interval"]
+        else:
+            outer["external_fired"] = True
+        handler = outer["previous_handler"]
+        if callable(handler):
+            handler(signum, frame)
+            _arm_timer()
+            return
+        if handler == signal.SIG_DFL:
+            # The earlier timer would have ended the process.
+            # Restore its disposition and deliver it rather
+            # than silently swallowing it inside our deadline.
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, handler)
+            signal.raise_signal(signal.SIGALRM)
+        _arm_timer()
+        return
+    # A spurious or early signal: rearm for the real expiry.
+    _arm_timer()
+
+
 @contextmanager
 def deadline(seconds, step):
     """Raise DeliveryTimeout if the block outlives ``seconds``.
 
     ``step`` is the plain name recorded in the error, for example
-    ``telegram_send`` or ``whatsapp_jobs``. The previous SIGALRM
-    handler and timer are restored on exit, so nested or repeated
-    deadlines never leak into the next step.
+    ``telegram_send`` or ``whatsapp_jobs``. Nested deadlines
+    never extend an outer deadline, and the previous SIGALRM
+    handler and timer are restored on exit with the time spent
+    inside deducted, so no deadline leaks into the next step.
     """
+    if isinstance(seconds, bool):
+        raise DeliveryTimeout(
+            "delivery_timeout_invalid: %s budget %r is not a "
+            "number of seconds" % (step, seconds))
     try:
         budget = float(seconds)
     except (TypeError, ValueError):
@@ -50,19 +139,51 @@ def deadline(seconds, step):
         yield
         return
 
-    def _fire(signum, frame):
-        raise DeliveryTimeout(
-            "delivery_timeout: %s exceeded its %.3gs deadline; "
-            "the outcome is ambiguous and must be recorded, "
-            "never blindly retried" % (step, budget))
-
-    previous_handler = signal.signal(signal.SIGALRM, _fire)
-    previous_timer = signal.setitimer(signal.ITIMER_REAL, budget)
+    now = time.monotonic()
+    entry = {
+        "step": step,
+        "budget": budget,
+        "expiry": now + budget,
+        "fired": False,
+        "external_expiry": None,
+        "external_fired": False,
+        "previous_handler": None,
+        "previous_interval": 0.0,
+    }
+    if not _STACK:
+        previous_timer = signal.getitimer(signal.ITIMER_REAL)
+        entry["previous_handler"] = signal.signal(
+            signal.SIGALRM, _fire)
+        if previous_timer[0] > 0:
+            entry["external_expiry"] = now + previous_timer[0]
+            entry["previous_interval"] = previous_timer[1]
+    _STACK.append(entry)
+    _arm_timer()
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_handler)
-        if previous_timer[0] > 0:
-            signal.setitimer(signal.ITIMER_REAL,
-                             previous_timer[0], previous_timer[1])
+        for index, active in enumerate(_STACK):
+            if active is entry:
+                del _STACK[index]
+                break
+        if _STACK:
+            # An outer deadline is still live, including when
+            # the caller catches an inner timeout and keeps
+            # working. Rearm for its true remaining time.
+            _arm_timer()
+        else:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM,
+                          entry["previous_handler"])
+            if entry["external_expiry"] is not None \
+                    and not entry["external_fired"]:
+                remaining = entry["external_expiry"] \
+                    - time.monotonic()
+                # Restore the earlier timer with the time spent
+                # inside deducted. If it came due while our
+                # deadline ran, arm it to fire at once under
+                # its own handler rather than dropping it.
+                signal.setitimer(
+                    signal.ITIMER_REAL,
+                    max(remaining, 0.001),
+                    entry["previous_interval"])

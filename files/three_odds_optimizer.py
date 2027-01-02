@@ -226,11 +226,16 @@ def _label_penalty(leg):
     return penalty
 
 
-def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
+def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn,
+               detail=None):
     """Ranking score only; bonuses never alter leg fields.
 
     Agreement plus split/form share one combined cap, so the
     two non-probability bonuses cannot stack past the cap.
+    When ``detail`` is a dict, the external ranking bonus that
+    was actually added is recorded there for the searched pool
+    proof, so the census can recompute this score from the
+    carried inputs instead of trusting a stamped rank key.
     """
     c_hat = _pct(leg, "c_hat", "confidence") or 0.0
     rank_bonus = _split_form_bonus(leg)
@@ -241,11 +246,17 @@ def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
     rank_bonus = min(
         rank_bonus, cfg.get("combined_rank_bonus_cap_pts", 2.0))
     score = c_hat + rank_bonus - _label_penalty(leg)
+    external_bonus = 0.0
     if bonus_fn is not None:
         try:
-            score += float(bonus_fn(leg) or 0.0)
+            external_bonus = float(bonus_fn(leg) or 0.0)
+            if not math.isfinite(external_bonus):
+                external_bonus = 0.0
         except Exception:  # noqa: BLE001 ranking never crashes build
-            pass
+            external_bonus = 0.0
+    score += external_bonus
+    if detail is not None:
+        detail["bonus_pts"] = external_bonus
     p_market = _pct(leg, "p_market_pct", "p_implied",
                     "implied_prob")
     if p_market is not None:
@@ -259,6 +270,93 @@ def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
         except Exception:  # noqa: BLE001
             pclass = 3
     return score, pclass
+
+
+def _proof_text(value):
+    """A proof identity field as text, or None when absent."""
+    if value is None:
+        return None
+    return value if isinstance(value, str) else str(value)
+
+
+def _proof_eligible(value):
+    """Eligibility stamp as True, False or None when absent."""
+    if value is True or value is False:
+        return value
+    return None
+
+
+def pool_proof_leg(leg, agreement=False, bonus_pts=None,
+                   priority_class=None, reject_reason=None):
+    """One admitted leg as carried in the pool proof records.
+
+    Carries the leg identity and every input the guard and the
+    ranking read: price, probability fields under their own
+    names, label penalty, split and form evidence, agreement,
+    the external ranking bonus and priority class actually
+    used, and the guard stamps. The funnel census recomputes
+    the guard verdict and the ranking from these inputs and
+    accounts for every admitted leg as searched, beyond the
+    prefix, or rejected with a named reason, so a stamped rank
+    key or a clean count on its own earns nothing. Values are
+    plain JSON types; a missing input stays None, never
+    invented.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    labels = leg.get("tier1_labels") or leg.get(
+        "speculative_labels") or []
+    category = leg.get("category")
+    category_name = category.get("name") \
+        if isinstance(category, dict) else leg.get("category_name")
+    if not isinstance(labels, (list, tuple)):
+        labels = [labels]
+    return {
+        "eventId": _proof_text(leg.get("eventId")),
+        "market": _proof_text(leg.get("market")),
+        "specifier": _proof_text(leg.get("specifier")),
+        "outcome": _proof_text(leg.get("outcome")),
+        "kickoff_wat": _proof_text(leg.get("kickoff_wat")),
+        "league": _proof_text(leg.get("league")),
+        "competition": _proof_text(leg.get("competition")),
+        "country": _proof_text(leg.get("country")),
+        "country_name": _proof_text(leg.get("country_name")),
+        "league_country": _proof_text(leg.get("league_country")),
+        "category_name": _proof_text(category_name),
+        "level": _proof_text(leg.get("level")),
+        "odds": _num(leg.get("ft_over15_odds"))
+                or _num(leg.get("odds")),
+        "c_hat": _num(leg.get("c_hat")),
+        "confidence": _num(leg.get("confidence")),
+        "p_model_pct": _num(leg.get("p_model_pct")),
+        "p_model": _num(leg.get("p_model")),
+        "raw_prob": _num(leg.get("raw_prob")),
+        "p_market_pct": _num(leg.get("p_market_pct")),
+        "p_implied": _num(leg.get("p_implied")),
+        "implied_prob": _num(leg.get("implied_prob")),
+        "shadow_score": _num(leg.get("shadow_score")),
+        "btts_implied": _num(leg.get("btts_implied")),
+        "fh_over05_implied": _num(leg.get("fh_over05_implied")),
+        "agreement": bool(agreement),
+        "bonus_pts": _num(bonus_pts),
+        "priority_class": priority_class,
+        "tier1_penalty_pts": _num(leg.get("tier1_penalty_pts")),
+        "tier1_labels": [str(label) for label in labels],
+        "audit_verdict": _audit_verdict(leg),
+        "home_over15_rate": _num(leg.get("home_over15_rate")),
+        "away_over15_rate": _num(leg.get("away_over15_rate")),
+        "team_over15_rate": _num(leg.get("team_over15_rate")),
+        "recent_goals_per_match": _num(
+            leg.get("recent_goals_per_match")),
+        "thin_data": bool(leg.get("thin_data")),
+        "slip_eligible": _proof_eligible(
+            leg.get("slip_eligible")),
+        "board_slip_eligible": _proof_eligible(
+            leg.get("board_slip_eligible")),
+        "gate_blocked": bool(leg.get("gate_blocked")),
+        "audit_blocked": bool(leg.get("audit_blocked")),
+        "signed_final": _signed_final(leg),
+        "reject_reason": reject_reason,
+    }
 
 
 def _combo_stats(combo, cfg, agreement_ids):
@@ -319,6 +417,7 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         cfg["joint_floor"] = build["joint_floor"]
     agreement = {str(x) for x in agreement_ids or ()}
     rejected = {}
+    rejected_legs = []
     clean = []
     seen = set()
     # A signed Arbiter final wins its fixture. Every other priced
@@ -334,12 +433,20 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         reason = leg_reject_reason(leg, cfg)
         if reason:
             rejected[reason] = rejected.get(reason, 0) + 1
+            rejected_legs.append(pool_proof_leg(
+                leg,
+                agreement=isinstance(leg, dict)
+                and str(leg.get("eventId")) in agreement,
+                reject_reason=reason))
             continue
         eid = str(leg["eventId"])
         if eid in signed_fixtures and not _signed_final(leg):
             # rule-map: D27 effect=finality
             rejected["signed_final_alternative"] = \
                 rejected.get("signed_final_alternative", 0) + 1
+            rejected_legs.append(pool_proof_leg(
+                leg, agreement=eid in agreement,
+                reject_reason="signed_final_alternative"))
             continue
         if eid in seen:
             # A second priced option for one fixture stays in the
@@ -369,22 +476,32 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
         entry["_opt_objective"] = (
             objective if objective is not None
             else entry["_opt_c_hat"])
+        score_detail = {}
         score, pclass = _leg_score(
-            leg, cfg, agreement, priority_fn, bonus_fn)
+            leg, cfg, agreement, priority_fn, bonus_fn,
+            detail=score_detail)
         entry["_opt_score"] = score
         entry["_opt_pclass"] = pclass
         entry["_opt_agreement"] = eid in agreement
+        entry["_opt_bonus_pts"] = score_detail.get(
+            "bonus_pts", 0.0)
         clean.append(entry)
     # Highest objective first so the branch-and-bound search finds
     # a strong incumbent on its first dive. The winner is still
-    # decided by the full key, never by this order alone.
+    # decided by the full key, never by this order alone. The
+    # specifier and price tie-breaks make the ranking a total
+    # order, so the census can recompute the exact prefix from
+    # the carried inputs and a tied leg beyond the prefix can
+    # never be swapped with a tied searched leg after the fact.
     clean.sort(key=lambda leg: (-leg["_opt_objective"],
                                 -leg["_opt_score"],
                                 leg["_opt_pclass"],
                                 str(leg.get("kickoff_wat") or ""),
                                 str(leg["eventId"]),
                                 str(leg.get("market") or ""),
-                                str(leg.get("outcome") or "")))
+                                str(leg.get("outcome") or ""),
+                                str(leg.get("specifier") or ""),
+                                -leg["_opt_odds"]))
     # Exact ranked search_pool prefix (24 by default), never
     # the whole admitted clean pool beyond that prefix.
     # rule-map: D31 effect=cap
@@ -412,18 +529,31 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
     # prefix size, the clean pool size, every searched price,
     # the best two to five leg product inside the prefix, and
     # the rank keys of the prefix tail and the best leg beyond
-    # the prefix, so the census can recompute that no excluded
-    # clean leg outranked the tail. Rank keys sort ascending in
-    # the same order clean was sorted: objective and score
-    # descending, then priority class, kickoff, identity, market
-    # and outcome. Nothing here widens the prefix.
+    # the prefix. It also carries every admitted leg by
+    # identity with its ranking inputs, split into searched,
+    # beyond the prefix, and rejected with a named reason, so
+    # the census recomputes the guard and the ranking and
+    # accounts for the whole admitted pool. A clean count or a
+    # rank key on its own proves nothing. Rank keys sort
+    # ascending in the same order clean was sorted: objective
+    # and score descending, then priority class, kickoff,
+    # identity, market, outcome, specifier and price
+    # descending. Nothing here widens the prefix.
     def _rank_key(leg):
         return [-leg["_opt_objective"], -leg["_opt_score"],
                 leg["_opt_pclass"],
                 str(leg.get("kickoff_wat") or ""),
                 str(leg["eventId"]),
                 str(leg.get("market") or ""),
-                str(leg.get("outcome") or "")]
+                str(leg.get("outcome") or ""),
+                str(leg.get("specifier") or ""),
+                -leg["_opt_odds"]]
+
+    def _clean_proof_leg(leg):
+        return pool_proof_leg(
+            leg, agreement=leg["_opt_agreement"],
+            bonus_pts=leg["_opt_bonus_pts"],
+            priority_class=leg["_opt_pclass"])
 
     searched_prices = [leg["_opt_odds"] for leg in search]
     searched_maximum = None
@@ -455,6 +585,20 @@ def optimize(pool, build=None, agreement_ids=None, priority_fn=None,
             tail_key is not None
             and (best_excluded_key is None
                  or best_excluded_key >= tail_key)),
+        "ranking": {
+            "objective_key": objective_key,
+            "agreement_bonus_pts": float(
+                cfg["agreement_bonus_pts"]),
+            "combined_rank_bonus_cap_pts": float(
+                cfg.get("combined_rank_bonus_cap_pts", 2.0)),
+            "price_gap_max_pts": float(cfg["price_gap_max_pts"]),
+        },
+        "searched_legs": [_clean_proof_leg(leg)
+                          for leg in search],
+        "beyond_prefix_legs": [_clean_proof_leg(leg)
+                               for leg in beyond],
+        "rejected_legs": rejected_legs,
+        "rejected_count": len(rejected_legs),
     }
 
     # Suffix bounds for exact branch-and-bound pruning. For the
