@@ -209,7 +209,8 @@ def _native_state_guard(reg, slip):
             labels.append(
                 value if isinstance(value, str) else "")
     status = slip.get("status")
-    status = status.lower() if isinstance(status, str) else ""
+    status = status.strip().lower() \
+        if isinstance(status, str) else ""
     exception_flag = bool(
         slip.get("named_exception")
         or slip.get("census_only")
@@ -218,7 +219,20 @@ def _native_state_guard(reg, slip):
                       "census_only", "exception"))
     if not labels and not exception_flag \
             and status not in ("held", "mapped"):
-        return slip
+        # A genuine native entry always carries a state,
+        # 2 Jan 2027 security review: an unlabelled native
+        # slip fails closed as a named exception instead
+        # of claiming on legs alone.
+        guarded = dict(slip)
+        guarded["legs"] = []
+        guarded["named_exception"] = True
+        if not guarded.get("reason") \
+                and not guarded.get("empty_reason"):
+            guarded["reason"] = (
+                "native_state_missing: native entry carries "
+                "no state label, row held as named "
+                "exception")
+        return guarded
     if exception_flag or "named_exception" in labels:
         state = "named_exception"
     elif "lawful_empty" in labels:

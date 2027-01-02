@@ -310,6 +310,24 @@ def _legs(info):
     return []
 
 
+def _native_leg_banned(leg):
+    """Banned direction on a counted native leg.
+
+    Security review, 2 Jan 2027: counters rederive the
+    claim instead of trusting the label, so a banned leg
+    under a claim label counts nothing.
+    """
+    market = str(leg.get("market") or "").lower()
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    if outcome == "no" and ("gg" in market or "btts" in market
+                            or "both teams" in market
+                            or "both halves" in market):
+        return True
+    if outcome.startswith("under"):
+        return True
+    return False
+
+
 def _native_claim_legs(slips):
     """Exact claim legs from the Oracle native 25 rows.
 
@@ -330,6 +348,8 @@ def _native_claim_legs(slips):
         return out
     emit = slips.get("emit63")
     rows = emit.get("rows") if isinstance(emit, dict) else None
+    if not isinstance(rows, (list, tuple)):
+        rows = [] if emit is not None else None
     for row in rows or []:
         if not isinstance(row, dict) \
                 or row.get("section") != "oracle_native" \
@@ -342,7 +362,8 @@ def _native_claim_legs(slips):
         row_legs = [leg for leg in row.get("legs") or []
                     if isinstance(leg, dict)
                     and "player" not in str(
-                        leg.get("market") or "").lower()]
+                        leg.get("market") or "").lower()
+                    and not _native_leg_banned(leg)]
         identities = [
             (str(leg.get("event_id")
                  or leg.get("eventId") or ""),

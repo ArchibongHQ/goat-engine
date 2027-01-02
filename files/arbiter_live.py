@@ -381,7 +381,10 @@ def _persisted_engine_leg(clean, core, fixture):
                 or audit_leg.get("market") or ""),
             str(audit_leg.get("specifier") or ""),
             str(audit_leg.get("outcome") or ""))
-        faults = [str(f) for f in audit.get("faults") or []]
+        _raw_faults = audit.get("faults")
+        faults = [str(f)[:128] for f in _raw_faults
+                  if type(f) is str][:20] \
+            if isinstance(_raw_faults, (list, tuple)) else []
         audit_event = audit_leg.get("eventId") \
             or audit_leg.get("event_id") \
             or audit.get("eventId") or audit.get("event_id")
@@ -411,8 +414,12 @@ def _persisted_engine_leg(clean, core, fixture):
             "audited_outcome": audited[2] or None,
             "audited_odds": audit.get("odds"),
             "method": audit.get("method"),
-            "evidence_ids": list(
-                audit.get("evidence_ids") or []),
+            "evidence_ids": [
+                str(e)[:128]
+                for e in audit.get("evidence_ids")
+                if type(e) is str][:20]
+            if isinstance(audit.get("evidence_ids"),
+                          (list, tuple)) else [],
             "audited_at_ts": audit.get("ts"),
             "evidence_key": {
                 "eventId": out["event_id"],

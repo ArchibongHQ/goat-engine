@@ -260,8 +260,12 @@ class ReviewRepairTwoTest(unittest.TestCase):
         self.assertEqual(entries["STATS_BEST"]["state"],
                          "lawful_empty")
         self.assertEqual(entries["STATS_BEST"]["legs"], [])
-        self.assertIn("excluded",
-                      entries["STATS_BEST"]["empty_reason"])
+        # Pool pre filtering now removes the unlawful leg
+        # before selection, so the builder reason names
+        # the empty pool instead of a post builder
+        # exclusion count.
+        self.assertTrue(
+            entries["STATS_BEST"]["empty_reason"])
         # Key is free text, not identity: it neither books
         # nor refuses the lawful book_as identity.
         banned_key = leg("e1", "GOALS", 1.80)

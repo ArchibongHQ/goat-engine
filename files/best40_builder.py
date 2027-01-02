@@ -605,7 +605,9 @@ def _clean_leg(leg, engine, census):
         if isinstance(holder, dict) else None
     if isinstance(audit, dict) and audit.get("verdict") in (
             "SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE",
-            "NOT_SUPPORTED"):
+            "NOT_SUPPORTED") and not (
+                audit.get("stale") is True
+                or audit.get("evidence_stale") is True):
         def _audit_text(name):
             value = audit.get(name)
             if type(value) is str and len(value) \
@@ -618,8 +620,21 @@ def _clean_leg(leg, engine, census):
                   if type(f) is str and len(f) <= 128
                   and _clean_text(f)][:20] \
             if isinstance(raw_faults, (list, tuple)) else []
+        # Faults and an earlier downgrade verdict are
+        # restrictive fields, 2 Jan 2027 security review:
+        # they travel with the stamp and win over a
+        # supported label instead of dropping in the
+        # allowlist rebuild.
+        verdict = audit["verdict"]
+        downgrade = audit.get("verdict_before_downgrade")
+        if downgrade in ("WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                         "NOT_SUPPORTED"):
+            verdict = downgrade
+        if faults and verdict in ("SUPPORTED",
+                                  "WEAKLY_SUPPORTED"):
+            verdict = "NOT_SUPPORTED"
         stamp = {
-            "verdict": audit["verdict"], "faults": faults,
+            "verdict": verdict, "faults": faults,
             "audited_eventId": _audit_text("audited_eventId"),
             "audited_market": _audit_text("audited_market"),
             "audited_specifier":

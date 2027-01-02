@@ -440,7 +440,10 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
                       btts)
         self.assertEqual(
             [leg["eventId"] for leg in btts["legs"]], ["e1"])
-        self.assertEqual(btts["excluded_unlawful_legs"], 1)
+        # The unlawful leg now leaves the pool before
+        # builders select, so the row itself records no
+        # post builder exclusion.
+        self.assertEqual(btts["excluded_unlawful_legs"], 0)
 
     def test_all_unlawful_row_ships_empty_and_claims_nothing(self):
         # Fresh and security review, 2 Jan 2027: the filter
@@ -469,9 +472,12 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
         self.assertEqual(
             nonsenior.get("primary_state"), "lawful_empty",
             nonsenior)
+        # Pool pre filtering removes the unlawful leg
+        # before selection, so the row ships empty with
+        # the builder reason and no post builder count.
         self.assertEqual(
-            nonsenior["excluded_unlawful_legs"], 1)
-        self.assertIn("excluded", nonsenior["empty_reason"])
+            nonsenior["excluded_unlawful_legs"], 0)
+        self.assertTrue(nonsenior["empty_reason"])
         # No native row anywhere keeps the unlawful leg, so
         # neither the verifier nor the census can count it.
         for entry in entries:
@@ -758,3 +764,140 @@ class ReviewRoundFourTest(unittest.TestCase):
         for row in projected:
             self.assertLessEqual(len(row["legs"]), 50)
             self.assertLessEqual(len(row["display"]), 512)
+
+
+class ReviewRoundFiveTest(unittest.TestCase):
+    def test_audit_faults_stale_downgrade_never_supported(self):
+        for extra in ({"faults": ["evidence_missing"]},
+                      {"stale": True},
+                      {"evidence_stale": True},
+                      {"verdict_before_downgrade":
+                       "NOT_SUPPORTED"}):
+            leg = persisted()
+            leg["goal_verifier"]["evidence_audit"].update(extra)
+            cleaned = best40_builder._clean_leg(
+                leg, "goat",
+                {"unknown_origin": 0, "identity_fault": 0,
+                 "malformed": 0})
+            stamp = (cleaned.get("goal_verifier") or {}).get(
+                "evidence_audit") or {}
+            self.assertNotEqual(stamp.get("verdict"),
+                                "SUPPORTED", extra)
+
+    def test_counter_fallback_requires_emit_absent(self):
+        leg = {"eventId": "e9", "event_id": "e9",
+               "market": "GG/NG", "specifier": "",
+               "outcome": "No", "odds": 1.9}
+        native_cats = [{"key": "STATS_BTTS",
+                        "category": "STATS_BTTS",
+                        "state": "bookable", "legs": [leg]}]
+        for emit in ({"rows": None}, {"rows": 7}, "text",
+                     {"rows": []}):
+            slips = {"categories": {}, "emit63": emit,
+                     "native_categories": native_cats}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], emit)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], emit)
+
+    def test_unlabelled_native_entry_never_claims_or_books(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_BTTS",
+                 "legs": [native_leg(event="e9")]}
+        board = board_emit63.emit_board(
+            native_slips=[dict(entry, key="STATS_BTTS",
+                               source_key="STATS_BTTS")])
+        row = [r for r in board["rows"]
+               if r["source_key"] == "STATS_BTTS"][0]
+        self.assertNotEqual(row["state"], "claim", row)
+        rows = booking.resolve_native_booking(
+            [entry], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"],
+                            "ready_to_book", rows)
+        with self.assertRaises(ValueError):
+            booking.journal_record_for(entry, "ABC123")
+
+    def test_mapped_provenance_never_claims_or_books(self):
+        import oracle_native_booking as booking
+        leg = native_leg(event="e9")
+        leg["chance_provenance"] = (
+            "arbiter_final_confidence_mapped")
+        entry = {"category": "STATS_BTTS",
+                 "state": "bookable", "legs": [leg]}
+        projected = native.project_native_entries([entry])
+        self.assertEqual(projected[0]["legs"], [], projected)
+        rows = booking.resolve_native_booking(
+            [entry], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"],
+                            "ready_to_book", rows)
+        spaced = {"category": "STATS_BTTS",
+                  "state": "bookable", "status": "held ",
+                  "legs": [native_leg(event="e9")]}
+        projected = native.project_native_entries([spaced])
+        self.assertEqual(projected[0]["legs"], [], projected)
+
+    def test_duplicate_native_entries_refuse(self):
+        entries = [
+            {"category": "STATS_BTTS",
+             "state": "named_exception",
+             "legs": [native_leg(event="e9")]},
+            {"category": "STATS_BTTS", "state": "bookable",
+             "legs": [native_leg(event="e9")]}]
+        projected = native.project_native_entries(entries)
+        for row in projected:
+            self.assertEqual(row["legs"], [], row)
+        board = board_emit63.emit_board(
+            native_slips=projected)
+        row = [r for r in board["rows"]
+               if r["source_key"] == "STATS_BTTS"][0]
+        self.assertNotEqual(row["state"], "claim", row)
+
+    def test_hostile_shapes_refuse_never_crash(self):
+        self.assertEqual(
+            native.project_native_entries(
+                [{"category": "STATS_BTTS",
+                  "state": "bookable", "legs": 7}])[0]["legs"],
+            [])
+        slips = {"categories": {}, "emit63": {"rows": 7},
+                 "native_categories": []}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+
+    def test_target_figures_match_shipped_legs(self):
+        def chosen(event, outcome):
+            leg = native_leg(event=event, outcome=outcome,
+                             odds=2.0)
+            leg.update({
+                "fixture": "Home FC v Away FC",
+                "story": "BTTS", "p_stats_win": 0.62,
+                "p_stats_push": 0.0, "data_tier": 0,
+                "story_strength": 0.62, "played_min": 10,
+                "senior": True, "thin": False, "mid": "58",
+                "key": "GG/NG||" + outcome})
+            return leg
+        pool = [chosen("e0", "Maybe")] + [
+            chosen("e%d" % i, "Yes") for i in range(1, 9)]
+        entries = native.build_native_categories(
+            pool, legs_all=[], nonsenior_chosen=[],
+            population_provenance=
+            native.NATIVE_CHANCE_PROVENANCE)
+        by_kind = {e["category"]: e for e in entries}
+        for kind in ("STATS_ODDS100", "STATS_ODDS1000"):
+            entry = by_kind[kind]
+            if entry["legs"]:
+                self.assertEqual(
+                    entry["achieved_odds"],
+                    entry["combined_odds"], entry)
+                self.assertIn(
+                    str(entry["achieved_odds"]),
+                    entry["target_odds_explanation"], entry)
+        best = by_kind["STATS_BEST"]
+        self.assertEqual(
+            best["stats_best_census"]["printed_count"],
+            len(best["legs"]), best)
+        btts = by_kind["STATS_BTTS"]
+        # Alias rows stamp census bookable zero by design;
+        # a claim row census matches its shipped legs.
+        if btts["state"] != "alias":
+            self.assertEqual(btts["census"]["bookable"],
+                             len(btts["legs"]), btts)

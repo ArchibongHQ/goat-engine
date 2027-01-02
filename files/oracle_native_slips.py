@@ -31,6 +31,8 @@ with the Free Trial code and Lottery Stats Best 40 are built by
 slip_builder, because the native layout carries neither under
 those names. Nothing here books, sends or ships a board.
 """
+import hashlib
+import json
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -1288,15 +1290,21 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             story = str(leg.get("story") or "").strip().upper()
             census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
+    # Unlawful legs leave the pools before builders
+    # select, 2 Jan 2027 fresh review, so target rows
+    # refill from lawful legs and every stamped figure
+    # describes the legs shown.
     senior = [c for c in senior_all
-              if not c.get("thin") and _bookable_leg(c)]
+              if not c.get("thin") and _bookable_leg(c)
+              and _family_leg_lawful(c)]
     if nonsenior_chosen is None:
         nonsenior_all = [c for c in chosen if not c.get("senior")]
     else:
         nonsenior_all = [_record(c) for c in nonsenior_chosen
                          if isinstance(c, dict) and c.get("eventId")]
     nonsenior = [c for c in nonsenior_all
-                 if not c.get("thin") and _bookable_leg(c)]
+                 if not c.get("thin") and _bookable_leg(c)
+                 and _family_leg_lawful(c)]
     exclusion_records = _pool_exclusion_records(
         senior_all, cfg, band)
     exclusions = [r["line"] for r in exclusion_records]
@@ -1427,7 +1435,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                 and leg.get("senior") and not leg.get("thin")
                 and _num(leg.get("odds")) is not None
                 and _num(leg.get("p_stats")) is not None
-                and _bookable_leg(leg)]
+                and _bookable_leg(leg)
+                and _family_leg_lawful(leg)]
             qualified = sum(
                 1 for leg in clean
                 if _stats.is_ladder_market(leg, kind)
@@ -1442,13 +1451,14 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                         or _stats.LADDER_MAX)))
     pool = [leg for leg in _stats.standing_pool(
         senior, cfg=cfg, band=band, live=populate)
-        if _clean_leg(leg)]
+        if _clean_leg(leg) and _family_leg_lawful(leg)]
     # Top 20 truncates the same Stats Best ranked pool with the
     # clean filter applied; never a below-floor leg.
     best_standing = _stats.standing_pool(
         best_pool, cfg=cfg, band=best_band, live=populate)
     best_standing = [leg for leg in best_standing
-                     if _clean_leg(leg)]
+                     if _clean_leg(leg)
+                     and _family_leg_lawful(leg)]
     legs, reason = _stats.build_top20(best_standing, cfg=cfg)
     top20 = _entry("STATS_TOP20", legs, reason, booked=False)
     _suppress_identical(top20, best_entry)
@@ -1618,6 +1628,41 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                     % (entry["category"], len(excluded)))
             if "leg_count" in entry:
                 _honesty(entry)
+            # Derived figures refresh after exclusion,
+            # 2 Jan 2027 fresh review, so no printed
+            # figure describes legs that no longer ship.
+            if entry.get("target_odds") is not None:
+                entry["achieved_odds"] = \
+                    entry["combined_odds"]
+                _achieved = entry["achieved_odds"]
+                _target = entry["target_odds"]
+                if _achieved is not None \
+                        and _achieved < _target:
+                    entry["name"] = (
+                        "%.2f odds achieved (target %d, "
+                        "shortfall %.2f)"
+                        % (_achieved, _target,
+                           _target - _achieved))
+                if lawful:
+                    entry["target_odds_explanation"] = (
+                        "Target %d odds is the slip name. "
+                        "Achieved odds %s are what the legs "
+                        "shown combine to. Neither number "
+                        "is a promise, not low-variance and "
+                        "not safe." % (_target, _achieved))
+            if isinstance(entry.get("census"), dict):
+                entry["census"] = dict(
+                    entry["census"], bookable=len(lawful))
+            if isinstance(entry.get("stats_best_census"),
+                          dict):
+                _census = dict(entry["stats_best_census"])
+                _census["printed_count"] = len(lawful)
+                _census["stepped"] = sum(
+                    1 for leg in lawful
+                    if leg.get("stats_best_step"))
+                _census["unstepped"] = (
+                    len(lawful) - _census["stepped"])
+                entry["stats_best_census"] = _census
     # Identical leg set under two booked names is one product,
     # TOP39_PRICE_ONLY included (Peter, 1 Jan 2027).
     exempt = set()
@@ -1920,6 +1965,21 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
     }
 
 
+def native_artefact_hash(categories):
+    """Content hash binding a native artefact population.
+
+    Security review, 2 Jan 2027: schema, provenance and
+    generation stamps are copyable plain text, so report
+    reuse also binds the exact categories content the
+    producer counted at promotion.
+    """
+    payload = json.dumps(
+        categories if isinstance(categories, list) else [],
+        sort_keys=True, separators=(",", ":"),
+        default=str).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def restrictive_native_state(entry):
     """Most restrictive state label on a native entry.
 
@@ -1945,7 +2005,8 @@ def restrictive_native_state(entry):
         or entry.get("census_only")
         or entry.get("print_only"))
     status = entry.get("status")
-    status = status.lower() if isinstance(status, str) else ""
+    status = status.strip().lower() \
+        if isinstance(status, str) else ""
     if status in ("named_exception", "print_only",
                   "census_only", "exception"):
         exception_flag = True
@@ -1998,8 +2059,18 @@ def project_native_entries(entries):
         if type(value) is not str:
             return value
         return value[:limit]
+    entries = list(entries or [])[:25] \
+        if isinstance(entries, (list, tuple)) else []
+    _key_counts = {}
+    for _entry in entries:
+        if isinstance(_entry, dict):
+            _k = _entry.get("category") or _entry.get("key") \
+                or _entry.get("source_key")
+            if _k:
+                _key_counts[str(_k)] = \
+                    _key_counts.get(str(_k), 0) + 1
     projected = []
-    for entry in list(entries or [])[:25]:
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
         key = entry.get("category") or entry.get("key") \
@@ -2007,6 +2078,13 @@ def project_native_entries(entries):
         if not key:
             continue
         state = restrictive_native_state(entry) or ""
+        if _key_counts.get(str(key), 0) > 1:
+            # Duplicate native category is corruption,
+            # 2 Jan 2027 security review: every duplicate
+            # refuses by name, as the booking resolver
+            # already refuses it, so no later duplicate
+            # resurrects a refused row.
+            state = "named_exception"
         legs = []
         excluded_unlawful = 0
         dropped_nonclaim = 0
@@ -2031,7 +2109,12 @@ def project_native_entries(entries):
                 dropped_nonclaim += 1
                 continue
             if not _family_leg_lawful(leg) \
-                    or not _bookable_leg(leg):
+                    or not _bookable_leg(leg) \
+                    or ("chance_provenance" in leg
+                        and leg.get("chance_provenance")
+                        != NATIVE_CHANCE_PROVENANCE):
+                # Mapped or unknown provenance never claims
+                # as native, 2 Jan 2027 security review.
                 excluded_unlawful += 1
                 continue
             book = leg.get("book_as") \

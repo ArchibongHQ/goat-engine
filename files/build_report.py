@@ -7019,6 +7019,21 @@ def _native_entries_for_emit(verdicts_sorted,
     import oracle_native_slips
     path = os.path.join(BASE, "oracle_native_categories.json")
     artefact = None
+    # Content binding, 2 Jan 2027 security review: the
+    # stamps inside the artefact are copyable plain
+    # text, so reuse also requires the categories hash
+    # the producer recorded in slips.json at promotion.
+    # A swapped artefact rebuilds instead of claiming.
+    _recorded_hash = None
+    try:
+        with open(os.path.join(BASE, "slips.json"),
+                  encoding="utf-8") as fh:
+            _slips_doc = json.load(fh)
+        if isinstance(_slips_doc, dict):
+            _recorded_hash = _slips_doc.get(
+                "native_artefact_sha256")
+    except (OSError, ValueError):
+        _recorded_hash = None
     try:
         with open(path, encoding="utf-8") as fh:
             existing = json.load(fh)
@@ -7028,7 +7043,13 @@ def _native_entries_for_emit(verdicts_sorted,
                 and existing.get("population_provenance") == \
                 oracle_native_slips.NATIVE_CHANCE_PROVENANCE \
                 and generation_id \
-                and existing.get("generation_id") == generation_id:
+                and existing.get("generation_id") == generation_id \
+                and isinstance(existing.get("categories"),
+                               list) \
+                and _recorded_hash \
+                and _recorded_hash == \
+                oracle_native_slips.native_artefact_hash(
+                    existing.get("categories")):
             artefact = existing
     except (OSError, ValueError):
         artefact = None
@@ -7043,8 +7064,9 @@ def _native_entries_for_emit(verdicts_sorted,
             return []
     if not isinstance(artefact, dict):
         return []
+    _categories = artefact.get("categories")
     projected = oracle_native_slips.project_native_entries(
-        artefact.get("categories") or [])
+        _categories if isinstance(_categories, list) else [])
     if artefact.get("schema") != "oracle-native-categories-v1" \
             or artefact.get("population_provenance") != \
             oracle_native_slips.NATIVE_CHANCE_PROVENANCE:

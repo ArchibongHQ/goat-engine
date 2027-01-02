@@ -79,7 +79,8 @@ import booking_links
 from market_register import is_simulated_fixture
 from oracle_native_slips import (
     DISPLAY, _basis_ok, _identity_allowlisted, _norm, _num,
-    banned_direction, restrictive_native_state)
+    NATIVE_CHANCE_PROVENANCE, banned_direction,
+    restrictive_native_state)
 
 # Peter, 1 Jan 2027: no print-only native rows. The table stays
 # as an empty named contract so importers and census readers
@@ -400,6 +401,9 @@ def _native_leg_refused_checked(raw):
                         market.strip(), outcome.strip(),
                         specifier.strip(), story):
                 return True
+    if "chance_provenance" in raw and raw.get(
+            "chance_provenance") != NATIVE_CHANCE_PROVENANCE:
+        return True
     if "chance_provenance" in raw or "p_stats" in raw \
             or "p_stats_win" in raw:
         chance = _num(raw.get("p_stats"))
@@ -547,11 +551,11 @@ def journal_record_for(entry, code, reload_verified=False):
             "unknown native category (%s)"
             % booking_journal.safe_category_label(kind))
     state = _native_state(entry)
-    if state is not None and state not in ("bookable", "alias"):
+    if state not in ("bookable", "alias"):
         raise ValueError(
             "native state %s may not book; only a bookable "
             "or alias entry mints"
-            % _safe_reason(state, "blank")[:64])
+            % _safe_reason(state, "missing")[:64])
     legs = _checked_legs(entry, native=True)
     if not legs:
         raise ValueError("empty native category never books")
@@ -822,8 +826,7 @@ def resolve_native_booking(entries, journal, reload_legs=None,
         # named exception entry carrying legs in a stored
         # artefact holds by name and mints nothing.
         state = _native_state(entry)
-        if state is not None \
-                and state not in ("bookable", "alias"):
+        if state not in ("bookable", "alias"):
             raw = entry.get("legs")
             if state == "named_exception":
                 rows.append(_row(

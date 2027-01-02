@@ -31,7 +31,10 @@ def leg(event="E1", market="Shots on Target", specifier="total=4.5",
 
 
 def entry(kind, legs, reason=None):
+    # Genuine native entries always carry a state label;
+    # unlabelled entries refuse since 2 Jan 2027 review.
     return {"category": kind, "name": native.DISPLAY.get(kind, kind),
+            "state": "bookable",
             "legs": legs, "empty_reason": reason,
             "booked_surface": False, "booking_eligible": False}
 

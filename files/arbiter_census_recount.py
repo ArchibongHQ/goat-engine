@@ -190,6 +190,19 @@ def identity_record(row):
     }
 
 
+def _native_leg_banned(leg):
+    """Banned direction on a counted native leg, 2 Jan
+    2027 security review: counters rederive the claim
+    instead of trusting the label."""
+    market = str(leg.get("market") or "").lower()
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    if outcome == "no" and ("gg" in market or "btts" in market
+                            or "both teams" in market
+                            or "both halves" in market):
+        return True
+    return outcome.startswith("under")
+
+
 def _slip_legs(slips):
     """Yield (claiming identifier, leg) from a slips artefact.
 
@@ -208,6 +221,8 @@ def _slip_legs(slips):
     if isinstance(slips, dict):
         emit = slips.get("emit63")
         rows = emit.get("rows") if isinstance(emit, dict) else None
+        if not isinstance(rows, (list, tuple)):
+            rows = [] if emit is not None else None
         for row in rows or []:
             if not isinstance(row, dict) \
                     or row.get("section") != "oracle_native" \
@@ -221,7 +236,8 @@ def _slip_legs(slips):
                 leg for leg in row.get("legs") or []
                 if isinstance(leg, dict)
                 and "player" not in str(
-                    leg.get("market") or "").lower()]
+                    leg.get("market") or "").lower()
+                and not _native_leg_banned(leg)]
             identities = [
                 (str(leg.get("event_id")
                      or leg.get("eventId") or ""),

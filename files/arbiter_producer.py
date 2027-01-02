@@ -4498,6 +4498,13 @@ def repository_slips(result, applied, now, run_dir=None,
             doc["emit63"] = emit63_doc
             doc["native_categories"] = native_entries
             doc["native_status"] = native_status
+            _artefact = (result or {}).get(
+                "oracle_native_artefact")
+            if isinstance(_artefact, dict):
+                import oracle_native_slips as _native_slips
+                doc["native_artefact_sha256"] = \
+                    _native_slips.native_artefact_hash(
+                        _artefact.get("categories"))
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",

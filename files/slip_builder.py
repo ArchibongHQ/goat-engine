@@ -10802,12 +10802,26 @@ def _best40_generic_leg(leg, by_event):
         def _audit_text(name):
             value = _audit.get(name)
             return value[:256] if type(value) is str else None
-        _faults = _audit.get("faults")
+        _verdict = _audit_text("verdict")
+        _downgrade = _audit.get("verdict_before_downgrade")
+        if _downgrade in ("WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                          "NOT_SUPPORTED"):
+            _verdict = _downgrade
+        _raw_faults = _audit.get("faults")
+        _fault_list = [f[:128] for f in _raw_faults
+                       if type(f) is str][:20] \
+            if isinstance(_raw_faults, (list, tuple)) else []
+        if _fault_list and _verdict in ("SUPPORTED",
+                                        "WEAKLY_SUPPORTED"):
+            _verdict = "NOT_SUPPORTED"
+        if _audit.get("stale") is True \
+                or _audit.get("evidence_stale") is True:
+            _verdict = "NOT_SUPPORTED"
+            if "audit_stale" not in _fault_list:
+                _fault_list = _fault_list + ["audit_stale"]
         _stamp = {
-            "verdict": _audit_text("verdict"),
-            "faults": [f[:128] for f in _faults
-                       if type(f) is str][:20]
-            if isinstance(_faults, (list, tuple)) else [],
+            "verdict": _verdict,
+            "faults": _fault_list,
             "audited_eventId": _audit_text("audited_eventId"),
             "audited_market": _audit_text("audited_market"),
             "audited_specifier":
