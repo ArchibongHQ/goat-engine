@@ -561,6 +561,15 @@ def category_rank_key(cat, leg, verdict=None, phase4=None):
     if not isinstance(leg, dict):
         return None
     x = dict(verdict) if isinstance(verdict, dict) else {}
+    if str(leg.get("sourced_from") or "").startswith("best40:"):
+        # A Best 40 leg is one engine's own leg. The verdict row
+        # is the Arbiter final selection for the fixture, often
+        # the other engine's market, with its own gate labels,
+        # penalty and score. Borrowing any of it ranked the leg
+        # on numbers it never carried and failed four correctly
+        # built Best 40 rows on 2 Jan 2027 replay2. The leg's
+        # own rank fields ride into slips.json, so judge those.
+        x = {}
     if str(leg.get("sourced_from") or "").startswith(
             ("family_", "tier1_")):
         # Alternative-market leg: no selection-specific verdict field
@@ -1670,6 +1679,38 @@ def preview_retry_note(vs):
 
 
 _YOUTH_RE = re.compile(r"\b(U1[789]|U2[13]|Reserves?)\b", re.IGNORECASE)
+
+
+ALLOWED_NO_BET_CODES = ("kicked_off", "buffer", "no_markets",
+                        "no_data", "srl", "data_void",
+                        "nonsenior_thin")
+
+
+def bad_no_bet_ids(vs):
+    """NO_BET eventIds outside the lawful no-bet classes.
+
+    The phantom placeholder exclusion is lawful only in its
+    exact named shape on a sr:match:11111111 id, the same shape
+    board_presentation.is_named_phantom_no_bet proves: code and
+    reason prefix phantom_11111111, no market, no confidence,
+    never slip eligible. Replay2, 2 Jan 2027: the eight lawful
+    phantom rows failed an-rule21 because the allowed list never
+    named that class. A real fixture carrying the phantom code,
+    or a placeholder row in any other shape, stays a failure, so
+    the reason can never be borrowed to drop a real fixture.
+    """
+    bad = []
+    for x in vs or []:
+        if not isinstance(x, dict) or x.get("verdict") != "NO_BET":
+            continue
+        code = x.get("no_bet_reason_code") or ""
+        if code in ALLOWED_NO_BET_CODES:
+            continue
+        if code == "phantom_11111111" and \
+                board_presentation.is_named_phantom_no_bet(x):
+            continue
+        bad.append(x.get("eventId"))
+    return bad
 
 
 def no_bet_breakdown(vs):
@@ -3902,10 +3943,9 @@ def _main_inner():
         # kicked-off / no-markets / no-data / SRL may remain NO_BET.
         # nonsenior_thin is the D-42 hard gate (thin non-senior
         # fixtures must stay NO_BET; validator R21 cross-checks
-        # level/Data and R32 FAILs them shipped).
-        _allowed_nobet = ("kicked_off", "buffer", "no_markets",
-                          "no_data", "srl", "data_void",
-                          "nonsenior_thin")
+        # level/Data and R32 FAILs them shipped). A lawful
+        # phantom placeholder named no-bet is allowed only in
+        # its exact named shape, see bad_no_bet_ids.
         _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
         _lab = [x for x in _sel if x.get("gate_labels")]
         _problems21 = []
@@ -3916,15 +3956,14 @@ def _main_inner():
             _problems21.append(
                 f"{len(_no_market)} selection(s) without market/outcome: "
                 f"{_no_market[:3]}")
-        _bad_nobet = [x.get("eventId") for x in vs
-                      if x.get("verdict") == "NO_BET"
-                      and (x.get("no_bet_reason_code") or "")
-                      not in _allowed_nobet]
+        _bad_nobet = bad_no_bet_ids(vs)
         if _bad_nobet:
             _problems21.append(
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
-                f"no-markets/no-data/SRL/D-42 (gate failures must ship "
-                f"labelled with a market): {_bad_nobet[:3]}")
+                f"no-markets/no-data/SRL/D-42/phantom-placeholder "
+                f"(gate failures must ship labelled with a market; "
+                f"the phantom reason binds only to a placeholder id "
+                f"in its exact named shape): {_bad_nobet[:3]}")
         # Edge suppressed selections must stay slip ineligible:
         # the validator fails an edge suppressed pick stamped
         # slip eligible, because its edge claim is unpriced.

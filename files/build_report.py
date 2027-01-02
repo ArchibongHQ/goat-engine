@@ -1204,6 +1204,12 @@ _LEG_FIELDS = (
     "sourced_from", "specifier", "thin_data",
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "chosen_engine",
+    # Best 40 rank proof rides into slips.json, 2 Jan 2027, so
+    # slip-build verifies the named rank order from the file
+    # alone, mirroring slip_builder.LEG_FIELDS.
+    "probability", "data_tier", "story_family", "story_strength",
+    "story_strength_percentile", "p_stats", "delta_p", "edge",
+    "weaker_probability", "mean_probability",
     # Rank verification fields (11 Dec fresh-board checklist): the
     # leg's OWN calibrated edge / c_hat / bookAs must ride into
     # slips.json — family best-line and Tier 1 synthetic legs are

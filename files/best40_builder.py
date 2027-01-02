@@ -1071,6 +1071,13 @@ def _ranked_oracle(legs, census):
 
     def key(leg):
         pct = percentile(leg)
+        # Stamp the percentile the rank used, 2 Jan 2027: it
+        # depends on the whole story family pool, so no later
+        # reader can recompute it from the leg alone. The stamp
+        # rides into slips.json and the checklist verifies the
+        # Oracle rank order from it. The fallback shape stamps
+        # None, never an invented percentile.
+        leg["story_strength_percentile"] = pct
         if pct is not None:
             return (int(leg["data_tier"]), 0, -pct,
                     -float(leg["p_stats"]), 0.0,

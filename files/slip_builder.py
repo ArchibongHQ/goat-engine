@@ -8668,20 +8668,118 @@ def cplus_rank_key(v, category=None):
             str(v.get("eventId") or ""))
 
 
+def _best40_probability_key(v):
+    """GOAT and Arbiter Best 40 order, as best40_builder ranks.
+
+    Probability first, ties by recorded edge, kickoff, event
+    identity. A leg with no probability ranks last, never on a
+    borrowed score.
+    """
+    prob = _num(v.get("probability"))
+    if prob is None:
+        confidence = _num(v.get("confidence"))
+        prob = confidence / 100.0 if confidence is not None else None
+    edge = _num(v.get("edge"))
+    if edge is None:
+        odds = _num(v.get("odds"))
+        edge = prob * odds - 1.0 \
+            if prob is not None and odds is not None else 0.0
+    kickoff = v.get("kickoff_wat") or v.get("kickoff") or ""
+    return (-(prob if prob is not None else -1.0), -edge,
+            str(kickoff), str(v.get("eventId")
+                               or v.get("event_id") or ""),
+            str(v.get("market") or ""),
+            str(v.get("specifier") or ""),
+            str(v.get("outcome") or ""))
+
+
+def _best40_oracle_key(v):
+    """Oracle Best 40 order, as best40_builder ranks.
+
+    Data tier, story strength percentile inside its family,
+    stats chance, event identity; fallback data tier, stats
+    chance, delta. Probability is never substituted. The
+    percentile is the stamp best40_builder writes when it
+    ranks the pool, because it depends on the whole family.
+    A leg missing rank fields ranks last in its tier shape,
+    so a checklist order check fails it in place instead of
+    dressing it in the final selection score.
+    """
+    tier = _num(v.get("data_tier"))
+    pct = _num(v.get("story_strength_percentile"))
+    p_stats = _num(v.get("p_stats"))
+    delta = _num(v.get("delta_p"))
+    identity = (str(v.get("eventId") or v.get("event_id") or ""),
+                str(v.get("market") or ""),
+                str(v.get("specifier") or ""),
+                str(v.get("outcome") or ""))
+    tier = int(tier) if tier is not None else 10 ** 9
+    if pct is not None:
+        return (tier, 0, -pct,
+                -(p_stats if p_stats is not None else -1.0),
+                0.0, *identity)
+    return (tier, 1, 0.0,
+            -(p_stats if p_stats is not None else -1.0),
+            -(delta if delta is not None else -2.0),
+            *identity)
+
+
 def category_rank_key(cat, v, phase4=None):
     """The exact order a category's legs are built in (F-354).
 
     Single home for builder final sort AND checklist slip-build:
     three_odds calibrated_p, 100/1000 story_conviction, family
-    best-line penalty-then-value-edge, everything else C-plus
+    best-line penalty-then-value-edge, Best 40 rows in the order
+    best40_builder ranks them, everything else C-plus
     penalty-then-haircut-edge. The checklist previously verified
     every category against the C-plus key alone, which the
     story_conviction and family slips never claimed to follow.
+    Best 40 rank keys fell into the legacy labelled-score branch
+    until 2 Jan 2027, so the final sort destroyed the Oracle
+    rank and probability orders the builder had just built, and
+    replay2 slip-build failed all four populated Best 40 rows.
     """
     if not isinstance(v, dict):
         return None
     build = (cat or {}).get("build") or {}
     rk = _effective_rank_key(cat, phase4) if cat else "edge"
+    if rk == "oracle_rank":
+        return _best40_oracle_key(v)
+    if rk == "probability":
+        return _best40_probability_key(v)
+    if rk == "hybrid_oracle_goat":
+        # Oracle best 20 in Oracle rank order, then GOAT best
+        # 20 by probability. No cross engine number compares.
+        engine = str(v.get("engine_origin") or v.get("engine")
+                     or "")
+        if engine == "oracle":
+            return (0, _best40_oracle_key(v))
+        return (1, _best40_probability_key(v))
+    if rk == "weaker_probability":
+        goat = _num(v.get("goat_probability"))
+        oracle = _num(v.get("oracle_probability"))
+        weaker = _num(v.get("weaker_probability"))
+        if weaker is None and goat is not None \
+                and oracle is not None:
+            weaker = min(goat, oracle)
+        mean = _num(v.get("mean_probability"))
+        if mean is None and goat is not None \
+                and oracle is not None:
+            mean = (goat + oracle) / 2.0
+        edge = _num(v.get("edge"))
+        if edge is None:
+            prob, odds = _num(v.get("probability")), \
+                _num(v.get("odds"))
+            edge = prob * odds - 1.0 \
+                if prob is not None and odds is not None else 0.0
+        return (-(weaker if weaker is not None else -1.0),
+                -(mean if mean is not None else -1.0), -edge,
+                str(v.get("kickoff_wat") or v.get("kickoff")
+                    or ""),
+                str(v.get("eventId") or v.get("event_id") or ""),
+                str(v.get("market") or ""),
+                str(v.get("specifier") or ""),
+                str(v.get("outcome") or ""))
     if rk == "calibrated_p":
         # Delivered Tier 1 legs carry c_hat as confidence.
         _chat = _num(v.get("c_hat"))
@@ -11487,7 +11585,16 @@ def _best40_generic_leg(leg, by_event):
                          "selection_desc": leg["outcome"]}
     for key in ("goat_probability", "oracle_probability",
                 "agreement_gap", "agreement_stamped",
-                "agreement_strong", "chosen_engine"):
+                "agreement_strong", "chosen_engine",
+                # Best 40 rank proof, 2 Jan 2027: the fields
+                # the category rank order is built from ride on
+                # the generic leg, or the final sort and the
+                # checklist judge a different order than the
+                # Best 40 builder built.
+                "data_tier", "story_family", "story_strength",
+                "story_strength_percentile", "p_stats",
+                "delta_p", "edge", "weaker_probability",
+                "mean_probability"):
         if key in leg:
             out[key] = leg[key]
     # Exact-leg audit carries from the engine leg itself,
@@ -12648,6 +12755,18 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # still claims through the kept identical slip, and any
     # other loss stands named.
     _refresh_exact_final_coverage(out, verdicts, cfg)
+    # Final rank order, 2 Jan 2027 replay2: the F-354 sort runs
+    # before the overlap refill, distribution bridge, contract,
+    # fixture coverage and exact completion passes, and those
+    # passes add and remove legs after it. Lottery ticket
+    # shipped with its last two legs inverted, and slip-build
+    # failed it honestly. Sort once more on the final
+    # composition, by the same category key the checklist
+    # verifies. Composition does not change here, only order.
+    for _name, _info in out.items():
+        if _info.get("legs"):
+            _info["legs"] = sort_slip_legs(_name, _info["legs"],
+                                           cfg)
     _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
@@ -12898,6 +13017,12 @@ LEG_FIELDS = (
     "engine_origin", "goat_probability", "oracle_probability",
     "agreement_gap", "agreement_stamped", "agreement_strong",
     "chosen_engine",
+    # Best 40 rank proof rides into slips.json, 2 Jan 2027, so
+    # slip-build verifies the named rank order from the file
+    # alone, mirroring build_report._LEG_FIELDS.
+    "probability", "data_tier", "story_family", "story_strength",
+    "story_strength_percentile", "p_stats", "delta_p", "edge",
+    "weaker_probability", "mean_probability",
     # Signed-final Lottery stamp rides into slips.json or
     # booking loads the leg without its drift proof.
     "arbiter_final", "lower_bound_ev",
