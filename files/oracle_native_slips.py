@@ -2126,7 +2126,13 @@ def project_native_entries(entries):
             if state not in ("bookable", "alias"):
                 dropped_nonclaim += 1
                 continue
-            if not _family_leg_lawful(leg) \
+            _kind_story = {"STATS_CARDS": "CARDS",
+                           "STATS_FOULS": "FOULS",
+                           "STATS_OFFSIDES": "OFFSIDES"}.get(
+                               str(key))
+            if (_kind_story and str(leg.get("story") or "")
+                    .strip().upper() != _kind_story) \
+                    or not _family_leg_lawful(leg) \
                     or not _bookable_leg(leg) \
                     or ("chance_provenance" in leg
                         and leg.get("chance_provenance")
@@ -2181,6 +2187,18 @@ def project_native_entries(entries):
             # either and every counter agrees.
             state = "named_exception"
             legs = []
+        if excluded_unlawful and legs \
+                and state in ("bookable", "alias"):
+            # Mixed row agreement, 2 Jan 2027 review: the
+            # booking resolver holds the whole raw row when
+            # one leg is unlawful, so projecting the lawful
+            # remainder as a claim counted coverage for a
+            # row that never books. The whole row refuses
+            # by name. Honest producer rows are prefiltered
+            # lawful, so a mixed row is corruption to name,
+            # never coverage to claim.
+            state = "named_exception"
+            legs = []
         if excluded_unlawful and not legs \
                 and state in ("bookable", "alias"):
             state = "lawful_empty"
@@ -2207,7 +2225,14 @@ def project_native_entries(entries):
         }
         if excluded_unlawful:
             out["excluded_unlawful_legs"] = excluded_unlawful
-            if not legs:
+            if state == "named_exception":
+                out["reason"] = (
+                    "%s: %d unlawful leg(s) in a claim row; "
+                    "whole row held as named exception so a "
+                    "claim always equals a bookable row"
+                    % (key, excluded_unlawful))
+                out["empty_reason"] = out["reason"]
+            if not legs and state == "lawful_empty":
                 out["reason"] = (
                     "%s: %d leg(s) excluded by the identity, "
                     "chance or banned direction recheck; no "

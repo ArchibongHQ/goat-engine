@@ -1000,3 +1000,27 @@ class ReviewRoundSixTest(unittest.TestCase):
                 [dict(entry)], {"slips": {}})
             self.assertNotEqual(rows[0]["state"],
                                 "ready_to_book", entry)
+
+
+class MixedRowAgreementTest(unittest.TestCase):
+    def test_mixed_row_claims_nothing_and_books_nothing(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_BTTS", "state": "bookable",
+                 "legs": [native_leg(event="e9"),
+                          native_leg(event="e10", outcome="No")]}
+        projected = native.project_native_entries([dict(entry)])
+        self.assertEqual(projected[0]["legs"], [])
+        self.assertNotEqual(projected[0]["state"], "bookable")
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")
+
+    def test_category_story_mismatch_claims_nothing(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_CARDS", "state": "bookable",
+                 "legs": [native_leg(event="e9")]}
+        projected = native.project_native_entries([dict(entry)])
+        self.assertEqual(projected[0]["legs"], [])
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")
