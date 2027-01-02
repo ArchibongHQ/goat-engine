@@ -1557,6 +1557,48 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     entries.append(_entry("TOP39_PRICE_ONLY", legs, reason,
                           booked=False))
 
+    # Unlawful legs leave the row, named, 2 Jan 2027. One
+    # leg failing the identity, chance or banned direction
+    # recheck held the whole native row as a named exception
+    # and every lawful leg in it claimed nothing, which
+    # withheld exact coverage the row lawfully carried. The
+    # imported builders stay verbatim; plumbing excludes the
+    # unlawful leg exactly as the native producer excludes a
+    # banned chosen leg, records the count and identities on
+    # the entry, and recomputes combined odds from the legs
+    # that ship. A row left empty ships lawful empty with
+    # the exclusion named in its reason.
+    for entry in entries:
+        lawful = [leg for leg in entry["legs"]
+                  if _family_leg_lawful(leg)]
+        excluded = [leg for leg in entry["legs"]
+                    if not _family_leg_lawful(leg)]
+        entry["excluded_unlawful_legs"] = len(excluded)
+        if excluded and lawful:
+            entry["excluded_unlawful_identities"] = [
+                {"eventId": str(leg.get("eventId")),
+                 "market": (leg.get("book_as") or {}).get(
+                     "market_name"),
+                 "specifier": (leg.get("book_as") or {}).get(
+                     "specifier") or "",
+                 "outcome": (leg.get("book_as") or {}).get(
+                     "selection_desc")}
+                for leg in excluded]
+            entry["legs"] = lawful
+            combined = 1.0
+            for leg in lawful:
+                combined *= float(leg["odds"])
+            entry["combined_odds"] = round(combined, 4) \
+                if lawful else None
+            if not lawful:
+                entry["empty_reason"] = (
+                    "%s: %d leg(s) excluded by the identity, "
+                    "chance or banned direction recheck; no "
+                    "lawful leg remains, row ships lawful "
+                    "empty, never padded"
+                    % (entry["category"], len(excluded)))
+            if "leg_count" in entry:
+                _honesty(entry)
     # Identical leg set under two booked names is one product,
     # TOP39_PRICE_ONLY included (Peter, 1 Jan 2027).
     exempt = set()
@@ -1857,3 +1899,101 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
         "coverage_reconciles": (
             len(identities) == len(covered_ids) + len(uncovered)),
     }
+
+
+def project_native_entries(entries):
+    """Project native artefact entries for emit and coverage.
+
+    Inputs: build_native_categories entries, or the held
+    artefact categories. Output: one projected entry per
+    native category with key, category, state, legs and
+    reason fields the 63 row emit, the board verifier and
+    the fresh census read. Booking identity is the book_as
+    market name, specifier and selection the imported
+    Oracle builders stamped, projected onto the top level
+    market, specifier and outcome every other slip leg
+    carries. State is preserved exactly: a named exception
+    entry stays a named exception even when it carries
+    legs, a lawful empty row stays empty with its reason,
+    and an alias keeps its legs and its alias target so
+    one shared code is claimed once. Nothing is renamed,
+    re-ranked or padded here. This is plumbing around the
+    imported Oracle builders, which stay verbatim.
+    """
+    projected = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("category") or entry.get("key") \
+            or entry.get("source_key")
+        if not key:
+            continue
+        state = str(entry.get("state")
+                    or entry.get("primary_state") or "")
+        legs = []
+        for leg in entry.get("legs") or []:
+            if not isinstance(leg, dict):
+                continue
+            book = leg.get("book_as") \
+                if isinstance(leg.get("book_as"), dict) else {}
+            market = book.get("market_name") or leg.get("market")
+            specifier = book.get("specifier")
+            if specifier is None:
+                specifier = leg.get("specifier") or ""
+            outcome = book.get("selection_desc") \
+                or leg.get("outcome") or leg.get("selection")
+            event_id = leg.get("eventId") or leg.get("event_id")
+            projected_leg = {
+                "eventId": str(event_id) if event_id else None,
+                "event_id": str(event_id) if event_id else None,
+                "market": market, "specifier": specifier or "",
+                "outcome": outcome, "odds": leg.get("odds"),
+                "home": leg.get("home"), "away": leg.get("away"),
+                "league": leg.get("league"),
+                "kickoff": leg.get("ko") or leg.get("kickoff"),
+                "kickoff_wat": leg.get("ko")
+                or leg.get("kickoff_wat"),
+                "p_stats": leg.get("p_stats"),
+                "story": leg.get("story"),
+                "chance_provenance":
+                    leg.get("chance_provenance"),
+                "sourced_from": "oracle_native:%s" % key,
+                "bookAs": {
+                    "market_id": str(leg["mid"])
+                    if leg.get("mid") else None,
+                    "market_name": market,
+                    "specifier": specifier or "",
+                    "selection_desc": outcome},
+            }
+            legs.append(projected_leg)
+        out = {
+            "key": str(key), "category": str(key),
+            "source_key": str(key),
+            "display": entry.get("display")
+            or DISPLAY.get(str(key), str(key)),
+            "state": state, "legs": legs,
+            "empty_reason": entry.get("empty_reason"),
+            "reason": entry.get("reason")
+            or entry.get("empty_reason"),
+            "notes": entry.get("notes"),
+            "alias_of": entry.get("alias_of"),
+            "booking_eligible":
+                entry.get("booking_eligible") is True,
+        }
+        if state == "named_exception" \
+                or entry.get("named_exception"):
+            out["named_exception"] = True
+            out["status"] = "named_exception"
+        if str(key) == "STATS_PLAYER_SHOTS":
+            # Peter, 1 Jan 2027: player shots is a census
+            # only named exception now, model after board
+            # proof. The projection never launders it into
+            # a claim, whatever legs the builder carried.
+            out["named_exception"] = True
+            out["census_only"] = True
+            out["status"] = "named_exception"
+            out["reason"] = (
+                "player_shots_census_only: named exception "
+                "now, model after board proof")
+        projected.append(out)
+    return projected

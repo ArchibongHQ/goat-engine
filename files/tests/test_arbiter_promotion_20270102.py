@@ -28,6 +28,8 @@ import arbiter_census_recount as acr  # noqa: E402
 import arbiter_live  # noqa: E402
 import arbiter_producer as producer  # noqa: E402
 import best40_builder  # noqa: E402
+import board_emit63  # noqa: E402
+import oracle_native_slips as native  # noqa: E402
 import release_gates  # noqa: E402
 import slip_builder  # noqa: E402
 
@@ -323,6 +325,162 @@ class ExceptionProbeMirrorTest(unittest.TestCase):
         reasons = acr.fresh_census_result_reasons(result)
         self.assertIn(
             "exception_unproven:%s" % self.EVENT_ID, reasons)
+
+
+def native_leg(event=EVENT, market="GG/NG", outcome="Yes",
+               specifier="", odds=1.9):
+    return {"eventId": event, "home": "Home FC",
+            "away": "Away FC", "league": "League",
+            "ko": "2027-01-02T18:00:00+01:00", "odds": odds,
+            "p_stats": 0.62, "story": "BTTS",
+            "chance_provenance":
+                native.NATIVE_CHANCE_PROVENANCE,
+            "book_as": {"market_name": market,
+                        "specifier": specifier,
+                        "selection_desc": outcome}}
+
+
+class NativeWiringTest(unittest.TestCase):
+    def _entries(self):
+        return [
+            {"category": "STATS_BTTS", "state": "bookable",
+             "legs": [native_leg()], "booking_eligible": True},
+            {"category": "STATS_GOALS", "state": "lawful_empty",
+             "legs": [], "empty_reason": "no qualified goals leg"},
+            {"category": "STATS_CARDS",
+             "state": "named_exception",
+             "legs": [native_leg(market="Cards",
+                                 outcome="Over 3.5",
+                                 specifier="total=3.5")],
+             "reason": "mapped exception stays named"},
+            {"category": "STATS_PLAYER_SHOTS",
+             "state": "bookable",
+             "legs": [native_leg(market="Player Shots",
+                                 outcome="Over 0.5",
+                                 specifier="total=0.5")]}]
+
+    def test_projection_binds_book_as_identity(self):
+        projected = native.project_native_entries(
+            self._entries())
+        by_key = {e["key"]: e for e in projected}
+        leg = by_key["STATS_BTTS"]["legs"][0]
+        self.assertEqual(
+            (leg["eventId"], leg["market"], leg["specifier"],
+             leg["outcome"]), (EVENT, "GG/NG", "", "Yes"))
+        self.assertEqual(by_key["STATS_GOALS"]["legs"], [])
+        self.assertEqual(by_key["STATS_GOALS"]["empty_reason"],
+                         "no qualified goals leg")
+        self.assertTrue(by_key["STATS_CARDS"]["named_exception"])
+
+    def test_emit63_native_rows_claim_empty_exception(self):
+        projected = native.project_native_entries(
+            self._entries())
+        doc = board_emit63.emit_board(native_slips=projected)
+        rows = {r["source_key"]: r for r in doc["rows"]}
+        self.assertEqual(len(doc["rows"]), 63)
+        self.assertEqual(rows["STATS_BTTS"]["state"], "claim")
+        self.assertEqual(rows["STATS_GOALS"]["state"],
+                         "lawful_empty")
+        self.assertEqual(rows["STATS_CARDS"]["state"],
+                         "named_exception")
+        self.assertEqual(rows["STATS_PLAYER_SHOTS"]["state"],
+                         "named_exception")
+
+    def test_native_claim_covers_exact_final_everywhere(self):
+        projected = native.project_native_entries(
+            self._entries())
+        emit = board_emit63.emit_board(native_slips=projected)
+        slips = {"categories": {}, "emit63": emit,
+                 "native_categories": projected}
+        verdict = {"eventId": EVENT, "home": "Home FC",
+                   "away": "Away FC", "verdict": "SELECTION",
+                   "market": "GG/NG", "specifier": "",
+                   "outcome": "Yes", "odds": 1.9,
+                   "slip_eligible": True,
+                   "arbiter": {"mode": "live"}}
+        record = {"final_picks": [{
+            "event_id": EVENT, "market": "GG/NG",
+            "specifier": "", "outcome": "Yes", "odds": 1.9}]}
+        result = verifier.verify_board(
+            [verdict], arbiter_record=record, slips=slips)
+        codes = [f["code"] for f in result["failures"]]
+        self.assertNotIn("exact_final_uncovered", codes)
+        self.assertEqual(
+            result["counts"]["exact_covered_finals"], 1)
+        rows = acr.derive_rows(record["final_picks"], slips)
+        self.assertTrue(rows[0]["exact_covered"], rows)
+        self.assertIn("STATS_BTTS",
+                      rows[0]["claiming_categories"])
+
+
+class NativeUnlawfulLegFilterTest(unittest.TestCase):
+    def test_unlawful_leg_excluded_row_still_bookable(self):
+        def chosen(event, market, outcome, specifier=""):
+            leg = native_leg(event=event, market=market,
+                             outcome=outcome,
+                             specifier=specifier)
+            leg.update({
+                "fixture": "Home FC v Away FC", "story": "BTTS",
+                "p_stats_win": 0.62, "p_stats_push": 0.0,
+                "data_tier": 0, "story_strength": 0.62,
+                "played_min": 10, "senior": True,
+                "thin": False, "mid": "58",
+                "key": "%s|%s|%s" % (market, specifier, outcome)})
+            return leg
+        entries = native.build_native_categories(
+            [chosen("e1", "GG/NG", "Yes"),
+             chosen("e2", "Both Halves Over X.5", "No",
+                    "total=1.5")],
+            legs_all=[], nonsenior_chosen=[],
+            population_provenance=
+            native.NATIVE_CHANCE_PROVENANCE)
+        btts = {e["category"]: e for e in entries}["STATS_BTTS"]
+        self.assertIn(btts["state"], ("bookable", "alias"),
+                      btts)
+        self.assertEqual(
+            [leg["eventId"] for leg in btts["legs"]], ["e1"])
+        self.assertEqual(btts["excluded_unlawful_legs"], 1)
+
+
+class NativeProducerWiringTest(unittest.TestCase):
+    def test_native_failure_names_reason_and_claims_nothing(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2027, 1, 2, 6, 0,
+                       tzinfo=timezone(timedelta(hours=1)))
+        projected, status = producer._native_projection(
+            {}, [], None, now)
+        self.assertEqual(projected, [])
+        self.assertIn("native_events_absent", status)
+
+    def test_native_success_projects_artefact_categories(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest import mock
+        import arbiter_producers
+        import oracle_native_chosen
+        now = datetime(2027, 1, 2, 6, 0,
+                       tzinfo=timezone(timedelta(hours=1)))
+        artefact = {"categories": [{
+            "category": "STATS_BTTS", "state": "bookable",
+            "legs": [native_leg()], "booking_eligible": True}]}
+        result = {}
+        with mock.patch.object(
+                arbiter_producers, "build_bucket",
+                return_value={"fixtures": [{"event_id": EVENT}]}), \
+                mock.patch.object(
+                    oracle_native_chosen, "produce",
+                    return_value={"chosen": []}), \
+                mock.patch.object(
+                    oracle_native_chosen, "build_artefact",
+                    return_value=artefact):
+            projected, status = producer._native_projection(
+                result, [{"eventId": EVENT}],
+                [{"eventId": EVENT}], now)
+        self.assertEqual(projected[0]["key"], "STATS_BTTS")
+        self.assertEqual(projected[0]["legs"][0]["market"],
+                         "GG/NG")
+        self.assertIs(result["oracle_native_artefact"],
+                      artefact)
+        self.assertIn("native_categories_built", status)
 
 
 if __name__ == "__main__":

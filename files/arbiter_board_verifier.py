@@ -310,6 +310,51 @@ def _legs(info):
     return []
 
 
+def _native_claim_legs(slips):
+    """Exact claim legs from the Oracle native 25 rows.
+
+    Native categories book through their own caller and
+    journal from oracle_native_categories.json, never
+    through the GOAT slips categories, so their legs never
+    join booked_entries here and cannot mint twice. They
+    still claim exact coverage: a signed final carried
+    exactly by a bookable native row is on a slip that
+    books with exact reload, the same standing a GOAT
+    category leg has before booking. Only claim and alias
+    emit rows, or bookable and alias projected entries,
+    count. Named exception and lawful empty rows claim
+    nothing, and player shots never claims.
+    """
+    out = []
+    if not isinstance(slips, dict):
+        return out
+    emit = slips.get("emit63")
+    rows = emit.get("rows") if isinstance(emit, dict) else None
+    for row in rows or []:
+        if not isinstance(row, dict) \
+                or row.get("section") != "oracle_native" \
+                or row.get("state") not in ("claim", "alias"):
+            continue
+        for leg in row.get("legs") or []:
+            if isinstance(leg, dict):
+                out.append((str(row.get("source_key") or ""), leg))
+    if out:
+        return out
+    for entry in slips.get("native_categories") or []:
+        if not isinstance(entry, dict) \
+                or entry.get("state") not in ("bookable", "alias") \
+                or entry.get("named_exception"):
+            continue
+        key = str(entry.get("key") or entry.get("category")
+                  or "")
+        if key == "STATS_PLAYER_SHOTS":
+            continue
+        for leg in entry.get("legs") or []:
+            if isinstance(leg, dict):
+                out.append((key, leg))
+    return out
+
+
 def _leg_key(leg):
     return (str(leg.get("event_id") or leg.get("eventId") or ""),
             str(leg.get("market") or ""),
@@ -903,11 +948,14 @@ def verify_board(rows, arbiter_record=None, slips=None,
                 "leg_count": len(basket_key),
                 "disclosure": disclosure})
             warn("singles_basket_overlap_disclosed", disclosure)
+    native_claims = _native_claim_legs(slips)
     leg_keys_present = {
         _leg_key(leg) for _name, leg in booked_entries
         if isinstance(leg, dict)}
+    leg_keys_present.update(
+        _leg_key(leg) for _name, leg in native_claims)
     fixture_categories = {}
-    for entry_name, entry_leg in booked_entries:
+    for entry_name, entry_leg in booked_entries + native_claims:
         if not isinstance(entry_leg, dict):
             continue
         entry_event = str(entry_leg.get("event_id")

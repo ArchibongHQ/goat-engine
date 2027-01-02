@@ -197,8 +197,41 @@ def _slip_legs(slips):
     slips document carrying categories, or a flat leg list.
     The claiming identifier is the leg row_id or source_key
     when the builder stamped one, else the category name, so
-    basket sub-entries keep their own identifier.
+    basket sub-entries keep their own identifier. Oracle
+    native claim and alias rows from the 63 row emit claim
+    exact coverage beside the GOAT categories, 2 Jan 2027:
+    native slips book through their own caller with exact
+    reload, so a signed final carried exactly there is
+    covered, while named exception and lawful empty native
+    rows claim nothing and player shots never claims.
     """
+    if isinstance(slips, dict):
+        emit = slips.get("emit63")
+        rows = emit.get("rows") if isinstance(emit, dict) else None
+        native_yielded = False
+        for row in rows or []:
+            if not isinstance(row, dict) \
+                    or row.get("section") != "oracle_native" \
+                    or row.get("state") not in ("claim", "alias"):
+                continue
+            for leg in row.get("legs") or []:
+                if isinstance(leg, dict):
+                    native_yielded = True
+                    yield str(row.get("source_key") or ""), leg
+        if not native_yielded:
+            for entry in slips.get("native_categories") or []:
+                if not isinstance(entry, dict) \
+                        or entry.get("state") not in (
+                            "bookable", "alias") \
+                        or entry.get("named_exception"):
+                    continue
+                key = str(entry.get("key")
+                          or entry.get("category") or "")
+                if key == "STATS_PLAYER_SHOTS":
+                    continue
+                for leg in entry.get("legs") or []:
+                    if isinstance(leg, dict):
+                        yield key, leg
     categories = slips
     if isinstance(slips, dict) and isinstance(
             slips.get("categories"), dict):

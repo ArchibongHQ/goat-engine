@@ -2421,9 +2421,27 @@ def build(run_dir, now=None, future_only=True, checker=None,
         str(entry.get("eventId")): entry.get("reason")
         for entry in _coverage.get("uncovered") or []
         if isinstance(entry, dict)}
+    # Native claim rows join the population census beside
+    # the GOAT categories, 2 Jan 2027, so a final carried
+    # exactly by a native slip reads covered here exactly
+    # as the verifier and fresh census read it. Named
+    # exception and lawful empty native rows join with
+    # their reason, never as silent population.
+    _census_categories = dict(
+        (result["repository_slips"] or {}).get("categories")
+        or {})
+    for _entry in (result["repository_slips"] or {}).get(
+            "native_categories") or []:
+        if isinstance(_entry, dict) and _entry.get("key"):
+            _census_categories[str(_entry["key"])] = {
+                "legs": _entry.get("legs") or []
+                if _entry.get("state") in ("bookable", "alias")
+                and not _entry.get("named_exception") else [],
+                "empty_reason": _entry.get("reason")
+                or _entry.get("empty_reason")}
     result["reconciliation"]["category_population"] = \
         category_population_census(
-            (result["repository_slips"] or {}).get("categories"),
+            _census_categories,
             [row.get("eventId") for row in applied
              if row.get("verdict") == "SELECTION"
              and row.get("arbiter_final") is True],
@@ -4340,6 +4358,51 @@ def stamp_board_provenance(rows, now=None, early=False):
 
 
 
+def _native_projection(result, applied, events, now):
+    """Oracle native 25 projected entries for this board.
+
+    Inputs: producer result, applied verdict rows, run folder
+    events and the build time. Output: (projected entries,
+    status text). The imported Oracle native route runs
+    verbatim over the same frozen bucket the Arbiter read,
+    events plus verdicts through build_bucket, then
+    oracle_native_chosen.produce and build_artefact. The
+    artefact rides the result so the producer writes
+    oracle_native_categories.json for the booking caller
+    under the promoted generation. Failure claims nothing:
+    no events, or a producer fault, returns no entries and
+    a named status, so emit rows stay named exceptions and
+    exact coverage withholds honestly instead of dressing
+    a held mapped population as native.
+    """
+    if not events:
+        return [], ("native_events_absent: events not supplied "
+                    "at slip build; native rows emit as named "
+                    "exceptions")
+    try:
+        import arbiter_producers
+        import oracle_native_chosen
+        import oracle_native_slips
+        packet = arbiter_producers.build_bucket(
+            events, applied, now.isoformat())
+        population = oracle_native_chosen.produce(
+            packet["fixtures"], now.timestamp())
+        artefact = oracle_native_chosen.build_artefact(
+            population,
+            generation_id=(result or {}).get("generation_id"))
+    except Exception as exc:  # noqa: BLE001 - named, no claim
+        return [], ("native_producer_failed: %s; native rows "
+                    "emit as named exceptions and claim no "
+                    "coverage" % type(exc).__name__)
+    if isinstance(result, dict):
+        result["oracle_native_artefact"] = artefact
+    projected = oracle_native_slips.project_native_entries(
+        artefact.get("categories") or [])
+    return projected, (
+        "native_categories_built: %d native rows from the "
+        "imported Oracle chosen population" % len(projected))
+
+
 def repository_slips(result, applied, now, run_dir=None,
                      document=None, early=False, board_type=None,
                      held=False):
@@ -4406,9 +4469,20 @@ def repository_slips(result, applied, now, run_dir=None,
             finals, cfg=cfg, regen_time=now, events=events,
             enrichment=enrichment, run_dir=run_dir,
             board_type=declared_board_type)
+        # Oracle native 25 build in the producer, 2 Jan 2027,
+        # so emit rows claim, sit lawful empty or stand as
+        # named exceptions from the real native population,
+        # and exact coverage counts native claims beside the
+        # GOAT categories. Before this the native artefact
+        # was built only in the report phase, after the
+        # promotion decision, and every native row emitted
+        # native_not_wired.
+        native_entries, native_status = _native_projection(
+            result, applied, events, now)
         emit63_doc = slip_builder.emit63_board(
             slip_builder._featured12_safe(finals, now), built,
-            board_date=str(now)[:10])
+            board_date=str(now)[:10],
+            native_slips=native_entries or None)
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -4422,6 +4496,8 @@ def repository_slips(result, applied, now, run_dir=None,
             # slip as built, with lawful empty and named
             # exception rows printed, never missing.
             doc["emit63"] = emit63_doc
+            doc["native_categories"] = native_entries
+            doc["native_status"] = native_status
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",
@@ -4476,7 +4552,14 @@ def repository_slips(result, applied, now, run_dir=None,
                     "categories": categories,
                     # Same 63 rows as the canonical document, so
                     # slips_arbiter.json never shows 26 alone.
-                    "emit63": copy.deepcopy(emit63_doc)}
+                    "emit63": copy.deepcopy(emit63_doc),
+                    # Native rows beside, never inside, the
+                    # GOAT categories: native slips book
+                    # through their own caller and journal, so
+                    # counting them here for exact coverage
+                    # cannot mint a code twice.
+                    "native_categories": native_entries,
+                    "native_status": native_status}
     if held:
         # Builder entry needs no held flag: build_slips
         # writes nothing and mints nothing, so held stamps
@@ -4795,7 +4878,11 @@ def fresh_census_from_result(result, applied=None, now=None,
         synthetic = bool(
             event_id in synthetic_only
             or (covered and not exact and not valid_exception))
-        if valid_exception:
+        if valid_exception or exact:
+            # Exact coverage derived from the slips artefact
+            # itself, native claims included, is never
+            # synthetic only, whatever the adopted pool
+            # census recorded before native rows joined.
             synthetic = False
         exclusion = judgement["exclusion_reason"]
         lower_exclusion = exclusion.lower()
@@ -5292,6 +5379,19 @@ def main(argv=None):
         "verdicts": applied})
     slips_path = os.path.join(args.run_dir, names["slips_sidecar"])
     _write_json(slips_path, result.get("repository_slips") or {})
+    # Native artefact beside the sidecars, stamped with the
+    # promoted generation, 2 Jan 2027, so the booking caller
+    # books the same native population the promotion gate
+    # counted. The report phase reuses this artefact for the
+    # same generation instead of rerunning Oracle and
+    # risking a different population.
+    _native_artefact = result.get("oracle_native_artefact")
+    if isinstance(_native_artefact, dict):
+        _native_artefact = dict(_native_artefact)
+        _native_artefact["generation_id"] = generation_id
+        _write_json(os.path.join(
+            args.run_dir, "oracle_native_categories.json"),
+            _native_artefact)
     # Per-fixture judge ledger sidecar with reconciled counts and named
     # degraded causes; written before any canonical promotion so a
     # withheld or faulted pass still carries its ledger for audit.
