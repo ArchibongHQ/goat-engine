@@ -218,11 +218,20 @@ def _native_leg_refused(leg):
     if "player" in str(leg.get("market") or "").lower():
         return True
     try:
-        from oracle_native_slips import banned_direction
-        return bool(banned_direction(
-            leg.get("market") or "",
-            leg.get("outcome") or "",
-            leg.get("specifier") or ""))
+        from oracle_native_slips import (
+            _bookable_leg, banned_direction)
+        if banned_direction(
+                leg.get("market") or "",
+                leg.get("outcome") or "",
+                leg.get("specifier") or ""):
+            return True
+        # Pricing basis and simulated fixture refusal,
+        # 2 Jan 2027 review: the bookable pool gate
+        # judges story and market together.
+        probe = dict(leg)
+        if not probe.get("eventId"):
+            probe["eventId"] = probe.get("event_id")
+        return not _bookable_leg(probe)
     except Exception:
         return True
 

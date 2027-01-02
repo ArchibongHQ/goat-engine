@@ -1024,3 +1024,56 @@ class MixedRowAgreementTest(unittest.TestCase):
         rows = booking.resolve_native_booking(
             [dict(entry)], {"slips": {}})
         self.assertNotEqual(rows[0]["state"], "ready_to_book")
+
+
+class ReviewRoundEightTest(unittest.TestCase):
+    def test_counters_refuse_basis_and_simulated_legs(self):
+        cards = {"eventId": "e9", "event_id": "e9",
+                 "market": "Cards", "specifier": "total=3.5",
+                 "outcome": "Over 3.5", "odds": 1.9,
+                 "story": "CARDS"}
+        simulated = {"eventId": "e9", "event_id": "e9",
+                     "market": "GG/NG", "specifier": "",
+                     "outcome": "Yes", "odds": 1.9,
+                     "story": "BTTS",
+                     "league": "Simulated Reality League"}
+        for leg in (cards, simulated):
+            slips = {"categories": {}, "emit63": {"rows": [{
+                "section": "oracle_native",
+                "source_key": "STATS_BTTS",
+                "state": "claim", "legs": [leg]}]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], leg)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], leg)
+
+    def test_booking_eligible_false_bookable_refuses(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_BTTS", "state": "bookable",
+                 "booking_eligible": False,
+                 "legs": [native_leg(event="e9")]}
+        projected = native.project_native_entries([dict(entry)])
+        self.assertEqual(projected[0]["legs"], [])
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")
+        alias = dict(entry, state="alias",
+                     alias_of="STATS_GOALS")
+        projected = native.project_native_entries([alias])
+        self.assertEqual(len(projected[0]["legs"]), 1)
+
+    def test_projection_bounds_non_text_echo(self):
+        entry = {"category": "STATS_BTTS", "state": "bookable",
+                 "display": {"x": "y" * 1000},
+                 "reason": ["z" * 1000],
+                 "notes": {"a": 1},
+                 "legs": [native_leg(event="e9")]}
+        projected = native.project_native_entries([entry])
+        self.assertIsInstance(projected[0]["display"], str)
+        self.assertLessEqual(len(projected[0]["display"]), 512)
+        self.assertTrue(projected[0]["reason"] is None
+                        or isinstance(projected[0]["reason"],
+                                      str))
+        self.assertTrue(projected[0]["notes"] is None
+                        or isinstance(projected[0]["notes"],
+                                      str))

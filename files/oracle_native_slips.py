@@ -2030,6 +2030,12 @@ def restrictive_native_state(entry):
         return status
     if "alias" in labels:
         return "alias"
+    if entry.get("booking_eligible") is False and labels:
+        # Bookable beside booking_eligible false, 2 Jan
+        # 2027 review: restrictive stamp wins. Alias
+        # returned above, because an alias lawfully
+        # carries false.
+        return "named_exception"
     if labels:
         return "bookable"
     return None
@@ -2063,7 +2069,10 @@ def project_native_entries(entries):
     # artefact cannot force unbounded work in the emit.
     def _bounded(value, limit=512):
         if type(value) is not str:
-            return value
+            # Non text echo drops, 2 Jan 2027 review: a
+            # swapped artefact cannot push a large nested
+            # object through the projection.
+            return None
         return value[:limit]
     entries = list(entries or [])[:25] \
         if isinstance(entries, (list, tuple)) else []
@@ -2084,6 +2093,13 @@ def project_native_entries(entries):
         if not key:
             continue
         state = restrictive_native_state(entry) or ""
+        if state == "bookable" and entry.get(
+                "booking_eligible") is False:
+            # Bookable beside booking_eligible false, 2 Jan
+            # 2027 review: the restrictive stamp wins. An
+            # alias row lawfully carries false and keeps
+            # its legs.
+            state = "named_exception"
         if not entry.get("category"):
             # Key only entry, 2 Jan 2027 security review:
             # booking reads the category field, so a claim

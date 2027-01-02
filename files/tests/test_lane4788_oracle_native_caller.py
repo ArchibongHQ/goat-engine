@@ -58,7 +58,7 @@ def entry(category, legs, name=None, **extra):
            "state": "bookable",
            "legs": list(legs), "combined_odds": None,
            "empty_reason": None, "booked_surface": False,
-           "booking_eligible": False}
+           "booking_eligible": True}
     row.update(extra)
     return row
 
