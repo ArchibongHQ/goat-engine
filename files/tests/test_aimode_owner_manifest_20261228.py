@@ -79,12 +79,12 @@ class AimodeOwnerManifestTest(unittest.TestCase):
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # modules: recount 845 closure, 909 unique.
         # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
-        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 858 closure, 922 unique.
-        self.assertEqual(len(closure), 858)
+        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 859 closure, 923 unique.
+        self.assertEqual(len(closure), 859)
         self.assertIn("historical_scoring_guard.py", closure)
         self.assertIn("scored_record.py", closure)
         self.assertEqual(len(set(core) & set(closure)), 0)
-        self.assertEqual(len(set(core + closure)), 922)
+        self.assertEqual(len(set(core + closure)), 923)
 
     def test_cron_bodies_name_the_same_three_files(self):
         for body in CRON_BODIES:
