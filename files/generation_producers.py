@@ -254,15 +254,29 @@ def judged_board_fingerprint(verdicts_doc, slips_doc):
     return fingerprint.get("sha256")
 
 
-def _judged_fingerprint_from_run_dir(run_dir):
+def _judged_artefact_files(variant):
+    """Verdicts and slips filenames a variant stamp judges.
+
+    The early pass board lives in early_verdicts.json and
+    early_slips.json. Judging the main board files for an
+    early variant stamp refused every early record while the
+    main board did not exist yet, 2 Jan 2027.
+    """
+    if variant == "early":
+        return (("verdicts", "early_verdicts.json"),
+                ("slips", "early_slips.json"))
+    return (("verdicts", ARTEFACT_FILES["verdicts"]),
+            ("slips", ARTEFACT_FILES["slips"]))
+
+
+def _judged_fingerprint_from_run_dir(run_dir, variant="main"):
     try:
-        verdicts = _read_json_file(
-            os.path.join(run_dir, ARTEFACT_FILES["verdicts"]))
-        slips = _read_json_file(
-            os.path.join(run_dir, ARTEFACT_FILES["slips"]))
+        docs = [_read_json_file(os.path.join(run_dir, filename))
+                for _key, filename in _judged_artefact_files(
+                    variant)]
     except Exception:
         return None
-    return judged_board_fingerprint(verdicts, slips)
+    return judged_board_fingerprint(docs[0], docs[1])
 
 
 def record_gate_at_source(name, record, *, generation_id,
@@ -1097,20 +1111,37 @@ def record_gate_file(name, path, run_dir, *, generation_id=None,
                 and "producer_gate_stamp" in record:
             return {"status": "already_recorded", "record": name}
         judged_hashes = {}
-        for key, filename in (("verdicts", "verdicts.json"),
-                              ("slips", "slips.json")):
+        missing_judged = []
+        for key, filename in _judged_artefact_files(variant):
             artefact_path = os.path.join(run_dir, filename)
             if os.path.isfile(artefact_path):
                 with open(artefact_path, "rb") as handle:
                     judged_hashes[key] = hashlib.sha256(
                         handle.read()).hexdigest()
+            else:
+                missing_judged.append(filename)
+        if missing_judged:
+            # Staged shape, 2 Jan 2027: coverage and other gate
+            # records are produced before canonical slips exist
+            # on a withheld board, so there is no judged board
+            # to fingerprint yet. Defer by name with no ledger
+            # entry. Agreement still fails closed until the
+            # same record stamps after the board is written,
+            # and a present but malformed board still refuses
+            # in record_gate_at_source below.
+            return {"status": "deferred", "record": name,
+                    "reason": "judged board artefact(s) absent: "
+                              "%s; stamp deferred until the "
+                              "board is written, no ledger "
+                              "entry recorded"
+                              % ", ".join(missing_judged)}
         stamped = record_gate_at_source(
             name, record, generation_id=generation,
             ledger_path=ledger_path
             or os.path.join(run_dir, LEDGER_NAME),
             producer=PRODUCERS[name], variant=variant,
             judged_board_fingerprint_sha256=
-            _judged_fingerprint_from_run_dir(run_dir),
+            _judged_fingerprint_from_run_dir(run_dir, variant),
             judged_artefact_sha256=judged_hashes)
         _atomic_write_json(path, stamped)
         return {"status": "recorded", "record": name,

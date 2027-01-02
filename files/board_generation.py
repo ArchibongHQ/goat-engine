@@ -470,18 +470,35 @@ def resolve_generation(*docs, run_dir=None, early=False):
     """
     values = []
     for doc in docs:
-        conflict = find_generation_conflict(doc)
-        if conflict:
-            raise GenerationConflict(
-                "source artefact records a generation conflict: %s"
-                % conflict)
-        value = generation_id(doc)
+        value = _doc_identity(doc)
         if value:
-            if not valid_generation_id(value):
-                raise GenerationConflict(
-                    "artefact generation identity %r is not valid"
-                    % value)
             values.append(value)
+    return _resolve_identities(values, run_dir=run_dir,
+                               early=early)
+
+
+def _doc_identity(doc):
+    """Generation identity of one document, or None.
+
+    A recorded conflict anywhere inside the document and an
+    invalid identity both raise GenerationConflict, exactly as
+    resolve_generation always judged them.
+    """
+    conflict = find_generation_conflict(doc)
+    if conflict:
+        raise GenerationConflict(
+            "source artefact records a generation conflict: %s"
+            % conflict)
+    value = generation_id(doc)
+    if value and not valid_generation_id(value):
+        raise GenerationConflict(
+            "artefact generation identity %r is not valid"
+            % value)
+    return value
+
+
+def _resolve_identities(values, run_dir=None, early=False):
+    """Resolve extracted identities against the pass manifest."""
     distinct = sorted(set(values))
     if len(distinct) > 1:
         raise GenerationConflict(
@@ -657,10 +674,26 @@ def load_json_doc(path):
 
 
 def resolve_from_files(run_dir, names, early=False):
-    """Resolve identity from named run-folder artefacts."""
-    docs = [load_json_doc(os.path.join(run_dir, name))
-            for name in names]
-    return resolve_generation(*docs, run_dir=run_dir, early=early)
+    """Resolve identity from named run-folder artefacts.
+
+    One artefact at a time, 2 Jan 2027: loading every named
+    document whole at once held the 74 megabyte Arbiter
+    record beside verdicts and slips in memory and the
+    checklist was killed by the memory limit, exit 137,
+    leaving no fresh checklist fingerprint. Identity and
+    conflict extraction need one document, so each document
+    is released before the next loads and peak memory is
+    the largest single artefact, never the sum.
+    """
+    values = []
+    for name in names:
+        doc = load_json_doc(os.path.join(run_dir, name))
+        value = _doc_identity(doc)
+        del doc
+        if value:
+            values.append(value)
+    return _resolve_identities(values, run_dir=run_dir,
+                               early=early)
 
 
 BOARD_FILES = {False: ("verdicts.json", "slips.json"),

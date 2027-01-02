@@ -171,7 +171,15 @@ def main(argv=None):
             _stamp = _generation_producers.record_gate_file(
                 "coverage", args.out,
                 os.path.dirname(os.path.abspath(args.out)))
-            if _stamp.get("status") == "refused":
+            if _stamp.get("status") == "deferred":
+                # Coverage is produced before canonical slips
+                # exist on a withheld board. The stamp defers
+                # by name and records when the board is
+                # written; the manifest itself stands.
+                print("coverage_manifest: producer stamp "
+                      "deferred: %s" % _stamp.get("reason"),
+                      file=sys.stderr)
+            elif _stamp.get("status") == "refused":
                 print("coverage_manifest: producer stamp "
                       "refused: %s" % _stamp.get("reason"),
                       file=sys.stderr)

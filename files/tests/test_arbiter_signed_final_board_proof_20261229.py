@@ -667,9 +667,10 @@ class SignedFinalBoardProofTests(unittest.TestCase):
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: withheld entrypoints joined the manifest 30 Dec 2026, recount 64 core, 845 closure, 909 unique.
         # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
-        self.assertEqual(len(manifest["import_closure"]), 857)
+        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 858 closure, 922 unique.
+        self.assertEqual(len(manifest["import_closure"]), 858)
         unique = set(manifest["modules"]) | set(manifest["import_closure"])
-        self.assertEqual(len(unique), 921)
+        self.assertEqual(len(unique), 922)
         self.assertTrue(any("421 unique names" in note
                             for note in manifest["notes"]))
         with open(os.path.join(FILES, "board_acceptance_gate.py"),

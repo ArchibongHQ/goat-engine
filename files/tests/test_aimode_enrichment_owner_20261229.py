@@ -451,7 +451,12 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertTrue(restack_notes)
         self.assertIn("857 import closure", restack_notes[-1])
         self.assertIn("921 unique names", restack_notes[-1])
-        self.assertEqual(manifest["notes"][-1], restack_notes[-1])
+        # Test-change-reason: odds cache freshness note is the latest
+        # manifest note from 2 Jan 2027, after the restack recount.
+        self.assertTrue(manifest["notes"][-1].startswith(
+            "Odds cache freshness"))
+        self.assertIn("858 import closure", manifest["notes"][-1])
+        self.assertIn("922 unique names", manifest["notes"][-1])
         self.assertIn("oracle_xg_plumbing.py",
                       manifest["import_closure"])
         self.assertIn("oracle_full_plumbing.py",
@@ -461,7 +466,8 @@ class EnrichmentOwnerTest(unittest.TestCase):
         self.assertIn("scored_record.py", manifest["import_closure"])
         self.assertEqual(len(manifest["modules"]), 64)
         # Test-change-reason: emit freeze restack onto main 527bb5eb 1 Jan 2027 PR 1325, basket_contract joined main PR 1319 and frozen_booking_receipt, board_owner_freeze, board_emit63, board_emit_delivery joined this branch, recount 64 core, 857 closure, 921 unique.
-        self.assertEqual(len(manifest["import_closure"]), 857)
+        # Test-change-reason: odds_cache.py joined the manifest 2 Jan 2027 for the 4 hour cached odds body age limit, recount 64 core, 858 closure, 922 unique.
+        self.assertEqual(len(manifest["import_closure"]), 858)
 
 
 if __name__ == "__main__":

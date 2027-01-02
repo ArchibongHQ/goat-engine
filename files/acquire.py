@@ -136,9 +136,35 @@ def _evict_cached_body(out_path, source, url, why):
     note(source, f"{url[:120]} -> cached body evicted ({why})")
 
 
-def curl_get_json(url, out_path, source="bookie", max_attempts=5):
+try:
+    from odds_cache import (ODDS_CACHE_MAX_AGE_S,
+                            cached_body_age_s,
+                            cached_body_fresh)
+except ImportError:  # run folder predates odds_cache sync
+    ODDS_CACHE_MAX_AGE_S = 4 * 3600
+
+    def cached_body_age_s(path, now=None):
+        try:
+            return (time.time() if now is None else now) \
+                - os.path.getmtime(path)
+        except OSError:
+            return None
+
+    def cached_body_fresh(path, max_age_s=ODDS_CACHE_MAX_AGE_S,
+                          now=None):
+        age = cached_body_age_s(path, now=now)
+        return age is not None and age <= max_age_s
+
+
+def curl_get_json(url, out_path, source="bookie", max_attempts=5,
+                  max_age_s=None):
     """curl GET with retries + growing backoff. Returns parsed JSON or None.
-    Caches the raw response at out_path; a valid cached file is reused.
+    Caches the raw response at out_path; a valid cached file is reused
+    inside max_age_s when a limit is given. Past the limit the cached
+    body is stale: it is named and refetched live, never reused
+    (2 Jan 2027: same day bodies past the 4 hour threshold were
+    reused, the Arbiter odds preflight refused them, and
+    reacquisition cost about 90 minutes).
     bizCode-aware (Fix 1, F-198 port): a body whose bizCode is not 10000 is
     never returned as a success. 19411 (rate limit) is retried with
     escalating backoff after evicting the cached body; any other non-10000
@@ -146,7 +172,13 @@ def curl_get_json(url, out_path, source="bookie", max_attempts=5):
     failures keep the existing 5-attempt behaviour."""
     import subprocess
     _LAST_BIZCODE["value"] = None
-    if os.path.exists(out_path):
+    if os.path.exists(out_path) and max_age_s is not None \
+            and not cached_body_fresh(out_path, max_age_s):
+        age = cached_body_age_s(out_path)
+        note(source, f"{url[:120]} -> cached body stale "
+                     f"(age {int(age or 0)}s past limit "
+                     f"{max_age_s}s); refetching live")
+    elif os.path.exists(out_path):
         cached = load_raw_json(out_path)
         if cached is not None:
             # FIX-FIRST (review F14): an explicit null bizCode is the
@@ -551,11 +583,13 @@ def _stage1_odds(ev, mno, url, raw_path):
             note("bookie:event",
                  f"{ev['eventId']}: early odds cache carried rejected "
                  f"bizCode={js.get('bizCode')}; evicted, retrying live")
-            js = curl_get_json(url, raw_path, source="bookie:event")
+            js = curl_get_json(url, raw_path, source="bookie:event",
+                          max_age_s=ODDS_CACHE_MAX_AGE_S)
             st = 200 if js is not None else None
             return js, st, _odds_fetched_at(raw_path)
         return js, st, _odds_fetched_at(early_path)
-    js = curl_get_json(url, raw_path, source="bookie:event")
+    js = curl_get_json(url, raw_path, source="bookie:event",
+                          max_age_s=ODDS_CACHE_MAX_AGE_S)
     # Audit fix 7 (13 Dec 2026): the retry keyed on
     # marketCount_listing, which only exists after combine -- at
     # Stage 1 the fixtures.json record carries the count as
@@ -572,7 +606,8 @@ def _stage1_odds(ev, mno, url, raw_path):
             os.remove(raw_path)  # else retry re-reads cached empty body
         except OSError:
             pass
-        js = curl_get_json(url, raw_path, source="bookie:event")
+        js = curl_get_json(url, raw_path, source="bookie:event",
+                          max_age_s=ODDS_CACHE_MAX_AGE_S)
     if not _has_markets(js):
         # F-256: live fetch yielded no usable odds — fall back to the
         # early-pass cache when the fixture has a valid one.
