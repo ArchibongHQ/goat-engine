@@ -351,6 +351,23 @@ class TestExactLegCardBinding(unittest.TestCase):
         self.assertEqual(
             slip_builder._probability_incoherence(verdict), [])
 
+    def test_hybrid_leg_without_stamp_restamps_signed(self):
+        # Steady_5 shape: category leg built from the row,
+        # no repair stamp, confidence equals signed while
+        # c_hat describes the other basis.
+        verdict = signed_verdict()
+        leg = dict(verdict)
+        for row in (verdict, leg):
+            row["confidence"] = 65.0
+            row["c_hat"] = 90.0
+            row["confidence_calibrated"] = 90.0
+        leg.pop("exact_final_probability_restamped", None)
+        leg.pop("signed_final_odds_restamped", None)
+        built = {"steady_5": {"legs": [leg], "notes": []}}
+        slip_builder._assert_exact_signed_odds(built, [verdict])
+        self.assertEqual(leg["c_hat"], 65.0)
+        self.assertEqual(verdict["c_hat"], 65.0)
+
     def test_missing_signed_probability_faults_clean(self):
         verdict = signed_verdict()
         verdict["c_hat"] = 90.0

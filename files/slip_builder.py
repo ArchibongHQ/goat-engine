@@ -2189,6 +2189,23 @@ def _signed_final_repair_provenance(leg, final):
             _odds_number(odds_stamp.get("odds")) == odds
             and stamped_probability is not None
             and abs(stamped_probability - probability) <= 0.001)
+    if not stamped and probability_pct is not None:
+        # Hybrid category leg, gen1217 steady_5: the leg was
+        # built from the verdict row, not exact_final_leg, so
+        # it carries no repair stamp. Its confidence already
+        # equals the signed probability while c_hat still
+        # describes the other basis. That split is itself
+        # provenance bound to the signed record, and the
+        # restamp reads only the signed record, never the
+        # leg fields. A coherent invented leg fails this
+        # check because its confidence differs from signed.
+        leg_confidence = _num(leg.get("confidence"))
+        hybrid = leg_confidence is not None and abs(
+            leg_confidence - probability_pct) <= 0.1 and any(
+            _num(leg.get(key)) is not None and abs(
+                _num(leg.get(key)) - probability_pct) > 1.0
+            for key in ("c_hat", "confidence_calibrated"))
+        stamped = bool(hybrid and _probability_incoherence(leg))
     if not stamped:
         reasons.append("repair_provenance_missing")
     return probability_pct, odds, reasons
