@@ -23,6 +23,9 @@ files/*.py and fails if a literal code is missing from this set
 NO_BET_CODES = frozenset({
     # Acquisition / story selector.
     "kicked_off", "buffer", "no_markets", "srl", "data_void",
+    # Phantom placeholder identity (2 Jan 2027): never a real
+    # Sportradar fixture, refused unconditionally downstream.
+    "phantom_11111111",
     # Phase 3 edge gate: no story-aligned market with positive
     # calibrated edge.
     "no_positive_edge",
