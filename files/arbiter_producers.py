@@ -367,6 +367,37 @@ def _evidence_records(event_id, fixture_parts, supplied):
     return records
 
 
+def usable_bucket_events(events):
+    """Split events into bucket usable rows and named skips.
+
+    Inputs: raw event rows. Outputs: (usable events, skipped
+    records with event_id and reason). An event with no usable
+    raw markets, for example a kicked off data void fixture
+    the Arbiter never signed, cannot enter a bucket, and
+    build_bucket rightly refuses it by name. Callers that
+    assemble a population from a whole run folder, the Oracle
+    native projection first, must skip and name such a fixture
+    instead of letting it kill every usable fixture beside it
+    (2 Jan 2027: one data void fixture emptied all 25 native
+    rows). Malformed rows with no event identity stay in the
+    usable list so build_bucket still refuses them by name.
+    """
+    usable, skipped = [], []
+    for event in events or []:
+        if not isinstance(event, dict) or not _event_id(event):
+            usable.append(event)
+            continue
+        markets, _invalid = _normalise_markets(event)
+        if markets:
+            usable.append(event)
+        else:
+            skipped.append({
+                "event_id": _event_id(event),
+                "reason": "no usable raw markets; fixture "
+                          "skipped by name, never invented"})
+    return usable, skipped
+
+
 def build_bucket(events, verdicts, created_at, require_verdict=True):
     """Freeze one bucket from streamed events and verdict records.
 

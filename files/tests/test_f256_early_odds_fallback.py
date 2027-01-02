@@ -39,12 +39,18 @@ def _load_stage1():
     the stubbed transport/cache."""
     with open(os.path.join(STAGE, "acquire.py"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
-    state = {"notes": [], "live_body": None, "cache": {}}
+    state = {"notes": [], "live_body": None, "cache": {},
+             "max_age_s": []}
 
     def load_raw_json(path):
         return state["cache"].get(path)
 
-    def curl_get_json(url, out_path, source="bookie:event"):
+    # Test-change-reason: Stage 1 odds fetches carry the 4 hour
+    # cached body age limit from 2 Jan 2027, so the stub transport
+    # accepts and records max_age_s exactly as acquire.py passes it.
+    def curl_get_json(url, out_path, source="bookie:event",
+                      max_age_s=None):
+        state["max_age_s"].append(max_age_s)
         body = state["live_body"]
         if isinstance(body, list):  # sequence: one body per call
             return body.pop(0) if body else None
@@ -68,6 +74,7 @@ def _load_stage1():
           "EARLY_IDS": {"sr:match:early"},
           "load_raw_json": load_raw_json,
           "curl_get_json": curl_get_json,
+          "ODDS_CACHE_MAX_AGE_S": 4 * 3600,
           "note": note}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in (

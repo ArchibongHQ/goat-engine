@@ -6967,14 +6967,22 @@ def _write_oracle_native_held_artefact(verdicts_sorted,
             import time as _time
             import arbiter_producers
             import oracle_native_chosen
+            # Skip and name fixtures with no usable raw
+            # markets, 2 Jan 2027: one kicked off data void
+            # fixture otherwise kills the whole native
+            # population and every native row falls back held.
+            usable_events, skipped = \
+                arbiter_producers.usable_bucket_events(events)
             packet = arbiter_producers.build_bucket(
-                events, verdicts_sorted,
+                usable_events, verdicts_sorted,
                 generation_id or "oracle-native-artefact")
             population = oracle_native_chosen.produce(
                 packet["fixtures"],
                 _time.time() if now_ts is None else now_ts)
             artefact = oracle_native_chosen.build_artefact(
                 population, generation_id=generation_id)
+            if skipped:
+                artefact["native_skipped_fixtures"] = skipped
         except Exception as exc:  # noqa: BLE001 - named fallback
             artefact = oracle_native_slips.build_held_artefact(
                 verdicts_sorted, generation_id=generation_id)

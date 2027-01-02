@@ -507,6 +507,13 @@ def evaluate_suite_gate(run_dir, now=None,
     if result_line.startswith("FAILED"):
         reasons.append(f"the recorded result line is red: "
                        f"{result_line}")
+    if rec.get("generation_conflict"):
+        reasons.append(
+            "the suite record carries a generation conflict "
+            "(%s); booking stops until the board generation "
+            "settles and the guarded rebind adopts it, or a "
+            "fresh suite is recorded"
+            % rec.get("generation_conflict"))
     suite_dir = str(rec.get("suite_dir") or "")
     if not suite_dir:
         reasons.append(
@@ -727,9 +734,15 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
     # generation itself and later producers adopt that same
     # identity. When board artefacts already exist without a
     # generation, the recorder must never launder that unstamped
-    # board by inventing an identity beside it: it records FAIL
-    # naming the missing generation. A conflict also records
-    # FAIL rather than a false green stamp.
+    # board by inventing an identity beside it. Suite status is
+    # the truth about the suite alone (2 Jan 2027): a clean
+    # suite beside a transient mixed generation moment recorded
+    # FAIL, re-recording the same log bytes was refused, and
+    # rebind refused a non PASS record, so one transient moment
+    # poisoned the record forever. The conflict is named on the
+    # record, evaluate_suite_gate stops booking while it stands,
+    # and the guarded rebind adopts the settled board generation
+    # only when every other proof still holds.
     log_name = os.path.basename(str(log_path)).lower()
     early = log_name.startswith("early") or "_early" in log_name
     source_names = (("early_verdicts.json", "early_slips.json",
@@ -749,8 +762,6 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
                     "identity; the suite recorder will not invent "
                     "one beside an unstamped board, so the board "
                     "producers must stamp one generation first")
-                if rec["status"] == "PASS":
-                    rec["status"] = "FAIL"
             else:
                 generation_id = board_generation.begin_generation(
                     run_dir, early=early,
@@ -758,8 +769,6 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
                     reason="suite record before board producers")
     except board_generation.GenerationConflict as exc:
         rec["generation_conflict"] = str(exc)
-        if rec["status"] == "PASS":
-            rec["status"] = "FAIL"
     else:
         if generation_id:
             rec["generation_id"] = generation_id
@@ -956,6 +965,7 @@ def rebind_suite_record(run_dir, early=False, now=None):
                 "suite run is recorded")
     generation_id = rec.get("generation_id")
     board_names = board_generation.BOARD_FILES[bool(early)]
+    board_generations = []
     for name in board_names:
         try:
             doc = board_generation.load_json_doc(
@@ -969,7 +979,22 @@ def rebind_suite_record(run_dir, early=False, now=None):
                 if isinstance(raw, str) and raw.strip():
                     value = raw.strip()
                     break
-        if not generation_id or value != generation_id:
+        board_generations.append(value)
+    # Settled board adoption (2 Jan 2027): a record carrying a
+    # generation conflict from a transient mixed moment adopts
+    # the board generation only when both board files now carry
+    # one valid generation. Differing or absent board
+    # generations refuse exactly as before.
+    settled = None
+    if rec.get("generation_conflict") and len(
+            set(board_generations)) == 1 \
+            and board_generations[0] \
+            and board_generation.valid_generation_id(
+                board_generations[0]):
+        settled = board_generations[0]
+    for name, value in zip(board_names, board_generations):
+        expected = settled or generation_id
+        if not expected or value != expected:
             reasons.append(
                 "%s generation %r does not match the suite "
                 "record generation %r; the suite record must "
@@ -984,6 +1009,12 @@ def rebind_suite_record(run_dir, early=False, now=None):
             "board files are missing, empty or malformed")
     if reasons:
         return rec, reasons
+    if settled:
+        rec["generation_conflict_cleared"] = (
+            "guarded rebind adopted the settled board "
+            "generation %s after the recorded conflict: %s"
+            % (settled, rec.pop("generation_conflict")))
+        rec["generation_id"] = settled
     rec["board_content_fingerprint"] = fingerprint
     rec["rebound_at_utc"] = now.isoformat()
     tmp = path + ".tmp"

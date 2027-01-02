@@ -4383,13 +4383,24 @@ def _native_projection(result, applied, events, now):
         import arbiter_producers
         import oracle_native_chosen
         import oracle_native_slips
+        # One kicked off data void fixture with no usable raw
+        # markets killed the whole native population on 2 Jan
+        # 2027, because this projection fed every run folder
+        # event to build_bucket while the main Arbiter path
+        # filters first. Skip and name unusable fixtures, the
+        # same plumbing the main path applies, so usable
+        # fixtures still produce native rows.
+        usable_events, skipped = \
+            arbiter_producers.usable_bucket_events(events)
         packet = arbiter_producers.build_bucket(
-            events, applied, now.isoformat())
+            usable_events, applied, now.isoformat())
         population = oracle_native_chosen.produce(
             packet["fixtures"], now.timestamp())
         artefact = oracle_native_chosen.build_artefact(
             population,
             generation_id=(result or {}).get("generation_id"))
+        if skipped:
+            artefact["native_skipped_fixtures"] = skipped
     except Exception as exc:  # noqa: BLE001 - named, no claim
         return [], ("native_producer_failed: %s; native rows "
                     "emit as named exceptions and claim no "
@@ -4398,9 +4409,17 @@ def _native_projection(result, applied, events, now):
         result["oracle_native_artefact"] = artefact
     projected = oracle_native_slips.project_native_entries(
         artefact.get("categories") or [])
-    return projected, (
+    status = (
         "native_categories_built: %d native rows from the "
         "imported Oracle chosen population" % len(projected))
+    if skipped:
+        status += (
+            "; skipped %d fixture(s) with no usable raw "
+            "markets, named: %s" % (
+                len(skipped),
+                ", ".join(row["event_id"]
+                          for row in skipped[:10])))
+    return projected, status
 
 
 def repository_slips(result, applied, now, run_dir=None,

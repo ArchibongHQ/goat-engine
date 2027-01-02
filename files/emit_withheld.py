@@ -536,6 +536,32 @@ def _sanitise_summary(summary):
             for k, v in summary.items()}
 
 
+_KNOWN_CHECKLIST_IDS = None
+
+
+def _known_checklist_ids():
+    """Exact checklist item identifiers from the classification.
+
+    Output: a frozenset of identifier strings, empty when the
+    classification beside this module is unreadable, so the
+    code-free check then fails closed with no exemption.
+    """
+    global _KNOWN_CHECKLIST_IDS
+    if _KNOWN_CHECKLIST_IDS is None:
+        try:
+            path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "checklist_classification.json")
+            with open(path, encoding="utf-8") as handle:
+                document = json.load(handle)
+            _KNOWN_CHECKLIST_IDS = frozenset(
+                str(item["id"]) for item in document.get("items")
+                or [] if isinstance(item, dict) and item.get("id"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            _KNOWN_CHECKLIST_IDS = frozenset()
+    return _KNOWN_CHECKLIST_IDS
+
+
 def _assert_dynamic_code_free(failing, summary, *texts):
     """Refuse the page when a dynamic field carries a code shape.
 
@@ -569,8 +595,18 @@ def _assert_dynamic_code_free(failing, summary, *texts):
     # Evidence prose is stripped for the page instead of refused,
     # because plain six letter words are ordinary evidence. The
     # identifier fields below refuse, so a code there escalates.
+    # Exact known checklist identifiers are exempt, 2 Jan 2027:
+    # book-buffer and book-verify are producer written checklist
+    # ids whose plain six letter segments refused the page, so
+    # no withheld page was sent at all. The exemption binds the
+    # exact identifier from checklist_classification.json, never
+    # a word, so an unknown identifier carrying a code shape
+    # still refuses. An unreadable classification exempts
+    # nothing and the check fails closed as before.
+    known_ids = _known_checklist_ids()
     for item in failing or []:
-        if isinstance(item, dict):
+        if isinstance(item, dict) \
+                and item.get("id") not in known_ids:
             scan(item.get("id"))
     scan(summary)
     for text in texts:

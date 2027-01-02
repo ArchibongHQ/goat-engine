@@ -9952,7 +9952,10 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
     elsewhere. Sole exact coverage is never
     swapped out, and passes repeat until no final moves, so a
     synthetic leg swapped out for one final never strands its
-    own final. No slip is padded, no category definition is
+    own final. A sole exact leg in a full category can also
+    chain displace by swapping into a full destination,
+    freeing its slot for a final whose only lawful home is
+    that category. No slip is padded, no category definition is
     forced, and a signed final is never watchlisted, split,
     renamed, or erased. Baish at odds 1.09 refuses Lottery on
     its band and searches lawful non-Lottery homes. Audit
@@ -10274,6 +10277,138 @@ def _complete_exact_final_coverage(built, verdicts, cfg,
                                   verdict, leg, refusals)
                             placed = True
                             break
+            # Phase 5: chain displacement. A sole exact leg in
+            # the full target category moves to a destination
+            # by swapping out a leg that is not sole exact
+            # coverage there, freeing the target slot for this
+            # final (2 Jan 2027: the Lottery stood full of
+            # clean sole exact legs, every clean destination
+            # stood full or ceiling bound for an addition, and
+            # below clean floor finals, Lottery only, stood
+            # uncovered although a destination swap was lawful).
+            # Phase 4 only adds into headroom. Here both swaps
+            # pass every refusal check, the displaced final
+            # places first, and no signed final is erased: the
+            # destination leg swapped out is unsigned, synthetic
+            # with its final covered elsewhere or retrying in
+            # the next pass, or exact covered elsewhere.
+            if not placed:
+                _fixture, exact_now, exact_cats = \
+                    _exact_coverage_state(built, finals)
+                by_id = {str(v.get("eventId") or ""): v
+                         for v in finals}
+                for name in order:
+                    if placed:
+                        break
+                    legs = list(
+                        (built[name] or {}).get("legs") or [])
+                    if any(str(leg.get("eventId") or "")
+                           == event_id for leg in legs):
+                        continue
+                    exact_leg = _exact_final_leg(verdict)
+                    rows = proposal_refusals(
+                        name, legs, legs + [exact_leg],
+                        "add_headroom", exact_leg, verdict)
+                    if set(rows) - {
+                            "leg_cap",
+                            "combined_odds_shape:ceiling",
+                            "combined_odds_shape:combined_cap"}:
+                        continue
+                    for index, leg in enumerate(legs):
+                        if placed:
+                            break
+                        leg_event = str(
+                            leg.get("eventId") or "")
+                        own = by_id.get(leg_event)
+                        if own is None or not _is_exact_signed_leg(
+                                leg, own):
+                            continue
+                        if any(cat != name for cat in
+                               exact_cats.get(leg_event) or []):
+                            continue
+                        proposed = legs[:index] + [exact_leg] \
+                            + legs[index + 1:]
+                        if proposal_refusals(
+                                name, legs, proposed,
+                                "chain_displace_swap",
+                                exact_leg, verdict):
+                            continue
+                        for dest in order:
+                            if placed or dest == name:
+                                continue
+                            dlegs = list(
+                                (built[dest] or {}).get("legs")
+                                or [])
+                            if any(str(d.get("eventId") or "")
+                                   == leg_event
+                                   for d in dlegs):
+                                continue
+                            d_exact = _exact_final_leg(own)
+                            # A leg level refusal ends this
+                            # destination before any candidate
+                            # scan. Shape refusals do not: a
+                            # swap can cure cap and ceiling
+                            # where an addition could not.
+                            if (leg_event, dest) not in \
+                                    leg_refusal_cache:
+                                proposal_refusals(
+                                    dest, dlegs,
+                                    dlegs + [d_exact],
+                                    "add_headroom", d_exact, own)
+                            if leg_refusal_cache.get(
+                                    (leg_event, dest)):
+                                continue
+                            candidates = []
+                            for d_index, d_leg in enumerate(
+                                    dlegs):
+                                d_event = str(
+                                    d_leg.get("eventId") or "")
+                                if d_event in (event_id,
+                                               leg_event):
+                                    continue
+                                d_own = by_id.get(d_event)
+                                if d_own is None:
+                                    swap_class = 0
+                                elif _is_exact_signed_leg(
+                                        d_leg, d_own):
+                                    if not any(
+                                            cat != dest
+                                            for cat in
+                                            exact_cats.get(
+                                                d_event) or []):
+                                        continue
+                                    swap_class = 3
+                                elif d_event in exact_now:
+                                    swap_class = 1
+                                else:
+                                    swap_class = 2
+                                candidates.append(
+                                    (swap_class, d_index, d_leg))
+                            candidates.sort(
+                                key=lambda item: item[0])
+                            candidates.sort(
+                                key=lambda item: cplus_rank_key(
+                                    item[2], dest),
+                                reverse=True)
+                            for d_index, d_leg in [
+                                    (i, leg_) for _c, i, leg_
+                                    in candidates]:
+                                d_proposed = (
+                                    dlegs[:d_index] + [d_exact]
+                                    + dlegs[d_index + 1:])
+                                if proposal_refusals(
+                                        dest, dlegs, d_proposed,
+                                        "chain_displace_swap",
+                                        d_exact, own):
+                                    continue
+                                place(dest, d_proposed,
+                                      "chain_displace_swap",
+                                      own, d_leg, refusals)
+                                place(name, proposed,
+                                      "chain_displace_swap",
+                                      verdict, leg, refusals)
+                                placed = True
+                                break
             if not placed:
                 for name in order:
                     if not refusals[name]:

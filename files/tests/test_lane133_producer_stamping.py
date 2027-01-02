@@ -420,10 +420,14 @@ class ProducerStampingTests(unittest.TestCase):
     def test_absent_slips_release_gate_stamp_refuses_then_records_after_write(self):
         # Staged lawful render shape: verdicts.json is present but
         # slips.json has not been written yet when the release gate
-        # record is stamped. The absent slips file must refuse by
-        # name with no ledger entry, and the same stamp must record
-        # the real board fingerprint once slips.json is written in
-        # the same run.
+        # record is stamped. The absent slips file must defer by
+        # name with no ledger entry (2 Jan 2027: coverage and
+        # other gate records are produced before canonical slips
+        # exist on a withheld board, and calling that staged
+        # shape a refusal failed the manifest), and the same
+        # stamp must record the real board fingerprint once
+        # slips.json is written in the same run. A present but
+        # empty slips file still refuses below.
         leg = {
             "eventId": "sr:match:1", "home": "Home FC",
             "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
@@ -451,9 +455,8 @@ class ProducerStampingTests(unittest.TestCase):
             refused = producers.record_gate_file(
                 "release", record_path, run_dir,
                 generation_id=GENERATION)
-            self.assertEqual(refused["status"], "refused")
-            self.assertIn("judged board fingerprint",
-                          refused["reason"])
+            self.assertEqual(refused["status"], "deferred")
+            self.assertIn("slips.json", refused["reason"])
             self.assertEqual(
                 producers.load_ledger(os.path.join(
                     run_dir, producers.LEDGER_NAME)), [])
