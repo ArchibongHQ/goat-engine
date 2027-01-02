@@ -332,7 +332,8 @@ def native_leg(event=EVENT, market="GG/NG", outcome="Yes",
     return {"eventId": event, "home": "Home FC",
             "away": "Away FC", "league": "League",
             "ko": "2027-01-02T18:00:00+01:00", "odds": odds,
-            "p_stats": 0.62, "story": "BTTS",
+            "p_stats": 0.62, "p_stats_win": 0.62,
+            "story": "BTTS",
             "chance_provenance":
                 native.NATIVE_CHANCE_PROVENANCE,
             "book_as": {"market_name": market,
@@ -440,6 +441,47 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
         self.assertEqual(
             [leg["eventId"] for leg in btts["legs"]], ["e1"])
         self.assertEqual(btts["excluded_unlawful_legs"], 1)
+
+    def test_all_unlawful_row_ships_empty_and_claims_nothing(self):
+        # Fresh and security review, 2 Jan 2027: the filter
+        # only removed legs when a lawful leg remained, so a
+        # row whose legs all failed the recheck kept them and
+        # claimed exact coverage. Every unlawful leg leaves,
+        # and an emptied row ships lawful empty, named.
+        leg = native_leg(event="e9")
+        leg.update({
+            "fixture": "Home FC v Away FC", "story": "BTTS",
+            "p_stats_win": 0.62, "p_stats_push": 0.0,
+            "data_tier": 0, "story_strength": 0.62,
+            "played_min": 10, "senior": False,
+            "thin": False, "mid": "58",
+            "key": "GG/NG||Yes",
+            # Duplicate market field disagrees with book_as,
+            # so the identity recheck refuses this leg.
+            "market": "Cards"})
+        entries = native.build_native_categories(
+            [], legs_all=[], nonsenior_chosen=[leg],
+            population_provenance=
+            native.NATIVE_CHANCE_PROVENANCE)
+        by_kind = {e["category"]: e for e in entries}
+        nonsenior = by_kind["NONSENIOR"]
+        self.assertEqual(nonsenior["legs"], [], nonsenior)
+        self.assertEqual(
+            nonsenior.get("primary_state"), "lawful_empty",
+            nonsenior)
+        self.assertEqual(
+            nonsenior["excluded_unlawful_legs"], 1)
+        self.assertIn("excluded", nonsenior["empty_reason"])
+        # No native row anywhere keeps the unlawful leg, so
+        # neither the verifier nor the census can count it.
+        for entry in entries:
+            for shipped in entry["legs"]:
+                self.assertNotEqual(
+                    shipped.get("eventId"), "e9", entry)
+        projected = native.project_native_entries(entries)
+        for row in projected:
+            self.assertNotEqual(
+                row.get("state"), "bookable", row)
 
 
 class NativeProducerWiringTest(unittest.TestCase):

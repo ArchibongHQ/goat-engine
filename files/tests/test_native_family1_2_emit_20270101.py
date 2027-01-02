@@ -251,8 +251,17 @@ class ReviewRepairTwoTest(unittest.TestCase):
         no_book["book_as"] = {}
         no_book["key"] = None
         entries = by_kind(build([no_book]))
+        # 2 Jan 2027 review fix: unlawful legs leave the
+        # row whether or not a lawful leg remains, so the
+        # emptied row ships lawful empty with the exclusion
+        # named. It claims and books nothing, exactly as a
+        # named exception did, and no unlawful leg remains
+        # for the verifier or census to count.
         self.assertEqual(entries["STATS_BEST"]["state"],
-                         "named_exception")
+                         "lawful_empty")
+        self.assertEqual(entries["STATS_BEST"]["legs"], [])
+        self.assertIn("excluded",
+                      entries["STATS_BEST"]["empty_reason"])
         # Key is free text, not identity: it neither books
         # nor refuses the lawful book_as identity.
         banned_key = leg("e1", "GOALS", 1.80)

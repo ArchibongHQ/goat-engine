@@ -1574,7 +1574,12 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         excluded = [leg for leg in entry["legs"]
                     if not _family_leg_lawful(leg)]
         entry["excluded_unlawful_legs"] = len(excluded)
-        if excluded and lawful:
+        # Fresh and security review, 2 Jan 2027: exclusion
+        # runs whether or not a lawful leg remains. The
+        # earlier guard kept every leg of an all unlawful
+        # row, and that row then claimed exact coverage
+        # from legs the recheck had refused.
+        if excluded:
             entry["excluded_unlawful_identities"] = [
                 {"eventId": str(leg.get("eventId")),
                  "market": (leg.get("book_as") or {}).get(
@@ -1931,8 +1936,20 @@ def project_native_entries(entries):
         state = str(entry.get("state")
                     or entry.get("primary_state") or "")
         legs = []
+        excluded_unlawful = 0
         for leg in entry.get("legs") or []:
             if not isinstance(leg, dict):
+                continue
+            # Defence in depth, 2 Jan 2027 review: a claim
+            # or alias row never projects a leg the identity,
+            # chance or banned direction recheck refuses,
+            # even if the artefact arrived carrying one.
+            # The duplicate identity fields are judged on
+            # the original leg, before projection overwrites
+            # them from book_as.
+            if state in ("bookable", "alias") \
+                    and not _family_leg_lawful(leg):
+                excluded_unlawful += 1
                 continue
             book = leg.get("book_as") \
                 if isinstance(leg.get("book_as"), dict) else {}
@@ -1966,6 +1983,9 @@ def project_native_entries(entries):
                     "selection_desc": outcome},
             }
             legs.append(projected_leg)
+        if excluded_unlawful and not legs \
+                and state in ("bookable", "alias"):
+            state = "lawful_empty"
         out = {
             "key": str(key), "category": str(key),
             "source_key": str(key),
@@ -1980,6 +2000,16 @@ def project_native_entries(entries):
             "booking_eligible":
                 entry.get("booking_eligible") is True,
         }
+        if excluded_unlawful:
+            out["excluded_unlawful_legs"] = excluded_unlawful
+            if not legs:
+                out["reason"] = (
+                    "%s: %d leg(s) excluded by the identity, "
+                    "chance or banned direction recheck; no "
+                    "lawful leg remains, row ships lawful "
+                    "empty, never padded"
+                    % (key, excluded_unlawful))
+                out["empty_reason"] = out["reason"]
         if state == "named_exception" \
                 or entry.get("named_exception"):
             out["named_exception"] = True
