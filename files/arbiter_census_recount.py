@@ -208,7 +208,6 @@ def _slip_legs(slips):
     if isinstance(slips, dict):
         emit = slips.get("emit63")
         rows = emit.get("rows") if isinstance(emit, dict) else None
-        native_yielded = False
         for row in rows or []:
             if not isinstance(row, dict) \
                     or row.get("section") != "oracle_native" \
@@ -216,14 +215,30 @@ def _slip_legs(slips):
                 continue
             for leg in row.get("legs") or []:
                 if isinstance(leg, dict):
-                    native_yielded = True
                     yield str(row.get("source_key") or ""), leg
-        if not native_yielded:
+        if rows is None:
+            # Security review, 2 Jan 2027: the fallback
+            # serves only artefacts with no emit document
+            # at all. An emit that judged the native rows
+            # to claim nothing is final, never resurrected
+            # from native_categories.
             for entry in slips.get("native_categories") or []:
                 if not isinstance(entry, dict) \
                         or entry.get("state") not in (
                             "bookable", "alias") \
-                        or entry.get("named_exception"):
+                        or entry.get("named_exception") \
+                        or entry.get("census_only") \
+                        or entry.get("print_only") \
+                        or ("primary_state" in entry
+                            and entry.get("primary_state")
+                            not in ("bookable", "alias",
+                                    "claim")) \
+                        or str(entry.get("status")
+                               or "").lower() in (
+                                   "named_exception",
+                                   "print_only",
+                                   "census_only", "exception",
+                                   "held", "mapped"):
                     continue
                 key = str(entry.get("key")
                           or entry.get("category") or "")

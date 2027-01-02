@@ -543,6 +543,73 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "ready_to_book",
                          rows)
 
+    def test_conflicting_labels_most_restrictive_wins(self):
+        # Security review, 2 Jan 2027: state bookable beside
+        # primary_state lawful_empty or named_exception, or
+        # beside census_only, print_only or a held status,
+        # still claimed because the projection kept only
+        # the most permissive label and dropped the flags.
+        import oracle_native_booking as booking
+        conflicts = [
+            {"primary_state": "lawful_empty"},
+            {"primary_state": "named_exception"},
+            {"census_only": True},
+            {"print_only": True},
+            {"named_exception": True},
+            {"status": "held"},
+            {"status": "named_exception"},
+        ]
+        for extra in conflicts:
+            entry = {"category": "STATS_BTTS",
+                     "state": "bookable",
+                     "legs": [native_leg(event="e9")]}
+            entry.update(extra)
+            projected = native.project_native_entries([entry])
+            self.assertEqual(projected[0]["legs"], [],
+                             (extra, projected))
+            board = board_emit63.emit_board(
+                native_slips=projected)
+            row = [r for r in board["rows"]
+                   if r["source_key"] == "STATS_BTTS"][0]
+            self.assertNotEqual(row["state"], "claim",
+                                (extra, row))
+            rows = booking.resolve_native_booking(
+                [dict(entry)], {"slips": {}})
+            self.assertNotEqual(rows[0]["state"],
+                                "ready_to_book",
+                                (extra, rows))
+
+    def test_counter_fallback_never_resurrects_refused_claim(self):
+        # Security review, 2 Jan 2027: the verifier and
+        # census fell back to native_categories whenever
+        # the emit yielded no native claim, resurrecting a
+        # claim the emit had already refused.
+        leg = {"eventId": "e9", "event_id": "e9",
+               "market": "GG/NG", "specifier": "",
+               "outcome": "Yes", "odds": 1.9}
+        board = board_emit63.emit_board(native_slips=[{
+            "key": "STATS_BTTS", "category": "STATS_BTTS",
+            "source_key": "STATS_BTTS",
+            "state": "lawful_empty", "legs": [],
+            "empty_reason": "refused by emit"}])
+        slips = {"emit63": board, "categories": {},
+                 "native_categories": [{
+                     "key": "STATS_BTTS",
+                     "category": "STATS_BTTS",
+                     "state": "bookable", "legs": [leg]}]}
+        self.assertEqual(
+            verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+        # With no emit document at all, the projected
+        # native categories still claim, as before.
+        no_emit = {"categories": {},
+                   "native_categories":
+                       slips["native_categories"]}
+        self.assertEqual(
+            len(verifier._native_claim_legs(no_emit)), 1)
+        self.assertEqual(
+            len(list(acr._slip_legs(no_emit))), 1)
+
 
 class NativeProducerWiringTest(unittest.TestCase):
     def test_native_failure_names_reason_and_claims_nothing(self):

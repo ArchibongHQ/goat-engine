@@ -1906,6 +1906,54 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
     }
 
 
+def restrictive_native_state(entry):
+    """Most restrictive state label on a native entry.
+
+    Security review, 2 Jan 2027: state bookable beside
+    primary_state lawful_empty or named_exception, or
+    beside census_only, print_only or a held status,
+    still claimed because only the most permissive label
+    was read and the flags were dropped. Every label and
+    flag is judged together here: any non claim label or
+    exception flag wins over bookable, and alias wins
+    over bookable because an alias mints nothing of its
+    own. Returns None when the entry carries no label or
+    flag at all.
+    """
+    labels = []
+    for field in ("state", "primary_state"):
+        if field in entry:
+            value = entry.get(field)
+            labels.append(
+                value if isinstance(value, str) else "")
+    exception_flag = bool(
+        entry.get("named_exception")
+        or entry.get("census_only")
+        or entry.get("print_only"))
+    status = entry.get("status")
+    status = status.lower() if isinstance(status, str) else ""
+    if status in ("named_exception", "print_only",
+                  "census_only", "exception"):
+        exception_flag = True
+    if not labels and not exception_flag \
+            and status not in ("held", "mapped"):
+        return None
+    if exception_flag or "named_exception" in labels:
+        return "named_exception"
+    if "lawful_empty" in labels:
+        return "lawful_empty"
+    for label in labels:
+        if label not in ("bookable", "alias", "claim"):
+            return label
+    if status in ("held", "mapped"):
+        return status
+    if "alias" in labels:
+        return "alias"
+    if labels:
+        return "bookable"
+    return None
+
+
 def project_native_entries(entries):
     """Project native artefact entries for emit and coverage.
 
@@ -1936,8 +1984,7 @@ def project_native_entries(entries):
             or entry.get("source_key")
         if not key:
             continue
-        state = str(entry.get("state")
-                    or entry.get("primary_state") or "")
+        state = restrictive_native_state(entry) or ""
         legs = []
         excluded_unlawful = 0
         dropped_nonclaim = 0

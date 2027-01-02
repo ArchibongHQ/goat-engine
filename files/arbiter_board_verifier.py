@@ -338,12 +338,27 @@ def _native_claim_legs(slips):
         for leg in row.get("legs") or []:
             if isinstance(leg, dict):
                 out.append((str(row.get("source_key") or ""), leg))
-    if out:
+    if rows is not None:
+        # Security review, 2 Jan 2027: an emit document
+        # that judged the native rows to claim nothing is
+        # final. Falling back to native_categories here
+        # resurrected claims the emit had refused. The
+        # fallback serves only artefacts with no emit
+        # document at all.
         return out
     for entry in slips.get("native_categories") or []:
         if not isinstance(entry, dict) \
                 or entry.get("state") not in ("bookable", "alias") \
-                or entry.get("named_exception"):
+                or entry.get("named_exception") \
+                or entry.get("census_only") \
+                or entry.get("print_only") \
+                or ("primary_state" in entry and entry.get(
+                    "primary_state") not in (
+                        "bookable", "alias", "claim")) \
+                or str(entry.get("status") or "").lower() in (
+                    "named_exception", "print_only",
+                    "census_only", "exception", "held",
+                    "mapped"):
             continue
         key = str(entry.get("key") or entry.get("category")
                   or "")

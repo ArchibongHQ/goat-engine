@@ -79,7 +79,7 @@ import booking_links
 from market_register import is_simulated_fixture
 from oracle_native_slips import (
     DISPLAY, _basis_ok, _identity_allowlisted, _norm, _num,
-    banned_direction)
+    banned_direction, restrictive_native_state)
 
 # Peter, 1 Jan 2027: no print-only native rows. The table stays
 # as an empty named contract so importers and census readers
@@ -335,11 +335,14 @@ def _identity(leg):
 
 
 def _native_state(entry):
-    """Stamped native state label, or None when unstamped."""
-    if "state" not in entry and "primary_state" not in entry:
-        return None
-    return str(entry.get("state")
-               or entry.get("primary_state") or "")
+    """Most restrictive stamped native label, or None.
+
+    Security review, 2 Jan 2027: conflicting labels and
+    exception flags are judged together, so state
+    bookable beside a non claim primary state, census
+    only flag or held status never mints.
+    """
+    return restrictive_native_state(entry)
 
 
 def _native_leg_refused(raw):

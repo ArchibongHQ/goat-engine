@@ -195,10 +195,41 @@ def _native_state_guard(reg, slip):
     """
     if reg["section"] != "oracle_native" or not slip:
         return slip
-    if "state" not in slip and "primary_state" not in slip:
+    # Most restrictive label wins, 2 Jan 2027 security
+    # review: state bookable beside primary_state lawful
+    # empty or named exception, or beside census_only,
+    # print_only or a held status, must not claim. This
+    # mirrors oracle_native_slips.restrictive_native_state;
+    # the emit stays a standalone module, so the small
+    # rule is stated here rather than imported.
+    labels = []
+    for field in ("state", "primary_state"):
+        if field in slip:
+            value = slip.get(field)
+            labels.append(
+                value if isinstance(value, str) else "")
+    status = slip.get("status")
+    status = status.lower() if isinstance(status, str) else ""
+    exception_flag = bool(
+        slip.get("named_exception")
+        or slip.get("census_only")
+        or slip.get("print_only")
+        or status in ("named_exception", "print_only",
+                      "census_only", "exception"))
+    if not labels and not exception_flag \
+            and status not in ("held", "mapped"):
         return slip
-    state = str(slip.get("state")
-                or slip.get("primary_state") or "")
+    if exception_flag or "named_exception" in labels:
+        state = "named_exception"
+    elif "lawful_empty" in labels:
+        state = "lawful_empty"
+    else:
+        state = next(
+            (label for label in labels
+             if label not in ("bookable", "alias", "claim")),
+            status if status in ("held", "mapped")
+            else "alias" if "alias" in labels
+            else "bookable")
     if state in ("bookable", "alias", "claim"):
         return slip
     guarded = dict(slip)
