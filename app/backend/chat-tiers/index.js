@@ -42,9 +42,9 @@ export const TIERS = Object.freeze({
     id: 'jjc',
     displayName: 'JJC',
     chat: { enabled: true, delayMs: 60 * SECOND_MS },
-    // Chat is allowed; convert and book are reserved for the tiers above.
-    // Analyse stays available in chat. Change this one line if the ladder
-    // is ever re-cut, the queue reads only this table.
+    // Chat and analyse are allowed, convert is allowed once a day, and
+    // book is reserved for the tiers above. Change this one line if the
+    // ladder is ever re-cut, the queue reads only this table.
     capabilities: { chat: true, analyse: true, convert: true, book: false }, quotas:{queriesPerDay:10,conversionsPerDay:1},
     support: { acknowledgementMs: null, responseWindowMs: null }, benefits:{graceDays:0,freezeMaxDays:0,freeMerch:false,adsRemoved:false,teamSpecial:false}, // rule-map: D35 effect=quota
   }),
