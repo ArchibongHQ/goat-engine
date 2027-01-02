@@ -588,6 +588,111 @@ def _clean_leg(leg, engine, census):
     # the basis. The value is the same recorded number.
     if "lower_bound_ev" in out:
         out["lb_ev"] = out["lower_bound_ev"]
+    # Exact-leg audit and odds age travel, 2 Jan 2027: the
+    # persisted engine leg now carries its own bound audit,
+    # and dropping it here emptied every Best 40 category as
+    # audit_missing at the slip contract. Carry only the
+    # bounded stamp fields the release gate reads, rebuilt
+    # field by field like the rest of this allowlist, so a
+    # hostile extra cannot echo into a category row. A stamp
+    # whose verdict is not a known audit verdict drops, and
+    # the contract then names audit_missing honestly.
+    age = _num(leg.get("odds_age_hours"))
+    if age is not None and 0.0 <= age <= 24.0 * 365.0:
+        out["odds_age_hours"] = age
+    holder = leg.get("goal_verifier")
+    audit = holder.get("evidence_audit") \
+        if isinstance(holder, dict) else None
+    # Malformed restrictive labels fail closed, 2 Jan
+    # 2027 security review: a stale flag in any truthy
+    # shape, a leg level restrictive verdict, or a
+    # selfcheck restrictive audit drops the stamp
+    # instead of vanishing in the allowlist rebuild.
+    _selfcheck = leg.get("engine_selfcheck")
+    _self_audit = _selfcheck.get("evidence_audit") \
+        if isinstance(_selfcheck, dict) else None
+    _restrictive_leg = (
+        str(leg.get("evidence_verdict") or "").strip().upper()
+        in ("NOT_SUPPORTED", "UNVERIFIABLE",
+            "WEAKLY_SUPPORTED")
+        or bool(leg.get("evidence_audit_stale"))
+        or (isinstance(_self_audit, dict)
+            and str(_self_audit.get("verdict") or "")
+            .strip().upper() in (
+                "NOT_SUPPORTED", "UNVERIFIABLE",
+                "WEAKLY_SUPPORTED")))
+    if isinstance(audit, dict) and audit.get("verdict") in (
+            "SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE",
+            "NOT_SUPPORTED") and not _restrictive_leg and not (
+                audit.get("stale")
+                or audit.get("evidence_stale")):
+        def _audit_text(name):
+            value = audit.get(name)
+            if type(value) is str and len(value) \
+                    <= MAX_IDENTITY_TEXT and _clean_text(value):
+                return value
+            return None
+        audited_odds = _num(audit.get("audited_odds"))
+        raw_faults = audit.get("faults")
+        faults = [f for f in raw_faults
+                  if type(f) is str and len(f) <= 128
+                  and _clean_text(f)][:20] \
+            if isinstance(raw_faults, (list, tuple)) else []
+        # Faults and an earlier downgrade verdict are
+        # restrictive fields, 2 Jan 2027 security review:
+        # they travel with the stamp and win over a
+        # supported label instead of dropping in the
+        # allowlist rebuild.
+        verdict = audit["verdict"]
+        downgrade = audit.get("verdict_before_downgrade")
+        if downgrade in ("WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                         "NOT_SUPPORTED"):
+            verdict = downgrade
+        elif "verdict_before_downgrade" in audit \
+                and downgrade not in (None, "", "SUPPORTED"):
+            # Unknown or lowercase downgrade label: fail
+            # closed by name instead of ignoring it.
+            verdict = "NOT_SUPPORTED"
+            faults = faults + ["downgrade_label_unreadable"]
+        if "faults" in audit and (
+                not isinstance(raw_faults, (list, tuple))
+                or len(faults) != len(raw_faults or [])):
+            # Malformed faults shape: fail closed.
+            verdict = "NOT_SUPPORTED"
+            faults = faults + ["faults_unreadable"]
+        if faults and verdict in ("SUPPORTED",
+                                  "WEAKLY_SUPPORTED"):
+            verdict = "NOT_SUPPORTED"
+        stamp = {
+            "verdict": verdict, "faults": faults,
+            "audited_eventId": _audit_text("audited_eventId"),
+            "audited_market": _audit_text("audited_market"),
+            "audited_specifier":
+                _audit_text("audited_specifier") or "",
+            "audited_outcome": _audit_text("audited_outcome"),
+            "audited_odds": audited_odds,
+            "method": _audit_text("method"),
+        }
+        stamp["evidence_key"] = {
+            "eventId": stamp["audited_eventId"],
+            "market": stamp["audited_market"],
+            "specifier": stamp["audited_specifier"],
+            "outcome": stamp["audited_outcome"],
+            "odds": audited_odds}
+        # Security review, 2 Jan 2027: the stamp travels
+        # only when it binds exactly to this leg event,
+        # market, specifier, outcome and odds. A blank or
+        # foreign audited event drops the stamp, and the
+        # contract then names audit_missing honestly
+        # instead of reading a borrowed stamp supported.
+        if stamp["audited_eventId"] == out["event_id"] \
+                and stamp["audited_market"] == out["market"] \
+                and stamp["audited_specifier"] \
+                == out["specifier"] \
+                and stamp["audited_outcome"] == out["outcome"] \
+                and audited_odds is not None \
+                and abs(audited_odds - out["odds"]) <= 1e-9:
+            out["goal_verifier"] = {"evidence_audit": stamp}
     return out
 
 

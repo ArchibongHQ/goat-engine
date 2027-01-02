@@ -99,6 +99,7 @@ class ProductionCallerCheckTest(unittest.TestCase):
                 {"generation_id": GEN,
                  "entries": [{"category": "STATS_GOALS",
                               "name": "Stats Goals",
+                              "state": "bookable",
                               "legs": goat_entry()["legs"]}]})
         return td.name
 

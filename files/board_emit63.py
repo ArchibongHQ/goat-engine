@@ -180,6 +180,102 @@ def _is_exception_slip(slip):
                               "census_only", "exception"))
 
 
+def _native_state_guard(reg, slip):
+    """Honour the native state label beside its legs.
+
+    Security review, 2 Jan 2027: the emit judged legs, not
+    labels, so a native slip labelled lawful empty, held,
+    mapped or blank while carrying a banned leg emitted as
+    a claim and counted exact coverage. Only a bookable or
+    alias native slip may claim. A lawful empty label emits
+    lawful empty with its legs dropped. Any other label
+    with legs is a named exception. A slip with no state
+    field at all keeps the older legs-only behaviour, so
+    callers that never stamped a state are unchanged.
+    """
+    if reg["section"] != "oracle_native" or not slip:
+        return slip
+    # Most restrictive label wins, 2 Jan 2027 security
+    # review: state bookable beside primary_state lawful
+    # empty or named exception, or beside census_only,
+    # print_only or a held status, must not claim. This
+    # mirrors oracle_native_slips.restrictive_native_state;
+    # the emit stays a standalone module, so the small
+    # rule is stated here rather than imported.
+    labels = []
+    for field in ("state", "primary_state"):
+        if field in slip:
+            value = slip.get(field)
+            labels.append(
+                value if isinstance(value, str) else "")
+    status = slip.get("status")
+    status = status.strip().lower() \
+        if isinstance(status, str) else ""
+    exception_flag = bool(
+        slip.get("named_exception")
+        or slip.get("census_only")
+        or slip.get("print_only")
+        or status in ("named_exception", "print_only",
+                      "census_only", "exception")
+        or ("chance_provenance" in slip and slip.get(
+            "chance_provenance") != (
+                "native stats story chance from imported "
+                "hfpts_stats_story.analyse_fixture via "
+                "oracle_adapter; not mapped Arbiter "
+                "confidence"))
+        or ((slip.get("booking_eligible") is False
+             or (type(slip.get("booking_eligible"))
+                 in (int, float)
+                 and slip.get("booking_eligible") == 0)
+             or (type(slip.get("booking_eligible")) is str
+                 and slip.get("booking_eligible")
+                 .strip().lower() in ("false", "no", "0")))
+            and any(label in ("bookable", "claim")
+                    for label in labels)
+            and "alias" not in labels))
+    if not labels and not exception_flag \
+            and status not in ("held", "mapped"):
+        # A genuine native entry always carries a state,
+        # 2 Jan 2027 security review: an unlabelled native
+        # slip fails closed as a named exception instead
+        # of claiming on legs alone.
+        guarded = dict(slip)
+        guarded["legs"] = []
+        guarded["named_exception"] = True
+        if not guarded.get("reason") \
+                and not guarded.get("empty_reason"):
+            guarded["reason"] = (
+                "native_state_missing: native entry carries "
+                "no state label, row held as named "
+                "exception")
+        return guarded
+    if exception_flag or "named_exception" in labels:
+        state = "named_exception"
+    elif "lawful_empty" in labels \
+            or status == "lawful_empty":
+        state = "lawful_empty"
+    else:
+        state = next(
+            (label for label in labels
+             if label not in ("bookable", "alias", "claim")),
+            status if status in ("held", "mapped")
+            else "alias" if "alias" in labels
+            else "bookable")
+    if state in ("bookable", "alias", "claim"):
+        return slip
+    guarded = dict(slip)
+    guarded["legs"] = []
+    if state != "lawful_empty":
+        guarded["named_exception"] = True
+        if not guarded.get("reason") \
+                and not guarded.get("empty_reason"):
+            guarded["reason"] = (
+                "native_state_not_claimable: state %r may "
+                "not claim legs, row held as named "
+                "exception" % (state or "blank"))
+    return guarded
+
+
 def _subentries(reg, slip, booking, claims):
     raw = (slip or {}).get("singles") or (slip or {}).get(
         "subentries") or []
@@ -284,7 +380,8 @@ def emit_board(featured_slips=None, native_slips=None,
                "best_40": adopted}
     rows, claims = [], {}
     for reg in REGISTRY:
-        slip = sources[reg["section"]].get(reg["source_key"])
+        slip = _native_state_guard(
+            reg, sources[reg["section"]].get(reg["source_key"]))
         row = dict(reg)
         row.update({"state": None, "alias_of": None, "code": None,
                     "link": None, "booking_outcome": None,

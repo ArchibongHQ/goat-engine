@@ -2421,9 +2421,27 @@ def build(run_dir, now=None, future_only=True, checker=None,
         str(entry.get("eventId")): entry.get("reason")
         for entry in _coverage.get("uncovered") or []
         if isinstance(entry, dict)}
+    # Native claim rows join the population census beside
+    # the GOAT categories, 2 Jan 2027, so a final carried
+    # exactly by a native slip reads covered here exactly
+    # as the verifier and fresh census read it. Named
+    # exception and lawful empty native rows join with
+    # their reason, never as silent population.
+    _census_categories = dict(
+        (result["repository_slips"] or {}).get("categories")
+        or {})
+    for _entry in (result["repository_slips"] or {}).get(
+            "native_categories") or []:
+        if isinstance(_entry, dict) and _entry.get("key"):
+            _census_categories[str(_entry["key"])] = {
+                "legs": _entry.get("legs") or []
+                if _entry.get("state") in ("bookable", "alias")
+                and not _entry.get("named_exception") else [],
+                "empty_reason": _entry.get("reason")
+                or _entry.get("empty_reason")}
     result["reconciliation"]["category_population"] = \
         category_population_census(
-            (result["repository_slips"] or {}).get("categories"),
+            _census_categories,
             [row.get("eventId") for row in applied
              if row.get("verdict") == "SELECTION"
              and row.get("arbiter_final") is True],
@@ -4340,6 +4358,51 @@ def stamp_board_provenance(rows, now=None, early=False):
 
 
 
+def _native_projection(result, applied, events, now):
+    """Oracle native 25 projected entries for this board.
+
+    Inputs: producer result, applied verdict rows, run folder
+    events and the build time. Output: (projected entries,
+    status text). The imported Oracle native route runs
+    verbatim over the same frozen bucket the Arbiter read,
+    events plus verdicts through build_bucket, then
+    oracle_native_chosen.produce and build_artefact. The
+    artefact rides the result so the producer writes
+    oracle_native_categories.json for the booking caller
+    under the promoted generation. Failure claims nothing:
+    no events, or a producer fault, returns no entries and
+    a named status, so emit rows stay named exceptions and
+    exact coverage withholds honestly instead of dressing
+    a held mapped population as native.
+    """
+    if not events:
+        return [], ("native_events_absent: events not supplied "
+                    "at slip build; native rows emit as named "
+                    "exceptions")
+    try:
+        import arbiter_producers
+        import oracle_native_chosen
+        import oracle_native_slips
+        packet = arbiter_producers.build_bucket(
+            events, applied, now.isoformat())
+        population = oracle_native_chosen.produce(
+            packet["fixtures"], now.timestamp())
+        artefact = oracle_native_chosen.build_artefact(
+            population,
+            generation_id=(result or {}).get("generation_id"))
+    except Exception as exc:  # noqa: BLE001 - named, no claim
+        return [], ("native_producer_failed: %s; native rows "
+                    "emit as named exceptions and claim no "
+                    "coverage" % type(exc).__name__)
+    if isinstance(result, dict):
+        result["oracle_native_artefact"] = artefact
+    projected = oracle_native_slips.project_native_entries(
+        artefact.get("categories") or [])
+    return projected, (
+        "native_categories_built: %d native rows from the "
+        "imported Oracle chosen population" % len(projected))
+
+
 def repository_slips(result, applied, now, run_dir=None,
                      document=None, early=False, board_type=None,
                      held=False):
@@ -4406,9 +4469,20 @@ def repository_slips(result, applied, now, run_dir=None,
             finals, cfg=cfg, regen_time=now, events=events,
             enrichment=enrichment, run_dir=run_dir,
             board_type=declared_board_type)
+        # Oracle native 25 build in the producer, 2 Jan 2027,
+        # so emit rows claim, sit lawful empty or stand as
+        # named exceptions from the real native population,
+        # and exact coverage counts native claims beside the
+        # GOAT categories. Before this the native artefact
+        # was built only in the report phase, after the
+        # promotion decision, and every native row emitted
+        # native_not_wired.
+        native_entries, native_status = _native_projection(
+            result, applied, events, now)
         emit63_doc = slip_builder.emit63_board(
             slip_builder._featured12_safe(finals, now), built,
-            board_date=str(now)[:10])
+            board_date=str(now)[:10],
+            native_slips=native_entries or None)
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -4422,6 +4496,15 @@ def repository_slips(result, applied, now, run_dir=None,
             # slip as built, with lawful empty and named
             # exception rows printed, never missing.
             doc["emit63"] = emit63_doc
+            doc["native_categories"] = native_entries
+            doc["native_status"] = native_status
+            _artefact = (result or {}).get(
+                "oracle_native_artefact")
+            if isinstance(_artefact, dict):
+                import oracle_native_slips as _native_slips
+                doc["native_artefact_sha256"] = \
+                    _native_slips.native_artefact_hash(
+                        _artefact.get("categories"))
             document.update(doc)
     except Exception as exc:
         failed = {"source": "repository_slip_builder",
@@ -4476,7 +4559,14 @@ def repository_slips(result, applied, now, run_dir=None,
                     "categories": categories,
                     # Same 63 rows as the canonical document, so
                     # slips_arbiter.json never shows 26 alone.
-                    "emit63": copy.deepcopy(emit63_doc)}
+                    "emit63": copy.deepcopy(emit63_doc),
+                    # Native rows beside, never inside, the
+                    # GOAT categories: native slips book
+                    # through their own caller and journal, so
+                    # counting them here for exact coverage
+                    # cannot mint a code twice.
+                    "native_categories": native_entries,
+                    "native_status": native_status}
     if held:
         # Builder entry needs no held flag: build_slips
         # writes nothing and mints nothing, so held stamps
@@ -4608,6 +4698,33 @@ def _artefact_hash(value):
                          separators=(",", ":"),
                          default=str).encode("utf-8")
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def _early_carryover_row(row, fixture_ids, early_generation):
+    """True only for the one lawful early carryover row.
+
+    Inputs: applied verdict row, main fixture event ids, and
+    the early pass generation from its manifest. Output:
+    bool. The early pass fixture is appended as-is into the
+    main envelope by merge_main, carrying the early
+    generation as provenance. That row is not a main fixture
+    and its stamp proves early promotion only, the same
+    reading _source_envelope already applies. Anything else,
+    a wrong early generation, an early flagged main fixture,
+    or a stale row with no early flag, returns False and
+    still mismatches by name at the census gate.
+    """
+    if not isinstance(row, dict) \
+            or row.get("early_pass_done") is not True:
+        return False
+    if not isinstance(early_generation, str) \
+            or not early_generation.strip():
+        return False
+    if row.get("generation_id") != early_generation.strip():
+        return False
+    event_id = str(row.get("eventId")
+                   or row.get("event_id") or "").strip()
+    return bool(event_id) and event_id not in fixture_ids
 
 
 def fresh_census_from_result(result, applied=None, now=None,
@@ -4768,7 +4885,11 @@ def fresh_census_from_result(result, applied=None, now=None,
         synthetic = bool(
             event_id in synthetic_only
             or (covered and not exact and not valid_exception))
-        if valid_exception:
+        if valid_exception or exact:
+            # Exact coverage derived from the slips artefact
+            # itself, native claims included, is never
+            # synthetic only, whatever the adopted pool
+            # census recorded before native rows joined.
             synthetic = False
         exclusion = judgement["exclusion_reason"]
         lower_exclusion = exclusion.lower()
@@ -4806,8 +4927,32 @@ def fresh_census_from_result(result, applied=None, now=None,
             value = source.get("generation_id")
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
+    # One lawful early carryover row rides in the main
+    # envelope with the early generation as provenance,
+    # 2 Jan 2027. Counting it as a main generation source
+    # made the census generation None and withheld the board
+    # on generation_missing and generation_mismatch beside
+    # the real blockers. Skip only that exact row, proven
+    # against the early manifest, never a main fixture and
+    # never a stale unflagged row.
+    _fixture_ids = {
+        str(fixture.get("event_id")
+            or fixture.get("eventId") or "").strip()
+        for fixture in result.get("fixtures") or []
+        if isinstance(fixture, dict)}
+    _early_generation = None
+    if not early and result.get("run_dir"):
+        try:
+            import board_generation as _bg
+            _early_generation = _bg.current_generation(
+                result["run_dir"], early=True)
+        except Exception:  # noqa: BLE001 - no exemption then
+            _early_generation = None
     for row in applied:
         if isinstance(row, dict):
+            if _early_carryover_row(
+                    row, _fixture_ids, _early_generation):
+                continue
             value = row.get("generation_id")
             if isinstance(value, str) and value.strip():
                 generation_sources.append(value.strip())
@@ -5203,8 +5348,28 @@ def main(argv=None):
     # identity, so agreement judges the board bytes the producer
     # actually wrote instead of a fixture-only shape.
     if generation_id:
+        # The lawful early carryover row keeps its early
+        # generation as provenance, 2 Jan 2027. Restamping it
+        # with the main generation would erase where that
+        # fixture was decided and make the next census read a
+        # main row that no main fixture backs.
+        _main_fixture_ids = {
+            str(fixture.get("event_id")
+                or fixture.get("eventId") or "").strip()
+            for fixture in result.get("fixtures") or []
+            if isinstance(fixture, dict)}
+        _early_gen = None
+        if not args.early:
+            try:
+                _early_gen = board_generation.current_generation(
+                    args.run_dir, early=True)
+            except Exception:  # noqa: BLE001 - no exemption then
+                _early_gen = None
         for applied_row in applied:
-            if isinstance(applied_row, dict):
+            if isinstance(applied_row, dict) and not (
+                    _early_carryover_row(
+                        applied_row, _main_fixture_ids,
+                        _early_gen)):
                 applied_row["generation_id"] = generation_id
         # The nested Double Chance cover stamps bind the same
         # promoted generation in the same write, so no final
@@ -5268,6 +5433,28 @@ def main(argv=None):
         slips_document["generation_id"] = generation_id
         _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
+        # Native artefact beside the canonical files,
+        # stamped with the promoted generation, 2 Jan
+        # 2027, so the booking caller books the same
+        # native population the promotion gate counted.
+        # Security review, same day: this file is the
+        # canonical booking input, so it writes only on a
+        # promoted main pass. A withheld or early pass
+        # never overwrites the population a promoted
+        # board counted. The report phase reuses this
+        # artefact for the same generation instead of
+        # rerunning Oracle and risking a different
+        # population.
+        _native_artefact = result.get(
+            "oracle_native_artefact")
+        if isinstance(_native_artefact, dict) \
+                and not args.early:
+            _native_artefact = dict(_native_artefact)
+            _native_artefact["generation_id"] = generation_id
+            _write_json(os.path.join(
+                args.run_dir,
+                "oracle_native_categories.json"),
+                _native_artefact)
         promoted = True
         # Lane 112: bind the Arbiter record to the promoted
         # board content. The record was first written before the

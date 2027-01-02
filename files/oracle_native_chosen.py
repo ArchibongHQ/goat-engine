@@ -199,7 +199,14 @@ def build_artefact(population, generation_id=None):
         # 1 Jan 2027. A bookable family row stays eligible in
         # the artefact; the booking caller still owns journal
         # and exact reload proof before any code prints.
-        if entry.get("state") != "bookable":
+        if entry.get("state") == "bookable" or (
+                entry.get("primary_state") == "bookable"
+                and entry.get("legs")):
+            # Family 3 to 5 bookable rows carry primary
+            # state only; stamp them eligible like family
+            # 1 and 2 bookable rows, 2 Jan 2027 review.
+            entry["booking_eligible"] = True
+        else:
             entry["booked_surface"] = False
             entry["booking_eligible"] = False
         entry["held_status"] = (

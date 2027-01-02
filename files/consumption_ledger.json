@@ -160,7 +160,6 @@
   "sources_used",
   "squad_averages",
   "stadium_city_country",
-  "stale",
   "stale_summaries",
   "start",
   "statscoverage_missing",
@@ -281,8 +280,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 107,
-  "display_only": 181,
+  "decision": 108,
+  "display_only": 180,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -1152,7 +1151,8 @@
   "board_honesty.py",
   "board_presentation.py",
   "build_fixtures_file.py",
-  "build_report.py"
+  "build_report.py",
+  "slip_builder.py"
  ],
  "stale_summaries": [],
  "start": [],

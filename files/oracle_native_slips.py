@@ -31,6 +31,8 @@ with the Free Trial code and Lottery Stats Best 40 are built by
 slip_builder, because the native layout carries neither under
 those names. Nothing here books, sends or ships a board.
 """
+import hashlib
+import json
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -830,7 +832,8 @@ def _family_leg_lawful(leg):
     odds = _num(leg.get("odds"))
     chance = _num(leg.get("p_stats"))
     win = _num(leg.get("p_stats_win"))
-    if odds is None or odds <= 1.0 or chance is None \
+    if odds is None or odds <= 1.0 or odds > 10 ** 6 \
+            or chance is None \
             or not 0.0 < chance <= 1.0 or win is None \
             or not 0.0 < win <= 1.0:
         return False
@@ -922,6 +925,14 @@ def _stats_best_pool(senior, legs_all, populate, cfg):
             # direction judge inside the lawful recheck;
             # free text selection or key judges nothing.
             if not _family_leg_lawful(leg):
+                continue
+            # Fresh review, 2 Jan 2027: a step candidate
+            # must also pass the bookable pool gate, so a
+            # cards, fouls or offsides leg without proven
+            # pricing basis, a player shots leg or a
+            # simulated leg never steps into Stats Best and
+            # claims coverage the resolver then refuses.
+            if not _bookable_leg(leg):
                 continue
             if not _stats.ranked_ok(leg, cfg):
                 continue
@@ -1280,15 +1291,21 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             story = str(leg.get("story") or "").strip().upper()
             census_selected[story] = census_selected.get(story, 0) + 1
     senior_all = [c for c in chosen if c.get("senior")]
+    # Unlawful legs leave the pools before builders
+    # select, 2 Jan 2027 fresh review, so target rows
+    # refill from lawful legs and every stamped figure
+    # describes the legs shown.
     senior = [c for c in senior_all
-              if not c.get("thin") and _bookable_leg(c)]
+              if not c.get("thin") and _bookable_leg(c)
+              and _family_leg_lawful(c)]
     if nonsenior_chosen is None:
         nonsenior_all = [c for c in chosen if not c.get("senior")]
     else:
         nonsenior_all = [_record(c) for c in nonsenior_chosen
                          if isinstance(c, dict) and c.get("eventId")]
     nonsenior = [c for c in nonsenior_all
-                 if not c.get("thin") and _bookable_leg(c)]
+                 if not c.get("thin") and _bookable_leg(c)
+                 and _family_leg_lawful(c)]
     exclusion_records = _pool_exclusion_records(
         senior_all, cfg, band)
     exclusions = [r["line"] for r in exclusion_records]
@@ -1419,7 +1436,8 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                 and leg.get("senior") and not leg.get("thin")
                 and _num(leg.get("odds")) is not None
                 and _num(leg.get("p_stats")) is not None
-                and _bookable_leg(leg)]
+                and _bookable_leg(leg)
+                and _family_leg_lawful(leg)]
             qualified = sum(
                 1 for leg in clean
                 if _stats.is_ladder_market(leg, kind)
@@ -1434,13 +1452,14 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
                         or _stats.LADDER_MAX)))
     pool = [leg for leg in _stats.standing_pool(
         senior, cfg=cfg, band=band, live=populate)
-        if _clean_leg(leg)]
+        if _clean_leg(leg) and _family_leg_lawful(leg)]
     # Top 20 truncates the same Stats Best ranked pool with the
     # clean filter applied; never a below-floor leg.
     best_standing = _stats.standing_pool(
         best_pool, cfg=cfg, band=best_band, live=populate)
     best_standing = [leg for leg in best_standing
-                     if _clean_leg(leg)]
+                     if _clean_leg(leg)
+                     and _family_leg_lawful(leg)]
     legs, reason = _stats.build_top20(best_standing, cfg=cfg)
     top20 = _entry("STATS_TOP20", legs, reason, booked=False)
     _suppress_identical(top20, best_entry)
@@ -1557,6 +1576,94 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     entries.append(_entry("TOP39_PRICE_ONLY", legs, reason,
                           booked=False))
 
+    # Unlawful legs leave the row, named, 2 Jan 2027. One
+    # leg failing the identity, chance or banned direction
+    # recheck held the whole native row as a named exception
+    # and every lawful leg in it claimed nothing, which
+    # withheld exact coverage the row lawfully carried. The
+    # imported builders stay verbatim; plumbing excludes the
+    # unlawful leg exactly as the native producer excludes a
+    # banned chosen leg, records the count and identities on
+    # the entry, and recomputes combined odds from the legs
+    # that ship. A row left empty ships lawful empty with
+    # the exclusion named in its reason.
+    for entry in entries:
+        # The bookable pool gate joins the lawful recheck
+        # here, 2 Jan 2027, so a basis unproven, player
+        # shots or simulated leg leaves its row named
+        # instead of claiming coverage booking refuses.
+        lawful = [leg for leg in entry["legs"]
+                  if _family_leg_lawful(leg)
+                  and _bookable_leg(leg)]
+        excluded = [leg for leg in entry["legs"]
+                    if not (_family_leg_lawful(leg)
+                            and _bookable_leg(leg))]
+        entry["excluded_unlawful_legs"] = len(excluded)
+        # Fresh and security review, 2 Jan 2027: exclusion
+        # runs whether or not a lawful leg remains. The
+        # earlier guard kept every leg of an all unlawful
+        # row, and that row then claimed exact coverage
+        # from legs the recheck had refused.
+        if excluded:
+            entry["excluded_unlawful_identities"] = [
+                {"eventId": str(leg.get("eventId")),
+                 "market": (leg.get("book_as") or {}).get(
+                     "market_name"),
+                 "specifier": (leg.get("book_as") or {}).get(
+                     "specifier") or "",
+                 "outcome": (leg.get("book_as") or {}).get(
+                     "selection_desc")}
+                for leg in excluded]
+            entry["legs"] = lawful
+            combined = 1.0
+            for leg in lawful:
+                combined *= float(leg["odds"])
+            entry["combined_odds"] = round(combined, 4) \
+                if lawful else None
+            if not lawful:
+                entry["empty_reason"] = (
+                    "%s: %d leg(s) excluded by the identity, "
+                    "chance or banned direction recheck; no "
+                    "lawful leg remains, row ships lawful "
+                    "empty, never padded"
+                    % (entry["category"], len(excluded)))
+            if "leg_count" in entry:
+                _honesty(entry)
+            # Derived figures refresh after exclusion,
+            # 2 Jan 2027 fresh review, so no printed
+            # figure describes legs that no longer ship.
+            if entry.get("target_odds") is not None:
+                entry["achieved_odds"] = \
+                    entry["combined_odds"]
+                _achieved = entry["achieved_odds"]
+                _target = entry["target_odds"]
+                if _achieved is not None \
+                        and _achieved < _target:
+                    entry["name"] = (
+                        "%.2f odds achieved (target %d, "
+                        "shortfall %.2f)"
+                        % (_achieved, _target,
+                           _target - _achieved))
+                if lawful:
+                    entry["target_odds_explanation"] = (
+                        "Target %d odds is the slip name. "
+                        "Achieved odds %s are what the legs "
+                        "shown combine to. Neither number "
+                        "is a promise, not low-variance and "
+                        "not safe." % (_target, _achieved))
+            if isinstance(entry.get("census"), dict):
+                entry["census"] = dict(
+                    entry["census"], bookable=len(lawful))
+            if isinstance(entry.get("stats_best_census"),
+                          dict):
+                _census = dict(entry["stats_best_census"])
+                _census["printed_count"] = len(lawful)
+                _census["stepped"] = sum(
+                    1 for leg in lawful
+                    if leg.get("stats_best_step"))
+                _census["unstepped"] = (
+                    len(lawful) - _census["stepped"])
+                entry["stats_best_census"] = _census
     # Identical leg set under two booked names is one product,
     # TOP39_PRICE_ONLY included (Peter, 1 Jan 2027).
     exempt = set()
@@ -1857,3 +1964,421 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
         "coverage_reconciles": (
             len(identities) == len(covered_ids) + len(uncovered)),
     }
+
+
+def native_artefact_hash(categories):
+    """Content hash binding a native artefact population.
+
+    Security review, 2 Jan 2027: schema, provenance and
+    generation stamps are copyable plain text, so report
+    reuse also binds the exact categories content the
+    producer counted at promotion.
+    """
+    payload = json.dumps(
+        categories if isinstance(categories, list) else [],
+        sort_keys=True, separators=(",", ":"),
+        default=str).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def booking_eligible_refused(value):
+    """Restrictive booking eligible stamp in any false shape.
+
+    Review, 2 Jan 2027: a non boolean false shape beside
+    an explicit bookable state resolved ready to book.
+    Malformed restrictive stamps fail closed, as malformed
+    audit labels already do. True and absent never refuse.
+    """
+    if value is False:
+        return True
+    if type(value) in (int, float) and value == 0:
+        return True
+    return type(value) is str and value.strip().lower() in (
+        "false", "no", "0")
+
+
+def restrictive_native_state(entry):
+    """Most restrictive state label on a native entry.
+
+    Security review, 2 Jan 2027: state bookable beside
+    primary_state lawful_empty or named_exception, or
+    beside census_only, print_only or a held status,
+    still claimed because only the most permissive label
+    was read and the flags were dropped. Every label and
+    flag is judged together here: any non claim label or
+    exception flag wins over bookable, and alias wins
+    over bookable because an alias mints nothing of its
+    own. Returns None when the entry carries no label or
+    flag at all.
+    """
+    labels = []
+    for field in ("state", "primary_state"):
+        if field in entry:
+            value = entry.get(field)
+            labels.append(
+                value if isinstance(value, str) else "")
+    exception_flag = bool(
+        entry.get("named_exception")
+        or entry.get("census_only")
+        or entry.get("print_only"))
+    status = entry.get("status")
+    status = status.strip().lower() \
+        if isinstance(status, str) else ""
+    if status in ("named_exception", "print_only",
+                  "census_only", "exception"):
+        exception_flag = True
+    if "chance_provenance" in entry and entry.get(
+            "chance_provenance") != NATIVE_CHANCE_PROVENANCE:
+        # Entry level mapped provenance wins over a
+        # bookable label, 2 Jan 2027 security review.
+        exception_flag = True
+    if not labels and not exception_flag \
+            and status not in ("held", "mapped",
+                               "lawful_empty"):
+        return None
+    if exception_flag or "named_exception" in labels:
+        return "named_exception"
+    if "lawful_empty" in labels or status == "lawful_empty":
+        return "lawful_empty"
+    for label in labels:
+        if label not in ("bookable", "alias", "claim"):
+            return label
+    if status in ("held", "mapped"):
+        return status
+    if booking_eligible_refused(
+            entry.get("booking_eligible")) \
+            and entry.get("state") in ("bookable", "claim"):
+        # Explicit bookable state beside booking_eligible
+        # false, 2 Jan 2027 review: restrictive stamp
+        # wins before any alias label, because an alias
+        # label beside an explicit bookable state forgave
+        # the stamp in booking while every other surface
+        # refused. A pure alias entry keeps its lawful
+        # false. Family 3 to 5 rows carry primary_state
+        # bookable with no state field and
+        # booking_eligible false by producer shape, so a
+        # primary only row is never refused on this stamp.
+        return "named_exception"
+    if "alias" in labels:
+        return "alias"
+    if labels:
+        return "bookable"
+    return None
+
+
+def project_native_entries(entries):
+    """Project native artefact entries for emit and coverage.
+
+    Inputs: build_native_categories entries, or the held
+    artefact categories. Output: one projected entry per
+    native category with key, category, state, legs and
+    reason fields the 63 row emit, the board verifier and
+    the fresh census read. Booking identity is the book_as
+    market name, specifier and selection the imported
+    Oracle builders stamped, projected onto the top level
+    market, specifier and outcome every other slip leg
+    carries. Only a bookable or alias entry carries claim
+    legs out: a named exception, lawful empty, held,
+    mapped or blank entry drops any legs it arrived with,
+    an unknown label becomes a named exception, and a
+    claim row never projects a leg the recheck refuses.
+    An alias keeps its lawful legs and its alias target
+    so one shared code is claimed once. Nothing is
+    renamed, re-ranked or padded here. This is plumbing
+    around the imported Oracle builders, which stay
+    verbatim.
+    """
+    # Bounded work, 2 Jan 2027 security review: at most
+    # the 25 native entries and 50 legs per entry project,
+    # and echoed text is length bounded, so a swapped
+    # artefact cannot force unbounded work in the emit.
+    def _bounded(value, limit=512):
+        if type(value) is not str:
+            # Non text echo drops, 2 Jan 2027 review: a
+            # swapped artefact cannot push a large nested
+            # object through the projection.
+            return None
+        return value[:limit]
+    def _bounded_basis(basis):
+        if not isinstance(basis, dict):
+            return None
+        out = {}
+        for name in ("proven", "opponent_adjusted",
+                         "referee_not_used"):
+            if basis.get(name) is True:
+                out[name] = True
+        for name in ("sample_home", "sample_away"):
+            value = basis.get(name)
+            if type(value) is int and 1 <= value <= 10000:
+                out[name] = value
+        for name in ("rate_home", "rate_away"):
+            value = basis.get(name)
+            if type(value) in (int, float) \
+                    and 0.0 < float(value) <= 1000.0:
+                out[name] = float(value)
+        for name in ("story", "eventId",
+                     "provenance_home", "provenance_away",
+                     "referee_basis"):
+            value = basis.get(name)
+            if type(value) is str and len(value) <= 200 \
+                    and value.isprintable():
+                out[name] = value
+        return out or None
+    entries = list(entries or [])[:25] \
+        if isinstance(entries, (list, tuple)) else []
+    _key_counts = {}
+    for _entry in entries:
+        if isinstance(_entry, dict):
+            _k = _entry.get("category") or _entry.get("key") \
+                or _entry.get("source_key")
+            if _k:
+                _key_counts[str(_k)] = \
+                    _key_counts.get(str(_k), 0) + 1
+    projected = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("category") or entry.get("key") \
+            or entry.get("source_key")
+        if not key:
+            continue
+        state = restrictive_native_state(entry) or ""
+        if entry.get("state") in ("bookable", "claim") \
+                and booking_eligible_refused(
+            entry.get("booking_eligible")):
+            # Bookable beside booking_eligible false, 2 Jan
+            # 2027 review: the restrictive stamp wins. An
+            # alias row lawfully carries false and keeps
+            # its legs.
+            state = "named_exception"
+        if not entry.get("category"):
+            # Key only entry, 2 Jan 2027 security review:
+            # booking reads the category field, so a claim
+            # projected here would never mint.
+            state = "named_exception"
+        _raw_count = entry.get("legs")
+        if isinstance(_raw_count, (list, tuple)) \
+                and len(_raw_count) > 50:
+            # Over the 50 leg cap the booking resolver
+            # holds the whole row; projecting the first
+            # 50 as a claim disagreed with booking.
+            state = "named_exception"
+        if _key_counts.get(str(key), 0) > 1:
+            # Duplicate native category is corruption,
+            # 2 Jan 2027 security review: every duplicate
+            # refuses by name, as the booking resolver
+            # already refuses it, so no later duplicate
+            # resurrects a refused row.
+            state = "named_exception"
+        legs = []
+        excluded_unlawful = 0
+        dropped_nonclaim = 0
+        raw_legs = entry.get("legs")
+        for leg in list(raw_legs)[:50] \
+                if isinstance(raw_legs, (list, tuple)) else []:
+            if not isinstance(leg, dict):
+                continue
+            # Defence in depth, 2 Jan 2027 reviews: only a
+            # bookable or alias entry may carry claim legs
+            # out of the projection. A lawful empty, held,
+            # mapped, blank or named exception entry that
+            # still carries legs drops them here, because
+            # the emit judges legs, not labels, and a banned
+            # leg under a harmless label claimed exact
+            # coverage. A claim or alias row also never
+            # projects a leg the identity, chance or banned
+            # direction recheck refuses, judged on the
+            # original leg before projection overwrites
+            # duplicate identity fields from book_as.
+            if state not in ("bookable", "alias"):
+                dropped_nonclaim += 1
+                continue
+            _kind_story = {"STATS_CARDS": "CARDS",
+                           "STATS_FOULS": "FOULS",
+                           "STATS_OFFSIDES": "OFFSIDES"}.get(
+                               str(key))
+            _book0 = leg.get("book_as") \
+                if isinstance(leg.get("book_as"), dict) else {}
+            _identity_text = (
+                _book0.get("market_name") or leg.get("market"),
+                _book0.get("specifier")
+                if _book0.get("specifier") is not None
+                else leg.get("specifier"),
+                _book0.get("selection_desc")
+                or leg.get("outcome"),
+                leg.get("eventId") or leg.get("event_id"))
+            if any(type(t) is str and len(t) > 256
+                   for t in _identity_text) \
+                    or (_kind_story and str(leg.get("story")
+                        or "").strip().upper()
+                        != _kind_story) \
+                    or not _family_leg_lawful(leg) \
+                    or not _bookable_leg(leg) \
+                    or ("chance_provenance" in leg
+                        and leg.get("chance_provenance")
+                        != NATIVE_CHANCE_PROVENANCE):
+                # Mapped or unknown provenance never claims
+                # as native, 2 Jan 2027 security review.
+                excluded_unlawful += 1
+                continue
+            book = leg.get("book_as") \
+                if isinstance(leg.get("book_as"), dict) else {}
+            market = book.get("market_name") or leg.get("market")
+            specifier = book.get("specifier")
+            if specifier is None:
+                specifier = leg.get("specifier") or ""
+            outcome = book.get("selection_desc") \
+                or leg.get("outcome") or leg.get("selection")
+            event_id = leg.get("eventId") or leg.get("event_id")
+            projected_leg = {
+                "eventId": str(event_id) if event_id else None,
+                "event_id": str(event_id) if event_id else None,
+                "market": market, "specifier": specifier or "",
+                "outcome": outcome, "odds": leg.get("odds"),
+                "home": _bounded(leg.get("home")), "away": _bounded(leg.get("away")),
+                "league": _bounded(leg.get("league")),
+                "kickoff": _bounded(leg.get("ko")
+                                      or leg.get("kickoff")),
+                "kickoff_wat": _bounded(
+                    leg.get("ko") or leg.get("kickoff_wat")),
+                "p_stats": leg.get("p_stats"),
+                "p_stats_win": leg.get("p_stats_win"),
+                "story": leg.get("story"),
+                # Pricing basis proof travels bounded, 2 Jan
+                # 2027 review: counters judge the bookable
+                # pool gate on projected legs, so dropping
+                # the basis refused honest cards, fouls and
+                # offsides rows after projection.
+                "pricing_basis": _bounded_basis(
+                    leg.get("pricing_basis")),
+                "chance_provenance":
+                    leg.get("chance_provenance"),
+                "sourced_from": "oracle_native:%s" % key,
+                "book_as": {
+                    "market_name": market,
+                    "specifier": specifier or "",
+                    "selection_desc": outcome},
+                "bookAs": {
+                    "market_id": str(leg["mid"])
+                    if leg.get("mid") else None,
+                    "market_name": market,
+                    "specifier": specifier or "",
+                    "selection_desc": outcome},
+            }
+            legs.append(projected_leg)
+        identities = [
+            (leg.get("eventId"), leg.get("market"),
+             leg.get("specifier"), leg.get("outcome"))
+            for leg in legs]
+        duplicate_identity = len(set(identities)) \
+            != len(identities)
+        _combined = 1.0
+        _combined_finite = True
+        for _leg in legs:
+            _value = _leg.get("odds")
+            if isinstance(_value, (int, float)) \
+                    and not isinstance(_value, bool):
+                _combined *= float(_value)
+                if _combined != _combined or _combined in (
+                        float("inf"), float("-inf")):
+                    _combined_finite = False
+                    break
+        if not _combined_finite and state in (
+                "bookable", "alias"):
+            # Combined odds overflow, 2 Jan 2027 review:
+            # booking holds the row, so projection refuses
+            # it whole instead of claiming.
+            state = "named_exception"
+            legs = []
+        if duplicate_identity and state in ("bookable",
+                                            "alias"):
+            # Fresh review, 2 Jan 2027: a duplicate
+            # identity row is refused by the emit and held
+            # by the resolver, so it claims nothing here
+            # either and every counter agrees.
+            state = "named_exception"
+            legs = []
+        if excluded_unlawful and legs \
+                and state in ("bookable", "alias"):
+            # Mixed row agreement, 2 Jan 2027 review: the
+            # booking resolver holds the whole raw row when
+            # one leg is unlawful, so projecting the lawful
+            # remainder as a claim counted coverage for a
+            # row that never books. The whole row refuses
+            # by name. Honest producer rows are prefiltered
+            # lawful, so a mixed row is corruption to name,
+            # never coverage to claim.
+            state = "named_exception"
+            legs = []
+        if excluded_unlawful and not legs \
+                and state in ("bookable", "alias"):
+            state = "lawful_empty"
+        if state not in ("bookable", "alias", "lawful_empty",
+                         "named_exception"):
+            # An unknown state label is never a claim. The
+            # row becomes a named exception with its legs
+            # already dropped above.
+            state = "named_exception"
+        out = {
+            "key": str(key), "category": str(key),
+            "source_key": str(key),
+            "display": _bounded(entry.get("display"))
+            or DISPLAY.get(str(key), str(key)),
+            "state": state, "legs": legs,
+            "empty_reason": _bounded(
+                entry.get("empty_reason")),
+            "reason": _bounded(entry.get("reason")
+                               or entry.get("empty_reason")),
+            "notes": _bounded(entry.get("notes")),
+            "alias_of": _bounded(entry.get("alias_of")),
+            "booking_eligible": state == "bookable",
+        }
+        if excluded_unlawful:
+            out["excluded_unlawful_legs"] = excluded_unlawful
+            if state == "named_exception":
+                out["reason"] = (
+                    "%s: %d unlawful leg(s) in a claim row; "
+                    "whole row held as named exception so a "
+                    "claim always equals a bookable row"
+                    % (key, excluded_unlawful))
+                out["empty_reason"] = out["reason"]
+            if not legs and state == "lawful_empty":
+                out["reason"] = (
+                    "%s: %d leg(s) excluded by the identity, "
+                    "chance or banned direction recheck; no "
+                    "lawful leg remains, row ships lawful "
+                    "empty, never padded"
+                    % (key, excluded_unlawful))
+                out["empty_reason"] = out["reason"]
+        if duplicate_identity:
+            out["reason"] = (
+                "%s: duplicate leg identity in one native "
+                "row; row held as named exception, claims "
+                "nothing" % key)
+            out["empty_reason"] = out["reason"]
+        if dropped_nonclaim:
+            out["dropped_nonclaim_legs"] = dropped_nonclaim
+            if not out.get("reason"):
+                out["reason"] = (
+                    "%s: %d leg(s) dropped in projection; "
+                    "only a bookable or alias native entry "
+                    "carries claim legs"
+                    % (key, dropped_nonclaim))
+                out["empty_reason"] = out["reason"]
+        if state == "named_exception" \
+                or entry.get("named_exception"):
+            out["named_exception"] = True
+            out["status"] = "named_exception"
+        if str(key) == "STATS_PLAYER_SHOTS":
+            # Peter, 1 Jan 2027: player shots is a census
+            # only named exception now, model after board
+            # proof. The projection never launders it into
+            # a claim, whatever legs the builder carried.
+            out["named_exception"] = True
+            out["census_only"] = True
+            out["status"] = "named_exception"
+            out["reason"] = (
+                "player_shots_census_only: named exception "
+                "now, model after board proof")
+        projected.append(out)
+    return projected

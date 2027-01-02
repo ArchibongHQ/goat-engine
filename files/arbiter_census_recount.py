@@ -190,6 +190,216 @@ def identity_record(row):
     }
 
 
+
+def _native_leg_refused(leg):
+    """Marked unlawful native leg, rederived not trusted.
+
+    Security review, 2 Jan 2027: counters apply the same
+    marked refusal rules as projection and booking: the
+    real banned direction rule, mapped or unknown chance
+    provenance, a gate failure stamp, and player shots
+    by story or market. The one lawful exception, Both
+    Halves Under 1.5 No, counts.
+    """
+    if leg.get("gate_fail"):
+        return True
+    # Bounded identity text and lawful identity, 2 Jan
+    # 2027 review: booking bounds identity at 256
+    # characters and judges the canonical allowlist for
+    # the stamped story.
+    for _field in ("market", "specifier", "outcome",
+                   "eventId", "event_id"):
+        _value = leg.get(_field)
+        if type(_value) is str and len(_value) > 256:
+            return True
+    _odds = leg.get("odds")
+    if _odds is not None:
+        # Safe numeric judgement, 2 Jan 2027 review: a
+        # huge integer odds crashed float conversion and
+        # infinite odds claimed while booking refuses.
+        if isinstance(_odds, bool) or not isinstance(
+                _odds, (int, float)) or (
+                type(_odds) is int
+                and abs(_odds) > 10 ** 6):
+            return True
+        import math as _math
+        if not _math.isfinite(float(_odds)) or not (
+                1.0 < float(_odds) <= 10 ** 6):
+            return True
+    for _chance_name in ("p_stats", "p_stats_win"):
+        if _chance_name in leg:
+            _chance = leg.get(_chance_name)
+            if isinstance(_chance, bool) or not isinstance(
+                    _chance, (int, float)) or (
+                    type(_chance) is int
+                    and abs(_chance) > 1):
+                return True
+            import math as _math
+            if not _math.isfinite(float(_chance)) or not (
+                    0.0 < float(_chance) <= 1.0):
+                return True
+    if leg.get("story") or "chance_provenance" in leg:
+        try:
+            from oracle_native_slips import (
+                STORIES, _identity_allowlisted)
+            if leg.get("story"):
+                _lawful = _identity_allowlisted(
+                    leg.get("market") or "",
+                    leg.get("outcome") or "",
+                    leg.get("specifier") or "",
+                    leg.get("story"))
+            else:
+                _lawful = any(_identity_allowlisted(
+                    leg.get("market") or "",
+                    leg.get("outcome") or "",
+                    leg.get("specifier") or "", _candidate)
+                    for _candidate in STORIES)
+            if not _lawful:
+                return True
+        except Exception:
+            return True
+    # Identity line disagreement, 2 Jan 2027 review: a
+    # specifier total beside a different outcome line
+    # names two selections and booking refuses it.
+    import re as _re
+    _total = _re.search(
+        r"total=([0-9]+(?:\.[0-9]+)?)",
+        str(leg.get("specifier") or ""))
+    _line = _re.search(
+        r"\b(?:Over|Under)\s+([0-9]+(?:\.[0-9]+)?)\b",
+        str(leg.get("outcome") or ""))
+    if _total and _line and float(_total.group(1)) \
+            != float(_line.group(1)):
+        return True
+    if "chance_provenance" in leg:
+        try:
+            from oracle_native_slips import (
+                NATIVE_CHANCE_PROVENANCE)
+        except Exception:
+            return True
+        if leg.get("chance_provenance") != \
+                NATIVE_CHANCE_PROVENANCE:
+            return True
+    if str(leg.get("story") or "").strip().upper() \
+            == "PLAYER_SHOTS":
+        return True
+    if "player" in str(leg.get("market") or "").lower():
+        return True
+    try:
+        from oracle_native_slips import (
+            _bookable_leg, banned_direction)
+        if banned_direction(
+                leg.get("market") or "",
+                leg.get("outcome") or "",
+                leg.get("specifier") or ""):
+            return True
+        # Pricing basis and simulated fixture refusal,
+        # 2 Jan 2027 review: the bookable pool gate
+        # judges story and market together.
+        probe = dict(leg)
+        if not probe.get("eventId"):
+            probe["eventId"] = probe.get("event_id")
+        if not _bookable_leg(probe):
+            return True
+        # Identity, chance and odds recheck, 2 Jan 2027
+        # review: duplicate identity disagreement with
+        # book_as or bookAs, invalid chance and invalid
+        # odds refuse in projection and booking, so the
+        # counters judge the same recheck.
+        if not any(name in probe for name in (
+                "book_as", "bookAs", "p_stats",
+                "p_stats_win")):
+            return False
+        _camel = probe.get("bookAs")
+        if isinstance(_camel, dict):
+            for _field, _top in (
+                    ("market_name", probe.get("market")),
+                    ("specifier", probe.get("specifier") or ""),
+                    ("selection_desc", probe.get("outcome"))):
+                _value = _camel.get(_field)
+                if not isinstance(_value, str) \
+                        or _value.strip().lower() != str(
+                            _top or "").strip().lower():
+                    return True
+        from oracle_native_slips import _family_leg_lawful
+        if not isinstance(probe.get("book_as"), dict) \
+                and isinstance(probe.get("bookAs"), dict):
+            probe["book_as"] = probe["bookAs"]
+        return not _family_leg_lawful(probe)
+    except Exception:
+        return True
+
+
+
+def _native_row_legs(raw_legs, category):
+    """Claim legs of one native row, or None refusing whole.
+
+    Security review, 2 Jan 2027: filtering a refused leg
+    and claiming the lawful remainder counted coverage
+    for a row booking holds whole. Any refused,
+    malformed, over cap or duplicate leg refuses the
+    whole row, exactly as projection and booking treat
+    it. A category and story mismatch refuses too.
+    """
+    if not isinstance(raw_legs, (list, tuple)) \
+            or len(raw_legs) > 50:
+        return None
+    kind_story = {"STATS_CARDS": "CARDS",
+                  "STATS_FOULS": "FOULS",
+                  "STATS_OFFSIDES": "OFFSIDES"}.get(category)
+    legs = []
+    for leg in raw_legs:
+        if not isinstance(leg, dict):
+            return None
+        if kind_story and str(leg.get("story") or "") \
+                .strip().upper() != kind_story:
+            return None
+        if _native_leg_refused(leg):
+            return None
+        legs.append(leg)
+    identities = [
+        (str(leg.get("event_id") or leg.get("eventId") or ""),
+         str(leg.get("market") or ""),
+         str(leg.get("specifier") or ""),
+         str(leg.get("outcome") or "")) for leg in legs]
+    if len(set(identities)) != len(identities):
+        return None
+    import math as _math
+    _combined = 1.0
+    for leg in legs:
+        _value = leg.get("odds")
+        if isinstance(_value, (int, float)) and not isinstance(
+                _value, bool):
+            _combined *= float(_value)
+            if not _math.isfinite(_combined):
+                return None
+    return legs
+
+def _booking_eligible_refused(value):
+    if value is False:
+        return True
+    if type(value) in (int, float) and value == 0:
+        return True
+    return type(value) is str and value.strip().lower() in (
+        "false", "no", "0")
+
+
+def _native_provenance():
+    try:
+        from oracle_native_slips import (
+            NATIVE_CHANCE_PROVENANCE)
+        return NATIVE_CHANCE_PROVENANCE
+    except Exception:
+        return None
+
+def _native_keys():
+    try:
+        from oracle_native_slips import DISPLAY
+        return set(DISPLAY)
+    except Exception:
+        return set()
+
+
 def _slip_legs(slips):
     """Yield (claiming identifier, leg) from a slips artefact.
 
@@ -197,8 +407,126 @@ def _slip_legs(slips):
     slips document carrying categories, or a flat leg list.
     The claiming identifier is the leg row_id or source_key
     when the builder stamped one, else the category name, so
-    basket sub-entries keep their own identifier.
+    basket sub-entries keep their own identifier. Oracle
+    native claim and alias rows from the 63 row emit claim
+    exact coverage beside the GOAT categories, 2 Jan 2027:
+    native slips book through their own caller with exact
+    reload, so a signed final carried exactly there is
+    covered, while named exception and lawful empty native
+    rows claim nothing and player shots never claims.
     """
+    if isinstance(slips, dict):
+        emit = slips.get("emit63")
+        rows = emit.get("rows") if isinstance(emit, dict) else None
+        if not isinstance(rows, (list, tuple)):
+            rows = [] if emit is not None else None
+        _row_counts = {}
+        for row in rows or []:
+            if isinstance(row, dict) \
+                    and row.get("section") == "oracle_native":
+                _k = str(row.get("source_key") or "")
+                _row_counts[_k] = _row_counts.get(_k, 0) + 1
+        _known = _native_keys()
+        for row in rows or []:
+            if not isinstance(row, dict) \
+                    or row.get("section") != "oracle_native" \
+                    or row.get("state") not in ("claim", "alias") \
+                    or row.get("source_key") \
+                    == "STATS_PLAYER_SHOTS" \
+                    or str(row.get("source_key") or "") \
+                    not in _known \
+                    or _row_counts.get(
+                        str(row.get("source_key") or ""),
+                        0) > 1 \
+                    or row.get("named_exception") \
+                    or row.get("census_only") \
+                    or row.get("print_only") \
+                    or ("primary_state" in row and row.get(
+                        "primary_state") not in (
+                            "bookable", "alias", "claim")) \
+                    or (str(row.get("status") or "")
+                        .strip().lower() in (
+                        "named_exception", "print_only",
+                        "census_only", "exception", "held",
+                        "mapped", "lawful_empty")) \
+                    or ("chance_provenance" in row
+                        and row.get("chance_provenance")
+                        != _native_provenance()) \
+                    or (_booking_eligible_refused(
+                    row.get("booking_eligible"))
+                        and row.get("state") == "claim"):
+                # Player shots never claims on any path,
+                # 2 Jan 2027 security review.
+                continue
+            row_legs = _native_row_legs(
+                row.get("legs"),
+                str(row.get("source_key") or ""))
+            if row_legs is None:
+                continue
+            for leg in row_legs:
+                yield str(row.get("source_key") or ""), leg
+        if rows is None:
+            # Security review, 2 Jan 2027: the fallback
+            # serves only artefacts with no emit document
+            # at all. An emit that judged the native rows
+            # to claim nothing is final, never resurrected
+            # from native_categories.
+            _entries = slips.get("native_categories")
+            _entries = _entries if isinstance(
+                _entries, (list, tuple)) else []
+            _entry_counts = {}
+            for e in _entries:
+                if isinstance(e, dict):
+                    _k = str(e.get("category")
+                             or e.get("key") or "")
+                    _entry_counts[_k] = \
+                        _entry_counts.get(_k, 0) + 1
+            for entry in _entries:
+                if not isinstance(entry, dict) \
+                        or entry.get("state") not in (
+                            "bookable", "alias") \
+                        or entry.get("named_exception") \
+                        or entry.get("census_only") \
+                        or entry.get("print_only") \
+                        or ("primary_state" in entry
+                            and entry.get("primary_state")
+                            not in ("bookable", "alias",
+                                    "claim")) \
+                        or str(entry.get("status")
+                               or "").strip().lower() in (
+                                   "named_exception",
+                                   "print_only",
+                                   "census_only", "exception",
+                                   "held", "mapped",
+                                   "lawful_empty"):
+                    continue
+                key = str(entry.get("category") or "")
+                if not key or key not in _known \
+                        or key == "STATS_PLAYER_SHOTS" \
+                        or _entry_counts.get(key, 0) > 1 \
+                        or (entry.get("key")
+                            and str(entry.get("key")) != key):
+                    continue
+                if _booking_eligible_refused(
+                entry.get("booking_eligible")) \
+                        and entry.get("state") == "bookable":
+                    continue
+                if "chance_provenance" in entry:
+                    try:
+                        from oracle_native_slips import (
+                            NATIVE_CHANCE_PROVENANCE
+                            as _native_prov)
+                    except Exception:
+                        continue
+                    if entry.get("chance_provenance") \
+                            != _native_prov:
+                        continue
+                _legs = _native_row_legs(
+                    entry.get("legs"), key)
+                if _legs is None:
+                    continue
+                for leg in _legs:
+                    yield key, leg
     categories = slips
     if isinstance(slips, dict) and isinstance(
             slips.get("categories"), dict):
@@ -746,13 +1074,25 @@ def withholding_reasons(document):
 
 
 
-def _d37_recomputes(row, final):
+def _d37_recomputes(row, final, applied=None):
     """True only when the D37 fence recomputes from the final.
 
-    Inputs: census row with exception record, fixture final.
-    Output: bool. Failure: missing odds, probability or
-    lower-bound value, or reasons that do not recompute
-    exactly through leg_parity, returns False.
+    Inputs: census row with exception record, fixture final,
+    and the hash bound applied verdict row when the gate
+    holds one. Output: bool. Failure: missing odds,
+    probability or lower-bound value, or reasons that do not
+    recompute exactly through leg_parity, returns False.
+
+    With an applied row the probe mirrors the producer and
+    board verifier probe exactly, 2 Jan 2027: the applied
+    hybrid row carries stale confidence and lower bound
+    claims beside the signed final, and exact_final_leg
+    restamps from those claims, so a clean synthetic probe
+    recomputed two fence reasons where the producer lawfully
+    recorded three and the gate withheld on
+    exception_unproven. One probe everywhere, exact reason
+    set equality, closed code and exact identity still
+    required, so a forged exception still refuses.
     """
     record = row.get("exception_record") \
         if isinstance(row, dict) else None
@@ -775,6 +1115,66 @@ def _d37_recomputes(row, final):
     fence_inputs = {key: final[key] for key in (
         "lb_basis", "p_push", "p_push_pct", "thin_data",
         "lb_chance", "lb_sd") if key in final}
+    if isinstance(applied, dict):
+        # Mirror the producer probe: start from the applied
+        # row, force the signed identity from the final,
+        # refuse a stamp that disagrees with the final, then
+        # judge the canonical builder leg.
+        if record.get("exception_code") not in CLOSED_EXCEPTIONS:
+            return False
+        event_id = str(row.get("event_id") or "")
+        probe_event = str(applied.get("eventId")
+                          or applied.get("event_id") or "").strip()
+        if not event_id or (probe_event
+                            and probe_event != event_id):
+            return False
+        signed = {
+            "eventId": event_id,
+            "market": final.get("market") or row.get("market"),
+            "specifier": final.get("specifier")
+            if final.get("specifier") is not None
+            else row.get("specifier") or "",
+            "outcome": final.get("outcome") or row.get("outcome"),
+        }
+        if not str(signed["market"] or "").strip() \
+                or not str(signed["outcome"] or "").strip():
+            return False
+        ident = record.get("exact_identity")
+        if isinstance(ident, dict) and ident:
+            recorded = (
+                str(ident.get("event_id")
+                    or ident.get("eventId") or ""),
+                str(ident.get("market") or ""),
+                str(ident.get("specifier") or ""),
+                str(ident.get("outcome") or ""))
+            if recorded != (event_id, str(signed["market"]),
+                            str(signed["specifier"] or ""),
+                            str(signed["outcome"])):
+                return False
+        verdict = dict(applied)
+        verdict.update(signed)
+        arbiter = verdict.get("arbiter") \
+            if isinstance(verdict.get("arbiter"), dict) else {}
+        stamp = arbiter.get("final_pick") \
+            if isinstance(arbiter.get("final_pick"), dict) else {}
+        try:
+            import leg_parity
+            if stamp and leg_parity.final_stamp_disagrees(
+                    stamp, final):
+                return False
+            if not stamp:
+                stamp = dict(final, event_id=event_id)
+            verdict["arbiter"] = dict(arbiter, final_pick=stamp)
+            verdict["arbiter_final"] = True
+            leg = leg_parity.exact_final_leg(verdict)
+            recomputed = \
+                leg_parity.signed_final_lottery_fence_exception(
+                    leg, verdict)
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        return bool(recomputed
+                    and set(recomputed.get("reasons") or [])
+                    == set(record.get("reasons") or []))
     verdict = {
         "eventId": row.get("event_id"),
         "market": final.get("market") or row.get("market"),
@@ -1029,7 +1429,9 @@ def fresh_census_result_reasons(result,
                     or row.get("exception") not in CLOSED_EXCEPTIONS:
                 continue
             final = finals_by_id.get(row.get("event_id")) or {}
-            if not _d37_recomputes(row, final):
+            if not _d37_recomputes(
+                    row, final,
+                    applied=verdicts.get(row.get("event_id"))):
                 add("exception_unproven:%s" % row.get("event_id"))
     census_generation = census.get("generation_id")
     if not isinstance(census_generation, str) \

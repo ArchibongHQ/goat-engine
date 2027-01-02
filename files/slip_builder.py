@@ -10783,6 +10783,126 @@ def _best40_generic_leg(leg, by_event):
                 "agreement_strong", "chosen_engine"):
         if key in leg:
             out[key] = leg[key]
+    # Exact-leg audit carries from the engine leg itself,
+    # 2 Jan 2027, never from the verdict row: the signed
+    # final audit judged a different leg whenever Arbiter
+    # chose the other engine, and borrowing it would dress
+    # this leg in evidence it never earned. Without the
+    # carry the slip contract excluded every Best 40 leg as
+    # audit_missing. A leg with no stamp stays unstamped
+    # and the contract names that honestly.
+    holder = leg.get("goal_verifier")
+    if isinstance(holder, dict) and isinstance(
+            holder.get("evidence_audit"), dict):
+        # Bounded field copy, 2 Jan 2027 security review:
+        # the same field list the Best 40 cleaner allows,
+        # so a leg that reaches here without the cleaner
+        # cannot echo hostile extra audit fields.
+        _audit = holder["evidence_audit"]
+        def _audit_text(name):
+            value = _audit.get(name)
+            return value[:256] if type(value) is str else None
+        _verdict = _audit_text("verdict")
+        _downgrade = _audit.get("verdict_before_downgrade")
+        if _downgrade in ("WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                          "NOT_SUPPORTED"):
+            _verdict = _downgrade
+        _raw_faults = _audit.get("faults")
+        _fault_list = [f[:128] for f in _raw_faults
+                       if type(f) is str and len(f) <= 128
+                       and all(32 <= ord(c) < 127
+                               for c in f)][:20] \
+            if isinstance(_raw_faults, (list, tuple)) else []
+        # Malformed restrictive labels fail closed, 2 Jan
+        # 2027 security review, same rule as the cleaner.
+        if "verdict_before_downgrade" in _audit \
+                and _downgrade not in (
+                    None, "", "SUPPORTED",
+                    "WEAKLY_SUPPORTED", "UNVERIFIABLE",
+                    "NOT_SUPPORTED"):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + [
+                "downgrade_label_unreadable"]
+        if "faults" in _audit and (
+                not isinstance(_raw_faults, (list, tuple))
+                or len(_fault_list) != len(_raw_faults or [])):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + ["faults_unreadable"]
+        _selfcheck = leg.get("engine_selfcheck")
+        _self_audit = _selfcheck.get("evidence_audit") \
+            if isinstance(_selfcheck, dict) else None
+        if (str(leg.get("evidence_verdict") or "")
+                .strip().upper() in (
+                    "NOT_SUPPORTED", "UNVERIFIABLE",
+                    "WEAKLY_SUPPORTED") \
+                or leg.get("evidence_audit_stale") \
+                or (isinstance(_self_audit, dict)
+                    and str(_self_audit.get("verdict") or "")
+                    .strip().upper() in (
+                        "NOT_SUPPORTED", "UNVERIFIABLE",
+                        "WEAKLY_SUPPORTED"))):
+            _verdict = "NOT_SUPPORTED"
+            _fault_list = _fault_list + [
+                "restrictive_label_on_leg"]
+        if _fault_list and _verdict in ("SUPPORTED",
+                                        "WEAKLY_SUPPORTED"):
+            _verdict = "NOT_SUPPORTED"
+        if _audit.get("stale") \
+                or _audit.get("evidence_stale"):
+            _verdict = "NOT_SUPPORTED"
+            if "audit_stale" not in _fault_list:
+                _fault_list = _fault_list + ["audit_stale"]
+        _stamp = {
+            "verdict": _verdict,
+            "faults": _fault_list,
+            "audited_eventId": _audit_text("audited_eventId"),
+            "audited_market": _audit_text("audited_market"),
+            "audited_specifier":
+                _audit_text("audited_specifier") or "",
+            "audited_outcome": _audit_text("audited_outcome"),
+            "audited_odds": _num(_audit.get("audited_odds")),
+            "method": _audit_text("method"),
+        }
+        _stamp["evidence_key"] = {
+            "eventId": _stamp["audited_eventId"],
+            "market": _stamp["audited_market"],
+            "specifier": _stamp["audited_specifier"],
+            "outcome": _stamp["audited_outcome"],
+            "odds": _stamp["audited_odds"]}
+        out["goal_verifier"] = {"evidence_audit": _stamp}
+    # Alternative leg proof, 2 Jan 2027: a Best 40 leg from
+    # the engine Arbiter did not choose sits beside a
+    # different signed final by design, and the board
+    # verifier refused every such leg as
+    # booked_leg_alt_proof_missing once Best 40 shipped.
+    # Stamp the same proof triple the family categories
+    # carry: board pick from the verdict row, slip leg from
+    # this exact leg, reason naming the Best 40 engine pool.
+    # The signed final itself is never moved or renamed.
+    _board = {"market": v.get("market")
+              or v.get("market_name"),
+              "specifier": v.get("specifier") or "",
+              "outcome": v.get("outcome")
+              or v.get("selection_desc"),
+              "odds": _num(v.get("odds"))}
+    out["board_pick"] = _board
+    out["slip_leg"] = {"market": out["market"],
+                       "specifier": out["specifier"],
+                       "outcome": out["outcome"],
+                       "odds": out["odds"]}
+    out["is_alt"] = (
+        str(_board["market"] or "") != str(out["market"])
+        or str(_board["specifier"] or "")
+        != str(out["specifier"])
+        or str(_board["outcome"] or "") != str(out["outcome"]))
+    out["alt_reason"] = (
+        "Best 40 %s engine pool leg; board pick is %s %s, "
+        "slip leg is %s %s"
+        % (leg["engine"], _board["market"], _board["outcome"],
+           out["market"], out["outcome"])
+        if out["is_alt"] else
+        "Best 40 %s engine pool leg matches the board pick"
+        % leg["engine"])
     return out
 
 

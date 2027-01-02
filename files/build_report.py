@@ -7001,6 +7001,87 @@ def _write_oracle_native_held_artefact(verdicts_sorted,
     return path
 
 
+def _native_entries_for_emit(verdicts_sorted,
+                             generation_id=None, events=None):
+    """Projected native entries for the 63 row emit.
+
+    The producer builds the native artefact before the
+    promotion decision and stamps it with the promoted
+    generation, 2 Jan 2027. When that artefact is already
+    in the run folder for this generation, reuse it exactly
+    so the report emit, the promotion gate and the booking
+    caller all judge one native population. Otherwise build
+    it here through the same writer. A held mapped artefact
+    claims nothing: its entries return as named exceptions
+    with the producer failure named, never dressed as
+    native claims.
+    """
+    import oracle_native_slips
+    path = os.path.join(BASE, "oracle_native_categories.json")
+    artefact = None
+    # Content binding, 2 Jan 2027 security review: the
+    # stamps inside the artefact are copyable plain
+    # text, so reuse also requires the categories hash
+    # the producer recorded in slips.json at promotion.
+    # A swapped artefact rebuilds instead of claiming.
+    _recorded_hash = None
+    try:
+        with open(os.path.join(BASE, "slips.json"),
+                  encoding="utf-8") as fh:
+            _slips_doc = json.load(fh)
+        if isinstance(_slips_doc, dict):
+            _recorded_hash = _slips_doc.get(
+                "native_artefact_sha256")
+    except (OSError, ValueError):
+        _recorded_hash = None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            existing = json.load(fh)
+        if isinstance(existing, dict) \
+                and existing.get("schema") == \
+                "oracle-native-categories-v1" \
+                and existing.get("population_provenance") == \
+                oracle_native_slips.NATIVE_CHANCE_PROVENANCE \
+                and generation_id \
+                and existing.get("generation_id") == generation_id \
+                and isinstance(existing.get("categories"),
+                               list) \
+                and _recorded_hash \
+                and _recorded_hash == \
+                oracle_native_slips.native_artefact_hash(
+                    existing.get("categories")):
+            artefact = existing
+    except (OSError, ValueError):
+        artefact = None
+    if artefact is None:
+        _write_oracle_native_held_artefact(
+            verdicts_sorted, generation_id=generation_id,
+            events=events)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                artefact = json.load(fh)
+        except (OSError, ValueError):
+            return []
+    if not isinstance(artefact, dict):
+        return []
+    _categories = artefact.get("categories")
+    projected = oracle_native_slips.project_native_entries(
+        _categories if isinstance(_categories, list) else [])
+    if artefact.get("schema") != "oracle-native-categories-v1" \
+            or artefact.get("population_provenance") != \
+            oracle_native_slips.NATIVE_CHANCE_PROVENANCE:
+        reason = artefact.get("native_producer_error") or (
+            "native population held; mapped rows claim no "
+            "coverage")
+        for entry in projected:
+            entry["state"] = "named_exception"
+            entry["named_exception"] = True
+            entry["status"] = "named_exception"
+            entry["reason"] = reason
+            entry["booking_eligible"] = False
+    return projected
+
+
 def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
                       board_type="main", use_existing_slips=False,
                       generation_id=None, generation_conflict=None):
@@ -7575,6 +7656,26 @@ def main(argv=None):
         # stale date (the 9 Dec slips.json said 2026-12-02).
         _slips_date = (verdicts_data.get("date")
                        or os.path.basename(os.getcwd()))
+        # Preserve the producer recorded native fields,
+        # 2 Jan 2027 review: this rewrite used to drop
+        # native_artefact_sha256, native_categories and
+        # native_status, so artefact reuse worked once
+        # and the next report reran the native producer
+        # and could replace the promoted population.
+        _prior_native = {}
+        try:
+            with open(os.path.join(BASE, "slips.json"),
+                      encoding="utf-8") as _prior_fh:
+                _prior_doc = json.load(_prior_fh)
+            if isinstance(_prior_doc, dict):
+                for _field in ("native_categories",
+                               "native_status",
+                               "native_artefact_sha256"):
+                    if _field in _prior_doc:
+                        _prior_native[_field] = \
+                            _prior_doc[_field]
+        except Exception:
+            _prior_native = {}
         # Promoted finals keep their top level stamps and
         # a true rebuild time. See _slips_envelope_flags.
         _slips_doc = {"date": _slips_date,
@@ -7596,6 +7697,7 @@ def main(argv=None):
                    "empty_majority_gate":
                        LAST_EMPTY_MAJORITY_GATE,
                    "fixture_coverage": LAST_FIXTURE_COVERAGE,
+                   **_prior_native,
                    "empty_slips": LAST_EMPTY_SLIPS,
                    "fixture_appearances":
                        LAST_FIXTURE_APPEARANCES,
@@ -7606,7 +7708,11 @@ def main(argv=None):
                    "emit63": slip_builder.emit63_board(
                        _featured12_report_safe(verdicts), slips,
                        board_date=_slips_date,
-                       generation_id=_generation_id),
+                       generation_id=_generation_id,
+                       native_slips=_native_entries_for_emit(
+                           verdicts_sorted,
+                           generation_id=_generation_id,
+                           events=events) or None),
                    "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                            + overnight_note,
                    "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
@@ -7661,9 +7767,15 @@ def main(argv=None):
     # judged fingerprint and artefact hashes describe the real
     # board being rendered and the stamped record content hash
     # covers its final board_content_fingerprint.
-    _write_oracle_native_held_artefact(
-        verdicts_sorted, generation_id=_generation_id,
-        events=events)
+    if args.use_existing_slips:
+        # The emit above did not run, so ensure the native
+        # artefact here. On the normal path the emit helper
+        # already reused or built the one artefact for this
+        # generation, and rerunning Oracle here could replace
+        # the population the promotion gate counted.
+        _native_entries_for_emit(
+            verdicts_sorted, generation_id=_generation_id,
+            events=events)
     _bind_governing_records_after_build(
         BASE, args.slips_only, _release_gate_result)
     if not args.slips_only:
