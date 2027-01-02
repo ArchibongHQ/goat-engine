@@ -278,8 +278,20 @@ class ProducerOrderFixture(unittest.TestCase):
         _write(self.run, "slips.json", slips)
         record = suite_gate.record_suite_result(
             self.run, self._suite_log(), 0, FILES, now=NOW)
-        self.assertEqual(record["status"], "FAIL", record)
-        self.assertIn("generation", json.dumps(record).lower())
+        # Test-change-reason: suite status is the truth about the
+        # suite alone from 2 Jan 2027. An unstamped board beside a
+        # clean suite records PASS with the generation conflict
+        # named, no generation identity invented, and the suite
+        # gate stops booking while the conflict stands. The old
+        # FAIL status poisoned the record forever, because
+        # re-recording the same log bytes and rebind both refused.
+        self.assertEqual(record["status"], "PASS", record)
+        self.assertIn("generation_conflict", record)
+        self.assertNotIn("generation_id", record)
+        allowed, reasons = suite_gate.evaluate_suite_gate(
+            self.run, now=NOW)
+        self.assertFalse(allowed)
+        self.assertIn("generation conflict", " ".join(reasons))
 
 
 class EarlyRecordSet(unittest.TestCase):
