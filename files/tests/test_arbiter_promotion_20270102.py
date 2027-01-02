@@ -1230,3 +1230,42 @@ class HonestRowRefusalTest(unittest.TestCase):
         self.assertEqual(
             len(verifier._native_claim_legs(slips)), 1)
         self.assertEqual(len(list(acr._slip_legs(slips))), 1)
+
+
+class CounterIdentityChanceTest(unittest.TestCase):
+    def test_counter_refuses_identity_chance_odds_faults(self):
+        base = native_leg(event="e9")
+        projected = native.project_native_entries([{
+            "category": "STATS_BTTS", "state": "bookable",
+            "booking_eligible": True, "legs": [dict(base)]}])
+        honest = projected[0]["legs"][0]
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_BTTS", "state": "claim",
+            "legs": [honest]}]}}
+        self.assertEqual(
+            len(verifier._native_claim_legs(slips)), 1)
+        faults = []
+        leg = dict(honest)
+        leg["bookAs"] = {"market_name": "Over/Under",
+                         "specifier": "total=2.5",
+                         "selection_desc": "Over 2.5"}
+        faults.append(leg)
+        faults.append(dict(honest, p_stats=9, p_stats_win=9))
+        faults.append(dict(honest, odds=0.5))
+        faults.append(dict(honest, p_stats=None,
+                           p_stats_win=None))
+        leg = dict(honest)
+        leg["bookAs"] = {"market_name": "GG/NG",
+                         "specifier": "",
+                         "selection_desc": "No"}
+        faults.append(leg)
+        for leg in faults:
+            slips = {"categories": {}, "emit63": {"rows": [{
+                "section": "oracle_native",
+                "source_key": "STATS_BTTS", "state": "claim",
+                "legs": [leg]}]}}
+            self.assertEqual(
+                verifier._native_claim_legs(slips), [], leg)
+            self.assertEqual(
+                list(acr._slip_legs(slips)), [], leg)

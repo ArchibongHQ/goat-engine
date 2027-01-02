@@ -2205,6 +2205,7 @@ def project_native_entries(entries):
                 "kickoff_wat": leg.get("ko")
                 or leg.get("kickoff_wat"),
                 "p_stats": leg.get("p_stats"),
+                "p_stats_win": leg.get("p_stats_win"),
                 "story": leg.get("story"),
                 # Pricing basis proof travels bounded, 2 Jan
                 # 2027 review: counters judge the bookable
@@ -2216,6 +2217,10 @@ def project_native_entries(entries):
                 "chance_provenance":
                     leg.get("chance_provenance"),
                 "sourced_from": "oracle_native:%s" % key,
+                "book_as": {
+                    "market_name": market,
+                    "specifier": specifier or "",
+                    "selection_desc": outcome},
                 "bookAs": {
                     "market_id": str(leg["mid"])
                     if leg.get("mid") else None,

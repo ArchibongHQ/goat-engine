@@ -244,7 +244,33 @@ def _native_leg_refused(leg):
         probe = dict(leg)
         if not probe.get("eventId"):
             probe["eventId"] = probe.get("event_id")
-        return not _bookable_leg(probe)
+        if not _bookable_leg(probe):
+            return True
+        # Identity, chance and odds recheck, 2 Jan 2027
+        # review: duplicate identity disagreement with
+        # book_as or bookAs, invalid chance and invalid
+        # odds refuse in projection and booking, so the
+        # counters judge the same recheck.
+        if not any(name in probe for name in (
+                "book_as", "bookAs", "p_stats",
+                "p_stats_win")):
+            return False
+        _camel = probe.get("bookAs")
+        if isinstance(_camel, dict):
+            for _field, _top in (
+                    ("market_name", probe.get("market")),
+                    ("specifier", probe.get("specifier") or ""),
+                    ("selection_desc", probe.get("outcome"))):
+                _value = _camel.get(_field)
+                if not isinstance(_value, str) \
+                        or _value.strip().lower() != str(
+                            _top or "").strip().lower():
+                    return True
+        from oracle_native_slips import _family_leg_lawful
+        if not isinstance(probe.get("book_as"), dict) \
+                and isinstance(probe.get("bookAs"), dict):
+            probe["book_as"] = probe["bookAs"]
+        return not _family_leg_lawful(probe)
     except Exception:
         return True
 
