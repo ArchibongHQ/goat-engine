@@ -2107,6 +2107,14 @@ def _check_slip_leg(name, leg, byid, fail):
     # leg may carry, and the Arbiter stamp chosen_engine is
     # the authority. A leg chosen_engine copy that differs
     # fails and cannot select the other engine record.
+    # A printed slip name may carry its leg count, as in
+    # "Oracle only Best 40 (37 legs)". That trailing count is
+    # presentation, never part of the category, so it comes
+    # off before the lookup. The binding itself is unchanged:
+    # a leg from the wrong engine still fails below.
+    _category_name = re.sub(
+        r"\s*\(\d+\s+legs?\)\s*$", "",
+        str(name).strip().lower())
     _best40_category_engines = {
         "oracle_best_40": ("oracle",),
         "oracle only best 40": ("oracle",),
@@ -2118,7 +2126,7 @@ def _check_slip_leg(name, leg, byid, fail):
         "oracle and goat agreement 40": ("agreement",),
         "arbiter_best_40": ("arbiter",),
         "arbiter best 40": ("arbiter",),
-    }.get(str(name).strip().lower())
+    }.get(_category_name)
     best40_engine = None
     best40_record = None
     best40_category_mismatch = False

@@ -11032,6 +11032,7 @@ def _best40_generic_leg(leg, by_event):
             _parity.signed_leg_identity(out) == \
             _parity.signed_leg_identity(_verdict_identity):
         _sources.append(v)
+    _lb_source = None
     for _src in _sources:
         _lb = _src.get("lb_ev")
         if _lb is None:
@@ -11044,6 +11045,37 @@ def _best40_generic_leg(leg, by_event):
                          "p_draw"):
                 if _src.get(_key) is not None:
                     out[_key] = _src[_key]
+            _lb_source = _src
+            break
+    # Market family, lower bound chance and the parity record
+    # carry on the same terms as the lower bound value above:
+    # from this engine leg itself, or from the verdict only
+    # where the exact identity matches. Dropping them left
+    # the shipped leg with no family for grading to resolve,
+    # no lower bound chance for the proof identity check,
+    # and no parity record for the fences that read it. A
+    # different leg on the same fixture lends none of them,
+    # and a missing field stays missing, never invented.
+    for _src in _sources:
+        _family = _src.get("market_family") or _src.get("family")
+        if isinstance(_family, str) and _family.strip():
+            out["market_family"] = _family.strip()
+            break
+    _chance_sources = []
+    for _src in ([_lb_source] if _lb_source is not None
+                 else []) + _sources:
+        if all(_src is not _seen for _seen in _chance_sources):
+            _chance_sources.append(_src)
+    for _src in _chance_sources:
+        _raw_chance = _src.get("lb_chance")
+        if isinstance(_raw_chance, (int, float)) \
+                and not isinstance(_raw_chance, bool) \
+                and 0.0 <= _raw_chance <= 1.0:
+            out["lb_chance"] = float(_raw_chance)
+            break
+    for _src in _sources:
+        if isinstance(_src.get("parity"), dict):
+            out["parity"] = copy.deepcopy(_src["parity"])
             break
     # GP Fix 3: every Best 40 generic leg carries its own ev_value
     # from its own probability, odds and push fraction, on the same

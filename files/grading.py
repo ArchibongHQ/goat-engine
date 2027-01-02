@@ -203,6 +203,20 @@ def _name_family(market):
         # catalogue stamps as plain both-teams-to-score, resolve
         # here.
         return "result_and_totals"
+    if "double chance & total" in low \
+            or "double chance and total" in low:
+        # The name joins two propositions, so it settles as
+        # their intersection, never as the double chance alone
+        # or the total alone. A stamp naming only one part,
+        # or no stamp at all, cannot route it elsewhere.
+        return "result_and_totals"
+    if "goal bounds" in low:
+        # Team and half variants ride in the name after the
+        # dash, as in Goal Bounds - Home. The exact-name map
+        # holds only the plain market, so the name itself
+        # resolves the family and the branch reads the scope
+        # from the same name.
+        return "goal_bounds"
     if "clean sheet" in low or "win to nil" in low:
         return "clean_sheet"
     if "excluded" in low and "goal" in low:
@@ -1465,15 +1479,18 @@ def grade_goat_pick(pick, result_row):
                          f"halves market is neither 1st nor 2nd half: {market!r}")
             return _grade_via_leg(f"{prefix}{side}{_digits_line(total)}", mr, odds, line=total)
         if fam == "clean_sheet":
-            # D-27: Yes only (like BTTS Yes only); the No side is never
-            # priced. Or-Any combos grade directly from the FT score
+            # Or-Any combos grade directly from the FT score
             # (the oracle has no union leg for them); the rest route
             # through the oracle's cs_/wtn_ legs, whose fh_/sh_
             # prefixes grade the half score (a missing HT score is
-            # not_gradeable, never graded from the FT score).
-            if outcome != "Yes" and key != "clean_sheet:or_any":
+            # not_gradeable, never graded from the FT score). A No
+            # outcome is the complement of Yes, for a team clean
+            # sheet and for win to nil alike, so it grades from
+            # the same Yes leg with the result turned over. Any
+            # other outcome word refuses by name.
+            if outcome not in ("Yes", "No"):
                 return _not_gradeable(
-                    f"Clean Sheet No is not priced (Yes only): {market!r}")
+                    f"unparseable clean-sheet outcome: {outcome!r}")
             side = "home" if "Home" in market else ("away" if "Away" in market else None)
             if key == "clean_sheet:or_any":
                 if outcome not in ("Yes", "No"):
@@ -1515,7 +1532,19 @@ def grade_goat_pick(pick, result_row):
             if _tmpl is None:
                 _no_rule(pick, key,
                          f"clean-sheet shape matches no grading rule: {market!r}")
-            return _grade_via_leg(_tmpl % side, mr, odds)
+            graded = _grade_via_leg(_tmpl % side, mr, odds)
+            if outcome == "Yes" \
+                    or graded["outcome"] == "not_gradeable":
+                return graded
+            # No wins exactly where Yes loses. The stake
+            # fraction and profit are rebuilt at this leg's
+            # own odds, never negated from the Yes profit.
+            flipped = {"W": "L", "L": "W"}.get(graded["outcome"])
+            if flipped is None:
+                return _not_gradeable(
+                    f"clean-sheet No graded {graded['outcome']} "
+                    f"-- cannot complement")
+            return _win_loss(flipped == "W", odds)
         if fam == "second_half_goals":
             # 2nd-half goals = FT minus HT (closes F-239; 8 legs on 8 Dec
             # 2026). Needs the HT score: without it the 2nd-half goals are
