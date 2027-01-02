@@ -95,6 +95,56 @@ class TestJoinedEventsStreaming(unittest.TestCase):
     def test_absent_events_still_empty(self):
         self.assertEqual(load_joined_events(self.run), [])
 
+    def test_malformed_wrapper_shapes_refuse(self):
+        # Fresh review shapes: the old whole-file reader refused
+        # each of these, so the streaming reader must refuse too.
+        # A malformed file must never supply a readback row.
+        row = json.dumps({"eventId": "e1",
+                          "xg": {"home": dict(XG_HOME)}})
+        shapes = [
+            '{"events": [%s]} garbage' % row,
+            '{"events": [%s], "note": }' % row,
+            '{"events": [%s],}' % row,
+            '{"events": {"nested": [%s]}}' % row,
+            '[%s, 7, "text", null]' % row,
+            '{"events": [%s], "fixtures": "nope"}' % row,
+        ]
+        path = os.path.join(self.run, "events.json")
+        for shape in shapes:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(shape)
+            with self.assertRaises(ValueError, msg=shape):
+                load_joined_events(self.run)
+
+    def test_empty_events_falls_back_to_fixtures(self):
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"events": [], "fixtures": [row]}, handle)
+        rows = load_joined_events(self.run)
+        self.assertEqual([r["eventId"] for r in rows], ["e1"])
+
+    def test_wrapper_key_after_first_megabyte_reads(self):
+        row = {"eventId": "e1", "xg": {"home": dict(XG_HOME)}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"pad": "x" * 1200000, "events": [row]},
+                      handle)
+        rows = load_joined_events(self.run)
+        self.assertEqual([r["eventId"] for r in rows], ["e1"])
+
+    def test_bulky_xg_payload_is_slimmed(self):
+        row = {"eventId": "e1",
+               "xg": {"home": dict(XG_HOME, blob="x" * 100000),
+                      "away": {"blob": "y" * 100000}}}
+        with open(os.path.join(self.run, "events.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump([row], handle)
+        rows = load_joined_events(self.run)
+        self.assertNotIn("blob", rows[0]["xg"]["home"])
+        self.assertEqual(rows[0]["xg"]["home"]["src"],
+                         "google_ai")
+
 
 def _checklist(items):
     fp = {key: {"file": key + ".json",
