@@ -710,7 +710,8 @@ _LAWFUL_EXACT_EXCEPTION_CODES = frozenset({
     "market_gone", "no_bet", "kickoff_passed",
     "kickoff_buffer", "peter_ruling",
     # rule-map: D37 effect=exclusion
-    "signed_final_lottery_fence_exception"})
+    "signed_final_lottery_fence_exception",
+    "signed_final_lottery_capacity_exception"})
 
 
 def _exception_time(value):
@@ -834,6 +835,106 @@ def _valid_lottery_fence_exception(record, final, row):
     return bool(exc and set(exc.get("reasons") or []) == set(reasons))
 
 
+def _lottery_capacity_counts(slips):
+    """Lottery leg count and sole exact leg count from slips.
+
+    A Lottery leg is sole exact coverage when its stamped
+    exact final identity matches itself and that identity
+    appears on no other category leg. Gen1217 replay, 2 Jan
+    2027: sixty below floor finals passed the Lottery fence
+    for fifty seats, every seat sole exact.
+    """
+    categories = _categories(slips)
+    lottery = []
+    appearances = {}
+    for name, info in categories.items():
+        for leg in _legs(info):
+            if not isinstance(leg, dict):
+                continue
+            key = _leg_key(leg)
+            appearances.setdefault(key, []).append(name)
+            if _canonical_name(name) == "lottery_ticket":
+                lottery.append(leg)
+    sole = 0
+    for leg in lottery:
+        ident = leg.get("exact_final_identity")
+        if not isinstance(ident, dict):
+            continue
+        key = (str(ident.get("event_id")
+                   or ident.get("eventId") or ""),
+               str(ident.get("market") or ""),
+               str(ident.get("specifier") or ""),
+               str(ident.get("outcome") or ""))
+        if key == _leg_key(leg) and len(
+                appearances.get(key) or []) == 1:
+            sole += 1
+    return len(lottery), sole
+
+
+def _valid_lottery_capacity_exception(record, final, row, slips):
+    """Independently prove the Lottery capacity exception.
+
+    Exact identity, the recorded capacity proof, a Lottery
+    ticket full at fifty sole exact legs recomputed from
+    the slips, and a below clean floor final passing the
+    Lottery fence recomputed from the canonical leg. A
+    self-authored record beside a ticket with any lawful
+    seat, swap or displacement proves nothing.
+    """
+    if not isinstance(record, dict):
+        return False
+    if record.get("reasons") != [
+            "lottery_capacity_full_sole_exact"]:
+        return False
+    if record.get("lottery_leg_count") != 50 \
+            or record.get("lottery_sole_exact_leg_count") != 50:
+        return False
+    leg_count, sole_count = _lottery_capacity_counts(slips)
+    if (leg_count, sole_count) != (50, 50):
+        return False
+    ident = record.get("exact_identity")
+    if not isinstance(ident, dict):
+        return False
+    final_key = _leg_key(final)
+    rec_key = (str(ident.get("event_id")
+                   or ident.get("eventId") or ""),
+               str(ident.get("market") or ""),
+               str(ident.get("specifier") or ""),
+               str(ident.get("outcome") or ""))
+    if rec_key != final_key:
+        return False
+    verdict = dict(row) if isinstance(row, dict) else {}
+    verdict["eventId"] = final_key[0]
+    verdict["market"] = final_key[1]
+    verdict["specifier"] = final_key[2]
+    verdict["outcome"] = final_key[3]
+    verdict["arbiter_final"] = True
+    arbiter = verdict.get("arbiter") \
+        if isinstance(verdict.get("arbiter"), dict) else {}
+    if isinstance(final, dict) \
+            and final.get("probability") is not None:
+        stamp = arbiter.get("final_pick") \
+            if isinstance(arbiter.get("final_pick"), dict) else {}
+        try:
+            import leg_parity as _lp
+            if _lp.final_stamp_disagrees(stamp, final):
+                return False
+        except Exception:  # noqa: BLE001 - fail closed
+            return False
+        if not stamp:
+            verdict["arbiter"] = dict(
+                arbiter, final_pick=dict(final))
+    try:
+        import leg_parity as _parity
+        leg = _parity.exact_final_leg(verdict)
+        exc = _parity.signed_final_lottery_capacity_exception(
+            leg, verdict, lottery_leg_count=leg_count,
+            lottery_sole_exact_leg_count=sole_count)
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return exc is not None
+
+
 def _lawful_exact_exception(final, row, now=None):
     """One recorded lawful exception for a signed final, or None.
 
@@ -893,6 +994,11 @@ def _lawful_exact_exception(final, row, now=None):
         if code == "signed_final_lottery_fence_exception" \
                 and not _valid_lottery_fence_exception(
                     record, final, row):
+            continue
+        if code == "signed_final_lottery_capacity_exception":
+            # Capacity proves only against the slips ticket,
+            # in _builder_named_exception. A record riding
+            # the final or row alone proves nothing here.
             continue
         return record
     if isinstance(row, dict) \
@@ -975,14 +1081,21 @@ def _builder_named_exception(slips, record, event_id, final=None, row=None):
             continue
         for entry in source.get("exact_named_exceptions") or []:
             # rule-map: D37 effect=exclusion lines=8
-            if isinstance(entry, dict) \
-                    and str(entry.get("event_id") or "") \
-                    == str(event_id) \
-                    and entry.get("exception_code") == \
+            if not isinstance(entry, dict) \
+                    or str(entry.get("event_id") or "") \
+                    != str(event_id):
+                continue
+            if entry.get("exception_code") == \
                     "signed_final_lottery_fence_exception" \
                     and _valid_lottery_fence_exception(
                         entry, final or {"event_id": event_id},
                         row):
+                return entry
+            if entry.get("exception_code") == \
+                    "signed_final_lottery_capacity_exception" \
+                    and _valid_lottery_capacity_exception(
+                        entry, final or {"event_id": event_id},
+                        row, slips):
                 return entry
     return None
 

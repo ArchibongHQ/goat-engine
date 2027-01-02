@@ -54,6 +54,7 @@ for _, key in enumerate(BEST40_KEYS):
 
 STATES = ("bookable", "alias", "lawful_empty", "named_exception")
 CLOSED_EXCEPTIONS = ("signed_final_lottery_fence_exception",
+                     "signed_final_lottery_capacity_exception",
                      "kickoff_passed", "inside_30_minute_buffer",
                      "market_gone_proven", "no_bet_named")
 MAX_LEGS = 50

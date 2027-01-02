@@ -10072,6 +10072,18 @@ def _exact_coverage_record(built, finals, actions,
                            refusals_by_event):
     fixture_covered, exact_covered, _cats = \
         _exact_coverage_state(built, finals)
+    # Lottery capacity proof, gen1217 replay 2 Jan 2027: the
+    # ticket leg count and how many of those legs are sole
+    # exact coverage, the only state where a below floor
+    # final passing the Lottery fence has no lawful seat.
+    _lottery_legs = [
+        leg for name, leg in _built_leg_rows(built)
+        if name == LOTTERY_CATEGORY]
+    _lottery_sole_exact = len([
+        leg for leg in _lottery_legs
+        if _cats.get(str(leg.get("eventId")
+                         or leg.get("event_id") or ""))
+        == [LOTTERY_CATEGORY]])
     signed_ids = [str(v.get("eventId") or "") for v in finals]
     uncovered = []
     named_exceptions = []
@@ -10088,6 +10100,13 @@ def _exact_coverage_record(built, finals, actions,
                 # rule-map: D37 effect=exclusion
                 _exc = _parity.signed_final_lottery_fence_exception(
                     _exact_final_leg(verdict), verdict)
+                if _exc is None:
+                    _exc = _parity \
+                        .signed_final_lottery_capacity_exception(
+                            _exact_final_leg(verdict), verdict,
+                            lottery_leg_count=len(_lottery_legs),
+                            lottery_sole_exact_leg_count=
+                            _lottery_sole_exact)
             except Exception:  # noqa: BLE001 - fault stands
                 _exc = None
         if _exc is not None:

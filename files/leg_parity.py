@@ -567,6 +567,17 @@ def ensure_lb_fields(leg, odds=None):
     odds would ship on a point EV the bound price has already
     turned negative (ranking and labels read ev_value)."""
     if odds is None and _num(leg.get("lb_ev")) is not None:
+        # Repair a stamp whose arithmetic omits the push refund
+        # under a push included label (gen1217 replay, 2 Jan
+        # 2027), so the shipped leg carries the same number
+        # push_corrected_lb_ev judges. Both spellings move
+        # together; a consistent stamp is untouched.
+        corrected = push_corrected_lb_ev(leg)
+        if corrected is not None \
+                and abs(corrected - float(leg["lb_ev"])) > 0.0011:
+            leg["lb_ev"] = corrected
+            leg["lower_bound_ev"] = corrected
+            leg["lb_basis"] = LB_BASIS
         return leg
     if odds is None and _num(leg.get("lower_bound_ev")) \
             is not None:
@@ -1291,9 +1302,29 @@ def push_corrected_lb_ev(leg):
         lb_ev = _num((leg or {}).get("lower_bound_ev"))
     if lb_ev is None:
         return None
+    push = _push_frac(leg)
+    # Gen1217 replay, 2 Jan 2027: six Draw No Bet and Handicap
+    # verdicts carried lb_basis push_included_v2 while lb_ev
+    # equalled lb_chance times odds minus one, the push refund
+    # omitted. The eligibility pool judged the label and
+    # excluded them; the signed final record priced the push
+    # and the builder seated them clean, six disagreements.
+    # Where the recorded arithmetic proves which basis the
+    # stamp is on, arithmetic wins over the label, in both
+    # directions, so no surface splits on a lying stamp and
+    # a true push included stamp never double counts.
+    lb_chance = _num((leg or {}).get("lb_chance"))
+    price = _num((leg or {}).get("odds"))
+    if push and lb_chance is not None and price:
+        omitted = lb_chance * price - 1.0
+        included = omitted + push
+        if abs(lb_ev - omitted) <= 0.0011 \
+                and abs(lb_ev - included) > 0.0011:
+            return round(lb_ev + push, 4)
+        if abs(lb_ev - included) <= 0.0011:
+            return lb_ev
     if (leg or {}).get("lb_basis") == LB_BASIS:
         return lb_ev  # push already in the stamp (issue 454)
-    push = _push_frac(leg)
     return round(lb_ev + push, 4) if push is not None else lb_ev
 
 
@@ -1969,6 +2000,58 @@ def signed_final_lottery_fence_exception(leg, verdict=None,
         "reasons": list(reasons),
         "arbiter_record_preserved": True,
         # rule-map: D37 effect=exclusion
+        "board_ships_if_other_gates_pass": True,
+    }
+
+
+LOTTERY_LEG_CAP = 50
+
+
+def signed_final_lottery_capacity_exception(
+        leg, verdict=None, lottery_leg_count=None,
+        lottery_sole_exact_leg_count=None):
+    """Named exception record, or None.
+
+    Gen1217 replay, 2 Jan 2027: sixty signed finals below the
+    clean floor passed the Lottery fence and the Lottery
+    ticket caps at fifty legs, every seated leg sole exact
+    coverage. Ten finals had no lawful home: seating one
+    would erase another signed final, break the fifty leg
+    cap, or sit below floor on a clean slip, and a signed
+    pick is never dropped or swapped. The overflow stands as
+    this named exception with the capacity proof recorded,
+    the Arbiter record preserved, and the board ships if
+    every other gate passes. The proof is strict: the final
+    is below the clean floor, passes the Lottery fence, and
+    the ticket stands full at the cap with every leg sole
+    exact coverage, so a final with any lawful seat, swap or
+    displacement never takes this exception.
+    """
+    if not signed_final_lottery_only(leg, verdict):
+        return None
+    ok, _reasons = lottery_fence(leg, verdict=verdict)
+    if not ok:
+        return None
+    if lottery_leg_count != LOTTERY_LEG_CAP \
+            or lottery_sole_exact_leg_count != LOTTERY_LEG_CAP:
+        return None
+    event_id = str((leg or {}).get("eventId")
+                   or (leg or {}).get("event_id") or "")
+    return {
+        "exception_code":
+            "signed_final_lottery_capacity_exception",
+        "event_id": event_id,
+        "exact_identity": {
+            "event_id": event_id,
+            "market": (leg or {}).get("market"),
+            "specifier": (leg or {}).get("specifier") or "",
+            "outcome": (leg or {}).get("outcome"),
+        },
+        "reasons": ["lottery_capacity_full_sole_exact"],
+        "lottery_leg_count": lottery_leg_count,
+        "lottery_sole_exact_leg_count":
+            lottery_sole_exact_leg_count,
+        "arbiter_record_preserved": True,
         "board_ships_if_other_gates_pass": True,
     }
 

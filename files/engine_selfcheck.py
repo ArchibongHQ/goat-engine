@@ -648,7 +648,8 @@ def verify_booked_codes(run_dir, date):
 
 COVERAGE_LAWFUL_EXCEPTIONS = (
     "odds_stale_no_reprice", "kickoff_buffer", "market_gone",
-    "no_bet", "cutoff_missing", "signed_final_lottery_fence_exception")
+    "no_bet", "cutoff_missing", "signed_final_lottery_fence_exception",
+    "signed_final_lottery_capacity_exception")
 
 
 def _board_coverage_snapshot(run_dir, verdicts_path, slips_path):

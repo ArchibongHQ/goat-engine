@@ -197,18 +197,30 @@ _LOTTERY_FENCE_REASONS = frozenset({
 
 # rule-map: D37 effect=exclusion lines=9
 def _valid_named_exception_row(row):
-    """Peter D37: only a real named exception row counts."""
+    """Peter D37: only a real named exception row counts.
+
+    The Lottery capacity exception, gen1217 replay 2 Jan
+    2027, counts only with its capacity proof recorded:
+    fifty Lottery legs, fifty sole exact, the exact reason.
+    """
     reasons = row.get("reasons") if isinstance(row, dict) else None
     ident = row.get("exact_identity") if isinstance(row, dict) else None
-    return bool(isinstance(row, dict) and row.get("event_id")
-                and row.get("exception_code") ==
+    if not (isinstance(row, dict) and row.get("event_id")
+            and isinstance(ident, dict)
+            and str(ident.get("event_id") or "")
+            == str(row["event_id"])):
+        return False
+    if row.get("exception_code") == \
+            "signed_final_lottery_capacity_exception":
+        return bool(
+            reasons == ["lottery_capacity_full_sole_exact"]
+            and row.get("lottery_leg_count") == 50
+            and row.get("lottery_sole_exact_leg_count") == 50)
+    return bool(row.get("exception_code") ==
                 "signed_final_lottery_fence_exception"
                 and isinstance(reasons, list) and reasons
                 and all(isinstance(r, str) for r in reasons)
-                and set(reasons) <= _LOTTERY_FENCE_REASONS
-                and isinstance(ident, dict)
-                and str(ident.get("event_id") or "")
-                == str(row["event_id"]))
+                and set(reasons) <= _LOTTERY_FENCE_REASONS)
 
 
 def _d37_exception_valid(row, *probe_sources):
@@ -284,6 +296,12 @@ def _d37_exception_valid(row, *probe_sources):
         # confidence or lower bound on a hybrid row restamps
         # identically on every surface.
         leg = leg_parity.exact_final_leg(verdict)
+        if row.get("exception_code") == \
+                "signed_final_lottery_capacity_exception":
+            return leg_parity \
+                .signed_final_lottery_capacity_exception(
+                    leg, verdict, lottery_leg_count=50,
+                    lottery_sole_exact_leg_count=50) is not None
         # rule-map: D37 effect=exclusion
         recomputed = leg_parity.signed_final_lottery_fence_exception(
             leg, verdict)

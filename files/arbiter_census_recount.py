@@ -32,7 +32,8 @@ import json
 import math
 
 SCHEMA = "all-issues-arbiter-fresh-census-v2"
-CLOSED_EXCEPTIONS = ("signed_final_lottery_fence_exception",)
+CLOSED_EXCEPTIONS = ("signed_final_lottery_fence_exception",
+                     "signed_final_lottery_capacity_exception")
 REQUIRED_FINAL_FIELDS = (
     "event_id", "market", "specifier", "outcome", "identity_hash",
     "claiming_categories", "exact_claim_count", "variant_identities",
@@ -1074,6 +1075,32 @@ def withholding_reasons(document):
 
 
 
+def _capacity_exception_recomputes(record, leg, verdict):
+    """True only for a proven Lottery capacity exception.
+
+    Gen1217 replay, 2 Jan 2027: the record must carry the
+    capacity proof, fifty Lottery legs and fifty sole exact,
+    the exact reason, and recompute through leg_parity from
+    the canonical leg. The slips level proof stands in the
+    fresh census gate, which recounts the ticket itself.
+    """
+    if record.get("exception_code") != \
+            "signed_final_lottery_capacity_exception":
+        return False
+    if record.get("reasons") != [
+            "lottery_capacity_full_sole_exact"]:
+        return False
+    if record.get("lottery_leg_count") != 50 \
+            or record.get("lottery_sole_exact_leg_count") != 50:
+        return False
+    import leg_parity
+    recomputed = leg_parity \
+        .signed_final_lottery_capacity_exception(
+            leg, verdict, lottery_leg_count=50,
+            lottery_sole_exact_leg_count=50)
+    return recomputed is not None
+
+
 def _d37_recomputes(row, final, applied=None):
     """True only when the D37 fence recomputes from the final.
 
@@ -1167,6 +1194,10 @@ def _d37_recomputes(row, final, applied=None):
             verdict["arbiter"] = dict(arbiter, final_pick=stamp)
             verdict["arbiter_final"] = True
             leg = leg_parity.exact_final_leg(verdict)
+            if record.get("exception_code") == \
+                    "signed_final_lottery_capacity_exception":
+                return _capacity_exception_recomputes(
+                    record, leg, verdict)
             recomputed = \
                 leg_parity.signed_final_lottery_fence_exception(
                     leg, verdict)
@@ -1204,6 +1235,10 @@ def _d37_recomputes(row, final, applied=None):
     try:
         import leg_parity
         leg = leg_parity.exact_final_leg(verdict)
+        if record.get("exception_code") == \
+                "signed_final_lottery_capacity_exception":
+            return _capacity_exception_recomputes(
+                record, leg, verdict)
         recomputed = leg_parity.signed_final_lottery_fence_exception(
             leg, verdict)
     except Exception:  # noqa: BLE001 - fail closed
@@ -1433,6 +1468,43 @@ def fresh_census_result_reasons(result,
                     row, final,
                     applied=verdicts.get(row.get("event_id"))):
                 add("exception_unproven:%s" % row.get("event_id"))
+        # Lottery capacity exceptions prove against the ticket
+        # itself: fifty legs, every leg stamped exact final
+        # identity matching itself and appearing nowhere else.
+        if any(isinstance(row, dict) and row.get("exception")
+               == "signed_final_lottery_capacity_exception"
+               for row in rows):
+            slips_doc = result.get("repository_slips")
+            categories = slips_doc.get("categories") \
+                if isinstance(slips_doc, dict) else None
+            lottery_legs = []
+            appearances = {}
+            if isinstance(categories, dict):
+                for cat_name, info in categories.items():
+                    for leg in (info or {}).get("legs") or []:
+                        if not isinstance(leg, dict):
+                            continue
+                        key = identity_tuple(leg)
+                        appearances.setdefault(key, []).append(
+                            cat_name)
+                        if cat_name == "lottery_ticket":
+                            lottery_legs.append(leg)
+            sole = 0
+            for leg in lottery_legs:
+                ident = leg.get("exact_final_identity")
+                if isinstance(ident, dict) \
+                        and identity_tuple(ident) \
+                        == identity_tuple(leg) \
+                        and len(appearances.get(
+                            identity_tuple(leg)) or []) == 1:
+                    sole += 1
+            if (len(lottery_legs), sole) != (50, 50):
+                for row in rows:
+                    if isinstance(row, dict) and row.get(
+                            "exception") == \
+                            "signed_final_lottery_capacity_exception":
+                        add("exception_unproven:%s"
+                            % row.get("event_id"))
     census_generation = census.get("generation_id")
     if not isinstance(census_generation, str) \
             or not census_generation.strip():
