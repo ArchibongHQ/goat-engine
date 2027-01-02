@@ -1163,3 +1163,29 @@ class RestrictiveEmitRowTest(unittest.TestCase):
             guarded = board_emit63._native_state_guard(
                 reg, slip)
             self.assertEqual(guarded["legs"], [], extra)
+
+
+class CounterBookingEligibleTest(unittest.TestCase):
+    def test_counter_booking_eligible_false_refuses(self):
+        lawful = {"eventId": "e9", "event_id": "e9",
+                  "market": "GG/NG", "specifier": "",
+                  "outcome": "Yes", "odds": 1.9,
+                  "story": "BTTS"}
+        slips = {"categories": {}, "emit63": {"rows": [{
+            "section": "oracle_native",
+            "source_key": "STATS_BTTS", "state": "claim",
+            "booking_eligible": False, "legs": [lawful]}]}}
+        self.assertEqual(verifier._native_claim_legs(slips), [])
+        self.assertEqual(list(acr._slip_legs(slips)), [])
+        fallback = {"categories": {}, "native_categories": [{
+            "category": "STATS_BTTS", "state": "bookable",
+            "booking_eligible": False, "legs": [lawful]}]}
+        self.assertEqual(
+            verifier._native_claim_legs(fallback), [])
+        self.assertEqual(list(acr._slip_legs(fallback)), [])
+        alias = {"categories": {}, "native_categories": [{
+            "category": "STATS_BTTS", "state": "alias",
+            "booking_eligible": False, "legs": [lawful]}]}
+        self.assertEqual(
+            len(verifier._native_claim_legs(alias)), 1)
+        self.assertEqual(len(list(acr._slip_legs(alias))), 1)

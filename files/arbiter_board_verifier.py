@@ -470,7 +470,9 @@ def _native_claim_legs(slips):
                     "mapped", "lawful_empty") \
                 or ("chance_provenance" in row and row.get(
                     "chance_provenance")
-                    != _native_provenance()):
+                    != _native_provenance()) \
+                or (row.get("booking_eligible") is False
+                    and row.get("state") == "claim"):
             # Player shots never claims on any path,
             # 2 Jan 2027 security review, even under a
             # forged claim label in a stored emit.
@@ -518,6 +520,9 @@ def _native_claim_legs(slips):
                 or _entry_counts.get(key, 0) > 1 \
                 or (entry.get("key")
                     and str(entry.get("key")) != key):
+            continue
+        if entry.get("booking_eligible") is False \
+                and entry.get("state") == "bookable":
             continue
         if "chance_provenance" in entry:
             try:
