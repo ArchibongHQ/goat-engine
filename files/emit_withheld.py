@@ -581,6 +581,43 @@ def _assert_dynamic_code_free(failing, summary, *texts):
             tokens=sorted(set(found)))
 
 
+def _page_would_be_unsafe(run_date, run_dir, artifact, failing,
+                          summary, fix_note, verdict_file,
+                          generation_id):
+    """True when rendering this emit would refuse as unsafe.
+
+    Inputs: the same fields the emit path renders from. Outputs:
+    True only when the dynamic-field check, the page build or
+    the page check raises the unsafe error. Any other render
+    failure returns False, so the emit path itself surfaces it
+    by name instead of the dedupe guard hiding it. This decides
+    the unsafe dedupe: an earlier unsafe emit, for example one
+    caused only by six-letter words in a fix note, must not
+    refuse a later emit whose page renders safely, because then
+    no page stands for the failure at all.
+    """
+    try:
+        _assert_dynamic_code_free(
+            failing, summary, artifact, fix_note,
+            verdict_file, generation_id)
+        page_html = build_withheld_html(
+            run_date=run_date,
+            run_dir_name=_strip_lowercase_codes(
+                os.path.basename(os.path.abspath(run_dir))),
+            artifact=artifact,
+            failing=_sanitise_failing(failing),
+            summary=summary,
+            checklist_path=verdict_file,
+            fix_note=fix_note,
+            generation_id=generation_id)
+        _assert_page_code_free(page_html)
+    except WithheldPageUnsafeError:
+        return True
+    except Exception:  # noqa: BLE001 - emit path names it
+        return False
+    return False
+
+
 def _fingerprint_files(checklist):
     """Verdicts and slips filenames a checklist fingerprint binds."""
     fp = checklist.get("board_fingerprint") or {}
@@ -1819,8 +1856,17 @@ def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
             old_generation_id == generation_id and \
             old_generation_conflict == generation_conflict and \
             old_artifact == artifact and \
-            old_failing_identity == _failing_identity(failing):
+            old_failing_identity == _failing_identity(failing) and \
+            _page_would_be_unsafe(
+                run_date, run_dir, artifact, failing,
+                checklist_summary, fix_note, verdict_file,
+                generation_id):
         # Lane 131: a repeated unsafe emit is already emitted.
+        # The unsafe check above is part of the identity: when
+        # this emit would render safely, for example after a fix
+        # note whose six-letter words caused the unsafe emit is
+        # dropped, it must produce the page instead of being
+        # refused here with no page standing.
         # Rewriting the event beside a deduplicated notice would
         # drift the bound record, so nothing is rewritten. Any
         # stale page at the standard path is removed, because

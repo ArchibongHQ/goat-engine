@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 _CHUNK = 1 << 20
 _OVERLAP = 8192
 _ID_RE = re.compile(r'"eventId"\s*:\s*"([^"]+)"')
+_STRING_END_RE = re.compile(r'["\\\x00-\x1f]')
 _FIELD_RES = {
     name: re.compile(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % name)
     for name in ("home", "away", "league", "kickoff_wat", "kickoff_utc",
@@ -417,6 +418,389 @@ def load_gate_events(path, strict=False):
                 "cannot read events file %s: %s" % (path, exc)) from exc
     try:
         return _fallback(path, transform=_gate_row)
+    except (OSError, ValueError):
+        return []
+
+
+def _load_transformed_strict(path, transform):
+    """Strict streamed events parse, wrapper object included.
+
+    The wrapper is parsed member by member, never searched for a
+    key substring, so garbage members, trailing commas, a nested
+    object where the events list belongs, non-object rows and
+    trailing garbage all refuse. A few exotic shapes refuse here
+    where a whole-file parse accepted them, such as nesting past
+    the depth cap, a row past the row cap, or a duplicate events
+    key whose first list is malformed. Every such difference
+    fails closed. An empty events list beside a fixtures list
+    yields the fixtures rows, matching the old whole-load
+    choice. Wrapper members other than the events lists are
+    skipped by scanning, never built, so a huge member cannot
+    recreate the whole-load peak. Peak memory is the largest
+    single fixture plus the transformed rows.
+    """
+    dec = json.JSONDecoder()
+    with open(path, encoding="utf-8") as handle:
+        buf = ""
+        pos = 0
+        eof = False
+
+        def fill():
+            nonlocal buf, pos, eof
+            chunk = handle.read(_CHUNK)
+            if not chunk:
+                eof = True
+                return False
+            buf = buf[pos:] + chunk
+            pos = 0
+            return True
+
+        def peek():
+            while pos >= len(buf) and not eof:
+                if not fill():
+                    break
+            return buf[pos] if pos < len(buf) else ""
+
+        def skip_ws():
+            nonlocal pos
+            while True:
+                while pos < len(buf) and buf[pos] in " \t\r\n":
+                    pos += 1
+                if pos < len(buf) or eof or not fill():
+                    return
+
+        def decode():
+            nonlocal pos
+            while True:
+                try:
+                    value, end = dec.raw_decode(buf, pos)
+                except RecursionError:
+                    raise ValueError(
+                        "value nested too deep in %s" % path)
+                except ValueError:
+                    # A parse error may mean truncation, so fill
+                    # and retry, but only to a named row cap. A
+                    # malformed early row in a huge file then
+                    # refuses with bounded memory instead of
+                    # buffering the whole remainder. The cap is
+                    # far above any real fixture row.
+                    if len(buf) - pos > (32 << 20):
+                        raise ValueError(
+                            "events row malformed or over the "
+                            "32 MB row cap in %s" % path)
+                    if eof or not fill():
+                        raise ValueError(
+                            "truncated or invalid value in %s"
+                            % path)
+                    continue
+                # A scalar ending at the buffer edge may continue
+                # in the next chunk, so refill and decode again.
+                if end == len(buf) and not eof and (
+                        isinstance(value, (int, float, bool))
+                        or value is None):
+                    if len(buf) - pos > (32 << 20):
+                        raise ValueError(
+                            "events row malformed or over the "
+                            "32 MB row cap in %s" % path)
+                    if fill():
+                        continue
+                pos = end
+                if pos > _CHUNK:
+                    buf_trim()
+                return value
+
+        def buf_trim():
+            nonlocal buf, pos
+            buf = buf[pos:]
+            pos = 0
+
+        def expect(char):
+            nonlocal pos
+            skip_ws()
+            if peek() != char:
+                raise ValueError(
+                    "expected %r in %s" % (char, path))
+            pos += 1
+
+        def advance():
+            nonlocal pos
+            char = peek()
+            if char:
+                pos += 1
+                if pos > _CHUNK:
+                    buf_trim()
+            return char
+
+        def advance_bulk(count):
+            nonlocal pos
+            pos += count
+            if pos > _CHUNK:
+                buf_trim()
+
+        def scan_string(keep=0):
+            """Scan one JSON string, keeping at most keep chars.
+
+            Returns the kept text, or None when the string is
+            longer than keep. Escapes and control characters are
+            validated, so a malformed string refuses by name
+            instead of being skipped past.
+            """
+            expect('"')
+            kept = []
+            total = 0
+            while True:
+                # Bulk-consume plain text up to the next quote,
+                # escape or control character, so skipping a
+                # large string is not a character loop.
+                # Search from pos in place: slicing the buffer
+                # remainder per segment made many small strings
+                # or dense escapes quadratic in buffer size.
+                match = _STRING_END_RE.search(buf, pos)
+                if match is None:
+                    segment_len = len(buf) - pos
+                    if segment_len:
+                        total += segment_len
+                        if total <= keep:
+                            kept.append(buf[pos:])
+                        advance_bulk(segment_len)
+                    if eof or not fill():
+                        raise ValueError(
+                            "truncated string in %s" % path)
+                    continue
+                plain = match.start() - pos
+                if plain:
+                    total += plain
+                    if total <= keep:
+                        kept.append(buf[pos:match.start()])
+                    advance_bulk(plain)
+                char = advance()
+                if not char:
+                    raise ValueError(
+                        "truncated string in %s" % path)
+                if char == '"':
+                    return "".join(kept) if total <= keep \
+                        else None
+                if char == "\\":
+                    esc = advance()
+                    if esc == "u":
+                        digits = "".join(
+                            advance() for _ in range(4))
+                        if len(digits) < 4 or any(
+                                c not in "0123456789abcdefABCDEF"
+                                for c in digits):
+                            raise ValueError(
+                                "invalid string escape in %s"
+                                % path)
+                        char = chr(int(digits, 16))
+                    elif esc in '"\\/bfnrt':
+                        char = {'"': '"', "\\": "\\", "/": "/",
+                                "b": "\b", "f": "\f", "n": "\n",
+                                "r": "\r", "t": "\t"}[esc]
+                    else:
+                        raise ValueError(
+                            "invalid string escape in %s" % path)
+                elif ord(char) < 0x20:
+                    raise ValueError(
+                        "control character in string in %s"
+                        % path)
+                total += 1
+                if total <= keep:
+                    kept.append(char)
+
+        def skip_value(depth=0):
+            """Skip one JSON value without building it.
+
+            Structure is validated member by member, so garbage
+            inside a skipped member refuses exactly as a parsed
+            member would. Depth is capped, so hostile nesting
+            refuses by name instead of exhausting the stack.
+            """
+            if depth > 200:
+                raise ValueError(
+                    "value nested too deep in %s" % path)
+            skip_ws()
+            char = peek()
+            if char == '"':
+                scan_string()
+                return
+            if char == "{":
+                advance()
+                skip_ws()
+                if peek() == "}":
+                    advance()
+                    return
+                while True:
+                    skip_ws()
+                    if peek() != '"':
+                        raise ValueError(
+                            "object key is not a string in %s"
+                            % path)
+                    scan_string()
+                    expect(":")
+                    skip_value(depth + 1)
+                    skip_ws()
+                    char = peek()
+                    if char == ",":
+                        advance()
+                        continue
+                    if char == "}":
+                        advance()
+                        return
+                    raise ValueError(
+                        "expected ',' or '}' in %s" % path)
+            if char == "[":
+                advance()
+                skip_ws()
+                if peek() == "]":
+                    advance()
+                    return
+                while True:
+                    skip_value(depth + 1)
+                    skip_ws()
+                    char = peek()
+                    if char == ",":
+                        advance()
+                        continue
+                    if char == "]":
+                        advance()
+                        return
+                    raise ValueError(
+                        "expected ',' or ']' in %s" % path)
+            token = []
+            while True:
+                char = peek()
+                if char and char in \
+                        "-+0123456789.eEtruefalsnNaInfinity":
+                    token.append(advance())
+                    if len(token) > 1024:
+                        raise ValueError(
+                            "oversized scalar in %s" % path)
+                    continue
+                break
+            text = "".join(token)
+            try:
+                value = json.loads(text)
+            except ValueError:
+                raise ValueError(
+                    "invalid value %r in %s" % (text, path))
+            if isinstance(value, (dict, list, str)):
+                raise ValueError(
+                    "invalid value %r in %s" % (text, path))
+
+        def parse_rows():
+            """Transformed rows from one events array."""
+            expect("[")
+            rows = []
+            skip_ws()
+            if peek() == "]":
+                expect("]")
+                return rows
+            while True:
+                skip_ws()
+                item = decode()
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        "events row is not an object in %s" % path)
+                rows.append(transform(item))
+                skip_ws()
+                char = peek()
+                if char == ",":
+                    expect(",")
+                    continue
+                if char == "]":
+                    expect("]")
+                    return rows
+                raise ValueError(
+                    "expected ',' or ']' in %s" % path)
+
+        def finish():
+            skip_ws()
+            if peek() != "":
+                raise ValueError(
+                    "trailing garbage after events in %s" % path)
+
+        skip_ws()
+        char = peek()
+        if char == "[":
+            rows = parse_rows()
+            finish()
+            return rows
+        if char != "{":
+            raise ValueError(
+                "events file does not start with '[' or '{': %s"
+                % path)
+        expect("{")
+        by_key = {}
+        skip_ws()
+        if peek() == "}":
+            expect("}")
+            finish()
+            return []
+        while True:
+            skip_ws()
+            if peek() != '"':
+                raise ValueError(
+                    "wrapper key is not a string in %s" % path)
+            key = scan_string(keep=64)
+            expect(":")
+            skip_ws()
+            if key in ("events", "fixtures"):
+                if peek() == "[":
+                    by_key[key] = parse_rows()
+                elif peek() == "{":
+                    raise ValueError(
+                        "wrapper %r is not a list in %s"
+                        % (key, path))
+                else:
+                    # A falsy scalar list falls back exactly as
+                    # the old whole-load choice fell back. A
+                    # truthy non-list refuses by name.
+                    value = decode()
+                    if value:
+                        raise ValueError(
+                            "wrapper %r is not a list in %s"
+                            % (key, path))
+                    by_key[key] = []
+            else:
+                skip_value()
+            skip_ws()
+            char = peek()
+            if char == ",":
+                expect(",")
+                continue
+            if char == "}":
+                expect("}")
+                break
+            raise ValueError(
+                "expected ',' or '}' in %s" % path)
+        finish()
+        return by_key.get("events") or by_key.get("fixtures") \
+            or []
+
+
+def load_transformed_events(path, transform, strict=True):
+    """Events file -> one transformed row per fixture, streamed.
+
+    Inputs: events file path (bare array or events/fixtures
+    wrapper), a per-fixture transform, and strict mode. Outputs:
+    the transformed rows in file order. Peak memory is bounded by
+    the largest single fixture plus the transformed rows, never
+    the whole file, so a full day events file far larger than any
+    whole-load cap still reads. Failure: strict mode raises
+    ValueError naming a truncated or malformed file, wrapper
+    included, instead of returning a short list a gate could
+    mistake for the whole day; non-strict returns whatever
+    parsed.
+    """
+    if strict:
+        try:
+            return _load_transformed_strict(path, transform)
+        except OSError as exc:
+            raise ValueError(
+                "cannot read events file %s: %s" % (path, exc)) \
+                from exc
+    try:
+        return _fallback(path, transform=transform)
     except (OSError, ValueError):
         return []
 

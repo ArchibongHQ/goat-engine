@@ -154,8 +154,15 @@ def _xg_readback_ok(record, joined_events):
     for event in joined_events or []:
         if not isinstance(event, dict):
             continue
-        if str(event.get("eventId")
-               or event.get("event_id") or "") != event_id:
+        raw_identity = event.get("eventId") \
+            or event.get("event_id") or ""
+        # A non-scalar identity, including the slimming marker
+        # for a dropped first spelling, can never match a record
+        # identity as text. It fails closed instead.
+        if not isinstance(raw_identity,
+                          (str, int, float, bool)):
+            continue
+        if str(raw_identity) != event_id:
             continue
         block = (event.get("xg") or {}).get(side) \
             if isinstance(event.get("xg"), dict) else None
@@ -320,25 +327,87 @@ def derive_consumed(tasks, evidence, records, joined_events=None):
             "joined_not_consumed": joined_not_consumed}
 
 
+def _joined_readback_row(event):
+    """Slim joined row carrying only what readback reads.
+
+    Inputs: one parsed fixture. Outputs: its identity under both
+    spellings the readback accepts, plus only the expected-goals
+    side fields the readback checks. The market and odds payload,
+    which makes a full day events file hundreds of megabytes, is
+    dropped per fixture instead of being held whole, and a bulky
+    payload hiding under the expected-goals key is dropped too.
+    Precedence is preserved exactly: readback prefers eventId
+    over event_id and src over source, so a present but unusable
+    first spelling becomes a short sentinel that matches nothing,
+    never a dropped key that lets the fallback spelling decide.
+    A numeric identity keeps its string form, as readback
+    compares identities as text.
+    """
+    row = {}
+    for key in ("eventId", "event_id"):
+        value = event.get(key)
+        if not value:
+            continue
+        text = value if isinstance(value, str) else str(value) \
+            if isinstance(value, (int, float, bool)) else None
+        row[key] = text if text is not None \
+            and len(text) <= 4096 else ("dropped-identity",)
+        break
+    pair = event.get("xg")
+    if isinstance(pair, dict):
+        slim_pair = {}
+        for side in ("home", "away"):
+            block = pair.get(side)
+            if not isinstance(block, dict):
+                continue
+            slim_block = {}
+            for key in ("xgf", "xga", "kind", "weight",
+                        "measured"):
+                value = block.get(key)
+                if isinstance(value, bool) or isinstance(
+                        value, (int, float)):
+                    slim_block[key] = value
+                elif isinstance(value, str) \
+                        and len(value) <= 64:
+                    slim_block[key] = value
+            for key in ("src", "source"):
+                value = block.get(key)
+                if not value:
+                    continue
+                slim_block[key] = value if isinstance(
+                    value, str) and len(value) <= 64 \
+                    else "\x00dropped-source"
+                break
+            slim_pair[side] = slim_block
+        row["xg"] = slim_pair
+    return row
+
+
 def load_joined_events(run_dir):
     """Joined analysis events from events.json, empty when absent.
 
-    Inputs: run folder. Outputs: event row list, empty when the
-    file is absent so expected-goals consumed claims fail closed
-    in derive_consumed instead of skipping readback. Failure: a
-    malformed file raises ValueError naming it.
+    Inputs: run folder. Outputs: slim event rows (identity plus
+    expected-goals block, the only fields derive_consumed reads),
+    empty when the file is absent so expected-goals consumed
+    claims fail closed in derive_consumed instead of skipping
+    readback. The file is streamed one fixture at a time through
+    fixture_stream, so a full day file far larger than the
+    whole-load cap on the small record files still reads, with
+    peak memory bounded by one fixture plus the slim rows.
+    Failure: a malformed or truncated file raises ValueError
+    naming it, never a short list mistaken for the whole day.
     """
     events_path = os.path.join(run_dir, "events.json")
     if not os.path.exists(events_path):
         return []
-    packet, _digest = _load_json(events_path, "joined analysis input")
-    rows = packet.get("events") or packet.get("fixtures") or [] \
-        if isinstance(packet, dict) else packet
-    if not isinstance(rows, list):
+    from fixture_stream import load_transformed_events
+    try:
+        return load_transformed_events(
+            events_path, _joined_readback_row, strict=True)
+    except ValueError as error:
         raise ValueError(
-            "joined analysis input holds no events list: %r"
-            % (events_path,))
-    return rows
+            "joined analysis input malformed: %r (%s)"
+            % (events_path, error)) from error
 
 
 def produce_consumed(run_dir, pack_path, evidence_path=None,
