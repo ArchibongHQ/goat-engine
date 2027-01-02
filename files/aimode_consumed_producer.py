@@ -320,25 +320,47 @@ def derive_consumed(tasks, evidence, records, joined_events=None):
             "joined_not_consumed": joined_not_consumed}
 
 
+def _joined_readback_row(event):
+    """Slim joined row carrying only what readback reads.
+
+    Inputs: one parsed fixture. Outputs: its identity under both
+    spellings the readback accepts, plus its expected-goals block
+    exactly as joined. The market and odds payload, which makes a
+    full day events file hundreds of megabytes, is dropped per
+    fixture instead of being held whole.
+    """
+    row = {}
+    for key in ("eventId", "event_id", "xg"):
+        if key in event:
+            row[key] = event[key]
+    return row
+
+
 def load_joined_events(run_dir):
     """Joined analysis events from events.json, empty when absent.
 
-    Inputs: run folder. Outputs: event row list, empty when the
-    file is absent so expected-goals consumed claims fail closed
-    in derive_consumed instead of skipping readback. Failure: a
-    malformed file raises ValueError naming it.
+    Inputs: run folder. Outputs: slim event rows (identity plus
+    expected-goals block, the only fields derive_consumed reads),
+    empty when the file is absent so expected-goals consumed
+    claims fail closed in derive_consumed instead of skipping
+    readback. The file is streamed one fixture at a time through
+    fixture_stream, so a full day file far larger than the
+    whole-load cap on the small record files still reads, with
+    peak memory bounded by one fixture plus the slim rows.
+    Failure: a malformed or truncated file raises ValueError
+    naming it, never a short list mistaken for the whole day.
     """
     events_path = os.path.join(run_dir, "events.json")
     if not os.path.exists(events_path):
         return []
-    packet, _digest = _load_json(events_path, "joined analysis input")
-    rows = packet.get("events") or packet.get("fixtures") or [] \
-        if isinstance(packet, dict) else packet
-    if not isinstance(rows, list):
+    from fixture_stream import load_transformed_events
+    try:
+        return load_transformed_events(
+            events_path, _joined_readback_row, strict=True)
+    except ValueError as error:
         raise ValueError(
-            "joined analysis input holds no events list: %r"
-            % (events_path,))
-    return rows
+            "joined analysis input malformed: %r (%s)"
+            % (events_path, error)) from error
 
 
 def produce_consumed(run_dir, pack_path, evidence_path=None,

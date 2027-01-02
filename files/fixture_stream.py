@@ -421,6 +421,33 @@ def load_gate_events(path, strict=False):
         return []
 
 
+def load_transformed_events(path, transform, strict=True):
+    """Events file -> one transformed row per fixture, streamed.
+
+    Inputs: events file path (bare array or events/fixtures
+    wrapper), a per-fixture transform, and strict mode. Outputs:
+    the transformed rows in file order. Peak memory is bounded by
+    the largest single fixture plus the transformed rows, never
+    the whole file, so a full day events file far larger than any
+    whole-load cap still reads. Failure: strict mode raises
+    ValueError naming a truncated, malformed or wrapper-less
+    file instead of returning a short list a gate could mistake
+    for the whole day; non-strict returns whatever parsed.
+    """
+    if strict:
+        try:
+            return _fallback(path, transform=transform,
+                             strict=True)
+        except OSError as exc:
+            raise ValueError(
+                "cannot read events file %s: %s" % (path, exc)) \
+                from exc
+    try:
+        return _fallback(path, transform=transform)
+    except (OSError, ValueError):
+        return []
+
+
 def _default_index_path(events_path):
     return os.fspath(events_path) + ".slim.json"
 
