@@ -86,13 +86,15 @@ class AllowlistTest(unittest.TestCase):
             {"engine", "source", "event_id", "market",
              "specifier", "outcome", "odds", "probability",
              "market_id", "kickoff"})
+        # story_strength_percentile is stamped by Oracle ranking
+        # on 2 Jan 2027 so checklist can verify rank order.
         self.assertEqual(
             set(out["oracle_best_40"]["legs"][0]),
             {"engine", "source", "event_id", "market",
              "specifier", "outcome", "odds", "probability",
              "market_id", "kickoff", "data_tier", "story_family",
-             "story_strength", "p_stats", "delta_p",
-             "rankable"})
+             "story_strength", "story_strength_percentile",
+             "p_stats", "delta_p", "rankable"})
         agreement = out["agreement_best_40"]["legs"][0]
         self.assertEqual(
             set(agreement),
