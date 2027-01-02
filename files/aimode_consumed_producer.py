@@ -329,14 +329,23 @@ def _joined_readback_row(event):
     which makes a full day events file hundreds of megabytes, is
     dropped per fixture instead of being held whole, and a bulky
     payload hiding under the expected-goals key is dropped too.
-    A value the readback would reject anyway, such as a nested
-    payload or an overlong label, is dropped rather than kept.
+    Precedence is preserved exactly: readback prefers eventId
+    over event_id and src over source, so a present but unusable
+    first spelling becomes a short sentinel that matches nothing,
+    never a dropped key that lets the fallback spelling decide.
+    A numeric identity keeps its string form, as readback
+    compares identities as text.
     """
     row = {}
     for key in ("eventId", "event_id"):
         value = event.get(key)
-        if isinstance(value, str) and len(value) <= 256:
-            row[key] = value
+        if not value:
+            continue
+        text = value if isinstance(value, str) else str(value) \
+            if isinstance(value, (int, float, bool)) else None
+        row[key] = text if text is not None \
+            and len(text) <= 4096 else "\x00dropped-identity"
+        break
     pair = event.get("xg")
     if isinstance(pair, dict):
         slim_pair = {}
@@ -346,7 +355,7 @@ def _joined_readback_row(event):
                 continue
             slim_block = {}
             for key in ("xgf", "xga", "kind", "weight",
-                        "measured", "src", "source"):
+                        "measured"):
                 value = block.get(key)
                 if isinstance(value, bool) or isinstance(
                         value, (int, float)):
@@ -354,6 +363,14 @@ def _joined_readback_row(event):
                 elif isinstance(value, str) \
                         and len(value) <= 64:
                     slim_block[key] = value
+            for key in ("src", "source"):
+                value = block.get(key)
+                if not value:
+                    continue
+                slim_block[key] = value if isinstance(
+                    value, str) and len(value) <= 64 \
+                    else "\x00dropped-source"
+                break
             slim_pair[side] = slim_block
         row["xg"] = slim_pair
     return row

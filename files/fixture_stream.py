@@ -430,8 +430,10 @@ def _load_transformed_strict(path, transform):
     trailing garbage all refuse, exactly as a whole-file parse
     refused them. An empty events list beside a fixtures list
     yields the fixtures rows, matching the old whole-load
-    choice. Peak memory is the largest single fixture or wrapper
-    value plus the transformed rows.
+    choice. Wrapper members other than the events lists are
+    skipped by scanning, never built, so a huge member cannot
+    recreate the whole-load peak. Peak memory is the largest
+    single fixture plus the transformed rows.
     """
     dec = json.JSONDecoder()
     with open(path, encoding="utf-8") as handle:
@@ -468,6 +470,9 @@ def _load_transformed_strict(path, transform):
             while True:
                 try:
                     value, end = dec.raw_decode(buf, pos)
+                except RecursionError:
+                    raise ValueError(
+                        "value nested too deep in %s" % path)
                 except ValueError:
                     if eof or not fill():
                         raise ValueError(
@@ -499,6 +504,141 @@ def _load_transformed_strict(path, transform):
                 raise ValueError(
                     "expected %r in %s" % (char, path))
             pos += 1
+
+        def advance():
+            nonlocal pos
+            char = peek()
+            if char:
+                pos += 1
+                if pos > _CHUNK:
+                    buf_trim()
+            return char
+
+        def scan_string(keep=0):
+            """Scan one JSON string, keeping at most keep chars.
+
+            Returns the kept text, or None when the string is
+            longer than keep. Escapes and control characters are
+            validated, so a malformed string refuses by name
+            instead of being skipped past.
+            """
+            expect('"')
+            kept = []
+            total = 0
+            while True:
+                char = advance()
+                if not char:
+                    raise ValueError(
+                        "truncated string in %s" % path)
+                if char == '"':
+                    return "".join(kept) if total <= keep \
+                        else None
+                if char == "\\":
+                    esc = advance()
+                    if esc == "u":
+                        digits = "".join(
+                            advance() for _ in range(4))
+                        if len(digits) < 4 or any(
+                                c not in "0123456789abcdefABCDEF"
+                                for c in digits):
+                            raise ValueError(
+                                "invalid string escape in %s"
+                                % path)
+                        char = chr(int(digits, 16))
+                    elif esc in '"\\/bfnrt':
+                        char = {'"': '"', "\\": "\\", "/": "/",
+                                "b": "\b", "f": "\f", "n": "\n",
+                                "r": "\r", "t": "\t"}[esc]
+                    else:
+                        raise ValueError(
+                            "invalid string escape in %s" % path)
+                elif ord(char) < 0x20:
+                    raise ValueError(
+                        "control character in string in %s"
+                        % path)
+                total += 1
+                if total <= keep:
+                    kept.append(char)
+
+        def skip_value(depth=0):
+            """Skip one JSON value without building it.
+
+            Structure is validated member by member, so garbage
+            inside a skipped member refuses exactly as a parsed
+            member would. Depth is capped, so hostile nesting
+            refuses by name instead of exhausting the stack.
+            """
+            if depth > 200:
+                raise ValueError(
+                    "value nested too deep in %s" % path)
+            skip_ws()
+            char = peek()
+            if char == '"':
+                scan_string()
+                return
+            if char == "{":
+                advance()
+                skip_ws()
+                if peek() == "}":
+                    advance()
+                    return
+                while True:
+                    skip_ws()
+                    if peek() != '"':
+                        raise ValueError(
+                            "object key is not a string in %s"
+                            % path)
+                    scan_string()
+                    expect(":")
+                    skip_value(depth + 1)
+                    skip_ws()
+                    char = peek()
+                    if char == ",":
+                        advance()
+                        continue
+                    if char == "}":
+                        advance()
+                        return
+                    raise ValueError(
+                        "expected ',' or '}' in %s" % path)
+            if char == "[":
+                advance()
+                skip_ws()
+                if peek() == "]":
+                    advance()
+                    return
+                while True:
+                    skip_value(depth + 1)
+                    skip_ws()
+                    char = peek()
+                    if char == ",":
+                        advance()
+                        continue
+                    if char == "]":
+                        advance()
+                        return
+                    raise ValueError(
+                        "expected ',' or ']' in %s" % path)
+            token = []
+            while True:
+                char = peek()
+                if char and char in \
+                        "-+0123456789.eEtruefalsn":
+                    token.append(advance())
+                    if len(token) > 1024:
+                        raise ValueError(
+                            "oversized scalar in %s" % path)
+                    continue
+                break
+            text = "".join(token)
+            try:
+                value = json.loads(text)
+            except ValueError:
+                raise ValueError(
+                    "invalid value %r in %s" % (text, path))
+            if isinstance(value, (dict, list, str)):
+                raise ValueError(
+                    "invalid value %r in %s" % (text, path))
 
         def parse_rows():
             """Transformed rows from one events array."""
@@ -551,20 +691,27 @@ def _load_transformed_strict(path, transform):
             return []
         while True:
             skip_ws()
-            key = decode()
-            if not isinstance(key, str):
+            if peek() != '"':
                 raise ValueError(
                     "wrapper key is not a string in %s" % path)
+            key = scan_string(keep=64)
             expect(":")
             skip_ws()
             if key in ("events", "fixtures"):
-                if peek() != "[":
+                if peek() == "[":
+                    by_key[key] = parse_rows()
+                elif buf[pos:pos + 4] == "null" or \
+                        peek() == "n":
+                    # A null list falls back exactly as the old
+                    # whole-load choice fell back.
+                    skip_value()
+                    by_key[key] = []
+                else:
                     raise ValueError(
                         "wrapper %r is not a list in %s"
                         % (key, path))
-                by_key[key] = parse_rows()
             else:
-                decode()
+                skip_value()
             skip_ws()
             char = peek()
             if char == ",":
