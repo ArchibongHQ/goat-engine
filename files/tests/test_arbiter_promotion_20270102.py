@@ -1373,3 +1373,25 @@ class NativeMarkerAllowlistTest(unittest.TestCase):
         rows = booking.resolve_native_booking(
             [dict(entry)], {"slips": {}})
         self.assertNotEqual(rows[0]["state"], "ready_to_book")
+
+
+class AliasRestrictiveStampTest(unittest.TestCase):
+    def test_alias_label_does_not_forgive_restrictive_stamp(self):
+        import oracle_native_booking as booking
+        entry = {"category": "STATS_BTTS", "state": "bookable",
+                 "primary_state": "alias",
+                 "booking_eligible": False,
+                 "legs": [native_leg(event="e9")]}
+        self.assertEqual(
+            native.restrictive_native_state(entry),
+            "named_exception")
+        rows = booking.resolve_native_booking(
+            [dict(entry)], {"slips": {}})
+        self.assertNotEqual(rows[0]["state"], "ready_to_book")
+        pure_alias = {"category": "STATS_BTTS",
+                      "state": "alias",
+                      "booking_eligible": False,
+                      "legs": [native_leg(event="e9")]}
+        self.assertEqual(
+            native.restrictive_native_state(pure_alias),
+            "alias")

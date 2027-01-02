@@ -2044,19 +2044,22 @@ def restrictive_native_state(entry):
             return label
     if status in ("held", "mapped"):
         return status
-    if "alias" in labels:
-        return "alias"
     if booking_eligible_refused(
             entry.get("booking_eligible")) \
             and entry.get("state") in ("bookable", "claim"):
         # Explicit bookable state beside booking_eligible
         # false, 2 Jan 2027 review: restrictive stamp
-        # wins. Alias returned above, because an alias
-        # lawfully carries false. Family 3 to 5 rows carry
-        # primary_state bookable with no state field and
+        # wins before any alias label, because an alias
+        # label beside an explicit bookable state forgave
+        # the stamp in booking while every other surface
+        # refused. A pure alias entry keeps its lawful
+        # false. Family 3 to 5 rows carry primary_state
+        # bookable with no state field and
         # booking_eligible false by producer shape, so a
         # primary only row is never refused on this stamp.
         return "named_exception"
+    if "alias" in labels:
+        return "alias"
     if labels:
         return "bookable"
     return None
