@@ -1917,13 +1917,16 @@ def project_native_entries(entries):
     market name, specifier and selection the imported
     Oracle builders stamped, projected onto the top level
     market, specifier and outcome every other slip leg
-    carries. State is preserved exactly: a named exception
-    entry stays a named exception even when it carries
-    legs, a lawful empty row stays empty with its reason,
-    and an alias keeps its legs and its alias target so
-    one shared code is claimed once. Nothing is renamed,
-    re-ranked or padded here. This is plumbing around the
-    imported Oracle builders, which stay verbatim.
+    carries. Only a bookable or alias entry carries claim
+    legs out: a named exception, lawful empty, held,
+    mapped or blank entry drops any legs it arrived with,
+    an unknown label becomes a named exception, and a
+    claim row never projects a leg the recheck refuses.
+    An alias keeps its lawful legs and its alias target
+    so one shared code is claimed once. Nothing is
+    renamed, re-ranked or padded here. This is plumbing
+    around the imported Oracle builders, which stay
+    verbatim.
     """
     projected = []
     for entry in entries or []:
@@ -1937,18 +1940,26 @@ def project_native_entries(entries):
                     or entry.get("primary_state") or "")
         legs = []
         excluded_unlawful = 0
+        dropped_nonclaim = 0
         for leg in entry.get("legs") or []:
             if not isinstance(leg, dict):
                 continue
-            # Defence in depth, 2 Jan 2027 review: a claim
-            # or alias row never projects a leg the identity,
-            # chance or banned direction recheck refuses,
-            # even if the artefact arrived carrying one.
-            # The duplicate identity fields are judged on
-            # the original leg, before projection overwrites
-            # them from book_as.
-            if state in ("bookable", "alias") \
-                    and not _family_leg_lawful(leg):
+            # Defence in depth, 2 Jan 2027 reviews: only a
+            # bookable or alias entry may carry claim legs
+            # out of the projection. A lawful empty, held,
+            # mapped, blank or named exception entry that
+            # still carries legs drops them here, because
+            # the emit judges legs, not labels, and a banned
+            # leg under a harmless label claimed exact
+            # coverage. A claim or alias row also never
+            # projects a leg the identity, chance or banned
+            # direction recheck refuses, judged on the
+            # original leg before projection overwrites
+            # duplicate identity fields from book_as.
+            if state not in ("bookable", "alias"):
+                dropped_nonclaim += 1
+                continue
+            if not _family_leg_lawful(leg):
                 excluded_unlawful += 1
                 continue
             book = leg.get("book_as") \
@@ -1986,6 +1997,12 @@ def project_native_entries(entries):
         if excluded_unlawful and not legs \
                 and state in ("bookable", "alias"):
             state = "lawful_empty"
+        if state not in ("bookable", "alias", "lawful_empty",
+                         "named_exception"):
+            # An unknown state label is never a claim. The
+            # row becomes a named exception with its legs
+            # already dropped above.
+            state = "named_exception"
         out = {
             "key": str(key), "category": str(key),
             "source_key": str(key),
@@ -2009,6 +2026,15 @@ def project_native_entries(entries):
                     "lawful leg remains, row ships lawful "
                     "empty, never padded"
                     % (key, excluded_unlawful))
+                out["empty_reason"] = out["reason"]
+        if dropped_nonclaim:
+            out["dropped_nonclaim_legs"] = dropped_nonclaim
+            if not out.get("reason"):
+                out["reason"] = (
+                    "%s: %d leg(s) dropped in projection; "
+                    "only a bookable or alias native entry "
+                    "carries claim legs"
+                    % (key, dropped_nonclaim))
                 out["empty_reason"] = out["reason"]
         if state == "named_exception" \
                 or entry.get("named_exception"):

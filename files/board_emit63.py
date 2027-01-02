@@ -180,6 +180,40 @@ def _is_exception_slip(slip):
                               "census_only", "exception"))
 
 
+def _native_state_guard(reg, slip):
+    """Honour the native state label beside its legs.
+
+    Security review, 2 Jan 2027: the emit judged legs, not
+    labels, so a native slip labelled lawful empty, held,
+    mapped or blank while carrying a banned leg emitted as
+    a claim and counted exact coverage. Only a bookable or
+    alias native slip may claim. A lawful empty label emits
+    lawful empty with its legs dropped. Any other label
+    with legs is a named exception. A slip with no state
+    field at all keeps the older legs-only behaviour, so
+    callers that never stamped a state are unchanged.
+    """
+    if reg["section"] != "oracle_native" or not slip:
+        return slip
+    if "state" not in slip and "primary_state" not in slip:
+        return slip
+    state = str(slip.get("state")
+                or slip.get("primary_state") or "")
+    if state in ("bookable", "alias", "claim"):
+        return slip
+    guarded = dict(slip)
+    guarded["legs"] = []
+    if state != "lawful_empty":
+        guarded["named_exception"] = True
+        if not guarded.get("reason") \
+                and not guarded.get("empty_reason"):
+            guarded["reason"] = (
+                "native_state_not_claimable: state %r may "
+                "not claim legs, row held as named "
+                "exception" % (state or "blank"))
+    return guarded
+
+
 def _subentries(reg, slip, booking, claims):
     raw = (slip or {}).get("singles") or (slip or {}).get(
         "subentries") or []
@@ -284,7 +318,8 @@ def emit_board(featured_slips=None, native_slips=None,
                "best_40": adopted}
     rows, claims = [], {}
     for reg in REGISTRY:
-        slip = sources[reg["section"]].get(reg["source_key"])
+        slip = _native_state_guard(
+            reg, sources[reg["section"]].get(reg["source_key"]))
         row = dict(reg)
         row.update({"state": None, "alias_of": None, "code": None,
                     "link": None, "booking_outcome": None,

@@ -483,6 +483,32 @@ class NativeUnlawfulLegFilterTest(unittest.TestCase):
             self.assertNotEqual(
                 row.get("state"), "bookable", row)
 
+    def test_non_claim_state_label_never_carries_legs(self):
+        # Security review, 2 Jan 2027: only bookable and
+        # alias entries may carry claim legs out of the
+        # projection. A banned leg under a lawful empty,
+        # held, mapped or blank label claimed exact
+        # coverage because the emit never read the state.
+        banned = native_leg(event="e9", outcome="No")
+        for label in ("lawful_empty", "held", "mapped", "",
+                      "named_exception"):
+            entry = {"category": "STATS_BTTS",
+                     "state": label, "legs": [dict(banned)],
+                     "empty_reason": "label test"}
+            projected = native.project_native_entries([entry])
+            self.assertEqual(projected[0]["legs"], [],
+                             (label, projected))
+            board = board_emit63.emit_board(
+                native_slips=projected)
+            row = [r for r in board["rows"]
+                   if r["source_key"] == "STATS_BTTS"][0]
+            self.assertNotEqual(row["state"], "claim",
+                                (label, row))
+            self.assertEqual(row["legs"], [], (label, row))
+            slips = {"emit63": board, "categories": {}}
+            claimed = list(acr._slip_legs(slips))
+            self.assertEqual(claimed, [], (label, claimed))
+
 
 class NativeProducerWiringTest(unittest.TestCase):
     def test_native_failure_names_reason_and_claims_nothing(self):
